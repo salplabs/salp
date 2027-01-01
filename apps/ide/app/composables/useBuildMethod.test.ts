@@ -35,18 +35,18 @@ function mount(
   const calls: string[] = []
   const running = { server: false, device: false }
   const open = { project: 'a' }
-  const profile = createSignal(options.profile ?? 'dev')
+  const [profile, setProfile] = createSignal(options.profile ?? 'dev')
   const owner = createLifetime()
   owners.push(owner)
   const method = owner.run(() =>
     useBuildMethod({
       asking: () => options.asking ?? false,
-      profile: profile[0],
+      profile,
       targets: name => TARGETS[name] ?? [],
       chooseProfile: async name => {
         if (options.failSwitch) throw new Error('config.json is invalid')
         calls.push(`profile ${name}`)
-        profile[1](name)
+        setProfile(name)
       },
       native: () => options.native ?? true,
       build: async full => {

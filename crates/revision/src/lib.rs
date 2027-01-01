@@ -278,6 +278,52 @@ impl Revision {
         self.with_pieces(|pieces| read(&mut pieces.iter().map(Piece::text)))
     }
 
+    /// Read the chunks of a range in either direction, without joining them.
+    /// Returns `None` unless both ends are character boundaries in the text, as
+    /// for [`Self::read`].
+    pub fn with_chunks_in<T>(
+        &self,
+        range: Range<usize>,
+        read: impl FnOnce(&mut dyn DoubleEndedIterator<Item = &str>) -> T,
+    ) -> Option<T> {
+        let mut read = Some(read);
+        let mut result = None;
+        self.visit_chunks_in(range, &mut |chunks| {
+            result = read.take().map(|read| read(chunks));
+        });
+        result
+    }
+
+    /// [`Self::with_chunks_in`], compiled once for all callers.
+    fn visit_chunks_in(
+        &self,
+        range: Range<usize>,
+        read: &mut dyn FnMut(&mut dyn DoubleEndedIterator<Item = &str>),
+    ) -> Option<()> {
+        if let Some(text) = self.contiguous() {
+            read(&mut std::iter::once(text.get(range)?));
+            return Some(());
+        }
+        if range.start > range.end || range.end > self.len() {
+            return None;
+        }
+        self.with_pieces(|pieces| {
+            let first = pieces.partition_point(|p| p.start <= range.start) - 1;
+            let last = first + pieces[first + 1..].partition_point(|p| p.start < range.end);
+            let left = &pieces[first];
+            let right = &pieces[last];
+            left.text().get(range.start - left.start..)?;
+            right.text().get(..range.end - right.start)?;
+            let mut chunks = pieces[first..=last].iter().map(|p| {
+                let start = range.start.saturating_sub(p.start);
+                let end = (range.end - p.start).min(p.bytes.len());
+                &p.text()[start..end]
+            });
+            read(&mut chunks);
+            Some(())
+        })
+    }
+
     /// [`Self::with_chunks`] for reading all of them.
     pub fn for_each_chunk(&self, visit: impl FnMut(&str)) {
         self.with_chunks(|chunks| chunks.for_each(visit))
@@ -291,17 +337,27 @@ impl Revision {
         start: usize,
         mut parse: impl FnMut(&str, bool) -> Option<T>,
     ) -> Option<T> {
+        let mut result = None;
+        self.visit_from(start, &mut |text, eof| {
+            result = parse(text, eof);
+            result.is_some()
+        });
+        result
+    }
+
+    /// [`Self::read_from`], compiled once for all callers. `parse` returns
+    /// whether it is done.
+    fn visit_from(&self, start: usize, parse: &mut dyn FnMut(&str, bool) -> bool) -> Option<()> {
         if let Some(text) = self.contiguous() {
-            return parse(text.get(start..)?, true);
+            parse(text.get(start..)?, true);
+            return Some(());
         }
         self.with_pieces(|pieces| {
             let at = pieces.partition_point(|p| p.start <= start) - 1;
             let first = pieces[at].text().get(start - pieces[at].start..)?;
-            if let Some(result) = parse(first, at + 1 == pieces.len()) {
-                return Some(result);
-            }
-            if at + 1 == pieces.len() {
-                return None;
+            let eof = at + 1 == pieces.len();
+            if parse(first, eof) || eof {
+                return Some(());
             }
             let mut prefix = first.to_owned();
             let mut target = prefix.len().max(64).saturating_mul(2);
@@ -313,70 +369,90 @@ impl Revision {
                     tail = &tail[end..];
                     let eof = prefix.len() == self.len() - start;
                     if prefix.len() >= target || eof {
-                        if let Some(result) = parse(&prefix, eof) {
-                            return Some(result);
+                        if parse(&prefix, eof) {
+                            return Some(());
                         }
                         target = prefix.len().saturating_mul(2);
                     }
                 }
             }
-            None
+            Some(())
         })
     }
 
     /// Whether the text contains `marker`, without joining it.
     pub fn contains_str(&self, marker: &str) -> bool {
-        if marker.is_empty() || marker.len() > self.len() {
-            return marker.is_empty();
+        self.contains_str_in(0..self.len(), marker)
+    }
+
+    /// Whether `range` contains `marker`, without joining the text. `false` if
+    /// the range isn't valid.
+    pub fn contains_str_in(&self, range: Range<usize>, marker: &str) -> bool {
+        if marker.len() > range.len() {
+            return false;
         }
         let finder = memchr::memmem::Finder::new(marker.as_bytes());
-        if let Some(text) = self.contiguous() {
-            return finder.find(text.as_bytes()).is_some();
-        }
-        self.with_pieces(|pieces| {
-            let width = marker.len() - 1;
+        self.with_chunks_in(range, |chunks| {
+            let width = marker.len().saturating_sub(1);
             let mut overlap = Vec::new();
-            for piece in pieces {
-                let bytes = piece.text().as_bytes();
+            let mut chunks = chunks.peekable();
+            while let Some(chunk) = chunks.next() {
+                let bytes = chunk.as_bytes();
                 if finder.find(bytes).is_some() {
                     return true;
                 }
                 if width == 0 {
                     continue;
                 }
-                let prefix = bytes.len().min(width);
-                overlap.extend_from_slice(&bytes[..prefix]);
-                if finder.find(&overlap).is_some() {
-                    return true;
+                if !overlap.is_empty() {
+                    overlap.extend_from_slice(&bytes[..bytes.len().min(width)]);
+                    if finder.find(&overlap).is_some() {
+                        return true;
+                    }
                 }
-                if bytes.len() > width {
+                if chunks.peek().is_none() {
+                    break;
+                }
+                if overlap.is_empty() || bytes.len() > width {
                     overlap.clear();
-                    overlap.extend_from_slice(&bytes[bytes.len() - width..]);
+                    overlap.extend_from_slice(&bytes[bytes.len().saturating_sub(width)..]);
                 } else if overlap.len() > width {
                     overlap.drain(..overlap.len() - width);
                 }
             }
             false
         })
+        .unwrap_or(false)
     }
 
     /// Look at a range, or `None` when it is not one of this text. Only a range
     /// across an edit is copied.
     pub fn read<T>(&self, range: Range<usize>, f: impl FnOnce(&str) -> T) -> Option<T> {
+        let mut f = Some(f);
+        let mut result = None;
+        self.visit_range(range, &mut |text| result = f.take().map(|f| f(text)));
+        result
+    }
+
+    /// [`Self::read`], compiled once for all callers.
+    fn visit_range(&self, range: Range<usize>, read: &mut dyn FnMut(&str)) -> Option<()> {
         if range.start > range.end || range.end > self.len() {
             return None;
         }
         if range.start == 0 && range.end == self.len() {
-            return Some(f(self.as_ref()));
+            read(self.as_ref());
+            return Some(());
+        }
+        if let Some(text) = self.contiguous() {
+            read(text.get(range)?);
+            return Some(());
         }
         self.with_pieces(|pieces| {
             let first = pieces.partition_point(|p| p.start <= range.start) - 1;
             let p = &pieces[first];
             if range.end <= p.start + p.bytes.len() {
-                return p
-                    .text()
-                    .get(range.start - p.start..range.end - p.start)
-                    .map(f);
+                read(p.text().get(range.start - p.start..range.end - p.start)?);
+                return Some(());
             }
             let mut s = String::with_capacity(range.len());
             for p in &pieces[first..] {
@@ -387,7 +463,8 @@ impl Revision {
                     range.start.saturating_sub(p.start)..(range.end - p.start).min(p.bytes.len()),
                 )?);
             }
-            Some(f(&s))
+            read(&s);
+            Some(())
         })
     }
 

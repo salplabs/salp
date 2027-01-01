@@ -61,7 +61,7 @@ function setup() {
         formatForSave,
         dirtyCloseFiles: (ids: readonly string[]) => documents.tabHost.dirtyCloseFiles(ids)
       })[0],
-      notifyWorkspaceFileChange: vi.fn(async () => {}),
+      captureFileChangeNotifications: () => vi.fn(async () => {}),
       emitAssetChange: vi.fn(),
       scheduleWatchBuild: vi.fn(),
       markProjectIndexDirty: vi.fn(),
@@ -120,15 +120,15 @@ describe('aggregate unsaved group close', () => {
       await f.dirty(1)
     })
     f.request()
-    await vi.waitFor(() => expect(f.persistence.closeConfirmOpen[0]()).toBe(true))
+    await vi.waitFor(() => expect(f.persistence.closeConfirmOpen()).toBe(true))
     expect(f.flushTab).toHaveBeenCalledTimes(3)
     expect(f.persistence.closeConfirmCount()).toBe(2)
-    expect(f.persistence.closeConfirmFiles[0]().sort()).toEqual(['a.json', 'b.json'])
+    expect(f.persistence.closeConfirmFiles().sort()).toEqual(['a.json', 'b.json'])
     expect(f.closeFile).not.toHaveBeenCalled()
     expect(f.documents.tabGroups.get(f.groupId)?.tabIds).toHaveLength(3)
     f.persistence.cancelCloseConfirm()
     await whenSettled()
-    expect(f.persistence.closeConfirmOpen[0]()).toBe(false)
+    expect(f.persistence.closeConfirmOpen()).toBe(false)
     expect(f.documents.tabs()).toHaveLength(3)
     expect(f.documents.tabGroups.get(f.groupId)?.tabIds).toHaveLength(3)
     expect(f.documents.getResource('a.json')?.dirty.value).toBe(true)
@@ -166,7 +166,7 @@ describe('aggregate unsaved group close', () => {
       await pending
       expect(f.closeFile).toHaveBeenCalledTimes(3)
       expect(f.documents.tabs()).toHaveLength(0)
-      expect(f.persistence.closeConfirmOpen[0]()).toBe(false)
+      expect(f.persistence.closeConfirmOpen()).toBe(false)
       expect(f.disk.get('a.json')).toBe(decision === 'save' ? '{"draft":true}' : '{}')
       expect(f.write).toHaveBeenCalledTimes(decision === 'save' ? 2 : 0)
     }
@@ -253,12 +253,12 @@ describe('aggregate unsaved group close', () => {
     await f.persistence.saveAndCloseConfirm()
     expect(f.closeFile).not.toHaveBeenCalled()
     expect(f.documents.tabGroups.get(f.groupId)?.tabIds).toHaveLength(3)
-    expect(f.persistence.closeConfirmOpen[0]()).toBe(true)
+    expect(f.persistence.closeConfirmOpen()).toBe(true)
     expect(f.persistence.closeConfirmCount()).toBe(1)
     expect(f.documents.resources.list().some(resource => resource.dirty.value)).toBe(true)
     await f.persistence.saveAndCloseConfirm()
     expect(f.documents.tabs()).toHaveLength(0)
-    expect(f.persistence.closeConfirmOpen[0]()).toBe(false)
+    expect(f.persistence.closeConfirmOpen()).toBe(false)
   })
 
   it('excludes a dirty shared file kept in another pane and never discards that sibling draft', async () => {
@@ -275,8 +275,8 @@ describe('aggregate unsaved group close', () => {
     }).tab
     f.documents.focusGroup(home)
     f.request()
-    await vi.waitFor(() => expect(f.persistence.closeConfirmOpen[0]()).toBe(true))
-    expect(f.persistence.closeConfirmFiles[0]()).toEqual(['b.json'])
+    await vi.waitFor(() => expect(f.persistence.closeConfirmOpen()).toBe(true))
+    expect(f.persistence.closeConfirmFiles()).toEqual(['b.json'])
     await f.persistence.discardAndCloseConfirm()
     expect(f.documents.tabs().map(tab => tab.id)).toEqual([sibling.id])
     expect(f.documents.groupStore.getGroup(other)?.tabIds).toEqual([sibling.id])
@@ -302,8 +302,8 @@ describe('aggregate unsaved group close', () => {
     f.persistence.onRequestCloseMany(
       members.map(id => ({ id, path: f.documents.groupStore.getTab(id)!.path, dirty: true }))
     )
-    await vi.waitFor(() => expect(f.persistence.closeConfirmOpen[0]()).toBe(true))
-    expect(f.persistence.closeConfirmFiles[0]()).toEqual(['a.json'])
+    await vi.waitFor(() => expect(f.persistence.closeConfirmOpen()).toBe(true))
+    expect(f.persistence.closeConfirmFiles()).toEqual(['a.json'])
     expect(f.persistence.closeConfirmCount()).toBe(1)
     await f.persistence.discardAndCloseConfirm()
     expect(revert).toHaveBeenCalledOnce()

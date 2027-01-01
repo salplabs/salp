@@ -5,37 +5,33 @@ import type { TabHost, TabInstance } from './tabHost'
 /** Only the currently displayed tab may create a session after its feature loads. */
 export function useTabSession(
   tab: () => IdeTab | null,
-  host: () => TabHost,
+  host: TabHost,
   resolveTab?: (published: IdeTab) => IdeTab | null
 ) {
   const [acquired, setAcquired] = createSignal<TabInstance | null>(null)
-  const hosts = new WeakMap<TabInstance, TabHost>()
   const [error, setError] = createSignal<string | null>(null)
-  const attempt = createSignal(0)
+  const [attempt, setAttempt] = createSignal(0)
   const selection = createMemo(
     () => {
-      const published = tab(),
-        currentHost = host()
+      const published = tab()
       const currentTab = published && (resolveTab ? resolveTab(published) : published)
       return {
         tab: currentTab,
-        host: currentHost,
-        identity: currentTab && currentHost.identity(currentTab),
-        definition: currentHost.definitionRevision(),
-        attempt: attempt[0]()
+        identity: currentTab && host.identity(currentTab),
+        definition: host.definitionRevision(),
+        attempt: attempt()
       }
     },
     {
       equals: (before, next) =>
         before?.tab === next.tab &&
-        before.host === next.host &&
         before.identity === next.identity &&
         before.definition === next.definition &&
         before.attempt === next.attempt
     }
   )
 
-  createEffect(selection, ({ tab, host }) =>
+  createEffect(selection, ({ tab }) =>
     untrack(() => {
       let cancelled = false
       setAcquired(null)
@@ -44,9 +40,7 @@ export function useTabSession(
       const acquire = () => {
         if (cancelled) return
         try {
-          const current = host.acquire(tab)
-          hosts.set(current, host)
-          setAcquired(current)
+          setAcquired(host.acquire(tab))
         } catch (cause) {
           setError(cause instanceof Error ? cause.message : String(cause))
         }
@@ -72,20 +66,16 @@ export function useTabSession(
   // show for a moment that there is none.
   const session = createMemo(() => {
     acquired()
-    const { tab, host } = selection()
-    const current = tab && host.get(tab.id, tab)
-    if (!current) return null
-    hosts.set(current, host)
-    return current
+    const { tab } = selection()
+    return tab && (host.get(tab.id, tab) ?? null)
   })
   const loading = createMemo(() => !!selection().tab && !session() && !error())
   return {
     session,
     loading,
     error,
-    hostFor: (current: TabInstance) => hosts.get(current),
     retry: () => {
-      attempt[1](value => value + 1)
+      setAttempt(value => value + 1)
     }
   }
 }

@@ -125,7 +125,7 @@ impl Analysis {
         self.case_insensitive_paths = case_insensitive;
     }
 
-    /// Receive the outputs of builds of this project, for this editor lane.
+    /// Receive the outputs of builds of this project with this editor's overlays.
     pub fn share_artifacts(
         &mut self,
         store: Arc<salp_source::ArtifactStore>,
@@ -1067,7 +1067,7 @@ impl Analysis {
     }
 
     /// Publish the host file without copying an existing revision.
-    pub fn apply_workspace_file_revision(
+    fn apply_workspace_file_revision(
         &mut self,
         relative_path: &str,
         source: Option<salp_revision::Revision>,
@@ -1223,7 +1223,7 @@ impl Analysis {
     pub(crate) fn completion_validation_context(
         &self,
         uri: &str,
-        source: &str,
+        source: &salp_revision::Revision,
         _version: i32,
         snapshot: &DocumentSnapshot,
     ) -> Option<BedrockValidationContext> {

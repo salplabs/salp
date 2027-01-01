@@ -3,11 +3,11 @@ import { expectNoReactiveWarnings } from '../../../test/reactiveWarnings'
 import { flush, OBSERVE } from 'solid-js'
 import { expect, it, vi } from 'vitest'
 import { DiffEditor } from './DiffEditor'
-import type { CanonicalFeatureModel } from '../studio/canonicalFeature'
+import type { DocumentStudioModel } from '../studio/documentStudio'
 import type { ComponentProps } from 'solid-js'
 
 type Props =
-  ComponentProps<typeof DiffEditor>['model'] extends CanonicalFeatureModel<infer P> ? P : never
+  ComponentProps<typeof DiffEditor>['model'] extends DocumentStudioModel<infer P> ? P : never
 vi.mock('./TextDiff', () => ({
   TextDiff: (props: { original: string; modified: string }) => (
     <pre aria-label="Text comparison">
@@ -43,19 +43,17 @@ function fixture(conflict = false, staged = false) {
     openSource: vi.fn()
   }
   let live = true
-  const model: CanonicalFeatureModel<Props> = {
-    getSnapshot: () => ({
-      kind: 'diff',
-      locale: 'en_US',
-      props: { ...data, context: context as unknown as Props['context'] }
-    }),
-    subscribe: () => () => {},
+  const props = () => ({ ...data, context: context as unknown as Props['context'] })
+  const model: DocumentStudioModel<Props> = {
+    kind: 'diff',
+    locale: () => 'en_US',
+    props,
+    callbacks: props,
     commands: {
       isCurrent: () => live,
       document: () => undefined,
       viewState: () => ({}),
-      emit() {},
-      setLocale() {},
+      updateViewState() {},
       codeOptions: () => ({}),
       connect: () => () => {}
     }

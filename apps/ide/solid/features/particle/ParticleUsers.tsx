@@ -30,8 +30,8 @@ export function ParticleUsers() {
       }
       density="dense"
       collapsible
-      open={studio.usersOpen[0]()}
-      onOpenChange={open => studio.usersOpen[1](open)}
+      open={studio.usersOpen()}
+      onOpenChange={open => studio.setUsersOpen(open)}
     >
       <Show when={users().length > 1 && !context.readOnly()}>
         <div class="flex items-center gap-1.5 text-2xs text-[var(--salp-text-muted)]">

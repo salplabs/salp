@@ -10,7 +10,7 @@ it('keeps a renamed effect picked under its new name', async () => {
   const { heading, dispose } = createRoot(dispose => {
     const [focus] = createSignal('effects')
     const heading = createInspectorHeading({
-      api: { studioFocus: [focus], animationClips: {} } as unknown as ModelController,
+      api: { studioFocus: focus, animationClips: {} } as unknown as ModelController,
       preview: {
         exposed: {
           entity: () => ({

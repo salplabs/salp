@@ -5,7 +5,7 @@ import { OBSERVE, flush } from 'solid-js'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { within } from '@testing-library/dom'
 import { whenSettled as settledTick } from '~/runtime/settled'
-import { canonicalFeatureFixture } from '../../runtime/editor/remainders/canonicalFeatureFixture'
+import { documentStudioFixture } from '../../runtime/editor/remainders/documentStudioFixture'
 import { dialogueActionAdapter } from '../../../app/features/dialogue/dialogueActionAdapter'
 import type { EditorSession } from '../../../app/workbench/editor/editorDefinitions'
 import { DialogueEditor } from './DialogueEditor'
@@ -39,7 +39,7 @@ it('offers one target per tag while keeping every scene in a file with duplicate
   const documentValue = JSON.parse(source)
   documentValue['minecraft:npc_dialogue'].scenes.push({ scene_tag: 'second', text: 'Other' })
   const text = JSON.stringify(documentValue)
-  const f = await canonicalFeatureFixture('dialogue', text, modelValue => ({
+  const f = await documentStudioFixture('dialogue', text, modelValue => ({
     modelValue,
     documentKey: 'guide'
   }))
@@ -59,7 +59,7 @@ it('offers one target per tag while keeping every scene in a file with duplicate
 it('edits native dialogue through canonical history, remains editable after toolbar echoes, and rejects readonly writes', async () => {
   const capture = OBSERVE!.diagnostics.capture()
   cleanups.push(() => capture.stop())
-  const f = await canonicalFeatureFixture('dialogue', source, modelValue => ({
+  const f = await documentStudioFixture('dialogue', source, modelValue => ({
     modelValue,
     filePath: 'BP/dialogue/guide.json',
     documentKey: 'guide'
@@ -71,10 +71,9 @@ it('edits native dialogue through canonical history, remains editable after tool
     flush()
     expect(f.adapter.handle()).toBeTruthy()
   })
-  f.chrome[1](f.adapter.handle())
-  const published = vi.fn(),
-    stop = f.model().subscribe(published)
-  cleanups.push(stop)
+  f.setChrome(f.adapter.handle())
+  const published = vi.fn()
+  f.watchProps(published)
   const input = view.getByRole('textbox', { name: 'Dialogue text' })
   fireEvent.input(input, { target: { value: 'Welcome' } })
   await f.resource.flush()
@@ -92,9 +91,13 @@ it('edits native dialogue through canonical history, remains editable after tool
   await f.resource.save()
   expect(f.saved()).toContain('Welcome')
   expect(f.resource.dirty.value).toBe(false)
-  f.readonly[1](true)
+  const handle = f.adapter.handle()
+  const edited = view.getByRole('textbox', { name: 'Dialogue text' })
+  f.setReadonly(true)
   flush()
   await settledTick()
+  expect(f.adapter.handle()).toBe(handle)
+  expect(view.getByRole('textbox', { name: 'Dialogue text' })).toBe(edited)
   const before = f.resource.source.value
   await f.adapter.handle()!.capabilities!.dialogue!.addScene!()
   await f.resource.flush()
@@ -104,7 +107,7 @@ it('edits native dialogue through canonical history, remains editable after tool
 })
 it('opens a file with the panels as its last tab left them', async () => {
   const open = async () => {
-    const f = await canonicalFeatureFixture(
+    const f = await documentStudioFixture(
       'dialogue',
       source,
       // What the tab bar knows about a tab that was just opened.
@@ -138,7 +141,7 @@ it('opens a file with the panels as its last tab left them', async () => {
   expect(again.panels.isVisible('map')).toBe(!wasOpen)
 })
 it('admits only after canonical context arrives and captures final handle state before revoking retired commands', async () => {
-  const f = await canonicalFeatureFixture(
+  const f = await documentStudioFixture(
     'dialogue',
     source,
     modelValue => ({ modelValue, documentKey: 'guide' }),
@@ -146,7 +149,7 @@ it('admits only after canonical context arrives and captures final handle state 
   )
   cleanups.push(f.dispose)
   expect(f.adapter.pane()).toBeNull()
-  f.ready[1](true)
+  f.setReady(true)
   await settledTick()
   const view = render(() => <DialogueEditor model={f.model()} />)
   cleanups.push(view.unmount)
@@ -178,7 +181,7 @@ it('edits authored rich text in place without dropping sibling, nested, or exten
       ]
     }
   })
-  const f = await canonicalFeatureFixture('dialogue', richSource, modelValue => ({
+  const f = await documentStudioFixture('dialogue', richSource, modelValue => ({
     modelValue,
     documentKey: 'rich'
   }))
@@ -210,7 +213,7 @@ it('retains the raw rich-text JSON editor for values outside the visual builder'
       scenes: [{ scene_tag: 'rich', text: { rawtext: [{ text: 'Hello', custom: 'before' }] } }]
     }
   })
-  const f = await canonicalFeatureFixture('dialogue', richSource, modelValue => ({
+  const f = await documentStudioFixture('dialogue', richSource, modelValue => ({
     modelValue,
     documentKey: 'rich'
   }))
@@ -249,7 +252,7 @@ it('offers formatting codes inside rich text without flattening its envelope', a
       ]
     }
   })
-  const f = await canonicalFeatureFixture('dialogue', richSource, modelValue => ({
+  const f = await documentStudioFixture('dialogue', richSource, modelValue => ({
     modelValue,
     documentKey: 'rich'
   }))
@@ -285,7 +288,7 @@ it('preserves a score selector when changing its rich-text component type', asyn
       ]
     }
   })
-  const f = await canonicalFeatureFixture('dialogue', richSource, modelValue => ({
+  const f = await documentStudioFixture('dialogue', richSource, modelValue => ({
     modelValue,
     documentKey: 'rich'
   }))
@@ -313,7 +316,7 @@ it('promotes translation string substitutions to a rich-text envelope without lo
       ]
     }
   })
-  const f = await canonicalFeatureFixture('dialogue', richSource, modelValue => ({
+  const f = await documentStudioFixture('dialogue', richSource, modelValue => ({
     modelValue,
     documentKey: 'rich'
   }))
@@ -351,7 +354,7 @@ it('promotes translation string substitutions to a rich-text envelope without lo
 })
 
 async function renderDialogue(text: string) {
-  const f = await canonicalFeatureFixture(
+  const f = await documentStudioFixture(
     'dialogue',
     text,
     modelValue => ({
@@ -570,10 +573,7 @@ it('preserves typing while the previous tag submission is still queued', async (
   const f = await renderDialogue(source)
   const input = f.view.getByRole('textbox', { name: 'Scene tag' }) as HTMLInputElement
   const pending = Promise.withResolvers<void>()
-  const blocked = f.resource.transform(async source => {
-    await pending.promise
-    return source
-  })
+  const blocked = f.resource.edit(() => pending.promise.then(() => []))
   input.focus()
   fireEvent.input(input, { target: { value: 'new' } })
   flush()
@@ -672,10 +672,7 @@ it.each([
 it('does not retarget a tag typed while deletion is queued', async () => {
   const f = await renderDialogue(source)
   const pending = Promise.withResolvers<void>()
-  const blocked = f.resource.transform(async source => {
-    await pending.promise
-    return source
-  })
+  const blocked = f.resource.edit(() => pending.promise.then(() => []))
   const handle = f.adapter.handle()!
   const deletion = handle.capabilities!.dialogue!.deleteScene!()
   const input = f.view.getByRole('textbox', { name: 'Scene tag' })
@@ -765,10 +762,7 @@ it.each([
   async (action, early) => {
     const f = await renderDialogue(source)
     const pending = Promise.withResolvers<void>()
-    const blocked = f.resource.transform(async source => {
-      await pending.promise
-      return source
-    })
+    const blocked = f.resource.edit(() => pending.promise.then(() => []))
     const handle = f.adapter.handle()!
     const adding = handle.capabilities!.dialogue![action]!()
     fireEvent.input(f.view.getByRole('textbox', { name: 'Scene tag' }), {
@@ -904,10 +898,7 @@ it('removes the first two identical commands before their queued edits settle', 
     '{"minecraft:npc_dialogue":{"scenes":[{"scene_tag":"first","buttons":[{"name":"Go","commands":["/say hi" /* A */, "/say hi" /* B */, "/say hi" /* C */, "/say bye"]}]}]}}'
   )
   const pending = Promise.withResolvers<void>()
-  const blocked = f.resource.transform(async source => {
-    await pending.promise
-    return source
-  })
+  const blocked = f.resource.edit(() => pending.promise.then(() => []))
   for (let i = 0; i < 2; i++) {
     fireEvent.click(f.view.getByRole('button', { name: 'Remove command 1' }))
     flush()
@@ -939,10 +930,7 @@ it('keeps the selected duplicate as draft owner while an NPC edit is queued', as
 it('preserves a queued draft when the next automatic scene tag is already in use', async () => {
   const f = await renderDialogue(source.replaceAll('first', 'scene_3'))
   const pending = Promise.withResolvers<void>()
-  const blocked = f.resource.transform(async source => {
-    await pending.promise
-    return source
-  })
+  const blocked = f.resource.edit(() => pending.promise.then(() => []))
   const handle = f.adapter.handle()!
   const add = handle.capabilities!.dialogue!.addScene!()
   fireEvent.input(f.view.getByRole('textbox', { name: 'Scene tag' }), {
@@ -976,10 +964,7 @@ it.each(['deleteScene', 'duplicateScene'] as const)(
   async action => {
     const f = await renderDialogue(source)
     const pending = Promise.withResolvers<void>()
-    const blocked = f.resource.transform(async source => {
-      await pending.promise
-      return source
-    })
+    const blocked = f.resource.edit(() => pending.promise.then(() => []))
     const handle = f.adapter.handle()!
     const editing = handle.capabilities!.dialogue![action]!()
     const selectSecond = () => {
@@ -1058,10 +1043,7 @@ it('moves identical commands with their comments only in the edited list', async
 it('retires a queued draft with the deleted scene even after unmount', async () => {
   const f = await renderDialogue(source)
   const pending = Promise.withResolvers<void>()
-  const blocked = f.resource.transform(async source => {
-    await pending.promise
-    return source
-  })
+  const blocked = f.resource.edit(() => pending.promise.then(() => []))
   const input = f.view.getByRole('textbox', { name: 'Scene tag' })
   input.focus()
   fireEvent.input(input, { target: { value: 'draft' } })
@@ -1149,10 +1131,7 @@ it('keeps a renamed link when removal of its neighbor is queued', async () => {
   flush()
   await settledTick()
   const pending = Promise.withResolvers<void>()
-  const blocked = f.resource.transform(async source => {
-    await pending.promise
-    return source
-  })
+  const blocked = f.resource.edit(() => pending.promise.then(() => []))
   fireEvent.blur(input)
   flush()
   fireEvent.click(f.view.getByRole('button', { name: 'Remove on open command 1' }))
@@ -1166,7 +1145,7 @@ it('drops the removed scene draft when undoing a raw source insertion', async ()
   const f = await renderDialogue(source)
   const data = JSON.parse(source)
   data['minecraft:npc_dialogue'].scenes.unshift({ scene_tag: 'inserted' })
-  await f.resource.commitSource(JSON.stringify(data))
+  await f.resource.commit(JSON.stringify(data), { allowInvalid: true })
   await f.resource.flush()
   flush()
   await settledTick()
@@ -1233,7 +1212,7 @@ it('raw source undo after reversing two scenes does not rename the wrong scene',
   const f = await renderDialogue(source)
   const data = JSON.parse(source)
   data['minecraft:npc_dialogue'].scenes.reverse()
-  await f.resource.commitSource(JSON.stringify(data))
+  await f.resource.commit(JSON.stringify(data), { allowInvalid: true })
   await f.resource.flush()
   flush()
   await settledTick()
@@ -1274,13 +1253,7 @@ it.each(['duplicate', 'queued', 'immediate'])('reload before blur - %s', async m
     }
   })
   const pending = Promise.withResolvers<void>()
-  const blocked =
-    mode === 'queued'
-      ? f.resource.transform(async source => {
-          await pending.promise
-          return source
-        })
-      : null
+  const blocked = mode === 'queued' ? f.resource.edit(() => pending.promise.then(() => [])) : null
   const applying = f.resource.applyExternal(changed)
   if (mode === 'duplicate') {
     await applying
@@ -1317,10 +1290,7 @@ it.each(['open', 'button', 'trailing'])(
     flush()
     await settledTick()
     const pending = Promise.withResolvers<void>()
-    const blocked = f.resource.transform(async source => {
-      await pending.promise
-      return source
-    })
+    const blocked = f.resource.edit(() => pending.promise.then(() => []))
     fireEvent.blur(input)
     flush()
     for (let i = 0; i < 2; i++) {
@@ -1342,10 +1312,7 @@ it('actually saves an edit to a row after queued removal of its predecessor', as
     '{"minecraft:npc_dialogue":{"scenes":[{"scene_tag":"first","buttons":[{"name":"Go","commands":["/say a","/say b"]}]}]}}'
   )
   const pending = Promise.withResolvers<void>()
-  const blocked = f.resource.transform(async source => {
-    await pending.promise
-    return source
-  })
+  const blocked = f.resource.edit(() => pending.promise.then(() => []))
   fireEvent.click(f.view.getByRole('button', { name: 'Remove command 1' }))
   flush()
   const input = f.view.getByRole('textbox', { name: 'Command 1' }) as HTMLInputElement
@@ -1368,10 +1335,7 @@ it.each(['enter', 'remove'])(
       '{"minecraft:npc_dialogue":{"scenes":[{"scene_tag":"first","buttons":[{"name":"Go","commands":["/say a","/say b"]}]}]}}'
     )
     const pending = Promise.withResolvers<void>()
-    const blocked = f.resource.transform(async source => {
-      await pending.promise
-      return source
-    })
+    const blocked = f.resource.edit(() => pending.promise.then(() => []))
     const field = (i: number) => f.view.getByRole('textbox', { name: 'Command ' + i })
     if (action === 'enter') {
       field(1).focus()
@@ -1400,10 +1364,7 @@ it('edits the surviving command after a queued scene deletion removes the preced
     '{"minecraft:npc_dialogue":{"scenes":[{"scene_tag":"first","on_open_commands":["/say a"]},{"scene_tag":"second","on_open_commands":["/dialogue change @s first","/say b","/say c","/say d"]}]}}'
   )
   const pending = Promise.withResolvers<void>()
-  const blocked = f.resource.transform(async source => {
-    await pending.promise
-    return source
-  })
+  const blocked = f.resource.edit(() => pending.promise.then(() => []))
   const deletion = f.adapter.handle()!.capabilities!.dialogue!.deleteScene!()
   fireEvent.click(f.view.getByRole('option', { name: /second/ }))
   flush()
@@ -1442,10 +1403,7 @@ it('preserves active command typing while an earlier rename settles', async () =
     '{"minecraft:npc_dialogue":{"scenes":[{"scene_tag":"first","on_open_commands":["/dialogue change @s first","/say B"]}]}}'
   )
   const pending = Promise.withResolvers<void>()
-  const blocked = f.resource.transform(async source => {
-    await pending.promise
-    return source
-  })
+  const blocked = f.resource.edit(() => pending.promise.then(() => []))
   const input = f.view.getByRole('textbox', { name: 'Scene tag' })
   input.focus()
   fireEvent.input(input, { target: { value: 'renamed' } })
@@ -1479,10 +1437,7 @@ it.each([
       '{"minecraft:npc_dialogue":{"scenes":[{"scene_tag":"first","on_open_commands":["/dialogue change @s first"]}]}}'
     )
     const pending = Promise.withResolvers<void>()
-    const blocked = f.resource.transform(async source => {
-      await pending.promise
-      return source
-    })
+    const blocked = f.resource.edit(() => pending.promise.then(() => []))
     if (rename) {
       const tag = f.view.getByRole('textbox', { name: 'Scene tag' })
       tag.focus()
@@ -1535,10 +1490,7 @@ it.each([
   }
   const f = await renderDialogue(JSON.stringify({ 'minecraft:npc_dialogue': { scenes: [scene] } }))
   const pending = Promise.withResolvers<void>()
-  const blocked = f.resource.transform(async source => {
-    await pending.promise
-    return source
-  })
+  const blocked = f.resource.edit(() => pending.promise.then(() => []))
   function submit(label: string, value: string) {
     const field = f.view.getByRole('textbox', { name: label })
     field.focus()
@@ -1652,10 +1604,7 @@ it.each([
       JSON.stringify({ 'minecraft:npc_dialogue': { scenes: [sceneData] } })
     )
     const pending = Promise.withResolvers<void>()
-    const blocked = f.resource.transform(async source => {
-      await pending.promise
-      return source
-    })
+    const blocked = f.resource.edit(() => pending.promise.then(() => []))
     const input = f.view.getByRole('textbox', { name: 'Scene tag' })
     input.focus()
     fireEvent.input(input, { target: { value: 'renamed' } })
@@ -1763,7 +1712,7 @@ it.each(['delete', 'undo', 'reload'])(
     const survivor = document('second')
     const f = await renderDialogue(mode === 'undo' ? survivor : both)
     if (mode === 'undo') {
-      await f.resource.commitSource(both)
+      await f.resource.commit(both, { allowInvalid: true })
       await f.resource.flush()
       flush()
       await settledTick()
@@ -1843,10 +1792,7 @@ it('preserves a newly added command while an earlier rename settles', async () =
     '{"minecraft:npc_dialogue":{"scenes":[{"scene_tag":"first","on_open_commands":["/dialogue change @s first"]}]}}'
   )
   const pending = Promise.withResolvers<void>()
-  const blocked = f.resource.transform(async source => {
-    await pending.promise
-    return source
-  })
+  const blocked = f.resource.edit(() => pending.promise.then(() => []))
   const input = f.view.getByRole('textbox', { name: 'Scene tag' })
   input.focus()
   fireEvent.input(input, { target: { value: 'renamed' } })
@@ -1873,10 +1819,7 @@ it('preserves a newly added command while an earlier rename settles', async () =
 it('deletes the selected scene after a queued duplication inserts a sibling', async () => {
   const f = await renderDialogue(source)
   const pending = Promise.withResolvers<void>()
-  const blocked = f.resource.transform(async source => {
-    await pending.promise
-    return source
-  })
+  const blocked = f.resource.edit(() => pending.promise.then(() => []))
   const commands = f.adapter.handle()!.capabilities!.dialogue!
   const duplicate = commands.duplicateScene!()
   fireEvent.click(f.view.getByRole('option', { name: /second/ }))
@@ -1921,7 +1864,7 @@ it('cancelled studio parse cannot lend old command ids to a raw replacement', as
     JSON.stringify({ 'minecraft:npc_dialogue': { scenes: names.map(scene) } })
   const entered = Promise.withResolvers<void>()
   const pending = Promise.withResolvers<void>()
-  const f = await canonicalFeatureFixture(
+  const f = await documentStudioFixture(
     'dialogue',
     doc('first', 'second'),
     modelValue => ({ modelValue, documentKey: 'guide' }),
@@ -1943,7 +1886,7 @@ it('cancelled studio parse cannot lend old command ids to a raw replacement', as
   field.focus()
   fireEvent.input(field, { target: { value: '/say my-draft' } })
   flush()
-  const changed = f.resource.commitSource(doc('second'))
+  const changed = f.resource.commit(doc('second'), { allowInvalid: true })
   pending.resolve()
   await changed
   await f.resource.flush()

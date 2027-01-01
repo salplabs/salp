@@ -233,7 +233,7 @@ describe('Particle and coordinate preview lifecycle', () => {
             createDocumentResource({
               identity: 'document:json:RP/particles/demo.json',
               initialSource: '{}',
-              parse: async source => JSON.parse(source),
+              readValue: doc => JSON.parse(doc.text.toString()),
               sourcePath: 'RP/particles/demo.json'
             })
           )

@@ -1,3 +1,5 @@
+import { flush } from '@solidjs/signals'
+import { createLayoutDialogs } from '~/session/layout'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { expect, it, vi } from 'vitest'
 import { writeClipboardText } from '@salplabs/ui'
@@ -8,7 +10,7 @@ vi.mock('@salplabs/ui', async original => ({
   ...(await original<typeof import('@salplabs/ui')>()),
   writeClipboardText: vi.fn()
 }))
-type Page = ComponentProps<typeof ConnectMinecraftWindow>['page']
+type Session = ComponentProps<typeof ConnectMinecraftWindow>['session']
 const reload = {
   close: vi.fn(),
   setPolicy: vi.fn(),
@@ -32,10 +34,9 @@ function show(
     },
     ...overrides
   }
-  const page = {
+  const session = {
     shell: {
-      settingsOpen: false,
-      settingsSection: null as string | null,
+      dialogs: createLayoutDialogs(),
       minecraftSync: { games: () => overrides.games ?? ['Minecraft'] }
     },
     liveReload: {
@@ -47,8 +48,8 @@ function show(
       status: () => values.status
     }
   }
-  const view = render(() => <ConnectMinecraftWindow page={page as unknown as Page} />)
-  return Object.assign(view, { page })
+  const view = render(() => <ConnectMinecraftWindow session={session as unknown as Session} />)
+  return Object.assign(view, { session })
 }
 
 it('shows the one-time setting, the command for an open world and the way to its setting', () => {
@@ -59,10 +60,9 @@ it('shows the one-time setting, the command for an open world and the way to its
   expect(writeClipboardText).toHaveBeenCalledWith('/script debugger connect localhost 19155')
   fireEvent.click(view.getByRole('button', { name: 'Settings' }))
   expect(reload.close).toHaveBeenCalledOnce()
-  expect(view.page.shell).toMatchObject({
-    settingsOpen: true,
-    settingsSection: 'build#reload-after-builds'
-  })
+  flush()
+  expect(view.session.shell.dialogs.settingsOpen()).toBe(true)
+  expect(view.session.shell.dialogs.settingsSection()).toBe('build#reload-after-builds')
   view.unmount()
 })
 

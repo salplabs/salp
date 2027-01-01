@@ -1,3 +1,4 @@
+import { readTextDocument } from '~/workbench/editor/sourceText'
 import { describe, expect, it, vi } from 'vitest'
 import { createBinaryResource, createProjectBinaryResource } from './binaryResource'
 import {
@@ -31,29 +32,16 @@ describe('editor resources', () => {
     resource.dispose()
   })
   it('does not replace a newer queued text edit when resolving a recovered conflict', async () => {
-    let finish!: () => void
-    let started!: () => void
-    const waiting = new Promise<void>(resolve => {
-      started = resolve
-    })
-    const gate = new Promise<void>(resolve => {
-      finish = resolve
-    })
     const resource = createDocumentResource({
       identity: 'conflict-queue.txt',
-      parse: async source => {
-        if (source === 'newer accepted edit') {
-          started()
-          await gate
-        }
-        return source
-      }
+      readValue: readTextDocument
     })
     await resource.restoreDraft('recovered draft', 'baseline', 'external project file')
-    const editing = resource.commitSource('newer accepted edit')
-    await waiting
+    const reservation = resource.reserveTransaction()
+    await reservation.ready
+    const editing = resource.commit('newer accepted edit', { allowInvalid: true })
     const resolving = resource.resolveConflict(true, resource.revision.value)
-    finish()
+    reservation.release()
     await expect(editing).resolves.toBe(true)
     await expect(resolving).resolves.toBe(false)
     expect(resource.source.value).toBe('newer accepted edit')
@@ -112,12 +100,12 @@ describe('editor resources', () => {
     resource.dispose()
   })
   it('records an unknown recovery baseline for a document that never read disk', () => {
-    const text = createDocumentResource({ identity: 'unread.txt', parse: async source => source })
+    const text = createDocumentResource({ identity: 'unread.txt', readValue: readTextDocument })
     expect(text.diskBaseline()).toBeUndefined()
     text.dispose()
   })
   it('restores a draft of a never-saved file that is still missing without a conflict', async () => {
-    const text = createDocumentResource({ identity: 'new.txt', parse: async source => source })
+    const text = createDocumentResource({ identity: 'new.txt', readValue: readTextDocument })
     await text.restoreDraft('draft', null, null)
     expect(text.dirty.value).toBe(true)
     expect(text.sourceConflict.value).toBe(false)
@@ -186,7 +174,7 @@ describe('editor resources', () => {
       const overlays: Array<{ source: string; dirty: boolean }> = []
       const resource = createDocumentResource({
         identity: 'same-baseline.txt',
-        parse: async source => source,
+        readValue: readTextDocument,
         save: async () => {
           saved.push(resource.source.value)
         },
@@ -278,7 +266,7 @@ describe('editor resources', () => {
   it('restores invalid unsaved source and keeps the original disk baseline', async () => {
     const resource = createDocumentResource({
       identity: 'draft.json',
-      parse: async source => JSON.parse(source)
+      readValue: doc => JSON.parse(doc.text.toString())
     })
     await resource.load('{"a":1}', true)
     await resource.restoreDraft('{"a":', '{"a":1}', '{"a":2}')
@@ -294,7 +282,7 @@ describe('editor resources', () => {
   it('refuses to overwrite an existing disk file before any baseline was observed', async () => {
     const resource = createDocumentResource({
       identity: 'unread.txt',
-      parse: async source => source
+      readValue: readTextDocument
     })
     await resource.commit('local edit')
     expect(resource.observedDisk()).toBeNull()
@@ -308,7 +296,7 @@ describe('editor resources', () => {
     const resource = createProjectDocumentResource({
       identity: 'empty.txt',
       path: () => 'empty.txt',
-      parse: async source => source,
+      readValue: readTextDocument,
       load: async () => ''
     })
     await resource.flush()
@@ -323,7 +311,7 @@ describe('editor resources', () => {
     const resource = createProjectDocumentResource({
       identity: 'matching.txt',
       path: () => 'matching.txt',
-      parse: async source => source,
+      readValue: readTextDocument,
       load: () =>
         new Promise<string>(resolve => {
           read = resolve
@@ -362,7 +350,7 @@ describe('editor resources', () => {
         : (async () => {
             const value = createDocumentResource({
               identity: 'text',
-              parse: async source => source,
+              readValue: readTextDocument,
               revert: async () => '1',
               onOverlay: publish
             })
@@ -403,7 +391,7 @@ describe('editor resources', () => {
         : createDocumentResource({
             identity: 'late-text',
             initialSource: '1',
-            parse: async source => source,
+            readValue: readTextDocument,
             revert: async () => '1',
             onOverlay: publish
           })
@@ -422,14 +410,14 @@ describe('editor resources', () => {
     let diskText = '{"value":1}'
     const text = createDocumentResource({
       identity: 'document:revert.json',
-      parse: async (source: string) => JSON.parse(source),
+      readValue: doc => JSON.parse(doc.text.toString()),
       revert: async () => diskText,
       onOverlay: overlay => {
         textOverlays.push({ ...overlay, source: overlay.source.toString() })
       }
     })
     await text.load(diskText, true)
-    await text.commitSource('{"value":2}')
+    await text.commit('{"value":2}', { allowInvalid: true })
     expect(textOverlays.at(-1)).toEqual({ source: '{"value":2}', dirty: true })
     diskText = '{"value":3}'
     expect(await text.revert()).toBe(true)
@@ -463,14 +451,14 @@ describe('editor resources', () => {
     const overlays: Array<{ source: string; dirty: boolean }> = []
     const optional = createDocumentResource({
       identity: 'document:optional-absent.json',
-      parse: async (source: string) => (source.trim() ? JSON.parse(source) : null),
+      readValue: doc => (doc.text.length ? JSON.parse(doc.text.toString()) : null),
       revert: async () => undefined,
       optional: true,
       onOverlay: overlay => {
         overlays.push({ ...overlay, source: overlay.source.toString() })
       }
     })
-    await optional.commitSource('[{"flipbook_texture":"textures/items/pick"}]')
+    await optional.commit('[{"flipbook_texture":"textures/items/pick"}]', { allowInvalid: true })
     expect(optional.dirty.value).toBe(true)
     expect(optional.observedDisk()).toBeNull()
     // Recovery records an optional file without a disk version as absent.
@@ -488,11 +476,11 @@ describe('editor resources', () => {
     const observed = createDocumentResource({
       identity: 'document:optional-vanished.json',
       initialSource: '[]',
-      parse: async (source: string) => JSON.parse(source),
+      readValue: doc => JSON.parse(doc.text.toString()),
       revert: async () => undefined,
       optional: true
     })
-    await observed.commitSource('[{"flipbook_texture":"textures/items/pick"}]')
+    await observed.commit('[{"flipbook_texture":"textures/items/pick"}]', { allowInvalid: true })
     expect(observed.observedDisk()).toBe('[]')
     expect(await observed.revert()).toBe(false)
     expect(observed.dirty.value).toBe(true)
@@ -503,11 +491,11 @@ describe('editor resources', () => {
   it('fails revert for a required file when the read returns nothing', async () => {
     const required = createDocumentResource({
       identity: 'document:required-unread.json',
-      parse: async (source: string) => (source.trim() ? JSON.parse(source) : null),
+      readValue: doc => (doc.text.length ? JSON.parse(doc.text.toString()) : null),
       revert: async () => undefined
     })
     const draft = '[{"flipbook_texture":"textures/items/pick"}]'
-    await required.commitSource(draft)
+    await required.commit(draft, { allowInvalid: true })
     expect(required.observedDisk()).toBeNull()
     expect(await required.revert()).toBe(false)
     expect(required.dirty.value).toBe(true)
@@ -519,13 +507,13 @@ describe('editor resources', () => {
     const textOverlays: Array<{ source: string; dirty: boolean }> = []
     const text = createDocumentResource({
       identity: 'document:conflict.json',
-      parse: async (source: string) => JSON.parse(source),
+      readValue: doc => JSON.parse(doc.text.toString()),
       onOverlay: overlay => {
         textOverlays.push({ ...overlay, source: overlay.source.toString() })
       }
     })
     await text.load('{"value":1}', true)
-    await text.commitSource('{"value":2}')
+    await text.commit('{"value":2}', { allowInvalid: true })
     expect(await text.applyExternal('{"value":3}')).toBe('conflict')
     expect(await text.resolveConflict(true)).toBe(true)
     expect(text.dirty.value).toBe(false)
@@ -601,7 +589,7 @@ describe('editor resources', () => {
     const overlays: Array<{ source: string; dirty: boolean }> = []
     const resource = createDocumentResource<number>({
       identity: 'document:test.json',
-      parse: async source => Number(source),
+      readValue: doc => Number(doc.text.toString()),
       onOverlay: overlay => {
         overlays.push({ ...overlay, source: overlay.source.toString() })
       }
@@ -622,12 +610,12 @@ describe('editor resources', () => {
   it('keeps successive Flow gestures as separate undo steps', async () => {
     const resource = createDocumentResource<string>({
       identity: 'document:flow-history.json',
-      parse: async source => source
+      readValue: readTextDocument
     })
 
     await resource.load('initial', true)
-    await resource.commitSource('first', { historyGroup: 'flow:1' })
-    await resource.commitSource('second', { historyGroup: 'flow:2' })
+    await resource.commit('first', { allowInvalid: true, historyGroup: 'flow:1' })
+    await resource.commit('second', { allowInvalid: true, historyGroup: 'flow:2' })
 
     expect(resource.history.undoSize).toBe(2)
     expect(await resource.undo()).toBe(true)
@@ -644,7 +632,7 @@ describe('editor resources', () => {
   it('routes external document changes through the shared resource conflict policy', async () => {
     const resource = createDocumentResource<number>({
       identity: 'document:bridge.json',
-      parse: async source => Number(source),
+      readValue: doc => Number(doc.text.toString()),
       initialSource: '1'
     })
     await resource.load('1', true)
@@ -659,11 +647,11 @@ describe('editor resources', () => {
   it('retires the earlier conflict when disk catches up to the dirty draft', async () => {
     const resource = createDocumentResource({
       identity: 'document:catch-up.txt',
-      parse: async source => source,
+      readValue: readTextDocument,
       save: async () => {},
       initialSource: 'original'
     })
-    await resource.commitSource('draft')
+    await resource.commit('draft', { allowInvalid: true })
     expect(await resource.applyExternal('earlier')).toBe('conflict')
     expect(await resource.applyExternal('draft')).toBe('ignored')
     expect(resource.sourceConflict.value).toBe(false)
@@ -690,15 +678,15 @@ describe('editor resources', () => {
       const restored = scenario === 'original restored'
       const resource = createDocumentResource({
         identity: 'document:checkpoint.txt',
-        parse: async source => source,
+        readValue: readTextDocument,
         initialSource: overlay ? 'draft' : 'original',
         initialDirty: overlay
       })
       if (!overlay) {
-        await resource.commitSource('intermediate')
+        await resource.commit('intermediate', { allowInvalid: true })
         await resource.applyExternal(restored ? 'different' : 'draft')
         expect(await resource.resolveConflict(false)).toBe(true)
-        await resource.commitSource(restored ? 'original' : 'draft')
+        await resource.commit(restored ? 'original' : 'draft', { allowInvalid: true })
       }
       expect(await resource.applyExternal('conflict')).toBe('conflict')
       await resource.applyExternal(resource.source.value)
@@ -714,7 +702,7 @@ describe('editor resources', () => {
   it('detects save conflicts against the last observed disk contents', async () => {
     const resource = createDocumentResource<string>({
       identity: 'document:disk.json',
-      parse: async source => source,
+      readValue: readTextDocument,
       initialSource: 'disk-v1'
     })
     await resource.load('disk-v1', true)
@@ -729,20 +717,20 @@ describe('editor resources', () => {
   it('keeps the last valid projection while invalid source is being edited', async () => {
     const resource = createDocumentResource<{ value: number }>({
       identity: 'document:recovery.json',
-      parse: async source => {
-        const parsed = JSON.parse(source) as { value?: unknown }
+      readValue: doc => {
+        const parsed = JSON.parse(doc.text.toString()) as { value?: unknown }
         if (typeof parsed.value !== 'number') throw new Error('value must be a number')
         return { value: parsed.value }
       }
     })
 
     await resource.load('{"value":1}', true)
-    expect(await resource.commitSource('{"value":')).toBe(true)
+    expect(await resource.commit('{"value":', { allowInvalid: true })).toBe(true)
     expect(resource.sourceError.value).toContain('Unexpected')
     expect(resource.parsed.value).toEqual({ value: 1 })
     expect(resource.dirty.value).toBe(true)
 
-    expect(await resource.commitSource('{"value":2}')).toBe(true)
+    expect(await resource.commit('{"value":2}', { allowInvalid: true })).toBe(true)
     expect(resource.sourceError.value).toBeNull()
     expect(resource.parsed.value).toEqual({ value: 2 })
     resource.dispose()
@@ -933,7 +921,7 @@ describe('editor resources', () => {
       identity: 'document:json:bp/remount.json',
       path: () => 'BP/remount.json',
       initialSource: '',
-      parse: async source => JSON.parse(source),
+      readValue: doc => JSON.parse(doc.text.toString()),
       load: async () => {
         reads++
         return '{"loaded":true}'
@@ -952,7 +940,7 @@ describe('editor resources', () => {
       identity: 'document:json:bp/flush-load.json',
       path: () => 'BP/flush-load.json',
       initialSource: '',
-      parse: async source => source,
+      readValue: readTextDocument,
       load: () =>
         new Promise<string>(resolve => {
           releaseRead = resolve
@@ -978,7 +966,7 @@ describe('editor resources', () => {
       identity: 'document:json:bp/race.json',
       path: () => 'BP/race.json',
       initialSource: '',
-      parse: async source => source,
+      readValue: readTextDocument,
       load: () =>
         new Promise<string>(resolve => {
           releaseRead = resolve
@@ -996,36 +984,25 @@ describe('editor resources', () => {
     resource.dispose()
   })
 
-  it('does not overwrite a parse-in-flight edit with the canonical read', async () => {
-    let releaseParse: (() => void) | undefined
-    let releaseLoad: ((source: string) => void) | undefined
-    let markParseStarted: (() => void) | undefined
-    const parseHasStarted = new Promise<void>(resolve => {
-      markParseStarted = resolve
-    })
+  it('does not overwrite an in-flight edit with the canonical read', async () => {
+    const load = Promise.withResolvers<string>()
+    const prepared = Promise.withResolvers<string>()
+    const started = Promise.withResolvers<void>()
     const resource = createProjectDocumentResource({
       identity: 'document:json:bp/parse-race.json',
       path: () => 'BP/parse-race.json',
       initialSource: '',
-      parse: async source => {
-        if (source === 'local edit') {
-          markParseStarted?.()
-          await new Promise<void>(resolve => {
-            releaseParse = resolve
-          })
-        }
-        return source
-      },
-      load: () =>
-        new Promise<string>(resolve => {
-          releaseLoad = resolve
-        })
+      readValue: readTextDocument,
+      load: () => load.promise
     })
 
-    const localCommit = resource.commit('local edit')
-    await parseHasStarted
-    releaseLoad?.('disk version')
-    releaseParse?.()
+    const localCommit = resource.edit(() => {
+      started.resolve()
+      return prepared.promise
+    })
+    await started.promise
+    load.resolve('disk version')
+    prepared.resolve('local edit')
     await localCommit
     await resource.flush()
 
@@ -1087,16 +1064,16 @@ describe('editor resources', () => {
     let parses = 0
     const resource = createDocumentResource<number>({
       identity: 'document:deferred.json',
-      parse: async source => {
+      readValue: doc => {
         parses++
-        return Number(source)
+        return Number(doc.text.toString())
       },
       initialSource: '1'
     })
     await resource.flush()
     const initialParses = parses
 
-    await resource.commitSource('2', { deferParse: true })
+    await resource.commit('2', { allowInvalid: true, deferParse: true })
     expect(resource.source.value).toBe('2')
     expect(resource.parsed.value).toBe(1)
     expect(parses).toBe(initialParses)
@@ -1107,42 +1084,36 @@ describe('editor resources', () => {
     resource.dispose()
   })
 
-  it('keeps flush pending for a newer deferred parse started during an older parse', async () => {
-    let releaseFirstParse: (() => void) | undefined
-    let markFirstParseStarted: (() => void) | undefined
-    const firstParseStarted = new Promise<void>(resolve => {
-      markFirstParseStarted = resolve
-    })
+  it('keeps flush pending for a newer edit during an older deferred publication', async () => {
+    const started = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    const overlays: string[] = []
     const resource = createDocumentResource<number>({
       identity: 'document:deferred-overlap.json',
-      parse: async source => {
-        if (source === '2') {
-          markFirstParseStarted?.()
-          await new Promise<void>(resolve => {
-            releaseFirstParse = resolve
-          })
-        }
-        return Number(source)
-      },
-      initialSource: '1'
+      initialSource: '1',
+      readValue: doc => Number(doc.text.toString()),
+      onOverlay: async ({ source }) => {
+        overlays.push(source.toString())
+        started.resolve()
+        await finish.promise
+      }
     })
-
     await resource.flush()
-    await resource.commitSource('2', { deferParse: true })
-    await new Promise(resolve => setTimeout(resolve, 60))
-    await firstParseStarted
-
-    await resource.commitSource('3', { deferParse: true })
-    releaseFirstParse?.()
-
+    const { document } = resource
+    const type = (value: string) =>
+      document.edit({ changes: [{ from: 0, to: 1, insert: document.text.create(value) }] })
+    type('2')
     let flushed = false
     const pendingFlush = resource.flush().then(() => {
       flushed = true
     })
+    await started.promise
+    type('3')
+    finish.resolve()
     await Promise.resolve()
     expect(flushed).toBe(false)
-
     await pendingFlush
+    expect(overlays).toEqual(['2', '3'])
     expect(resource.parsed.value).toBe(3)
     resource.dispose()
   })
@@ -1223,10 +1194,7 @@ describe('editor resources', () => {
     let written = ''
     const resource = createDocumentResource<number>({
       identity: 'document:flush.json',
-      parse: async source => {
-        await Promise.resolve()
-        return Number(source)
-      },
+      readValue: doc => Number(doc.text.toString()),
       initialSource: '0',
       save: async () => {
         written = sourceRef.current?.() ?? ''
@@ -1234,7 +1202,7 @@ describe('editor resources', () => {
     })
     sourceRef.current = () => resource.source.value
     await resource.flush()
-    void resource.commit('1')
+    void resource.edit(async () => '1')
     await resource.save()
 
     expect(written).toBe('1')
@@ -1248,7 +1216,7 @@ it('preserves an external text conflict across local editing until explicit reso
   const resource = createDocumentResource({
     identity: 'conflict',
     initialSource: 'disk',
-    parse: async source => source,
+    readValue: readTextDocument,
     save
   })
   await resource.commit('local')
@@ -1397,17 +1365,17 @@ describe('document source transformations', () => {
     const resource = createDocumentResource({
       identity: 'transform-save',
       initialSource: '0',
-      parse: async source => Number(source),
+      readValue: readTextDocument,
       save: async () => {
         saved.push(resource.source.value)
       }
     })
     await resource.flush()
-    const first = resource.transform(async source => {
+    const first = resource.edit(async ({ text }) => {
       await waiting.promise
-      return String(Number(source) + 1)
+      return String(Number(text.toString()) + 1)
     })
-    const second = resource.transform(source => String(Number(source) + 1))
+    const second = resource.edit(({ text }) => String(Number(text.toString()) + 1))
     expect(resource.hasPendingWork?.()).toBe(true)
     const saving = resource.save()
     waiting.resolve()
@@ -1416,71 +1384,60 @@ describe('document source transformations', () => {
     await expect(saving).resolves.toBe(true)
     expect(saved).toEqual(['2'])
     const closingGate = Promise.withResolvers<void>()
-    const accepted = resource.transform(async source => {
+    const accepted = resource.edit(async ({ text }) => {
       await closingGate.promise
-      return source + '!'
+      return text.toString() + '!'
     })
     const closing = resource.close!()
-    await expect(resource.transform(() => 'late')).resolves.toBe(false)
+    await expect(resource.edit(() => 'late')).resolves.toBe(false)
     closingGate.resolve()
     await accepted
     await closing
     expect(resource.source.value).toBe('2!')
   })
 
-  it('rejects a prepared edit when newer text is admitted during preparation or commit parsing', async () => {
-    for (const phase of ['preparation', 'parsing']) {
-      const waiting = Promise.withResolvers<void>()
-      const entered = Promise.withResolvers<void>()
-      const published: string[] = []
-      const resource = createDocumentResource({
-        identity: phase,
-        initialSource: 'before',
-        parse: async source => {
-          if (phase === 'parsing' && source === 'transformed') {
-            entered.resolve()
-            await waiting.promise
-          }
-          return source
-        },
-        onOverlay: ({ source }) => {
-          published.push(source.toString())
-        }
-      })
-      await resource.flush()
-      const editing = resource.transform(async () => {
-        if (phase === 'preparation') {
-          entered.resolve()
-          await waiting.promise
-        }
-        return 'transformed'
-      })
-      await entered.promise
-      const typing = resource.commitSource('newer text')
-      waiting.resolve()
-      await expect(editing).resolves.toBe(false)
-      await typing
-      await resource.flush()
-      expect(resource.source.value).toBe('newer text')
-      expect(published).not.toContain('transformed')
-      resource.dispose()
-    }
+  it.each(['queued', 'preparing'])('rejects a %s edit when newer text is admitted', async phase => {
+    const waiting = Promise.withResolvers<string>()
+    const published: string[] = []
+    const resource = createDocumentResource({
+      identity: phase,
+      initialSource: 'before',
+      readValue: readTextDocument,
+      onOverlay: ({ source }) => {
+        published.push(source.toString())
+      }
+    })
+    await resource.flush()
+    const reservation = phase === 'queued' ? resource.reserveTransaction() : undefined
+    await reservation?.ready
+    const prepare = vi.fn(() => waiting.promise)
+    const editing = resource.edit(prepare)
+    const typing = resource.commit('newer text', { allowInvalid: true })
+    reservation?.release()
+    waiting.resolve('transformed')
+    await expect(editing).resolves.toBe(false)
+    await typing
+    await resource.flush()
+    expect(prepare).toHaveBeenCalledTimes(phase === 'queued' ? 0 : 1)
+    expect(resource.source.value).toBe('newer text')
+    expect(published).not.toContain('transformed')
+    resource.dispose()
   })
 
   it('retains a caught asynchronous failure for flush while later edits can continue', async () => {
     const resource = createDocumentResource({
       identity: 'transform-failure',
       initialSource: 'before',
-      parse: async source => source
+      readValue: readTextDocument
     })
     await resource.flush()
     const failure = new Error('Rust parser failed')
     await expect(
-      resource.transform(async () => {
+      resource.edit(async () => {
         throw failure
       })
     ).rejects.toBe(failure)
-    await expect(resource.transform(source => source + '!')).resolves.toBe(true)
+    await expect(resource.edit(({ text }) => text.toString() + '!')).resolves.toBe(true)
     await expect(resource.flush()).rejects.toBe(failure)
     await resource.flush()
     expect(resource.source.value).toBe('before!')
@@ -1492,17 +1449,17 @@ describe('document source transformations', () => {
     const resource = createDocumentResource({
       identity: 'transform-admission',
       initialSource: 'before',
-      parse: async source => source
+      readValue: readTextDocument
     })
     await resource.flush()
-    const first = resource.transform(async source => {
+    const first = resource.edit(async ({ text }) => {
       await waiting.promise
-      return source + 'stale'
+      return text.toString() + 'stale'
     })
-    const stale = vi.fn((source: string) => source + 'stale')
-    const queued = resource.transform(stale)
-    const typing = resource.commitSource('typed')
-    const current = resource.transform(source => source + '!')
+    const stale = vi.fn(() => 'stale')
+    const queued = resource.edit(stale)
+    const typing = resource.commit('typed', { allowInvalid: true })
+    const current = resource.edit(({ text }) => text.toString() + '!')
     waiting.resolve()
     await expect(first).resolves.toBe(false)
     await expect(queued).resolves.toBe(false)
@@ -1521,12 +1478,12 @@ describe('document source transformations', () => {
       const resource = createDocumentResource({
         identity: 'transform-owner',
         initialSource: 'before',
-        parse: async source => source,
+        readValue: readTextDocument,
         onOverlay: publish
       })
       await resource.flush()
       publish.mockClear()
-      const editing = resource.transform(async () => {
+      const editing = resource.edit(async () => {
         await waiting.promise
         return 'edited'
       })

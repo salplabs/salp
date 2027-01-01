@@ -31,12 +31,12 @@ export function useContentLogDiagnostics(options: {
     writeStored(storage, preference(), String(next))
     setShowOther(next)
   }
-  const paths = createSignal<string[]>([])
-  const selectedPath = createSignal<string | null>(null)
-  const path = createSignal<string | null>(null)
-  const error = createSignal<string | null>(null)
-  const truncated = createSignal(false)
-  const following = createSignal(true)
+  const [paths, setPaths] = createSignal<string[]>([])
+  const [selectedPath, setSelectedPath] = createSignal<string | null>(null)
+  const [path, setPath] = createSignal<string | null>(null)
+  const [error, setError] = createSignal<string | null>(null)
+  const [truncated, setTruncated] = createSignal(false)
+  const [following, setFollowing] = createSignal(true)
   const empty = () => ({
     sources: new Map<string, string | null>(),
     text: '',
@@ -45,15 +45,15 @@ export function useContentLogDiagnostics(options: {
     complete: false,
     boundary: 0
   })
-  const snapshot = createSignal(empty())
-  const rawText = createMemo(() => snapshot[0]().text)
+  const [snapshot, setSnapshot] = createSignal(empty())
+  const rawText = createMemo(() => snapshot().text)
   // Loads with the first log, or when the startup is over.
   const parser = createLatePart(async () => {
     const module = await import('~/utils/contentLog')
     return () => module
   })
   const parsed = createMemo(() => {
-    const { text, files, root, complete, boundary, sources } = snapshot[0]()
+    const { text, files, root, complete, boundary, sources } = snapshot()
     const otherPacks = new Map<string, ProblemDiagnostic[]>()
     const problems =
       parser()?.parseContentLog(text, files, root, complete, boundary, sources, otherPacks) ??
@@ -100,13 +100,13 @@ export function useContentLogDiagnostics(options: {
       const [result, files] = await Promise.all([
         tauriServiceRequest({
           domain: 'contentLog',
-          request: { type: 'read', path: selectedPath[0]() }
+          request: { type: 'read', path: selectedPath() }
         }),
         options.files()
       ])
       if (current !== generation) return
       const root = options.project()?.locationKey ?? ''
-      const changed = path[0]() !== result.path || endOffset > BigInt(result.endOffset)
+      const changed = path() !== result.path || endOffset > BigInt(result.endOffset)
       const resetSources = changed || markPending
       if (resetSources) identified = new Map()
       if (changed) buildMark = null
@@ -126,9 +126,9 @@ export function useContentLogDiagnostics(options: {
           for (const folder of folders) identified.set(folder, packs?.sources[folder])
         }
       }
-      paths[1](() => result.paths)
-      if (path[0]() !== result.path) cleared = null
-      path[1](() => result.path)
+      setPaths(() => result.paths)
+      if (path() !== result.path) cleared = null
+      setPath(() => result.path)
       endOffset = BigInt(result.endOffset)
       if (markPending && result.path) buildMark = { path: result.path, offset: endOffset }
       markPending = false
@@ -156,29 +156,29 @@ export function useContentLogDiagnostics(options: {
           textStart = start + skip
         }
       }
-      truncated[1](() => result.truncated)
+      setTruncated(() => result.truncated)
       const boundary = boundaryIn(text, textStart, result.path)
       if (
         resetSources ||
-        snapshot[0]().text !== text ||
-        snapshot[0]().files !== files ||
-        snapshot[0]().root !== root ||
-        snapshot[0]().complete ||
-        snapshot[0]().boundary !== boundary
+        snapshot().text !== text ||
+        snapshot().files !== files ||
+        snapshot().root !== root ||
+        snapshot().complete ||
+        snapshot().boundary !== boundary
       ) {
         const sources = new Map<string, string | null>()
         for (const [folder, source] of identified)
           if (source !== undefined) sources.set(folder, source)
-        snapshot[1](() => ({ text, files, root, complete: false, boundary, sources }))
+        setSnapshot(() => ({ text, files, root, complete: false, boundary, sources }))
       }
-      error[1](() => null)
+      setError(() => null)
     } catch (cause) {
       if (current !== generation) return
-      error[1](() => hostErrorFromUnknown(cause).message)
+      setError(() => hostErrorFromUnknown(cause).message)
       // A manually selected session may have been deleted/rotated.
-      if (selectedPath[0]()) selectedPath[1](() => null)
+      if (selectedPath()) setSelectedPath(() => null)
     } finally {
-      if (current === generation && following[0]() && !imported)
+      if (current === generation && following() && !imported)
         timer = setTimeout(() => void poll(current), 2000)
     }
   }
@@ -191,29 +191,29 @@ export function useContentLogDiagnostics(options: {
       untrack(isEnabled) &&
       untrack(options.project) &&
       untrack(options.native) &&
-      untrack(following[0]) &&
+      untrack(following) &&
       !imported
     )
       void poll(generation)
   }
 
   function clear() {
-    if (path[0]() && !imported) {
+    if (path() && !imported) {
       const bytes = new TextEncoder().encode(lastRead.text)
       const anchor = bytes.slice(-128)
       cleared = {
-        path: path[0]()!,
+        path: path()!,
         offset: endOffset,
         anchor,
         anchorStart: lastRead.start + BigInt(bytes.length - anchor.length)
       }
     }
-    snapshot[1](() => ({ ...snapshot[0](), text: '' }))
+    setSnapshot(() => ({ ...snapshot(), text: '' }))
   }
 
   async function importLog(file: File) {
     imported = true
-    following[1](() => false)
+    setFollowing(() => false)
     stop()
     const current = generation
     try {
@@ -223,9 +223,9 @@ export function useContentLogDiagnostics(options: {
         parser.load()
       ])
       if (current !== generation) return
-      path[1](() => file.name)
-      truncated[1](() => file.size > MAX_BYTES)
-      snapshot[1](() => ({
+      setPath(() => file.name)
+      setTruncated(() => file.size > MAX_BYTES)
+      setSnapshot(() => ({
         text:
           file.size > MAX_BYTES
             ? text.includes('\n')
@@ -238,27 +238,27 @@ export function useContentLogDiagnostics(options: {
         complete: true,
         boundary: 0
       }))
-      error[1](() => null)
+      setError(() => null)
     } catch (cause) {
-      if (current === generation) error[1](() => hostErrorFromUnknown(cause).message)
+      if (current === generation) setError(() => hostErrorFromUnknown(cause).message)
     }
   }
 
   function resume() {
     if (imported) {
-      path[1](() => null)
+      setPath(() => null)
       cleared = null
-      snapshot[1](() => ({ ...snapshot[0](), text: '' }))
+      setSnapshot(() => ({ ...snapshot(), text: '' }))
     }
     imported = false
-    if (following[0]()) start()
-    else following[1](() => true)
+    if (following()) start()
+    else setFollowing(() => true)
   }
 
   /** Poll now, even while paused, and keep following if it is on. */
   function refresh() {
     start()
-    if (untrack(options.project) && untrack(options.native) && !untrack(following[0]) && !imported)
+    if (untrack(options.project) && untrack(options.native) && !untrack(following) && !imported)
       void poll(generation)
   }
 
@@ -270,19 +270,19 @@ export function useContentLogDiagnostics(options: {
   }
 
   createEffect(
-    () => selectedPath[0](),
+    () => selectedPath(),
     () => {
       untrack(() => {
         imported = false
         cleared = null
-        snapshot[1](() => ({ ...snapshot[0](), text: '' }))
+        setSnapshot(() => ({ ...snapshot(), text: '' }))
         refresh()
       })
     },
     { defer: true }
   )
   createEffect(
-    () => following[0](),
+    () => following(),
     () => {
       if (!imported) untrack(start)
     },
@@ -302,20 +302,20 @@ export function useContentLogDiagnostics(options: {
     () => {
       untrack(() => {
         stop()
-        paths[1](() => [])
-        path[1](() => null)
-        selectedPath[1](() => null)
+        setPaths(() => [])
+        setPath(() => null)
+        setSelectedPath(() => null)
         opened = Date.now()
         identified = new Map()
-        snapshot[1](empty)
-        error[1](() => null)
-        truncated[1](() => false)
+        setSnapshot(empty)
+        setError(() => null)
+        setTruncated(() => false)
         cleared = null
         lastRead = { text: '', start: 0n }
         buildMark = null
         markPending = false
         imported = false
-        following[1](() => true)
+        setFollowing(() => true)
         start()
       })
     }
@@ -329,10 +329,12 @@ export function useContentLogDiagnostics(options: {
     rawText,
     paths,
     selectedPath,
+    setSelectedPath,
     path,
     error,
     truncated,
     following,
+    setFollowing,
     clear,
     importLog,
     resume,

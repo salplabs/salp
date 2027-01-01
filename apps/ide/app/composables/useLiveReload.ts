@@ -46,10 +46,10 @@ export function useLiveReload(options: {
   /** Say what a reload the user asked for did. */
   notify?(title: string, description?: string): void
 }) {
-  const status = createSignal<LiveReloadStatus | null>(null)
-  const open = createSignal(false)
-  const error = createSignal<string | null>(null)
-  const setup = createSignal<MinecraftSetup | null>(null)
+  const [status, setStatus] = createSignal<LiveReloadStatus | null>(null)
+  const [open, setOpen] = createSignal(false)
+  const [error, setError] = createSignal<string | null>(null)
+  const [setup, setSetup] = createSignal<MinecraftSetup | null>(null)
   const runtime = () => import('@salplabs/ide-runtime/desktop')
 
   /**
@@ -65,16 +65,16 @@ export function useLiveReload(options: {
       try {
         const next = await call(await runtime())
         if (untrack(options.projectPath) !== path) return
-        status[1](next)
-        error[1](null)
+        setStatus(next)
+        setError(null)
       } catch (cause) {
         // Shown in the window and settings; builds work without live reload.
-        error[1](hostErrorFromUnknown(cause).message)
+        setError(hostErrorFromUnknown(cause).message)
         // The project's policy applies either way, such as to its server.
         const saved = await runtime()
           .then(module => module.liveReloadStatus(path))
           .catch(() => null)
-        if (saved && untrack(options.projectPath) === path) status[1](saved)
+        if (saved && untrack(options.projectPath) === path) setStatus(saved)
       }
     }))
   const start = (path: string) =>
@@ -99,17 +99,17 @@ export function useLiveReload(options: {
       )
   }
   const readSetup = async (apply = false) => {
-    const waited = untrack(setup[0]) === 'running'
+    const waited = untrack(setup) === 'running'
     try {
       const next = await (await runtime()).minecraftSetup(apply)
-      setup[1](next)
-      if (apply) error[1](null)
+      setSetup(next)
+      if (apply) setError(null)
       // Minecraft quit, wherever the user is by now.
       if (waited && next !== 'running') announce(next)
       return next
     } catch (cause) {
-      if (apply) error[1](hostErrorFromUnknown(cause).message)
-      if (!untrack(setup[0])) setup[1]('unknown')
+      if (apply) setError(hostErrorFromUnknown(cause).message)
+      if (!untrack(setup)) setSetup('unknown')
       return null
     }
   }
@@ -119,7 +119,7 @@ export function useLiveReload(options: {
   createEffect(
     () => ({ path: options.projectPath(), reaches: options.reaches() }),
     ({ path, reaches }, previous) => {
-      if (path !== previous?.path) status[1](null)
+      if (path !== previous?.path) setStatus(null)
       if (previous?.path && previous.reaches && !(path && reaches))
         queue = queue.then(async () => (await runtime()).stopLiveReload()).catch(() => {})
       if (!path) return
@@ -138,7 +138,7 @@ export function useLiveReload(options: {
     !(
       options.debugger.peerTrusted() &&
       options.reaches() &&
-      ['connected', 'confirmWorld'].includes(status[0]()?.link ?? '')
+      ['connected', 'confirmWorld'].includes(status()?.link ?? '')
     )
 
   const native = createMemo(() => options.projectPath() !== null)
@@ -154,7 +154,7 @@ export function useLiveReload(options: {
             const path = untrack(options.projectPath)
             if (path) void update(path, current => current.liveReloadStatus(path))
             // The user may also have changed it in the game.
-            if (path || untrack(setup[0]) === 'running') void readSetup()
+            if (path || untrack(setup) === 'running') void readSetup()
           })
         )
         .then(unlisten => {
@@ -173,29 +173,29 @@ export function useLiveReload(options: {
   return {
     available: native,
     reaches: options.reaches,
-    status: status[0],
-    open: open[0],
-    error: error[0],
+    status,
+    open,
+    error,
     /** Whether Minecraft connects its worlds to Salp by itself; null until known. */
-    setup: setup[0],
+    setup: setup,
     checkSetup: () => void readSetup(),
     /**
      * Turn that on in Minecraft's settings, now or once it quits. `announce`
      * says how it went where the window doesn't show it.
      */
     async setUp(settings: { announce?: boolean } = {}) {
-      const waited = untrack(setup[0]) === 'running'
+      const waited = untrack(setup) === 'running'
       const next = await readSetup(true)
       if (settings.announce && !(waited && next !== 'running')) announce(next)
     },
     /** Whether Minecraft is connected, for this project or any other. */
-    connected: () => ['connected', 'confirmWorld'].includes(status[0]()?.link ?? ''),
+    connected: () => ['connected', 'confirmWorld'].includes(status()?.link ?? ''),
     /** What the user should do so that Minecraft gets new builds; null when all is well. */
     attention: (): MinecraftAttention | null => {
       if (debugsElsewhere()) return { label: 'Reload World', action: 'work.reloadMinecraft' }
-      const current = status[0]()
+      const current = status()
       if (!options.reaches() || !current) return null
-      const label = attentionOf(current, setup[0]())
+      const label = attentionOf(current, setup())
       if (label) return { label, action: 'work.connectMinecraft' }
       return current.needsReload ? { label: 'Reload World', action: 'work.reloadMinecraft' } : null
     },
@@ -232,10 +232,10 @@ export function useLiveReload(options: {
         failed = hostErrorFromUnknown(cause).message
       }
       this.show()
-      if (failed) error[1](failed)
+      if (failed) setError(failed)
     },
     /** Whether Minecraft has a world open that Salp can close. */
-    canLeaveWorld: () => options.reaches() && status[0]()?.canLeave === true,
+    canLeaveWorld: () => options.reaches() && status()?.canLeave === true,
     /** Take Minecraft back to its menu, such as to free the computer for other work. */
     async leaveWorld() {
       const left = await runtime()
@@ -262,11 +262,11 @@ export function useLiveReload(options: {
     show() {
       const path = untrack(options.projectPath)
       if (!path) return
-      open[1](true)
+      setOpen(true)
       void readSetup()
       if (untrack(options.reaches)) void start(path)
     },
     /** Hide the window; Minecraft stays connected. */
-    close: () => void open[1](false)
+    close: () => void setOpen(false)
   }
 }

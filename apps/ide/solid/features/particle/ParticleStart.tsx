@@ -26,7 +26,7 @@ export function ParticleStart() {
   const studio = context.studio
   const gallery = createParticleGallery({ still: prefersReducedMotion() })
   onCleanup(gallery.dispose)
-  const busy = () => context.readOnly() || studio.assets.applying[0]()
+  const busy = () => context.readOnly() || studio.assets.applying()
   const started = (applied: boolean) => applied && studio.show('recipe')
   return (
     <div class="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">

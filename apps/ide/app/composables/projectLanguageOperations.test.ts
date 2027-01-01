@@ -22,6 +22,7 @@ function harness() {
     fs: {
       readText: vi.fn(async () => 'disk'),
       exists: vi.fn(async () => false),
+      remove: vi.fn(async () => {}),
       writeText: vi.fn(async () => {}),
       createFile: vi.fn(async (path: string) => {
         if (await first.fs.exists(path)) throw new Error('A file with this name already exists')
@@ -29,17 +30,17 @@ function harness() {
     },
     session: { applyChanges: vi.fn(async () => ({ revision: 5 })) }
   } as unknown as OpenedProject
-  const project = createSignal<OpenedProject | null>(first)
+  const [project, setProject] = createSignal<OpenedProject | null>(first)
   const documents = createIdeDocuments()
   const notify = vi.fn(async () => {})
   const callbacks = createProjectLanguageOperations({
-    project: project[0],
+    project,
     documents,
     captureFileChangeNotifications: () => notify,
     rename: vi.fn(async () => {})
   })
-  const owner = { project: first, isCurrent: () => project[0]() === first }
-  return { first, project, documents, callbacks, owner, notify }
+  const owner = { project: first, isCurrent: () => project() === first }
+  return { first, setProject, documents, callbacks, owner, notify }
 }
 
 /** Reads a file for an edit, which takes until the returned function is called. */
@@ -147,10 +148,11 @@ it('asks before quitting with a closed draft, then releases it on project switch
     await branchAfterUndo(f)
     const tab = documents.groupStore.findTabByPath(paths[0])!.tab
     await host.save(tab.id)
+    const [, writeRequest] = createSignal<DirtyGuardRequest | null>(null)
     const guard = useDirtyWorkspaceGuard({
       dirtyCount: documents.dirtyCount,
       hasUnsavedChanges: documents.hasUnsavedChanges,
-      request: createSignal<DirtyGuardRequest | null>(null)
+      writeRequest
     })
     const quitting = guard.confirmLeave('Quit Salp IDE')
     expect(guard.currentRequest()?.title).toBe('Quit Salp IDE')
@@ -251,7 +253,7 @@ it.each([true, false])(
 it('does not open a file for an edit in a replacement project with the same id', async () => {
   const f = harness()
   const { pending, finish } = openSlowly(f)
-  f.project[1](() => ({ ...f.first }))
+  f.setProject(() => ({ ...f.first }))
   finish('{"old":true}')
   expect(await pending).toBeNull()
   expect(f.documents.getByPath('BP/a.json')).toBeUndefined()
@@ -273,6 +275,19 @@ it('hands an edit the document that was opened while the file was read', async (
   finish('{"old":true}')
   expect((await pending)?.text.toString()).toBe('{"live":true}')
   expect(f.documents.getResource('BP/a.json')?.dirty.value).toBe(true)
+})
+
+it('keeps unsaved text when a language command requests an overwrite or deletion', async () => {
+  const f = harness()
+  const path = 'BP/a.json'
+  f.documents.open({ path, content: '{}' })
+  const file = f.documents.getResource(path)!
+  await file.commit('{"mine":true}')
+  expect(await f.callbacks.createFile!(path, { overwrite: true }, f.owner)).toBe(false)
+  expect(await f.callbacks.deleteFile!(path, undefined, f.owner)).toBe(false)
+  expect(f.first.fs.remove).not.toHaveBeenCalled()
+  expect(f.first.fs.writeText).not.toHaveBeenCalled()
+  expect(file.snapshot()).toMatchObject({ source: '{"mine":true}', dirty: true })
 })
 
 it('does not report a completed overwrite as failed when world settings are unreadable', async () => {
@@ -328,7 +343,7 @@ it('does not publish a create response through replacement language or document 
   )
   const pending = f.callbacks.createFile!('BP/new.json', undefined, f.owner)
   await vi.waitFor(() => expect(complete).toBeTypeOf('function'))
-  f.project[1](() => ({ ...f.first }))
+  f.setProject(() => ({ ...f.first }))
   complete()
   expect(await pending).toBe(false)
   expect(f.notify).not.toHaveBeenCalled()

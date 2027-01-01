@@ -114,7 +114,7 @@ it('uses native responder commands for focused form text and restores editor com
       }))
     }
   ] as IdeMenuGroup[]
-  const context = { hasProject: false, dirtyCount: 0, nativeInputFocused: true }
+  const context = { hasProject: false, dirtyCount: 0, inputFocused: true }
   const native = nativeMenuGroups(groups, context, true)[0]!.entries
   expect(native.map(entry => entry.type === 'action' && entry.id)).toEqual(
     commands.map(command => `salp:native-edit:${command}`)
@@ -124,8 +124,7 @@ it('uses native responder commands for focused form text and restores editor com
     [false, true],
     [true, false]
   ]) {
-    const editor = nativeMenuGroups(groups, { ...context, nativeInputFocused: focused }, mac!)[0]!
-      .entries
+    const editor = nativeMenuGroups(groups, { ...context, inputFocused: focused }, mac!)[0]!.entries
     expect(editor.map(entry => entry.type === 'action' && entry.id)).toEqual(
       commands.map(command => `work.${command}`)
     )
@@ -149,8 +148,8 @@ it('uses native Paste for a focused text editor and native Copy for selected pop
     {
       hasProject: true,
       dirtyCount: 0,
-      nativePasteAvailable: true,
-      nativeCopyAvailable: true
+      browserPasteAvailable: true,
+      browserCopyAvailable: true
     },
     true
   )[0]!.entries
@@ -174,7 +173,7 @@ it('retains disabled input commands instead of installing always-enabled native 
   ] as IdeMenuGroup[]
   const entries = nativeMenuGroups(
     groups,
-    { hasProject: false, dirtyCount: 0, nativeInputFocused: true },
+    { hasProject: false, dirtyCount: 0, inputFocused: true },
     true
   )[0]!.entries
   expect(entries).toMatchObject([

@@ -28,8 +28,7 @@ export type SpatialProps = {
 export type SpatialPaneModel = {
   /** Passed in, so opening a structure does not load what reads and edits a world. */
   createSource: CreateSpatialSource
-  getSnapshot(): SpatialProps
-  subscribe(listener: () => void): () => void
+  props(): SpatialProps
   commands: {
     panelMemory?: EditorPanelMemory
     clipboard: VoxelClipboardStore | null

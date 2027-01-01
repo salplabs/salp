@@ -19,7 +19,7 @@ it.each([createDialogueTab, createJsonFormTab, createFlowTab])(
       createTab({ path: document.path, documentId: document.id, preview: true })
     )
     const resource = workspace.getResource(text.active.path)!
-    await resource.commitSource('{"changed":true}')
+    await resource.commit('{"changed":true}', { allowInvalid: true })
     expect(host.get(visual.tab.id)).toBeUndefined()
     expect(host.isDirty(text.tab.id)).toBe(true)
     expect(host.isDirty(visual.tab.id)).toBe(true)
@@ -34,7 +34,7 @@ it.each([createDialogueTab, createJsonFormTab, createFlowTab])(
     expect(await host.save(visual.tab.id)).toBe(true)
     expect(saveText).toHaveBeenCalledExactlyOnceWith(text.active.path, '{"changed":true}')
     expect(host.isDirty(visual.tab.id)).toBe(false)
-    await resource.commitSource('{"changed":2}')
+    await resource.commit('{"changed":2}', { allowInvalid: true })
     await resource.undo()
     await resource.flush()
     expect(resource.source.value).toBe('{"changed":true}')
@@ -54,7 +54,7 @@ it.each([createModelEditTab, createParticleEditTab])(
     const studio = workspace.openEditorTab(createTab({ path: source.active.path, preview: false }))
     host.acquire(source.tab)
     const resource = workspace.getResource(source.active.path)!
-    await resource.commitSource('{"changed":true}')
+    await resource.commit('{"changed":true}', { allowInvalid: true })
     expect(host.hasExclusiveDirtyResources(source.tab.id)).toBe(false)
     await host.close(source.tab.id)
     workspace.closeTab(source.tab.id)
@@ -94,7 +94,7 @@ it.each(['model-edit', 'image'] as const)(
           })
     )
     const resource = workspace.getResource(secondary.active.path)!
-    await resource.commitSource('{"secondary":true}')
+    await resource.commit('{"secondary":true}', { allowInvalid: true })
     expect(host.isDirty(studio.tab.id)).toBe(true)
     expect(host.hasExclusiveDirtyResources(secondary.tab.id)).toBe(false)
     workspace.closeTab(secondary.tab.id)
@@ -104,7 +104,7 @@ it.each(['model-edit', 'image'] as const)(
     workspace.configureDocuments({ saveText, readExternalText: async () => '{}' })
     expect(await host.save(studio.tab.id)).toBe(true)
     expect(saveText).toHaveBeenCalledExactlyOnceWith(secondary.active.path, '{"secondary":true}')
-    await resource.commitSource('{"secondary":2}')
+    await resource.commit('{"secondary":2}', { allowInvalid: true })
     expect(await host.revert(studio.tab.id)).toBe(true)
     expect(resource.source.value).toBe('{}')
     expect(host.get(studio.tab.id)).toBeUndefined()
@@ -120,7 +120,7 @@ it('pins a cold studio against preview replacement when its shared source become
   const source = workspace.openInBackground({ path: 'RP/model.json', content: '{}' })
   const studio = workspace.openEditorTab(createModelEditTab({ path: source.path, preview: true }))
   const resource = workspace.getResource(source.path)!
-  await resource.commitSource('{"changed":true}')
+  await resource.commit('{"changed":true}', { allowInvalid: true })
   workspace.open({ path: 'RP/other.json', content: '{}', preview: true })
   expect(workspace.tabs().some(tab => tab.id === studio.tab.id)).toBe(true)
   expect(studio.tab.preview).toBe(false)
@@ -133,7 +133,7 @@ it('does not retire an independent dirty background source when a read-only prev
   const workspace = useIdeWorkspace()
   const document = workspace.openInBackground({ path: 'RP/model.json', content: '{}' })
   const resource = workspace.getResource(document.path)!
-  await resource.commitSource('{"changed":true}')
+  await resource.commit('{"changed":true}', { allowInvalid: true })
   const preview = workspace.openEditorTab(createModelPreviewTab({ path: document.path }))
   workspace.closeTab(preview.tab.id)
   expect(workspace.getResource(document.path)).toBe(resource)

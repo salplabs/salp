@@ -18,7 +18,7 @@ import type { useProjectWorkspace } from './useProjectWorkspace'
 import type { AssetChange } from '@salplabs/asset-source'
 import { dispatchWorkspaceMutations } from '~/utils/workspaceEvents'
 import { ReportedSaveError } from '~/utils/reportSave'
-import { ensureProjectParentDirectories, writeProjectAssetBytes } from '~/utils/projectAssetWriter'
+import { ensureProjectParentDirectories, writeProjectAsset } from '~/utils/projectAssetWriter'
 import { createLatestValueQueue, type LatestValueQueue } from '@salplabs/task-queue'
 import {
   captureProjectOperation,
@@ -52,12 +52,7 @@ export type IdeDocumentPersistenceOptions = {
   workspace: Pick<ProjectWorkspace, 'project' | 'currentProject' | 'subscribeProjectChange'>
   documents: IdeDocuments
   editor: Accessor<IdeEditorPersistenceHandle | null>
-  notifyWorkspaceFileChange: (
-    path: string,
-    source: string | null,
-    options?: { emitAssetChange?: boolean; revision?: number }
-  ) => Promise<void>
-  captureFileChangeNotifications?: CaptureFileChangeNotifications
+  captureFileChangeNotifications: CaptureFileChangeNotifications
   emitAssetChange: (change: Omit<AssetChange, 'revision'>) => void
   scheduleWatchBuild: (path?: string) => void
   sourceChanged?: () => void
@@ -71,16 +66,19 @@ export type IdeDocumentPersistenceOptions = {
 /** Owns save, overlay, dirty-close, and discard behavior for editor resources. */
 export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions) {
   const toast = useToast()
-  const closeConfirmOpen = createSignal(false)
-  const closeConfirmPayload = createSignal<{ id: string; path: string } | null>(null)
-  const closeConfirmBusy = createSignal(false)
+  const [closeConfirmOpen, setCloseConfirmOpen] = createSignal(false)
+  const [closeConfirmPayload, setCloseConfirmPayload] = createSignal<{
+    id: string
+    path: string
+  } | null>(null)
+  const [closeConfirmBusy, setCloseConfirmBusy] = createSignal(false)
   let closeProcessing: symbol | null = null
   let persistingBatch: CloseRequest[] | null = null
   type CloseRequest = { id: string; path: string; dirty: boolean }
   let closeQueue: CloseRequest[][] = []
   let acceptedCloseFiles: string[] = []
-  const closeConfirmFiles = createSignal<string[]>([])
-  const closeConfirmCount = createMemo(() => closeConfirmFiles[0]().length)
+  const [closeConfirmFiles, setCloseConfirmFiles] = createSignal<string[]>([])
+  const closeConfirmCount = createMemo(() => closeConfirmFiles().length)
   let closeBatch: CloseRequest[] | null = null
   let closeGeneration = 0
   type OpenProject = NonNullable<ReturnType<ProjectWorkspace['project']>>
@@ -89,8 +87,7 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
     session: OpenProject['session']
     generation: number
     operation: ProjectOperation
-    notify: IdeDocumentPersistenceOptions['notifyWorkspaceFileChange']
-    notifyOverlay: (path: string, source: DraftSource) => Promise<void>
+    notify: ReturnType<CaptureFileChangeNotifications>
   }
   type PendingOverlay = { path: string; source: DraftSource; dirty?: boolean }
   type PendingImageOverlay = { path: string; bytes: Uint8Array; dirty: boolean }
@@ -163,16 +160,12 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
   function currentOverlayScope(): OverlayScope | null {
     const operation = captureProjectOperation(options.workspace.currentProject, options.documents)
     if (!operation?.isCurrent()) return null
-    const notify = options.captureFileChangeNotifications?.()
     return {
       projectId: operation.project.id,
       session: operation.project.session,
       generation: overlayGeneration,
       operation,
-      notify: notify ?? options.notifyWorkspaceFileChange,
-      notifyOverlay: notify
-        ? (path, source) => notify(path, source, { overlay: true })
-        : (path, source) => options.notifyWorkspaceFileChange(path, source.toString())
+      notify: options.captureFileChangeNotifications(operation)
     }
   }
 
@@ -187,11 +180,11 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
     closeGeneration++
     closeProcessing = null
     persistingBatch = null
-    closeConfirmBusy[1](false)
-    closeConfirmOpen[1](() => false)
-    closeConfirmPayload[1](() => null)
+    setCloseConfirmBusy(false)
+    setCloseConfirmOpen(() => false)
+    setCloseConfirmPayload(() => null)
     acceptedCloseFiles = []
-    closeConfirmFiles[1]([])
+    setCloseConfirmFiles([])
     closeBatch = null
     closeQueue = []
   }
@@ -206,7 +199,7 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
             !stopProject && options.workspace.project(),
             !stopActivation && options.documents.activationRevision()
           ] as const)(),
-      (_nativeNext, _nativePrevious) => {
+      (_next, _previous) => {
         untrack(retireQueues)
       },
       { defer: true }
@@ -415,22 +408,21 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
       )
     try {
       if (hasConflict()) throw new Error('Resolve the external file conflict before saving.')
-      await options.writeFile(payload.path, () =>
-        writeProjectAssetBytes({
-          sources: scope.operation.sources,
-          fs: scope.operation.fs,
-          isCurrent,
-          session: opened.session,
-          path: payload.path,
-          bytes: payload.bytes,
-          kind: 'texture',
-          notifyWorkspaceFileChange: scope.notify,
-          emitAssetChange: options.emitAssetChange,
-          scheduleWatchBuild: options.scheduleWatchBuild,
-          markProjectIndexDirty: options.markProjectIndexDirty,
-          refreshGitStatus: options.refreshGitStatus
-        })
-      )
+      await writeProjectAsset({
+        writeFile: options.writeFile,
+        sources: scope.operation.sources,
+        fs: scope.operation.fs,
+        isCurrent,
+        session: opened.session,
+        path: payload.path,
+        content: payload.bytes,
+        kind: 'texture',
+        notifyWorkspaceFileChange: scope.notify,
+        emitAssetChange: options.emitAssetChange,
+        scheduleWatchBuild: options.scheduleWatchBuild,
+        markProjectIndexDirty: options.markProjectIndexDirty,
+        refreshGitStatus: options.refreshGitStatus
+      })
       if (!isCurrent()) return false
       await serializeSessionMutation(opened.session, async () => {
         if (isCurrent()) await opened.session.applyChanges([{ path: payload.path, kind: 'upsert' }])
@@ -562,10 +554,10 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
         if (files.length) {
           closeBatch = payloads
           acceptedCloseFiles = files
-          closeConfirmFiles[1](files)
+          setCloseConfirmFiles(files)
           const first = payloads.find(payload => files.includes(payload.path)) ?? payloads[0]!
-          closeConfirmPayload[1](() => ({ id: first.id, path: first.path }))
-          closeConfirmOpen[1](() => true)
+          setCloseConfirmPayload(() => ({ id: first.id, path: first.path }))
+          setCloseConfirmOpen(() => true)
           return
         }
         await closeEditorFiles(payloads, () => generation === closeGeneration)
@@ -604,11 +596,11 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
     closeGeneration++
     closeProcessing = null
     persistingBatch = null
-    closeConfirmBusy[1](false)
-    closeConfirmOpen[1](() => false)
-    closeConfirmPayload[1](() => null)
+    setCloseConfirmBusy(false)
+    setCloseConfirmOpen(() => false)
+    setCloseConfirmPayload(() => null)
     acceptedCloseFiles = []
-    closeConfirmFiles[1]([])
+    setCloseConfirmFiles([])
     closeBatch = null
     closeQueue = []
   }
@@ -651,7 +643,7 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
       options.editor() === editor &&
       closeBatch === payloads
     persistingBatch = payloads
-    closeConfirmBusy[1](true)
+    setCloseConfirmBusy(true)
     try {
       for (const member of payloads) {
         await editor?.flushTab?.(member.id)
@@ -689,10 +681,10 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
       if (!isCurrent()) return
       await options.afterCloseDecision?.()
       if (!isCurrent()) return
-      closeConfirmOpen[1](() => false)
-      closeConfirmPayload[1](() => null)
+      setCloseConfirmOpen(() => false)
+      setCloseConfirmPayload(() => null)
       acceptedCloseFiles = []
-      closeConfirmFiles[1]([])
+      setCloseConfirmFiles([])
       closeBatch = null
     } catch (error) {
       if (!isCurrent() || error instanceof ReportedSaveError) return
@@ -706,12 +698,12 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
         const remaining = dirtyFiles(payloads, false)
         if (remaining.length) {
           acceptedCloseFiles = remaining
-          closeConfirmFiles[1](remaining)
+          setCloseConfirmFiles(remaining)
         }
       }
       if (persistingBatch === payloads) {
         persistingBatch = null
-        closeConfirmBusy[1](false)
+        setCloseConfirmBusy(false)
         void processCloseQueue()
       }
     }
@@ -738,7 +730,7 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
       notifyQueues.get(key) ??
       createLatestValueQueue<QueuedOverlay>(async next => {
         if (isCurrentOverlayScope(next.scope))
-          await next.scope.notifyOverlay(next.path, next.source)
+          await next.scope.notify(next.path, next.source, { overlay: true })
       })
     notifyQueues.set(key, queue)
     void queue

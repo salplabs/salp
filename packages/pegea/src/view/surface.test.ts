@@ -62,7 +62,7 @@ it('takes over from the DOM and gives back, without losing the place', () => {
   expect(view.content.children).toHaveLength(1)
   expect(document.activeElement).toBe(view.textbox)
   expect(view.content.isContentEditable).toBeFalsy()
-  expect(view.dom.querySelector('.salp-code-line-numbers > *')).toBeNull()
+  expect(view.dom.querySelector('.pegea-line-numbers > *')).toBeNull()
 
   view.setSurface()
   expect(document.activeElement).toBe(view.textbox)
@@ -92,7 +92,7 @@ it('leaves lines with joined letters to the DOM', () => {
   const { surface, drawn } = createSurface()
   view.setSurface(surface)
   expect(drawn).toEqual(['{', '}'])
-  const shown = () => view.dom.querySelector('.salp-code-row')?.textContent
+  const shown = () => view.dom.querySelector('.pegea-row')?.textContent
   expect(shown()).toBe('  "a": "مرحبا"')
   model.edit({ changes: [{ from: 10, to: 15, insert: model.text.create('hi') }] })
   view.flush()
@@ -174,7 +174,7 @@ it.each([
   view.focus()
   model.select(singleSelection(before.length))
   view.flush()
-  const row = view.content.querySelector('.salp-code-row')!
+  const row = view.content.querySelector('.pegea-row')!
   view.content.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
   // Like a browser, which only changes the text next to the caret.
   const texts = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
@@ -206,7 +206,7 @@ it('keeps the rows in order for screen readers', () => {
     view.dom.scrollTop = top
     view.dom.dispatchEvent(new Event('scroll'))
     view.flush()
-    const rows = [...view.content.querySelectorAll('.salp-code-row')]
+    const rows = [...view.content.querySelectorAll('.pegea-row')]
     const shown = rows.map(row => row.textContent!)
     expect(shown).toEqual(lines.filter(line => shown.includes(line)))
     expect(shown).toContain(`line ${top / 20}`)

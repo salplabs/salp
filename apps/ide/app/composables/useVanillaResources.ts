@@ -9,13 +9,12 @@ import { readVanillaFile } from '~/shared/vanillaSource'
 import { vanillaPacks, type VanillaPacks } from '~/shared/vanillaPacks'
 import { vanillaImportTarget } from '~/shared/vanillaImport'
 import { captureProjectOperation } from '~/utils/projectOperation'
-import { createAuthoredPlanCapture } from '~/utils/authoredPlanCapture'
-import { applyAuthoredFeaturePlan } from '~/utils/authoredFeaturePlan'
+import type { SidebarVanillaImport } from '~/shared/sidebarHost'
 import type { VanillaImportOptions } from './useVanillaImport'
 
 export function useVanillaResources(
   options: VanillaImportOptions & {
-    reviewFiles?(version: VanillaVersion, paths: string[]): Promise<void>
+    loadReview?(): Promise<Pick<SidebarVanillaImport, 'reviewFiles'>>
     open(path: string, signal?: AbortSignal): Promise<void>
     /** The selected release's status; the shared vanilla packs by default. */
     selectedRelease?: Pick<VanillaPacks, 'ensure'>
@@ -46,7 +45,8 @@ export function useVanillaResources(
     if (!owner) throw new Error('Open a project before importing files')
     const path = vanillaImportTarget(vanilla.path, options.packRoots())
     if (!path) throw new Error('This project has no matching pack')
-    const capture = createAuthoredPlanCapture(owner, options.documents)
+    const { createFilePlan } = await import('~/utils/filePlan')
+    const capture = createFilePlan(owner, options.documents, options)
     const before = await capture.capture(path)
     if (
       before.disk !== null ||
@@ -59,21 +59,15 @@ export function useVanillaResources(
       )
     }
     const bytes = await owner.run(() => readVanillaFile(vanilla.version, vanilla.path))
-    await applyAuthoredFeaturePlan({
-      ...options,
-      operation: owner,
-      capture,
-      writes: [
-        {
-          path,
-          bytes,
-          ...(isTextFilePath(path)
-            ? { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
-            : {})
-        }
-      ],
-      notify: options.captureFileChangeNotifications()
-    })
+    await capture.apply([
+      {
+        path,
+        bytes,
+        ...(isTextFilePath(path)
+          ? { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
+          : {})
+      }
+    ])
     owner.assertCurrent()
     options.documents.adoptExternalPath(resource, path)
     options.imported?.([path])
@@ -105,20 +99,22 @@ export function useVanillaResources(
     async importFiles(id, paths, signal) {
       const version = versions.get(id)
       if (!version || signal?.aborted) throw new Error('Refresh the installed pack list')
-      if (!options.reviewFiles) throw new Error('Bulk import is unavailable')
+      if (!options.loadReview) throw new Error('Bulk import is unavailable')
       const owner = captureProjectOperation(
         options.currentProject,
         options.documents,
         () => !signal?.aborted
       )
       if (!owner) throw new Error('Open a project before importing files')
+      const selected = [...new Set(paths)]
       const catalog = await requestInstalledVanillaCatalog(version)
       owner.assertCurrent()
       const files = new Set(catalog.files.map(file => file.path))
-      const selected = [...new Set(paths)]
       if (signal?.aborted || !selected.length || !selected.every(path => files.has(path)))
         throw new Error('Choose files from this release')
-      await options.reviewFiles(version, selected)
+      const review = await options.loadReview()
+      owner.assertCurrent()
+      await review.reviewFiles(version, selected)
     },
     async importFile(id, path, signal) {
       const version = versions.get(id)

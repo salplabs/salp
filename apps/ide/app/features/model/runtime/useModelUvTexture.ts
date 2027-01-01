@@ -1,5 +1,5 @@
-import type { Signal } from '@solidjs/signals'
-import { createSignal as ref } from '@solidjs/signals'
+import type { Accessor, Setter } from '@solidjs/signals'
+import { createSignal } from '@solidjs/signals'
 import {
   assetPathCandidates,
   type PreviewAssetStore,
@@ -9,7 +9,8 @@ import {
 type UseModelUvTextureOptions = {
   /** Read at call time — the selected path can be upgraded mid-load. */
   getTexturePath: () => string | null
-  texturePaths: Signal<string[]>
+  texturePaths: Accessor<string[]>
+  setTexturePaths: Setter<string[]>
   /** Write the upgraded concrete path back to the panel without retriggering loads. */
   setTexturePathQuietly: (path: string) => void
 }
@@ -19,9 +20,11 @@ type UseModelUvTextureOptions = {
  * extension fallbacks, decode, and stale-request suppression.
  */
 export function useModelUvTexture(options: UseModelUvTextureOptions) {
-  const uvTextureUrl = ref<string | null>(null)
-  const uvTextureSize = ref<{ width: number; height: number } | null>(null)
-  const uvTextureError = ref<string | null>(null)
+  const [uvTextureUrl, setUvTextureUrl] = createSignal<string | null>(null)
+  const [uvTextureSize, setUvTextureSize] = createSignal<{ width: number; height: number } | null>(
+    null
+  )
+  const [uvTextureError, setUvTextureError] = createSignal<string | null>(null)
   let uvTextureAsset: PreviewTextureAsset | null = null
   let uvTextureRequest = 0
 
@@ -32,9 +35,9 @@ export function useModelUvTexture(options: UseModelUvTextureOptions) {
     const request = ++uvTextureRequest
     uvTextureAsset?.release()
     uvTextureAsset = null
-    uvTextureUrl[1](null)
-    uvTextureSize[1](null)
-    uvTextureError[1](null)
+    setUvTextureUrl(null)
+    setUvTextureSize(null)
+    setUvTextureError(null)
     if (!path || !context) return
     let pendingAsset: PreviewTextureAsset | null = null
     try {
@@ -68,14 +71,14 @@ export function useModelUvTexture(options: UseModelUvTextureOptions) {
         }
         uvTextureAsset = asset
         pendingAsset = null
-        uvTextureUrl[1](asset.url)
-        uvTextureSize[1]({ width: image.naturalWidth, height: image.naturalHeight })
+        setUvTextureUrl(asset.url)
+        setUvTextureSize({ width: image.naturalWidth, height: image.naturalHeight })
         if (candidate !== path) {
-          const nextPaths = options.texturePaths[0]().map(entry =>
-            entry === path ? asset!.resolvedPath : entry
-          )
+          const nextPaths = options
+            .texturePaths()
+            .map(entry => (entry === path ? asset!.resolvedPath : entry))
           if (!nextPaths.includes(asset.resolvedPath)) nextPaths.push(asset.resolvedPath)
-          options.texturePaths[1](nextPaths)
+          options.setTexturePaths(nextPaths)
           options.setTexturePathQuietly(asset.resolvedPath)
         }
         return
@@ -84,7 +87,7 @@ export function useModelUvTexture(options: UseModelUvTextureOptions) {
     } catch (err) {
       pendingAsset?.release()
       if (request !== uvTextureRequest) return
-      uvTextureError[1](err instanceof Error ? err.message : 'Texture is unavailable.')
+      setUvTextureError(err instanceof Error ? err.message : 'Texture is unavailable.')
     }
   }
 
@@ -102,14 +105,14 @@ export function useModelUvTexture(options: UseModelUvTextureOptions) {
       asset.path === `${selected}.jpeg` ||
       asset.path === `${selected}.tga`
     if (!matches) return
-    const texturePathsValue1 = options.texturePaths[0]()
+    const texturePathsValue1 = options.texturePaths()
     if (selected !== asset.path) {
       if (!texturePathsValue1.includes(asset.path)) {
-        options.texturePaths[1](
+        options.setTexturePaths(
           texturePathsValue1.map(entry => (entry === selected ? asset.path : entry))
         )
         if (!texturePathsValue1.includes(asset.path))
-          options.texturePaths[1]([...texturePathsValue1, asset.path])
+          options.setTexturePaths([...texturePathsValue1, asset.path])
       }
       options.setTexturePathQuietly(asset.path)
     }
@@ -118,7 +121,7 @@ export function useModelUvTexture(options: UseModelUvTextureOptions) {
 
   function onUvTextureLoad(event: Event) {
     const image = event.currentTarget as HTMLImageElement
-    uvTextureSize[1]({ width: image.naturalWidth, height: image.naturalHeight })
+    setUvTextureSize({ width: image.naturalWidth, height: image.naturalHeight })
   }
 
   function dispose() {

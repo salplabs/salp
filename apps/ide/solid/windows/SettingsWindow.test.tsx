@@ -378,7 +378,7 @@ it('shows the workflow presets above a per-file-type editor table and searches f
 
 it('edits, persists, searches and resets a text preference', async () => {
   const saved = new Map<string, string>()
-  const changes = createSignal(0)
+  const [changes, setChanges] = createSignal(0)
   const store = createPreferenceStore({
     getItem: (key: string) => saved.get(key) ?? null,
     setItem: (key: string, value: string) => {
@@ -389,7 +389,7 @@ it('edits, persists, searches and resets a text preference', async () => {
     if (id === 'previewLocale') store.update('previewLocale', String(value))
   })
   const resetPreference = vi.fn(() => store.reset('previewLocale'))
-  store.subscribe(() => changes[1](count => count + 1))
+  store.subscribe(() => setChanges(count => count + 1))
   const settings = testSettings(
     {
       initialSection: 'preview',
@@ -398,7 +398,7 @@ it('edits, persists, searches and resets a text preference', async () => {
           id: 'previewLocale',
           ...IDE_PREFERENCES.previewLocale,
           get value() {
-            changes[0]()
+            changes()
             return store.snapshot().previewLocale
           }
         }

@@ -22,7 +22,7 @@ function scrolledTo(text: string, top: number, language: Language = json) {
   }
   scrollTo(top)
   const rows = () =>
-    [...view.dom.querySelectorAll('.salp-code-sticky-row')].map(row => [
+    [...view.dom.querySelectorAll('.pegea-sticky-row')].map(row => [
       Number(row.lastChild!.textContent),
       row.firstChild!.textContent
     ])
@@ -68,7 +68,7 @@ it('goes by indentation without brackets', () => {
 it('goes to a line that is clicked', () => {
   const { view, model, rows } = scrolledTo(NESTED, 200)
   view.dom
-    .querySelectorAll('.salp-code-sticky-row')[1]!
+    .querySelectorAll('.pegea-sticky-row')[1]!
     .dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
   view.flush()
   expect(mainRange(model.selection).head).toBe(model.text.lineStart(2) + 4)
@@ -83,13 +83,13 @@ it('waits for the brackets above in a large file instead of holding up the jump'
   view.dom.scrollTop = 2_300_000
   view.dom.dispatchEvent(new Event('scroll'))
   const sticky = new StickyLines(view)
-  const count = (part = '') => view.dom.querySelectorAll(`.salp-code-sticky-row ${part}`).length
+  const count = (part = '') => view.dom.querySelectorAll(`.pegea-sticky-row ${part}`).length
   expect(count()).toBe(0)
   expect(model.text.readBrackets(0)).toBe(false)
   model.text.readBrackets(Infinity)
   view.requestRender()
   view.flush()
-  expect(count('.salp-code-bracket-1')).toBe(1)
+  expect(count('.pegea-bracket-1')).toBe(1)
   sticky.dispose()
   view.dispose()
 })

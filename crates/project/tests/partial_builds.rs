@@ -59,7 +59,7 @@ impl ProjectFs for SavedOnRead {
     }
 }
 
-/// Written well before a build, so its metadata can vouch for it.
+/// Written well before a build, so its metadata can prove that it is unchanged.
 fn write(root: &Path, path: &str, text: &str, age_secs: u64) {
     let path = root.join(path);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -260,7 +260,7 @@ async fn successive_edits_skip_only_settled_outputs_and_repair_same_size_changes
     assert_eq!(std::fs::read_to_string(root.join(OTHER)).unwrap(), original);
 
     // Repair wrote the original bytes. Even though the cache entry is
-    // identical, the old timestamp must no longer vouch for the file.
+    // identical, the old timestamp no longer proves the file unchanged.
     change_same_length(root, OTHER);
     std::fs::File::options()
         .write(true)
@@ -598,7 +598,7 @@ async fn a_source_saved_while_a_session_reads_it_keeps_its_earlier_time() {
     *source.text.lock().unwrap() = Some(r#"{"id":2}"#);
     let changes = [salp_project::BuildChange::Upsert(path.into())];
     session.apply_changes(&changes).await.unwrap();
-    // The new time would vouch for the old contents.
+    // The new time would make the old contents look current.
     let known = session.inventory().iter();
     let mut known = known.filter(|(known, _)| known.as_str() == path);
     assert_eq!(known.next().unwrap().1.modified_ns, read.modified_ns);

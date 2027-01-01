@@ -58,10 +58,10 @@ export function useDeviceLink(options: {
   /** The current Development Export's archives and their version. */
   developmentExport: () => Promise<{ label: string; version: string; files: DeviceFile[] }>
 }) {
-  const status = createSignal<DeviceLinkStatus>({ running: false, requested: false })
-  const open = createSignal(false)
-  const busy = createSignal(false)
-  const error = createSignal<string | null>(null)
+  const [status, setStatus] = createSignal<DeviceLinkStatus>({ running: false, requested: false })
+  const [open, setOpen] = createSignal(false)
+  const [busy, setBusy] = createSignal(false)
+  const [error, setError] = createSignal<string | null>(null)
   const runtime = () => import('@salplabs/ide-runtime/desktop')
 
   /** The last build that changed something; exports name the build they package. */
@@ -88,7 +88,7 @@ export function useDeviceLink(options: {
       const module = await runtime()
       const stop = await module.listenDeviceRequests(() => void answerRequest())
       // Stopped meanwhile: don't keep a listener for a page that's gone.
-      if (generation !== listenGeneration || !untrack(status[0]).running) {
+      if (generation !== listenGeneration || !untrack(status).running) {
         stop()
         if (generation === listenGeneration) listening = undefined
         return
@@ -117,7 +117,7 @@ export function useDeviceLink(options: {
   const refresh = async () => {
     try {
       const next = await (await runtime()).deviceLinkStatus()
-      if (next) status[1](next)
+      if (next) setStatus(next)
     } catch {
       // Status polls are best effort; the next one tries again.
     }
@@ -126,19 +126,19 @@ export function useDeviceLink(options: {
   createEffect(
     () => options.native(),
     native => {
-      if (!native || untrack(status[0]).running) return
+      if (!native || untrack(status).running) return
       void refresh().then(() => {
-        if (!untrack(status[0]).running) return
+        if (!untrack(status).running) return
         if (!poll) startPolling()
         void listen()
         // A device may have asked while no view listened.
-        if (untrack(status[0]).requested) void answerRequest()
+        if (untrack(status).requested) void answerRequest()
       })
     }
   )
 
   const report = (build: DeviceBuild) => {
-    if (!untrack(status[0]).running) return
+    if (!untrack(status).running) return
     void runtime()
       .then(module => module.reportDeviceBuild({ project: options.describe(), build }))
       .catch(() => {
@@ -162,7 +162,7 @@ export function useDeviceLink(options: {
         try {
           const build = changedBuild
           const latest = await options.developmentExport()
-          status[1](
+          setStatus(
             await (
               await runtime()
             ).publishToDevices(latest.label, latest.files, { version: latest.version, build })
@@ -182,10 +182,10 @@ export function useDeviceLink(options: {
 
   function publishReporting() {
     return publish().then(
-      () => error[1](null),
+      () => setError(null),
       async cause => {
         const message = hostErrorFromUnknown(cause).message
-        error[1](message)
+        setError(message)
         // The page stops waiting and says why.
         await (await runtime()).failDeviceRequest(message).catch(() => {})
       }
@@ -194,7 +194,7 @@ export function useDeviceLink(options: {
 
   /** A device asked for the latest build: export it now, or once the running build is done. */
   async function answerRequest() {
-    if (!untrack(status[0]).running) return
+    if (!untrack(status).running) return
     if (building) {
       pendingRequest = true
       return
@@ -212,11 +212,11 @@ export function useDeviceLink(options: {
 
   async function show() {
     if (!options.native() || !options.project()) return
-    open[1](true)
-    error[1](null)
-    busy[1](true)
+    setOpen(true)
+    setError(null)
+    setBusy(true)
     try {
-      status[1](await (await runtime()).startDeviceLink())
+      setStatus(await (await runtime()).startDeviceLink())
       startPolling()
       await listen()
       // The page names the project and the last build before the first one here.
@@ -228,9 +228,9 @@ export function useDeviceLink(options: {
       })
       await publish()
     } catch (cause) {
-      error[1](hostErrorFromUnknown(cause).message)
+      setError(hostErrorFromUnknown(cause).message)
     } finally {
-      busy[1](false)
+      setBusy(false)
     }
   }
 
@@ -239,13 +239,13 @@ export function useDeviceLink(options: {
     unlisten()
     try {
       await (await runtime()).stopDeviceLink()
-      status[1]({ running: false, requested: false })
-      open[1](false)
+      setStatus({ running: false, requested: false })
+      setOpen(false)
     } catch (cause) {
-      error[1](hostErrorFromUnknown(cause).message)
+      setError(hostErrorFromUnknown(cause).message)
       // Show what is really running, and keep it current while it runs.
       await refresh()
-      if (untrack(status[0]).running) {
+      if (untrack(status).running) {
         if (!poll) startPolling()
         void listen()
       }
@@ -254,14 +254,14 @@ export function useDeviceLink(options: {
 
   return {
     available: options.native,
-    status: status[0],
-    open: open[0],
-    busy: busy[0],
-    error: error[0],
+    status,
+    open,
+    busy,
+    error,
     /** Start serving, publish the development build and show the window. */
     show,
     /** Hide the window; the page keeps running. */
-    close: () => open[1](false),
+    close: () => setOpen(false),
     stop,
     /** A build started. */
     beforeBuild() {
@@ -283,7 +283,7 @@ export function useDeviceLink(options: {
           ? { sequence: changedBuild, phase: 'succeeded', at: Date.now() }
           : { sequence: changedBuild + 1, phase: 'failed', at: Date.now(), message: lastFailure }
       )
-      const asked = pendingRequest || untrack(status[0]).requested
+      const asked = pendingRequest || untrack(status).requested
       pendingRequest = false
       if (asked) void answerRequest()
     },
@@ -294,7 +294,7 @@ export function useDeviceLink(options: {
       const sequence = running ?? changedBuild + 1
       running = null
       report({ sequence, phase: 'failed', at: Date.now(), message })
-      const current = untrack(status[0])
+      const current = untrack(status)
       const asked = pendingRequest || current.requested
       pendingRequest = false
       if (current.running && asked)
@@ -309,7 +309,7 @@ export function useDeviceLink(options: {
       running = null
       const changed = buildChanged(stats)
       if (changed) changedBuild += 1
-      const current = untrack(status[0])
+      const current = untrack(status)
       if (!current.running) return
       report({ sequence: changedBuild, phase: 'succeeded', at: Date.now() })
       const offered = current.export?.build

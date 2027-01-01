@@ -347,6 +347,18 @@ impl ProjectFs for FullDisk {
     fn save<'a>(&'a self, _: &'a Utf8Path, _: &'a [u8]) -> FsFuture<'a, ()> {
         Box::pin(async { Err(FsError::Other("no space left".into())) })
     }
+
+    fn save_batch<'a>(
+        &'a self,
+        files: &'a [(&'a Utf8Path, &'a [u8])],
+    ) -> FsFuture<'a, Vec<Result<(), FsError>>> {
+        Box::pin(async move {
+            Ok(files
+                .iter()
+                .map(|_| Err(FsError::Other("batch full".into())))
+                .collect())
+        })
+    }
 }
 
 #[tokio::test]
@@ -357,6 +369,6 @@ async fn a_save_asks_the_disk_through_every_wrapper() {
     let path = Utf8Path::new("BP/a.json");
     assert!(fs.save(path, b"new").await.is_err());
     let batch = fs.save_batch(&[(path, b"new")]).await.unwrap();
-    assert!(batch[0].is_err());
+    assert!(matches!(&batch[0], Err(FsError::Other(reason)) if reason == "batch full"));
     fs.write(path, b"new").await.unwrap();
 }

@@ -9,7 +9,7 @@
 //! outputs are in memory and never committed); the language engine *accepts*
 //! the published outputs at its own commit point; nothing is *published*
 //! outside the process. Development outputs carry the captured config and
-//! editor lane, and share start tickets with regular development builds.
+//! the editor, and share start tickets with regular development builds.
 //! Every run starts with fresh script module state.
 //!
 //! Only the first build covers the whole project. It reads saved files alone,
@@ -26,10 +26,10 @@
 //!
 //! Runs are coalesced: at most one is in flight per root, and edits during a
 //! run queue exactly one more per editor. A saved change queues one for every
-//! editor of the root, because each reads the outputs of its own lane. Once the host has built once, a new edit also
-//! cancels the running prepare, which is superseded anyway; the cold first
-//! build ignores edits so continuous typing cannot starve it. Closing the
-//! last editor cancels even that first build.
+//! editor of the root, because each reads only its own outputs. Once the host has built once, a
+//! new edit also cancels the running prepare, which is superseded anyway; the
+//! cold first build ignores edits so continuous typing cannot starve it.
+//! Closing the last editor cancels even that first build.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -65,10 +65,10 @@ pub(crate) struct Speculation {
 
 #[derive(Default)]
 struct Queue {
-    /// The editor lane whose overlays the run in flight reads.
+    /// The editor whose overlays the run in flight reads.
     running: Option<String>,
     warmed: bool,
-    /// The open editor lanes that asked for a run.
+    /// The open editors that asked for a run.
     owners: BTreeSet<String>,
     /// Those whose outputs miss something, in the order to run them.
     waiting: VecDeque<String>,
@@ -174,7 +174,7 @@ struct SpeculativeBuild {
     saved: SavedChanges,
     /// The session was told about changes it has not built.
     unbuilt: bool,
-    /// The editor lane the built outputs were published for.
+    /// The editor the built outputs were published for.
     published: Option<String>,
     #[cfg(test)]
     full_builds: usize,
@@ -216,7 +216,7 @@ impl Speculations {
     }
 
     /// Tell the host of the root `source_id`, if one is open, what changed on
-    /// disk, for the editor lane `owner`. A host opened later reads it anyway.
+    /// disk, for the editor `owner`. A host opened later reads it anyway.
     pub(crate) fn note_saved(&self, source_id: &str, owner: &str, changes: SavedChanges) {
         let speculation = self
             .0
@@ -313,7 +313,7 @@ impl Speculation {
         }))
     }
 
-    /// Ask for a run on the overlays of the editor lane `owner`. Returns
+    /// Ask for a run on the overlays of the editor `owner`. Returns
     /// immediately; runs are coalesced as the module describes.
     pub(crate) fn request(&self, owner: &str) -> Result<(), HostError> {
         self.enqueue(owner, SavedChanges::default())
@@ -616,13 +616,13 @@ impl SpeculativeBuild {
             {
                 changes.push(BuildChange::SharedOverlay {
                     path: path.to_path_buf(),
-                    source: text.clone(),
+                    source: SourceContent::Text(text.clone()),
                 });
             }
         }
         for path in self.applied.keys() {
             if !overlays.contains_key(path) {
-                changes.push(BuildChange::EditorOverlayRemoval(path.to_path_buf()));
+                changes.push(BuildChange::Upsert(path.to_path_buf()));
             }
         }
         if !changes.is_empty() {
@@ -700,12 +700,12 @@ impl SpeculativeBuild {
                     self.applied.insert(path.clone(), source.clone());
                     BuildChange::SharedOverlay {
                         path: path.to_path_buf(),
-                        source,
+                        source: SourceContent::Text(source),
                     }
                 }
                 None => {
                     self.applied.remove(&path);
-                    BuildChange::EditorOverlayRemoval(path.to_path_buf())
+                    BuildChange::Upsert(path.to_path_buf())
                 }
             });
             self.held.insert(path);
@@ -983,6 +983,17 @@ impl ProjectFs for HeldTexts {
 
     fn write<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
         self.inner.write(path, bytes)
+    }
+
+    fn save<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
+        self.inner.save(path, bytes)
+    }
+
+    fn save_batch<'a>(
+        &'a self,
+        files: &'a [(&'a Utf8Path, &'a [u8])],
+    ) -> FsFuture<'a, Vec<Result<(), salp_fs::FsError>>> {
+        self.inner.save_batch(files)
     }
 
     fn remove_file<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, ()> {
@@ -1384,7 +1395,7 @@ mod tests {
         assert!(missed().is_empty());
     }
 
-    /// Each editor of a root reads only the outputs of its own lane.
+    /// Each editor of a root reads only its own outputs.
     #[tokio::test]
     async fn a_saved_change_builds_for_every_open_editor() {
         const OTHER: &str = "other";
@@ -1443,6 +1454,7 @@ mod tests {
     async fn a_saved_path_that_does_not_read_does_not_block_later_edits() {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join("BP/entities")).unwrap();
+        std::fs::create_dir(root.path().join("BP/empty")).unwrap();
         let write = |path: &str, text: &str| std::fs::write(root.path().join(path), text).unwrap();
         write(
             "config.json",
@@ -1453,7 +1465,7 @@ mod tests {
         let project = Project::on(&host, root.path().to_str().unwrap()).await;
         project.edit(r#"{"own":1}"#).await;
         // Reading a folder fails, unlike reading a missing file.
-        project.report("BP/entities", Some("")).await;
+        project.report("BP/empty", Some("")).await;
         project.edit(r#"{"own":2}"#).await;
         assert_eq!(project.output().unwrap(), r#"{"own":2}"#);
         assert_eq!(project.full_builds().await, 2);

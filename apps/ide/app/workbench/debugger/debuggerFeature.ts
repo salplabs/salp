@@ -14,9 +14,9 @@ import type { EditorFeature } from '../codeEditor/types'
 import type { ScriptDebugger } from './scriptDebugger'
 
 const CSS_TEXT = `
-.salp-code{
-  --salp-code-breakpoint:#e5484d;--salp-code-breakpoint-inactive:#8b8d98;
-  --salp-code-breakpoint-hint:rgb(229 72 77/.35);--salp-code-paused:#f5b83d;--salp-code-paused-line:rgb(245 184 61/.16)
+.pegea{
+  --pegea-breakpoint:#e5484d;--pegea-breakpoint-inactive:#8b8d98;
+  --pegea-breakpoint-hint:rgb(229 72 77/.35);--pegea-paused:#f5b83d;--pegea-paused-line:rgb(245 184 61/.16)
 }
 .salp-debugger-value{display:flex;align-items:baseline;gap:6px;font-family:var(--font-mono,ui-monospace,monospace);max-width:480px}
 .salp-debugger-value span:nth-child(1){opacity:.7}

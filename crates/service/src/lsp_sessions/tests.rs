@@ -166,8 +166,8 @@ fn type_acquisition_rejects_stale_edits_and_publishes_current_results_on_poll() 
             &[("BP/scripts/main.ts", "export {};")],
         ))
         .unwrap();
-    let (captured, _) = state.capture_type_sources().unwrap();
-    state.type_acquisition_running = true;
+    assert!(state.reserve_type_acquisition());
+    let (captured, _) = state.capture_reserved_type_sources().unwrap();
     assert!(state.poll(false).unwrap().pending);
     state
         .apply_file_change(salp_protocol::WorkspaceFileChange {
@@ -176,6 +176,13 @@ fn type_acquisition_rejects_stale_edits_and_publishes_current_results_on_poll() 
             revision: None,
         })
         .unwrap();
+    assert!(
+        !state.reserve_type_acquisition(),
+        "the same worker re-plans"
+    );
+    let (current, _) = state.capture_reserved_type_sources().unwrap();
+    assert_eq!(current, state.type_inputs_generation);
+    assert_ne!(current, captured);
     let declaration = "node_modules/example/index.d.ts";
     state.install_types(
         captured,
@@ -189,7 +196,7 @@ fn type_acquisition_rejects_stale_edits_and_publishes_current_results_on_poll() 
         .files
         .contains_key(declaration));
     state.install_types(
-        state.type_inputs_generation,
+        current,
         vec![(
             declaration.into(),
             Some("export const current: true;".into()),
@@ -204,7 +211,7 @@ fn type_acquisition_rejects_stale_edits_and_publishes_current_results_on_poll() 
         state.server.typescript_sources().unwrap().files[declaration].as_ref(),
         "export const current: true;"
     );
-    state.type_acquisition_running = false;
+    state.finish_type_acquisition();
     let batch = state.poll(false).unwrap();
     assert!(batch
         .messages
@@ -523,7 +530,7 @@ async fn a_type_worker_that_cannot_start_keeps_the_batch_replies() {
                 .is_some_and(|text| text.contains("worker pool exhausted"))
     }));
     let running = actor
-        .call(|state| Box::pin(async move { state.type_acquisition_running }))
+        .call(|state| Box::pin(async move { state.type_acquisition_running() }))
         .await
         .unwrap();
     assert!(!running, "a failed start releases its reservation");
@@ -606,7 +613,7 @@ async fn dropped_workers_release_the_session_and_allow_a_retry() {
             actor
                 .call(|state| {
                     Box::pin(async move {
-                        assert!(state.capture_type_sources().is_some());
+                        assert!(state.capture_reserved_type_sources().is_some());
                     })
                 })
                 .await
@@ -619,10 +626,12 @@ async fn dropped_workers_release_the_session_and_allow_a_retry() {
         }
         assert!(installed.await.is_err());
         let reservations = actor
-            .call(|state| Box::pin(async move { (state.reloads, state.type_acquisition_running) }))
+            .call(|state| {
+                Box::pin(async move { (state.reloading(), state.type_acquisition_running()) })
+            })
             .await
             .unwrap();
-        assert_eq!(reservations, (0, false));
+        assert_eq!(reservations, (false, false));
     }
     let mut batch = sessions.poll(id.clone(), false).await.unwrap();
     sessions
@@ -700,7 +709,7 @@ async fn paused_type_acquisition_coalesces_edits_without_blocking_document_sync(
             Box::pin(async move {
                 (
                     state.server.typescript_sources().unwrap(),
-                    state.type_acquisition_running,
+                    state.type_acquisition_running(),
                 )
             })
         })
@@ -722,7 +731,7 @@ async fn paused_type_acquisition_coalesces_edits_without_blocking_document_sync(
             Box::pin(async move {
                 (
                     state.server.typescript_sources().unwrap(),
-                    state.type_acquisition_running,
+                    state.type_acquisition_running(),
                 )
             })
         })
@@ -815,6 +824,27 @@ fn json_edits_without_scripts_keep_the_empty_type_capture() {
         .unwrap();
     assert_ne!(state.type_inputs_generation, generation);
     assert!(state.capture_type_sources().is_some());
+}
+
+#[test]
+fn an_empty_recapture_releases_the_worker_after_the_last_script_disappears() {
+    let mut state = test_state();
+    state
+        .set_snapshot(test_snapshot(
+            "file:///salp/test",
+            &[("BP/scripts/main.ts", "export {};")],
+        ))
+        .unwrap();
+    assert!(state.reserve_type_acquisition());
+    assert!(state.capture_reserved_type_sources().is_some());
+    state
+        .set_snapshot(test_snapshot("file:///salp/test", &[]))
+        .unwrap();
+    assert!(!state.reserve_type_acquisition());
+    assert!(state.capture_reserved_type_sources().is_none());
+    assert!(!state.type_acquisition_running());
+    assert!(state.type_inputs_current());
+    assert!(!state.reserve_type_acquisition());
 }
 
 #[test]
@@ -1105,6 +1135,26 @@ fn seed_scan_reports_work_done_progress_after_initialize() {
     assert_eq!(values[0]["kind"], "end");
     assert_eq!(values[0]["message"], "Indexed 1 files");
     assert!(progress_values(&state.poll(false).unwrap().messages).is_empty());
+}
+
+#[test]
+fn replacing_a_running_seed_ends_its_progress_once() {
+    let mut state = test_state();
+    let progress = state.track_seed();
+    initialize(
+        &mut state,
+        serde_json::json!({ "window": { "workDoneProgress": true } }),
+    );
+    let batch = state
+        .set_snapshot(test_snapshot("file:///salp/replaced", &[]))
+        .unwrap();
+    let values = progress_values(&batch.messages);
+    assert_eq!(values.len(), 1);
+    assert_eq!(values[0]["kind"], "end");
+    progress.record(1, 1);
+    state.abandon_seed();
+    assert!(progress_values(&state.poll(false).unwrap().messages).is_empty());
+    assert_eq!(state.root_uri, "file:///salp/replaced");
 }
 
 #[test]
@@ -1496,7 +1546,7 @@ async fn binary_changes_count_towards_the_limit_before_any_are_applied() {
         .unwrap();
     sessions.dispose_session(id).await.unwrap();
     assert!(
-        matches!(phase, super::session::SeedPhase::Collecting(ref changes) if changes.is_empty()),
+        matches!(phase, super::session::SeedPhase::Collecting { ref journal, .. } if journal.is_empty()),
         "{phase:?}"
     );
     assert!(oversized.is_err());
@@ -3556,7 +3606,7 @@ async fn extension_reload_keeps_newer_languages_and_membership() {
     let batch = state.poll(false).unwrap();
     let progress = progress_values(&batch.messages);
     assert!(progress.iter().any(|item| item["kind"] == "end"));
-    assert_eq!(state.reloads, 0);
+    assert!(!state.reloading());
     let analysis = state.server.analysis();
     let errors = analysis.languages().errors();
     assert_eq!(errors.len(), 1);
@@ -3629,7 +3679,7 @@ fn extension_reload_completion_after_close_only_settles_the_job() {
         Default::default(),
         Ok(Some(test_snapshot("file:///closed", &[]))),
     );
-    assert_eq!(state.reloads, 0);
+    assert!(!state.reloading());
     assert_eq!(state.root_uri, "file:///salp/test");
 }
 
@@ -3661,8 +3711,36 @@ async fn extension_reload_keeps_host_snapshot_and_installs_languages() {
     assert!(analysis
         .saved_project_source("BP/functions/old.mcfunction")
         .is_none());
-    assert_eq!(state.reloads, 0);
+    assert!(!state.reloading());
     assert!(state.begin_reload().unwrap().files.is_none());
+}
+
+#[test]
+fn retry_waits_for_older_reloads_and_survives_a_failed_worker_start() {
+    let mut state = test_state();
+    let older = state.begin_reload().unwrap();
+    let latest = state.begin_reload().unwrap();
+    state.install_reload(
+        latest,
+        salp_lsp::Languages::bundled(),
+        Default::default(),
+        Err(salp_lsp::WorkspaceError::File {
+            path: "BP/broken.json".into(),
+            message: "invalid text".into(),
+        }),
+    );
+    assert!(!state.should_retry_reload("BP/broken.json"));
+    state.install_reload(
+        older,
+        salp_lsp::Languages::bundled(),
+        Default::default(),
+        Ok(Some(test_snapshot("file:///stale", &[]))),
+    );
+    assert_eq!(state.root_uri, "file:///salp/test");
+    assert!(state.should_retry_reload("BP/broken.json"));
+    let _failed = state.begin_reload().unwrap();
+    state.finish_reload();
+    assert!(state.should_retry_reload("BP/broken.json"));
 }
 
 #[test]
@@ -4559,12 +4637,12 @@ fn resolving_a_completion_leaves_shared_documents_alone() {
     let mut state = test_state();
     let sources = Arc::new(salp_workspace::WorkspaceSources::default());
     state.bind_sources(sources.clone(), "editor".into());
-    sources.update_overlays(
+    sources.set_overlays(
         "editor",
-        std::iter::once((
+        std::collections::BTreeMap::from([(
             "BP/manifest.json".into(),
-            Some(salp_workspace::SourceContent::Text("{}".into())),
-        )),
+            salp_workspace::SourceContent::Text("{}".into()),
+        )]),
     );
     state
         .send_batch(vec![serde_json::json!({
@@ -4573,6 +4651,139 @@ fn resolving_a_completion_leaves_shared_documents_alone() {
         })])
         .unwrap();
     assert!(sources.has_overlays("editor"));
+}
+
+/// A change only updates the unsaved text of the files it affects. After every
+/// step, the result has to equal one that is built from all open documents.
+#[test]
+fn single_changes_make_the_unsaved_text_that_all_open_documents_make() {
+    use salp_workspace::SourceContent;
+    use serde_json::json;
+    use std::collections::BTreeMap;
+    const ROOT: &str = "file:///Work/Pack";
+    // Some of these name the same file, partly only if case is ignored. Others
+    // are outside the packs or the project.
+    const ADDRESSES: [&str; 11] = [
+        "file:///Work/Pack/BP/a.json",
+        "file:///Work/Pack/BP/A.json",
+        "file:///Work/Pack/BP/%61.json",
+        "file:///work/Pack/BP/b.json",
+        "file:///Work/Pack/BP/b.json",
+        "file:///Work/Pack/BP/sub/c.json",
+        "file:///Work/Pack/BP/Sub/c.json",
+        "file:///Work/Pack/BP-old/a.json",
+        "file:///Work/Pack/shared/value.json",
+        "file:///Work/Pack",
+        "file:///Work/Other/a.json",
+    ];
+    const FILES: [&str; 6] = [
+        "BP/a.json",
+        "BP/A.json",
+        "BP/b.json",
+        "BP/sub/c.json",
+        "BP-old/a.json",
+        "shared/value.json",
+    ];
+    let rebuilt = |state: &LspSessionState| {
+        let analysis = state.server.analysis();
+        let mut texts = BTreeMap::<salp_fs::PathKey, SourceContent>::new();
+        for (uri, _) in analysis.open_documents() {
+            let input = analysis.project_document_revision(uri);
+            let path = match input {
+                Some((path, _)) => Some(path.to_owned()),
+                None => analysis.workspace_relative_path(ROOT, uri),
+            };
+            let Some(path) = path else { continue };
+            let own = analysis.document_revision(uri).unwrap();
+            let typed_last = input.map_or(own, |(_, text)| text);
+            texts
+                .entry(path.into())
+                .and_modify(|text| *text = SourceContent::Text(typed_last.clone()))
+                .or_insert_with(|| SourceContent::Text(own.clone()));
+        }
+        texts
+    };
+    let mut seed = 0x2545_f491_u32;
+    let mut random = move |bound: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed as usize % bound
+    };
+    for folded in [false, true] {
+        let mut state = LspSessionState::new(Dispatcher::try_new().unwrap(), ROOT.into());
+        state.server.set_case_insensitive_paths(folded);
+        let sources = Arc::new(salp_workspace::WorkspaceSources::default());
+        state.bind_sources(Arc::clone(&sources), "editor".into());
+        state.set_snapshot(test_snapshot(ROOT, &[])).unwrap();
+        let mut open = BTreeSet::new();
+        for round in 0..1500 {
+            let text = format!("{{\"round\":{round}}}");
+            let show = |uri: &str| json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"json","version":round,"text":text}}});
+            let close = |uri: &str| json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}});
+            let save = |path: &str, text: Option<&str>| WorkspaceFileChangeDto {
+                path: path.into(),
+                source: text.map(Into::into),
+                revision: None,
+            };
+            let step = random(10);
+            match step {
+                0..=5 => {
+                    let mut batch = Vec::new();
+                    for _ in 0..1 + random(4) {
+                        let uri = ADDRESSES[random(ADDRESSES.len())];
+                        batch.push(if open.insert(uri) {
+                            show(uri)
+                        } else {
+                            match random(4) {
+                                0 => {
+                                    open.remove(uri);
+                                    close(uri)
+                                }
+                                1 => json!({"method":"textDocument/didSave","params":{"textDocument":{"uri":uri}}}),
+                                _ => json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":round},"contentChanges":[{"text":text}]}}),
+                            }
+                        });
+                    }
+                    state.send_batch(batch).unwrap();
+                }
+                6 => {
+                    let path = FILES[random(FILES.len())];
+                    let text = (random(2) == 0).then_some(text.as_str());
+                    state.apply_file_change(save(path, text)).unwrap();
+                }
+                7 => {
+                    state.apply_file_change(save("BP/sub", None)).unwrap();
+                }
+                8 => {
+                    // Rename a file. Half of the time, only its case changes.
+                    let (from, to) = [(0, 1), (1, 0), (0, 4), (4, 0)][random(4)];
+                    let (from, to) = (ADDRESSES[from], ADDRESSES[to]);
+                    if open.remove(from) {
+                        if open.insert(to) {
+                            state.send_batch(vec![show(to)]).unwrap();
+                        }
+                        state.send_batch(vec![close(from)]).unwrap();
+                    }
+                    let path = |uri: &str| uri[ROOT.len() + 1..].to_owned();
+                    let moved = [save(&path(from), None), save(&path(to), Some(&text))];
+                    state.apply_file_changes(moved.into()).unwrap();
+                }
+                _ => {
+                    let mut files = FILES.to_vec();
+                    files.retain(|_| random(2) == 0);
+                    let files = files.iter().map(|path| (*path, text.as_str()));
+                    let files = files.collect::<Vec<_>>();
+                    state.set_snapshot(test_snapshot(ROOT, &files)).unwrap();
+                }
+            }
+            assert_eq!(
+                sources.overlays_of("editor"),
+                rebuilt(&state),
+                "{folded} {round} {step} {open:?}"
+            );
+        }
+    }
 }
 
 #[test]

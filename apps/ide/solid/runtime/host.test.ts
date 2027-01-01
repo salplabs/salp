@@ -16,11 +16,11 @@ function follow(read) {
 
 test('a reader of one field runs only when that field changes', () => {
   const host = createWorkbenchHost()
-  const dirty = createSignal(0)
+  const [dirty, setDirty] = createSignal(0)
   host.show({
     ...initialWorkbenchState(),
     get dirtyCount() {
-      return dirty[0]()
+      return dirty()
     },
     get explorer() {
       throw new Error('Showing a state must not read it')
@@ -32,7 +32,7 @@ test('a reader of one field runs only when that field changes', () => {
     reads++
     return host.state.ready
   })
-  dirty[1](2)
+  setDirty(2)
   flush()
   assert.deepEqual(count.seen, [0, 2])
   assert.equal(reads, 1)

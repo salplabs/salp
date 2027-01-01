@@ -1,9 +1,14 @@
 import { whenSettled } from '~/runtime/settled'
-import { createMemo as createDerived, createSignal as createCell } from '@solidjs/signals'
+import {
+  createMemo as createDerived,
+  createSignal as createCell,
+  type Accessor
+} from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
 import { compileBedrockGeometry, type BedrockGeometry } from '@salplabs/model-viewer/core'
 import {
   serializeGeometryDocument,
+  type GeometryDocument,
   type EditableGeometry,
   type EditableBone,
   copyModelElements,
@@ -15,7 +20,7 @@ import { useModelSelectionState } from './runtime/useModelSelectionState'
 import { useModelStructureCommands } from './runtime/useModelStructureCommands'
 
 function createContext() {
-  const document = createCell<import('@salplabs/editor-model').GeometryDocument | null>({
+  const [document] = createCell<GeometryDocument | null>({
     formatVersion: '1.21.0',
     legacy: false,
     extras: {},
@@ -55,23 +60,23 @@ function createContext() {
     }),
     getPreview: () => null
   })
-  const refs = createCell<ModelElementRef[]>([{ kind: 'bone', bone: 'root' }])
-  const locked = createCell<ModelElementRef | null>(null)
+  const [refs, setRefs] = createCell<ModelElementRef[]>([{ kind: 'bone', bone: 'root' }])
+  const [locked, setLocked] = createCell<ModelElementRef | null>(null)
   let clipboard: ModelClipboardPayload | null = null
   const context = {
-    activeGeometry: createDerived(() => document[0]()!.geometries[0]!),
+    activeGeometry: createDerived(() => document()!.geometries[0]!),
     boneByName: selection.boneByName,
     boneSubtree: selection.boneSubtree,
-    selectionRefs: () => refs[0](),
-    selectionLocked: (entries: readonly ModelElementRef[] = refs[0]()) =>
-      entries.some(entry => JSON.stringify(entry) === JSON.stringify(locked[0]())),
+    selectionRefs: () => refs(),
+    selectionLocked: (entries: readonly ModelElementRef[] = refs()) =>
+      entries.some(entry => JSON.stringify(entry) === JSON.stringify(locked())),
     copySelection: vi.fn(() => {
-      clipboard = copyModelElements(document[0]()!.geometries[0]!, refs[0]())
+      clipboard = copyModelElements(document()!.geometries[0]!, refs())
       return clipboard !== null
     }),
     deleteSelection: vi.fn(),
     deleteBones: vi.fn((names: string[]) => {
-      const geometry = document[0]()!.geometries[0]!
+      const geometry = document()!.geometries[0]!
       geometry.bones = geometry.bones.filter(bone => !names.includes(bone.name))
     }),
     uniqueBoneName: () => 'group',
@@ -80,11 +85,11 @@ function createContext() {
     setBoneExpanded: vi.fn(),
     selectBone: vi.fn<(bone: EditableBone) => void>()
   }
-  return { document, refs, locked, context, clipboard: () => clipboard }
+  return { document, setRefs, setLocked, context, clipboard: () => clipboard }
 }
 
-function compiled(document: ReturnType<typeof createContext>['document']) {
-  const schema = JSON.parse(serializeGeometryDocument(document[0]()!)) as {
+function compiled(document: Accessor<GeometryDocument | null>) {
+  const schema = JSON.parse(serializeGeometryDocument(document()!)) as {
     'minecraft:geometry': BedrockGeometry[]
   }
   return compileBedrockGeometry(schema['minecraft:geometry'][0]!)
@@ -95,10 +100,10 @@ describe('useModelStructureCommands', () => {
     const { document, context, clipboard } = createContext()
     expect(useModelStructureCommands(context).cutSelection()).toBe(true)
     expect(context.deleteBones).toHaveBeenCalledWith(['root', 'child'])
-    expect(document[0]()!.geometries[0]!.bones.map(bone => bone.name)).toEqual(['unrelated'])
+    expect(document()!.geometries[0]!.bones.map(bone => bone.name)).toEqual(['unrelated'])
 
-    pasteModelElements(document[0]()!.geometries[0]!, clipboard()!, null)
-    const bones = document[0]()!.geometries[0]!.bones
+    pasteModelElements(document()!.geometries[0]!, clipboard()!, null)
+    const bones = document()!.geometries[0]!.bones
     expect(bones.map(bone => bone.name)).toEqual(['unrelated', 'root', 'child'])
     expect(bones[2]!.parent).toBe('root')
     expect(bones[2]!.locators).toHaveProperty('tip')
@@ -109,20 +114,20 @@ describe('useModelStructureCommands', () => {
     { kind: 'cube', bone: 'child', index: 0 },
     { kind: 'locator', bone: 'child', name: 'tip' }
   ])('refuses to cut a subtree containing a locked $kind', async element => {
-    const { document, locked, context, clipboard } = createContext()
-    locked[1](element)
+    const { document, setLocked, context, clipboard } = createContext()
+    setLocked(element)
     await whenSettled()
-    const before = serializeGeometryDocument(document[0]()!)
+    const before = serializeGeometryDocument(document()!)
     expect(useModelStructureCommands(context).cutSelection()).toBe(false)
-    expect(serializeGeometryDocument(document[0]()!)).toBe(before)
+    expect(serializeGeometryDocument(document()!)).toBe(before)
     expect(clipboard()).toBeNull()
     expect(context.copySelection).not.toHaveBeenCalled()
     expect(context.deleteBones).not.toHaveBeenCalled()
   })
 
   it('continues to delete the selected element when cutting a cube', async () => {
-    const { refs, context } = createContext()
-    refs[1]([{ kind: 'cube', bone: 'root', index: 0 }])
+    const { setRefs, context } = createContext()
+    setRefs([{ kind: 'cube', bone: 'root', index: 0 }])
     await whenSettled()
     expect(useModelStructureCommands(context).cutSelection()).toBe(true)
     expect(context.deleteSelection).toHaveBeenCalledOnce()
@@ -132,14 +137,14 @@ describe('useModelStructureCommands', () => {
   it.each([true, false])(
     'preserves rotated cube geometry when grouping (bone pivot: %s)',
     async hasPivot => {
-      const { document, refs, context } = createContext()
-      const geometry = document[0]()!.geometries[0]!
+      const { document, setRefs, context } = createContext()
+      const geometry = document()!.geometries[0]!
       geometry.bones = [geometry.bones[0]!]
       const bone = geometry.bones[0]!
       if (!hasPivot) delete bone.pivot
       bone.inflate = 0.5
       bone.mirror = true
-      refs[1]([{ kind: 'cube', bone: 'root', index: 0 }])
+      setRefs([{ kind: 'cube', bone: 'root', index: 0 }])
       await whenSettled()
       const before = compiled(document)
 
@@ -155,8 +160,8 @@ describe('useModelStructureCommands', () => {
   )
 
   it('keeps explicit cube pivot, inflate, and mirror overrides when grouping', async () => {
-    const { document, refs, context } = createContext()
-    const geometry = document[0]()!.geometries[0]!
+    const { document, setRefs, context } = createContext()
+    const geometry = document()!.geometries[0]!
     geometry.bones = [geometry.bones[0]!]
     const bone = geometry.bones[0]!
     bone.inflate = 1
@@ -165,7 +170,7 @@ describe('useModelStructureCommands', () => {
     cube.pivot = [2, 3, 4]
     cube.inflate = 0
     cube.mirror = false
-    refs[1]([{ kind: 'cube', bone: 'root', index: 0 }])
+    setRefs([{ kind: 'cube', bone: 'root', index: 0 }])
     await whenSettled()
     const before = compiled(document)
     useModelStructureCommands(context).groupSelection()

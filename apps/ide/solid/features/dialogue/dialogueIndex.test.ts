@@ -4,8 +4,8 @@ import { createRoot, flush } from 'solid-js'
 import { expect, it } from 'vitest'
 import { createDialogueStudio } from '../../../app/features/dialogue/runtime/createDialogueStudio'
 import { DialogueSource } from '../../../app/features/dialogue/runtime/dialogueSource'
-import { canonicalFeatureFixture } from '../../runtime/editor/remainders/canonicalFeatureFixture'
-import { useCanonicalFeature } from '../studio/useCanonicalFeature'
+import { documentStudioFixture } from '../../runtime/editor/remainders/documentStudioFixture'
+import { useDocumentStudio } from '../studio/useDocumentStudio'
 import { DialogueGraph } from './dialogueGraph'
 
 const TAGS = ['a', 'b', 'c', 'd', 'e', 'nowhere']
@@ -77,14 +77,14 @@ it.each([1, 2, 3, 4, 5, 6, 7, 8, 193])(
       buttons: [{ name: 'n', commands: [`/dialogue change @s ${TAGS[(i + 1) % 6]}`] }]
     }))
     const source = { format_version: '1.17', 'minecraft:npc_dialogue': { scenes } }
-    const fixture = await canonicalFeatureFixture(
+    const fixture = await documentStudioFixture(
       'dialogue',
       JSON.stringify(source, null, 2),
       modelValue => ({ modelValue })
     )
     const [api, dispose] = createRoot(stop => {
-      const { props, runtime } = useCanonicalFeature(fixture.model())
-      return [createDialogueStudio(props, runtime), stop] as const
+      const feature = useDocumentStudio(fixture.model())
+      return [createDialogueStudio(feature), stop] as const
     })
     const file = api.file()
     const map = new DialogueGraph(file)
@@ -117,16 +117,17 @@ it.each([1, 2, 3, 4, 5, 6, 7, 8, 193])(
       // Saving with "format on save", which is not an undo step of its own.
       () => {
         indent = indent === 2 ? 4 : 2
-        return fixture.resource.transform(text => JSON.stringify(JSON.parse(text), null, indent), {
-          amend: true
-        })
+        return fixture.resource.edit(
+          ({ text }) => JSON.stringify(JSON.parse(text.toString()), null, indent),
+          { amend: true }
+        )
       }
     ]
     let indent = 2
     try {
       for (let step = 0; step < 150; step++) {
         const action = pick(actions.length)
-        if (action < 11) api.selectedSceneIndex[1](pick(file.items.length))
+        if (action < 11) api.setSelectedSceneIndex(pick(file.items.length))
         flush()
         await actions[action]!()
         flush()

@@ -3,7 +3,7 @@ import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createSignal } from '@solidjs/signals'
 import { trackLifetimes } from '../../test/lifetimes'
 import { createIdeDocuments } from './useIdeDocuments'
-import type { CaptureFileChangeNotifications } from '~/utils/projectOperation'
+import { captureProjectOperation, type FileChangeNotifications } from '~/utils/projectOperation'
 
 import { describe, expect, it, vi } from 'vitest'
 import { batchImageFilter, useIdePreviewServices } from './useIdePreviewServices'
@@ -62,9 +62,10 @@ function previewServices<T>(
   }: {
     documents?: ReturnType<typeof createIdeDocuments>
     indexed?: boolean
-    captureWorkspaceFileChanges?: CaptureFileChangeNotifications
+    captureWorkspaceFileChanges?: () => FileChangeNotifications
     refreshGitStatus?: () => Promise<unknown>
     scheduleWatchBuild?: (path?: string) => void
+    removeFile?: (path: string, options: { discard: boolean }) => Promise<void>
   }
 ) {
   return owned(() =>
@@ -72,9 +73,9 @@ function previewServices<T>(
       workspace: workspace as never,
       documents: documents ?? createIdeDocuments(),
       languageService: {
-        connection: createSignal(indexed ? {} : null),
-        indexReady: createSignal(indexed),
-        indexRevision: createSignal(0),
+        connection: createSignal(indexed ? {} : null)[0],
+        indexReady: createSignal(indexed)[0],
+        indexRevision: createSignal(0)[0],
         ...(captureWorkspaceFileChanges && { captureWorkspaceFileChanges })
       } as never,
       ...options
@@ -85,10 +86,16 @@ function previewServices<T>(
 function indexedPreview(opened: ReturnType<typeof project>) {
   const workspace = createTestProjectWorkspace(opened)
   const documents = createIdeDocuments()
+  const [connection, setConnection] = createSignal<unknown>({})
+  const [indexReady, setIndexReady] = createSignal(true)
+  const [indexRevision, setIndexRevision] = createSignal(0)
   const languageService = {
-    connection: createSignal<unknown>({}),
-    indexReady: createSignal(true),
-    indexRevision: createSignal(0)
+    connection,
+    setConnection,
+    indexReady,
+    setIndexReady,
+    indexRevision,
+    setIndexRevision
   }
   const services = owned(() =>
     useIdePreviewServices({
@@ -103,10 +110,16 @@ describe('useIdePreviewServices', () => {
   it('makes local IO available during indexing and keeps contexts stable when LSP attaches', async () => {
     const opened = project('cold')
     const workspace = createTestProjectWorkspace(opened)
+    const [connection, setConnection] = createSignal<unknown>(null)
+    const [indexReady, setIndexReady] = createSignal(false)
+    const [indexRevision, setIndexRevision] = createSignal(0)
     const languageService = {
-      connection: createSignal<unknown>(null),
-      indexReady: createSignal(false),
-      indexRevision: createSignal(0)
+      connection,
+      setConnection,
+      indexReady,
+      setIndexReady,
+      indexRevision,
+      setIndexRevision
     }
     const services = owned(() =>
       useIdePreviewServices({
@@ -126,7 +139,7 @@ describe('useIdePreviewServices', () => {
     await expect(particle.readBytes('RP/textures/test.png')).resolves.toEqual(new Uint8Array())
     const params = { fileType: 'geometry', path: 'RP/models/test.geo.json' }
     const pending = { ready: new Promise(() => {}) }
-    languageService.connection[1](() => pending)
+    languageService.setConnection(() => pending)
     // Never wait on the transport's unresolved seed promise for local loading:
     // until the index is ready the release answers alone, without a session.
     const { vanillaQueries } = await import('@salplabs/ide-runtime/browser')
@@ -146,8 +159,8 @@ describe('useIdePreviewServices', () => {
     expect(services.imageEditContext()).toBe(image)
     expect(services.previewAssetStore()).toBe(store)
 
-    languageService.indexReady[1](() => true)
-    languageService.indexRevision[1](previous => previous + 1)
+    languageService.setIndexReady(() => true)
+    languageService.setIndexRevision(previous => previous + 1)
     await whenSettled()
     await expect(model.requestLightningCacheData(params)).resolves.toEqual({
       identifier: ['geometry.test']
@@ -162,9 +175,9 @@ describe('useIdePreviewServices', () => {
 
   it('changes every preview revision on a vanilla release switch, keeping the contexts', async () => {
     const languageService = {
-      connection: createSignal<unknown>(null),
-      indexReady: createSignal(true),
-      indexRevision: createSignal(3)
+      connection: () => null,
+      indexReady: () => true,
+      indexRevision: createSignal(3)[0]
     }
     const services = owned(() =>
       useIdePreviewServices({
@@ -239,6 +252,16 @@ it('rejects writes from a disposed activation even when the project object is un
   await expect(previous.writeBytes!('a.png', new Uint8Array([1]))).rejects.toThrow('stale')
   expect(opened.fs.writeBytes).not.toHaveBeenCalled()
   expect(documents.controller.sources.getBytes('a.png')).toBeNull()
+})
+
+it('discards unsaved edits of a deleted file only if the editor asks for it', async () => {
+  const removeFile = vi.fn(async () => {})
+  const services = previewServices(createTestProjectWorkspace(project('delete')), { removeFile })
+  await services.projectResourceServices()!.deleteFile!('a.json', { discard: false })
+  expect(removeFile).toHaveBeenLastCalledWith('a.json', { discard: false })
+  // Studios undo the creation of a file this way, after they compared its contents.
+  await services.modelPreviewContext()!.removeFile!('a.json')
+  expect(removeFile).toHaveBeenLastCalledWith('a.json', { discard: true })
 })
 
 it.each([false, true])(
@@ -319,6 +342,59 @@ it('shows a studio text write in a clean open editor, so the next read is not st
   await model.writeText!('RP/entity/demo.json', '{"new":true}')
   await expect(model.readText('RP/entity/demo.json')).resolves.toBe('{"new":true}')
   expect(documents.getResource('RP/entity/demo.json')?.dirty.value).toBe(false)
+  await documents.getResource('RP/entity/demo.json')!.undo()
+  await expect(model.readText('RP/entity/demo.json')).resolves.toBe('{"old":true}')
+  await documents.dispose()
+})
+
+it('does not replace a draft typed while a studio write waits for its path', async () => {
+  const opened = project('pending-editor')
+  const documents = createIdeDocuments()
+  const path = 'RP/entity/demo.json'
+  documents.open({ path, content: '{}' })
+  const file = documents.getResource(path)!
+  await file.flush()
+  const services = previewServices(createTestProjectWorkspace(opened), {
+    documents,
+    captureWorkspaceFileChanges: () => async () => undefined
+  })
+  const wait = Promise.withResolvers<void>()
+  const prior = documents.controller.write(path, () => wait.promise)
+  const pending = services.modelPreviewContext()!.writeText!(path, '{"new":true}')
+  await file.commit('{"mine":true}')
+  wait.resolve()
+  await prior
+  await expect(pending).rejects.toThrow(path)
+  expect(opened.fs.writeText).not.toHaveBeenCalled()
+  expect(file.snapshot()).toMatchObject({ dirty: true, source: '{"mine":true}' })
+  await documents.dispose()
+})
+
+it('publishes a studio write and keeps what somebody typed during it', async () => {
+  const opened = {
+    ...project('typed-during-write'),
+    session: { applyChanges: vi.fn(async () => undefined) }
+  }
+  const documents = createIdeDocuments()
+  const path = 'RP/entity/demo.json'
+  documents.open({ path, content: '{}' })
+  const file = documents.getResource(path)!
+  await file.flush()
+  const published = vi.fn(async () => undefined)
+  const services = previewServices(createTestProjectWorkspace(opened), {
+    documents,
+    captureWorkspaceFileChanges: () => published
+  })
+  opened.fs.writeText.mockImplementationOnce(async () => {
+    await file.commit('{"mine":true}')
+  })
+  await services.modelPreviewContext()!.writeText!(path, '{"new":true}')
+  expect(published).toHaveBeenCalledWith(path, '{"new":true}', undefined)
+  expect(file.snapshot()).toMatchObject({
+    dirty: true,
+    source: '{"mine":true}',
+    sourceConflict: true
+  })
   await documents.dispose()
 })
 
@@ -343,12 +419,16 @@ it('drops clean byte caches on disk notifications while keeping unsaved edits', 
   const documents = createIdeDocuments()
   documents.controller.sources.setDocument('a.png', new Uint8Array([1]))
   documents.controller.sources.set('b.png', new Uint8Array([2]))
-  const services = previewServices(createTestProjectWorkspace(opened), {
+  const workspace = createTestProjectWorkspace(opened)
+  const services = previewServices(workspace, {
     documents,
     captureWorkspaceFileChanges: () => vi.fn(async () => {})
   })
-  await services.notifyWorkspaceFileChange('a.png', '')
-  await services.notifyWorkspaceFileChange('b.png', '')
+  const notify = services.publisher.captureFileChangeNotifications(
+    captureProjectOperation(workspace.currentProject as never, documents)!
+  )
+  await notify('a.png', '')
+  await notify('b.png', '')
   await expect(services.imageEditContext()!.readBytes('a.png')).resolves.toEqual(
     new Uint8Array([3])
   )
@@ -368,7 +448,10 @@ it('does not emit an old project notification after an awaited language update',
         finish = resolve
       })
   })
-  const notification = services.notifyWorkspaceFileChange('a.json', '{"old":true}')
+  const notify = services.publisher.captureFileChangeNotifications(
+    captureProjectOperation(workspace.currentProject as never, documents)!
+  )
+  const notification = notify('a.json', '{"old":true}')
   workspace.select(() => project('new'))
   const changed = vi.fn()
   services.modelPreviewContext()!.subscribeAssetChanges!(changed)
@@ -398,7 +481,11 @@ it('keeps the neutral resource port within its captured project across awaited r
   workspace.select(() => project('replacement'))
   finish(new Uint8Array([1]))
   await expect(pendingRead).rejects.toThrow('stale')
-  services.emitAssetChange({ path: 'RP/a.png', kind: 'texture', content: new Uint8Array([9]) })
+  services.publisher.emitAssetChange({
+    path: 'RP/a.png',
+    kind: 'texture',
+    content: new Uint8Array([9])
+  })
   expect(bytesChanged).not.toHaveBeenCalled()
   expect(sourceChanged).not.toHaveBeenCalled()
   await expect(resources.readText!('RP/a.json')).rejects.toThrow('stale')
@@ -415,7 +502,7 @@ it('reports a changed file to its editor from disk, not from the unsaved buffer'
   documents.controller.sources.setDocument('RP/a.png', new Uint8Array([1]), true)
   const changed = vi.fn()
   const stop = services.projectResourceServices()!.subscribeBytes!('RP/a.png', changed)
-  services.emitAssetChange({ path: 'RP/a.png', kind: 'texture' })
+  services.publisher.emitAssetChange({ path: 'RP/a.png', kind: 'texture' })
   await vi.waitFor(() => expect(changed).toHaveBeenCalledWith(new Uint8Array([7])))
   stop()
   await documents.dispose()
@@ -491,7 +578,7 @@ it('revokes Particle index results and subscriptions with the owning activation'
   await documents.dispose()
   finish({ identifier: ['old'] })
   await expect(pending).rejects.toThrow('stale')
-  services.emitAssetChange({ path: 'RP/particles/next.json', kind: 'particle' })
+  services.publisher.emitAssetChange({ path: 'RP/particles/next.json', kind: 'particle' })
   expect(changes).not.toHaveBeenCalled()
   await expect(context.requestLightningCacheData({ fileType: 'particle' })).rejects.toThrow('stale')
   stop()
@@ -556,7 +643,7 @@ it.each([false, true])(
     if (fails) reject(failure)
     else resolve()
     await result
-    expect(next.palettes[0]()).toEqual([])
+    expect(next.palettes()).toEqual([])
     expect(refreshGitStatus).not.toHaveBeenCalled()
     await documents.dispose()
   }
@@ -565,10 +652,14 @@ it.each([false, true])(
 it('never queues all-group queries without a current indexed project connection', async () => {
   requests.groups.mockClear()
   const workspace = createTestProjectWorkspace<ReturnType<typeof project> | null>(project('cold'))
+  const [connection, setConnection] = createSignal<unknown>({ ready: new Promise(() => {}) })
+  const [indexReady, setIndexReady] = createSignal(false)
   const languageService = {
-    connection: createSignal<unknown>({ ready: new Promise(() => {}) }),
-    indexReady: createSignal(false),
-    indexRevision: createSignal(0)
+    connection,
+    setConnection,
+    indexReady,
+    setIndexReady,
+    indexRevision: createSignal(0)[0]
   }
   const services = owned(() =>
     useIdePreviewServices({
@@ -578,10 +669,10 @@ it('never queues all-group queries without a current indexed project connection'
     })
   )
   await expect(services.requestFeatureGroups()).resolves.toEqual([])
-  languageService.indexReady[1](() => true)
-  languageService.connection[1](() => null)
+  languageService.setIndexReady(() => true)
+  languageService.setConnection(() => null)
   await expect(services.requestFeatureGroups()).resolves.toEqual([])
-  languageService.connection[1](() => ({}))
+  languageService.setConnection(() => ({}))
   workspace.select(() => null)
   await expect(services.requestFeatureGroups()).resolves.toEqual([])
   expect(requests.groups).not.toHaveBeenCalled()
@@ -608,12 +699,12 @@ it.each([
   const pending = services.requestFeatureGroups()
   if (replacement === 'project') workspace.select(() => ({ ...opened }))
   else if (replacement === 'activation') documents.controller.reset()
-  else if (replacement === 'connection') languageService.connection[1](() => ({}))
-  else if (replacement === 'revision') languageService.indexRevision[1](previous => previous + 1)
+  else if (replacement === 'connection') languageService.setConnection(() => ({}))
+  else if (replacement === 'revision') languageService.setIndexRevision(previous => previous + 1)
   else if (replacement === 'session') opened.session = {}
   else if (replacement === 'storage')
     await documents.controller.write('BP/saved.json', async () => {})
-  else languageService.indexReady[1](() => false)
+  else languageService.setIndexReady(() => false)
   finish([{ seedPath: 'old.json', members: [] }])
   await expect(pending).rejects.toThrow('stale')
   await documents.dispose()
@@ -634,7 +725,7 @@ it('joins only current saved-build imports and updates their availability withou
   }))
   const opened = { ...project('imports'), session: { dependencyGraph: snapshot } }
   const { documents, services } = indexedPreview(opened)
-  expect(services.featureImportsState[0]()).toBe('not-built')
+  expect(services.featureImportsState()).toBe('not-built')
   const current = await services.requestFeatureGroups()
   expect(current[0]!.members).toContainEqual({
     path: 'BP/shared/base.json',
@@ -642,12 +733,12 @@ it('joins only current saved-build imports and updates their availability withou
     role: 'imported',
     identifiers: []
   })
-  expect(services.featureImportsState[0]()).toBe('ready')
+  expect(services.featureImportsState()).toBe('ready')
   snapshot.mockResolvedValue({ built: true, current: false, nodes: [] })
   expect(await services.requestFeatureGroups()).toEqual(groups)
-  expect(services.featureImportsState[0]()).toBe('stale')
+  expect(services.featureImportsState()).toBe('stale')
   await documents.clear()
-  expect(services.featureImportsState[0]()).toBe('not-built')
+  expect(services.featureImportsState()).toBe('not-built')
   await documents.dispose()
 })
 
@@ -688,9 +779,9 @@ it('keeps the newest saved-build import status when same-index queries complete 
   const workspace = createTestProjectWorkspace(opened)
   const documents = createIdeDocuments()
   const languageService = {
-    connection: createSignal<unknown>({}),
-    indexReady: createSignal(true),
-    indexRevision: createSignal(7)
+    connection: createSignal<unknown>({})[0],
+    indexReady: () => true,
+    indexRevision: createSignal(7)[0]
   }
   const services = owned(() =>
     useIdePreviewServices({
@@ -705,12 +796,12 @@ it('keeps the newest saved-build import status when same-index queries complete 
   finishNewGroups([{ seedPath: 'BP/entities/new.json', members: [] }])
   finishNewGraph({ built: true, current: true, nodes: [] })
   await expect(latest).resolves.toEqual([{ seedPath: 'BP/entities/new.json', members: [] }])
-  expect(services.featureImportsState[0]()).toBe('ready')
+  expect(services.featureImportsState()).toBe('ready')
   finishOldGroups([{ seedPath: 'BP/entities/old.json', members: [] }])
   finishOldGraph({ built: false, current: false, nodes: [] })
   await rejectedOld
-  expect(services.featureImportsState[0]()).toBe('ready')
-  expect(languageService.indexRevision[0]()).toBe(7)
+  expect(services.featureImportsState()).toBe('ready')
+  expect(languageService.indexRevision()).toBe(7)
   await documents.dispose()
 })
 
@@ -729,7 +820,9 @@ it('batches captured language publication while preserving asset policy and proj
   const changed = vi.fn()
   services.modelPreviewContext()!.subscribeAssetChanges!(changed)
   documents.controller.sources.setDocument('a.json', new Uint8Array([1]), false)
-  const notify = services.captureFileChangeNotifications()
+  const notify = services.publisher.captureFileChangeNotifications(
+    captureProjectOperation(workspace.currentProject as never, documents)!
+  )
   const changes = [
     { path: 'a.json', source: '{}' },
     { path: 'b.json', source: '{}' }
@@ -780,6 +873,14 @@ describe('project resource createText', () => {
     const resources = services.projectResourceServices()!
     return { files, fs, opened, notify, scheduleWatchBuild, documents, resources }
   }
+
+  it('retires old create commands even when the same project opens again', async () => {
+    const test = harness()
+    test.documents.controller.reset()
+    await expect(test.resources.createText!(path, '{}')).rejects.toThrow(/stale/)
+    expect(test.fs.writeBytes).not.toHaveBeenCalled()
+    await test.documents.dispose()
+  })
 
   it('refuses a path open unsaved in an editor before writing', async () => {
     const test = harness()
@@ -865,7 +966,8 @@ it('publishes background drafts to model and particle views before indexing, eve
   const request = vi.fn((_callback: FrameRequestCallback) => 1)
   vi.stubGlobal('requestAnimationFrame', request)
   try {
-    const services = previewServices(createTestProjectWorkspace(project('drafts')), {
+    const workspace = createTestProjectWorkspace(project('drafts'))
+    const services = previewServices(workspace, {
       documents,
       captureWorkspaceFileChanges: () => vi.fn(async () => {})
     })
@@ -875,10 +977,12 @@ it('publishes background drafts to model and particle views before indexing, eve
     const stopModel = services.modelPreviewContext()!.subscribeAssetChanges!(model)
     const stopParticles = services.particlePreviewContext()!.subscribeAssetChanges!(particles)
     const resource = documents.getResource(path)!
-    const notify = services.captureFileChangeNotifications()
-    await resource.commitSource('{"n":1}', { deferParse: true })
+    const notify = services.publisher.captureFileChangeNotifications(
+      captureProjectOperation(workspace.currentProject as never, documents)!
+    )
+    await resource.commit('{"n":1}', { allowInvalid: true, deferParse: true })
     await notify(path, '{"n":1}', { overlay: true })
-    await resource.commitSource('{"n":2}', { deferParse: true })
+    await resource.commit('{"n":2}', { allowInvalid: true, deferParse: true })
     expect(model).not.toHaveBeenCalled()
     expect(request).toHaveBeenCalledOnce()
     request.mock.calls[0]![0](1)

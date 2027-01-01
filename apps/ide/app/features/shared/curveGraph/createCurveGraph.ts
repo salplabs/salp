@@ -1,10 +1,10 @@
-import { untrack } from '@solidjs/signals'
 import {
-  createMemo as computed,
-  onCleanup as onBeforeUnmount,
-  onSettled as onMounted,
-  createSignal as ref,
-  createEffect
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  onSettled,
+  untrack
 } from '@solidjs/signals'
 import {
   graphValueRange,
@@ -86,12 +86,12 @@ export function createCurveGraph(graph: CurveGraphInput) {
   type Side = 'left' | 'right'
   const PAD_X = 36
   const PAD_Y = 10
-  const host = ref<HTMLElement | null>(null)
-  const size = ref({ width: 600, height: 160 })
-  const visible = ref<[boolean, boolean, boolean]>([true, true, true])
+  const [host, setHost] = createSignal<HTMLElement | null>(null)
+  const [size, setSize] = createSignal({ width: 600, height: 160 })
+  const [visible, setVisible] = createSignal<[boolean, boolean, boolean]>([true, true, true])
   type Capture = { element: Element; pointer: number }
   type Range = { min: number; max: number }
-  const drag = ref<
+  const [drag, setDrag] = createSignal<
     | (Capture & {
         from: number
         to: number
@@ -108,7 +108,7 @@ export function createCurveGraph(graph: CurveGraphInput) {
       })
     | null
   >(null)
-  const handleDrag = ref<
+  const [handleDrag, setHandleDrag] = createSignal<
     | (Capture & {
         time: number
         axis: Axis
@@ -126,13 +126,13 @@ export function createCurveGraph(graph: CurveGraphInput) {
     | null
   >(null)
   let observer: ResizeObserver | null = null
-  onMounted(() =>
+  onSettled(() =>
     untrack(() => {
-      const hostValue1 = host[0]()
+      const hostValue1 = host()
       if (!hostValue1 || typeof ResizeObserver === 'undefined') return
       observer = new ResizeObserver(([entry]) => {
         if (entry)
-          size[1]({
+          setSize({
             width: Math.max(120, entry.contentRect.width),
             height: Math.max(80, entry.contentRect.height)
           })
@@ -145,10 +145,10 @@ export function createCurveGraph(graph: CurveGraphInput) {
       capture.element.releasePointerCapture(capture.pointer)
   }
   function cancelDrag() {
-    const key = drag[0]()
-    const handle = handleDrag[0]()
-    drag[1](null)
-    handleDrag[1](null)
+    const key = drag()
+    const handle = handleDrag()
+    setDrag(null)
+    setHandleDrag(null)
     release(key)
     release(handle)
   }
@@ -157,17 +157,17 @@ export function createCurveGraph(graph: CurveGraphInput) {
     () => untrack(cancelDrag),
     { defer: true }
   )
-  onBeforeUnmount(() => {
+  onCleanup(() => {
     observer?.disconnect()
     cancelDrag()
   })
-  const span = computed(() => Math.max(graph.duration, 0.05))
-  const selectedKey = computed(
+  const span = createMemo(() => Math.max(graph.duration, 0.05))
+  const selectedKey = createMemo(
     () => graph.keys[selectedCurveKeyIndex(graph.keys, graph.selectedTime)]
   )
-  const liveRange = computed(() => {
+  const liveRange = createMemo(() => {
     const values: Array<number | null> = []
-    const shown = (axis: number) => axis < graph.axes.length && visible[0]()[axis]
+    const shown = (axis: number) => axis < graph.axes.length && visible()[axis]
     for (const sample of graph.samples?.values ?? [])
       sample?.forEach((value, axis) => {
         if (shown(axis)) values.push(value)
@@ -182,37 +182,37 @@ export function createCurveGraph(graph: CurveGraphInput) {
       })
     return graphValueRange(values)
   })
-  const range = computed(() => drag[0]()?.range ?? handleDrag[0]()?.range ?? liveRange())
+  const range = createMemo(() => drag()?.range ?? handleDrag()?.range ?? liveRange())
   function x(time: number) {
-    return PAD_X + (time / span()) * (size[0]().width - PAD_X - 8)
+    return PAD_X + (time / span()) * (size().width - PAD_X - 8)
   }
   function y(value: number) {
     const rangeValue2 = range()
     return (
       PAD_Y +
       (1 - (value - rangeValue2.min) / (rangeValue2.max - rangeValue2.min)) *
-        (size[0]().height - PAD_Y * 2)
+        (size().height - PAD_Y * 2)
     )
   }
   function timeAtX(pixel: number) {
     const spanValue3 = span()
     return Math.min(
       spanValue3,
-      Math.max(0, ((pixel - PAD_X) / (size[0]().width - PAD_X - 8)) * spanValue3)
+      Math.max(0, ((pixel - PAD_X) / (size().width - PAD_X - 8)) * spanValue3)
     )
   }
   function displayTime(key: GraphKeyframe) {
-    const dragValue4 = drag[0]()
+    const dragValue4 = drag()
     return dragValue4?.from === key.time ? dragValue4.to : key.time
   }
   function keyValue(key: GraphKeyframe, axis: Axis): number | null {
-    const dragValue5 = drag[0]()
+    const dragValue5 = drag()
     return dragValue5?.from === key.time && dragValue5.axis === axis
       ? dragValue5.value
       : key.value[axis]
   }
   function handleOffset(key: GraphKeyframe, axis: Axis, side: Side) {
-    const current = handleDrag[0]()
+    const current = handleDrag()
     if (current?.time === key.time && current.axis === axis) {
       const sign = current.side === side ? 1 : key.bezier?.linked ? -1 : 0
       if (sign) return { time: sign * current.offsetTime, value: sign * current.offsetValue }
@@ -240,7 +240,7 @@ export function createCurveGraph(graph: CurveGraphInput) {
   function handleValue(key: GraphKeyframe, axis: Axis, side: Side) {
     return key.value[axis]! + handleOffset(key, axis, side).value
   }
-  const valueTicks = computed(() => {
+  const valueTicks = createMemo(() => {
     const rangeValue6 = range()
     const raw = (rangeValue6.max - rangeValue6.min) / 4
     const magnitude = 10 ** Math.floor(Math.log10(raw))
@@ -255,7 +255,7 @@ export function createCurveGraph(graph: CurveGraphInput) {
       ticks.push(Number(value.toFixed(6)))
     return ticks
   })
-  const timeTicks = computed(() => {
+  const timeTicks = createMemo(() => {
     const spanValue7 = span()
     const raw = spanValue7 / 6
     const magnitude = 10 ** Math.floor(Math.log10(raw))
@@ -265,7 +265,7 @@ export function createCurveGraph(graph: CurveGraphInput) {
     for (let time = 0; time <= spanValue7 + 1e-9; time += step) ticks.push(Number(time.toFixed(4)))
     return ticks
   })
-  const previewKeys = computed(() =>
+  const previewKeys = createMemo(() =>
     graph.keys
       .map(key => {
         const bezier = key.bezier
@@ -293,13 +293,13 @@ export function createCurveGraph(graph: CurveGraphInput) {
       .sort((a, b) => a.time - b.time)
   )
   /** What the format computes for the keys as they are dragged, when it can. */
-  const samples = computed(() =>
-    (drag[0]() || handleDrag[0]()) && graph.resample ? graph.resample(previewKeys()) : graph.samples
+  const samples = createMemo(() =>
+    (drag() || handleDrag()) && graph.resample ? graph.resample(previewKeys()) : graph.samples
   )
-  const curves = computed(() =>
+  const curves = createMemo(() =>
     graph.axes.map((_, axis) => {
       const shown = samples()
-      if (!visible[0]()[axis] || !shown) return []
+      if (!visible()[axis] || !shown) return []
       const segments: string[] = []
       let current: string[] = []
       shown.times.forEach((time, index) => {
@@ -310,7 +310,7 @@ export function createCurveGraph(graph: CurveGraphInput) {
         const b = previewKeysValue8[right]
         if (
           !graph.resample &&
-          (handleDrag[0]() || drag[0]()) &&
+          (handleDrag() || drag()) &&
           a &&
           b &&
           (a.handles || b.handles) &&
@@ -373,7 +373,7 @@ export function createCurveGraph(graph: CurveGraphInput) {
     const element = event.currentTarget as Element
     element.setPointerCapture(event.pointerId)
     const value = axis === null ? 0 : (key.value[axis] ?? 0)
-    drag[1]({
+    setDrag({
       element,
       pointer: event.pointerId,
       from: key.time,
@@ -387,11 +387,11 @@ export function createCurveGraph(graph: CurveGraphInput) {
       value,
       range: { ...liveRange() },
       span: span(),
-      width: size[0]().width
+      width: size().width
     })
   }
   function onKeyPointerMove(event: PointerEvent) {
-    const previous = drag[0]()
+    const previous = drag()
     if (!previous || previous.pointer !== event.pointerId) return
     const current = { ...previous }
     const dx = event.clientX - current.startX
@@ -416,15 +416,15 @@ export function createCurveGraph(graph: CurveGraphInput) {
     ) {
       const next =
         current.startValue -
-        ((dy * (current.range.max - current.range.min)) / (size[0]().height - PAD_Y * 2)) * fine
+        ((dy * (current.range.max - current.range.min)) / (size().height - PAD_Y * 2)) * fine
       current.value = graph.roundValue?.(next, event.altKey) ?? Number(next.toFixed(2))
     }
-    drag[1](current)
+    setDrag(current)
   }
   function onKeyPointerUp(event: PointerEvent) {
-    const current = drag[0]()
+    const current = drag()
     if (!current || current.pointer !== event.pointerId) return
-    drag[1](null)
+    setDrag(null)
     release(current)
     if (current.from !== current.to || current.startValue !== current.value)
       graph.commitKey({
@@ -443,7 +443,7 @@ export function createCurveGraph(graph: CurveGraphInput) {
     const element = event.currentTarget as Element
     element.setPointerCapture(event.pointerId)
     const offset = handleOffset(key, axis, side)
-    handleDrag[1]({
+    setHandleDrag({
       element,
       pointer: event.pointerId,
       time: key.time,
@@ -457,11 +457,11 @@ export function createCurveGraph(graph: CurveGraphInput) {
       offsetValue: offset.value,
       range: { ...liveRange() },
       span: span(),
-      width: size[0]().width
+      width: size().width
     })
   }
   function onHandlePointerMove(event: PointerEvent) {
-    const previous = handleDrag[0]()
+    const previous = handleDrag()
     if (!previous || previous.pointer !== event.pointerId) return
     const current = { ...previous }
     const key = graph.keys.find(key => key.time === current.time)!
@@ -480,16 +480,16 @@ export function createCurveGraph(graph: CurveGraphInput) {
       (
         current.startValue -
         (((event.clientY - current.startY) * (current.range.max - current.range.min)) /
-          (size[0]().height - PAD_Y * 2)) *
+          (size().height - PAD_Y * 2)) *
           (event.shiftKey ? 0.1 : 1)
       ).toFixed(4)
     )
-    handleDrag[1](current)
+    setHandleDrag(current)
   }
   function onHandlePointerUp(event: PointerEvent) {
-    const current = handleDrag[0]()
+    const current = handleDrag()
     if (!current || current.pointer !== event.pointerId) return
-    handleDrag[1](null)
+    setHandleDrag(null)
     release(current)
     if (current.startTime !== current.offsetTime || current.startValue !== current.offsetValue)
       graph.commitHandle(current.time, current.axis, current.side, {
@@ -498,21 +498,22 @@ export function createCurveGraph(graph: CurveGraphInput) {
       })
   }
   function onBackgroundPointerDown(event: PointerEvent) {
-    const hostValue9 = host[0]()
+    const hostValue9 = host()
     if (event.button !== 0 || !hostValue9 || graph.currentTime === null) return
     graph.seek(Number(timeAtX(event.clientX - hostValue9.getBoundingClientRect().left).toFixed(2)))
   }
   /** Double-click adds a key on the curve. */
   function onBackgroundDoubleClick(event: MouseEvent) {
-    const element = host[0]()
+    const element = host()
     if (graph.locked || !element) return
     graph.addKey?.(timeAtX(event.clientX - element.getBoundingClientRect().left))
   }
   return {
     PAD_X,
-    host,
+    setHost,
     size,
     visible,
+    setVisible,
     drag,
     cancelDrag,
     span,

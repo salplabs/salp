@@ -1,5 +1,5 @@
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
-import { createMemo, createSignal } from '@solidjs/signals'
+import { createMemo } from '@solidjs/signals'
 import { afterEach, expect, it, vi } from 'vite-plus/test'
 import { ideContributions } from '~/workbench/editor/ideComposition'
 import { installFeatures } from '../../test/installFeatures'
@@ -46,11 +46,11 @@ it('routes plain opens through the chosen workflow while Open With still runs th
     workspace: project as never,
     documents,
     panels: { showPanel: vi.fn() } as never,
-    languageService: { connection: createSignal(null) } as never,
+    languageService: { connection: () => null } as never,
     modelPreviewContext: createMemo(() => null),
     textureContext: createMemo(() => null),
     requestFeatureGroup: async () => ({}),
-    editor: createSignal(null)[0]
+    editor: () => null
   })
   try {
     await openers.openExplorerFile('RP/particles/a.json')

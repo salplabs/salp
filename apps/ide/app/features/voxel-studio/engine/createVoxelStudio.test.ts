@@ -122,9 +122,9 @@ describe('world studio commits', () => {
     )
     const open = async (viewState?: Record<string, unknown>) => {
       const { studio } = mountStudio(viewState)
-      studio.canvas[1](document.createElement('canvas'))
-      studio.viewport[1](document.createElement('div'))
-      await vi.waitFor(() => expect(studio.ready[0](), message()?.title).toBe(true))
+      studio.setCanvas(document.createElement('canvas'))
+      studio.setViewport(document.createElement('div'))
+      await vi.waitFor(() => expect(studio.ready(), message()?.title).toBe(true))
       return studio
     }
     const first = await open()
@@ -144,9 +144,9 @@ describe('world studio commits', () => {
       }
     )
     const { studio } = mountStudio({}, () => 'Loading')
-    studio.canvas[1](document.createElement('canvas'))
-    studio.viewport[1](document.createElement('div'))
-    await vi.waitFor(() => expect(studio.ready[0]()).toBe(true))
+    studio.setCanvas(document.createElement('canvas'))
+    studio.setViewport(document.createElement('div'))
+    await vi.waitFor(() => expect(studio.ready()).toBe(true))
     expect(studio.persistTransientState().camera ?? null).toBeNull()
   })
 
@@ -161,10 +161,10 @@ describe('world studio commits', () => {
     const { studio } = mountStudio()
     const canvas = document.createElement('canvas')
     studio.setTool('select')
-    studio.canvas[1](canvas)
-    studio.viewport[1](document.createElement('div'))
+    studio.setCanvas(canvas)
+    studio.setViewport(document.createElement('div'))
     await flushPromises()
-    await vi.waitFor(() => expect(studio.ready[0](), message()?.title).toBe(true))
+    await vi.waitFor(() => expect(studio.ready(), message()?.title).toBe(true))
     const press = (clientX: number) =>
       canvas.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, clientX }))
     const send = (type: string, pointerId: number, clientX: number) =>
@@ -199,10 +199,10 @@ describe('world studio commits', () => {
     studio.setSelection(null)
     studio.setTool('pencil')
     studio.chooseBlock({ name: 'minecraft:stone', states: {}, version: 1 })
-    studio.canvas[1](canvas)
-    studio.viewport[1](document.createElement('div'))
+    studio.setCanvas(canvas)
+    studio.setViewport(document.createElement('div'))
     await flushPromises()
-    await vi.waitFor(() => expect(studio.ready[0]()).toBe(true))
+    await vi.waitFor(() => expect(studio.ready()).toBe(true))
     const send = (type: string, clientX: number, button: number, buttons: number) =>
       (type === 'pointerdown' ? canvas : window).dispatchEvent(
         new PointerEvent(type, { pointerId: 1, clientX, button, buttons })
@@ -240,7 +240,7 @@ describe('world studio commits', () => {
     await flushPromises()
     expect(source.apply).not.toHaveBeenCalled()
     expect(studio.persistTransientState().selection).toEqual({ min: cell, max: cell })
-    expect(studio.placement[0]()?.anchor.x).toBe(cell.x + 1)
+    expect(studio.placement()?.anchor.x).toBe(cell.x + 1)
     expect(message()?.title).toContain('editable area')
   })
 
@@ -248,7 +248,7 @@ describe('world studio commits', () => {
     const { studio, source } = mountStudio()
     const count = 4000
     const block = { name: 'minecraft:stone', states: {}, version: 1 }
-    studio.placement[1]({
+    studio.setPlacement({
       label: 'Move',
       follow: false,
       clear: { min: { x: 0, y: 0, z: 0 }, max: { x: count - 1, y: 0, z: 0 } },
@@ -414,14 +414,14 @@ describe('world studio commits', () => {
       flushed = true
     })
     await Promise.resolve()
-    expect(studio.busy[0]()).toBe(true)
+    expect(studio.busy()).toBe(true)
     expect(source.apply).not.toHaveBeenCalled()
     expect(source.redo).not.toHaveBeenCalled()
     expect(flushed).toBe(false)
     finishUndo(true)
     await Promise.all([undo, paint, redo, flush])
     expect(order).toEqual(['undo', 'paint', 'redo'])
-    expect(studio.busy[0]()).toBe(false)
+    expect(studio.busy()).toBe(false)
     expect(flushed).toBe(true)
   })
 })

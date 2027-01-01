@@ -39,13 +39,13 @@ mod native {
 
     use camino::{Utf8Path, Utf8PathBuf};
     use salp_cache::CacheCatalog;
-    use salp_fs::{canonical_path_str, is_within, PathKey, PathMapExt, ProjectFs};
+    use salp_fs::{canonical_path_str, is_within, PathKey, PathMapExt, PathStr, ProjectFs};
     use salp_project_config::ProjectConfig;
     use serde::{Deserialize, Serialize};
 
     use super::super::outside;
     use super::super::session::BuildHost;
-    use super::super::stamp::{self, TrustedInput, TrustedSources, STAMP_VERSION};
+    use super::super::stamp::{self, TrustedSources, STAMP_VERSION};
     use super::super::types::{BuildOptions, BuildPipeline, BuildStats};
     use super::ColdScope;
     use crate::cache::{CachedOutput, OutputTimes};
@@ -105,7 +105,7 @@ mod native {
     /// A change in the bundled pack files can expose an output or a warning
     /// about a script whose pack has no script module.
     fn bundled<'a>(host: &'a BuildHost, entry: &Utf8Path) -> impl Iterator<Item = &'a str> {
-        let graph = host.capture.script_graph(entry);
+        let graph = host.record.inputs().script_graph(entry);
         let sources = graph.into_iter().flat_map(|graph| graph.bundled_sources());
         sources
             .filter(move |path| outside::in_packs(host, path))
@@ -158,12 +158,14 @@ mod native {
             module.outputs.dedup();
         }
         let scripts = host
-            .capture
-            .script_observations()
-            .map(|(entry, observed)| {
+            .record
+            .inputs()
+            .script_reads()
+            .map(|(entry, reads)| {
                 (
                     entry.as_str().to_owned(),
-                    observed
+                    reads
+                        .probes
                         .iter()
                         .map(|(path, subtree)| (path.to_string(), *subtree))
                         .collect(),
@@ -184,11 +186,8 @@ mod native {
         let store = CacheCatalog::project().build();
         let fs = host.source_fs.as_ref();
         let name = graph_name(&host.options);
-        // Plugins may read files without recording an import, so only a graph
-        // without them says everything a change affects.
-        match key.filter(|_| {
-            eligible(&host.config, &host.options, pipeline) && host.graph_is_recorded(pipeline)
-        }) {
+        // There is only a key if the stamp covers everything the build read.
+        match key.filter(|_| eligible(&host.config, &host.options, pipeline)) {
             Some(key) => {
                 let _ = store
                     .save_versioned(fs, &name, STAMP_VERSION, key, &graph_of(host))
@@ -420,7 +419,7 @@ mod native {
         if plan.recorded.rules != host.exclusions.ignore().rules_key() {
             return true;
         }
-        let sources = host.capture.file_states().as_map().iter();
+        let sources = host.record.inputs().file_states().as_map().iter();
         sources
             .filter(|(path, _)| !plan.scope.emit.contains(*path))
             .any(|(path, read)| {
@@ -465,37 +464,26 @@ mod native {
         pipeline: &dyn BuildPipeline,
         stats: &BuildStats,
         plan: PartialPlan,
-        read_started_ns: u128,
     ) {
         let scope = &plan.scope;
         let store = CacheCatalog::project().build();
         let fs = host.source_fs.as_ref();
         let graph_name = graph_name(&host.options);
-        let loaded = stamp::trusted_inputs(host, read_started_ns);
-        let found = if stats.warnings.is_empty() && host.graph_is_recorded(pipeline) {
+        let loaded = if stats.warnings.is_empty() {
             let discovered = |path: &Utf8Path| plan.discovered.contains_path(path);
-            outside::observed(host, &discovered, read_started_ns)
-                .await
-                .and_then(|found| outside::merged(plan.recorded.outside, found))
+            stamp::trusted_sources(host, pipeline, &discovered).await
         } else {
             None
         };
-        let merged = loaded.zip(found).map(|(loaded, outside)| {
-            let mut loaded = loaded
-                .into_iter()
-                .map(|input| (input.path.clone(), input))
-                .collect::<BTreeMap<_, _>>();
-            let files = plan
-                .recorded
-                .files
-                .into_iter()
-                .map(|input| loaded.remove(&input.path).unwrap_or(input))
-                .collect::<Vec<TrustedInput>>();
-            TrustedSources {
-                files,
-                outside,
-                rules: plan.recorded.rules,
+        let merged = loaded.and_then(|loaded| {
+            let mut sources = plan.recorded;
+            sources.outside = outside::merged(sources.outside, loaded.outside)?;
+            // `discovered` has the index of each file in `sources`.
+            for input in loaded.files {
+                let &index = plan.discovered.get(PathStr::new(&input.path))?;
+                sources.files[index] = input;
             }
+            Some(sources)
         });
         let Some(sources) = merged else {
             // Something read now can't be trusted by metadata yet: build fully next time.

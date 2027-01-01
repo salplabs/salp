@@ -7,7 +7,7 @@ import {
   captureProjectOperation,
   type CaptureFileChangeNotifications
 } from '~/utils/projectOperation'
-import { dispatchWorkspaceMutations } from '~/utils/workspaceEvents'
+import { fileEvents, writeEntries } from '~/utils/projectFiles'
 import type { IdeDocuments } from './useIdeDocuments'
 import type { LanguageOperationOwner, UseLanguageServiceOptions } from './useLanguageService'
 
@@ -157,59 +157,45 @@ export function createProjectLanguageOperations(options: {
       if (isReadonlyResourcePath(path)) return false
       const operation = capture(owner)
       if (!operation?.isCurrent()) return false
-      const notify = options.captureFileChangeNotifications()
+      const { publish } = fileEvents(operation, options.captureFileChangeNotifications)
       try {
-        if (input?.overwrite) await operation.fs.writeText(path, '')
-        else await operation.fs.createFile(path, '')
-      } catch {
-        const exists = !input?.overwrite && operation.fs.exists(path).catch(() => false)
-        return (await exists) && input?.ignoreIfExists ? 'ignored' : false
-      }
-      try {
-        await dispatchWorkspaceMutations(
+        await writeEntries(
+          operation,
+          documents,
           {
-            session: operation.project.session,
-            fs: operation.fs,
-            isCurrent: operation.isCurrent,
-            notifyLsp: (changedPath, source, revision) => notify(changedPath, source, { revision })
+            kind: 'create',
+            path,
+            content: '',
+            mode: input?.overwrite ? 'overwrite' : undefined
           },
-          [{ kind: 'add', path, content: '' }]
+          async changes => {
+            // The file already exists, so a failed refresh must not stop the edit that fills it.
+            try {
+              await publish(changes)
+            } catch (error) {
+              if (operation.isCurrent())
+                console.warn('[salp] Could not publish file creation.', error)
+            }
+          }
         )
-      } catch (error) {
-        // The file already exists on disk. A failed notification must not cause
-        // the language client to abandon the edit that fills the new file.
-        if (operation.isCurrent()) console.warn('[salp] Could not publish file creation.', error)
+        return operation.isCurrent()
+      } catch {
+        if (!operation.isCurrent() || input?.overwrite || !input?.ignoreIfExists) return false
+        return (await operation.fs.exists(path).catch(() => false)) ? 'ignored' : false
       }
-      return operation.isCurrent()
     },
     async deleteFile(path, input, owner) {
       if (isReadonlyResourcePath(path)) return false
       const operation = capture(owner)
       if (!operation?.isCurrent()) return false
-      const notify = options.captureFileChangeNotifications()
+      const { publish } = fileEvents(operation, options.captureFileChangeNotifications)
       try {
-        await operation.controller.deletePath(path, {
-          removeOnDisk: () => operation.fs.remove(path),
-          publishMutation: () =>
-            dispatchWorkspaceMutations(
-              {
-                session: operation.project.session,
-                fs: operation.fs,
-                isCurrent: operation.isCurrent,
-                notifyLsp: (changedPath, source, revision) =>
-                  notify(changedPath, source, { revision })
-              },
-              [{ kind: 'unlink', path }]
-            ),
-          closeOpen(removed) {
-            operation.assertCurrent()
-            const existing = documents.getByPath(removed)
-            if (existing) documents.close(existing.id)
-          }
-        })
+        await writeEntries(operation, documents, { kind: 'remove', path }, publish)
         return operation.isCurrent()
       } catch {
-        return operation.isCurrent() && !!input?.ignoreIfNotExists
+        return (
+          operation.isCurrent() && !!input?.ignoreIfNotExists && !documents.hasDirtyResource(path)
+        )
       }
     }
   }

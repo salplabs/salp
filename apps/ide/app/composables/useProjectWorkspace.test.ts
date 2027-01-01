@@ -737,7 +737,7 @@ it('switches the build mode in place without replacing the project or its docume
   const stop = workspace.subscribeProjectChange(projectChanged)
   documents.openInBackground({ path: 'shared.json', content: '{}' })
   const resource = documents.getResource('shared.json')!
-  await resource.commitSource('{"dirty":true}')
+  await resource.commit('{"dirty":true}', { allowInvalid: true })
 
   await workspace.setBuildMode('production')
   expect(session.setMode).toHaveBeenCalledWith('production')

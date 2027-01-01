@@ -13,10 +13,10 @@ export function createQuietRevision(
   context: Accessor<Pick<ParticlePreviewContext, 'revision'> | null | undefined>
 ): Accessor<number | undefined> {
   const latest = createMemo(() => context()?.revision?.())
-  const quiet = createSignal(untrack(latest))
+  const [quiet, setQuiet] = createSignal(untrack(latest))
   createEffect(latest, revision => {
-    const timer = setTimeout(() => quiet[1](revision), QUIET)
+    const timer = setTimeout(() => setQuiet(revision), QUIET)
     return () => clearTimeout(timer)
   })
-  return quiet[0]
+  return quiet
 }

@@ -61,7 +61,6 @@ function mesh(out: Bytes, withQuad: boolean) {
   }
   out.u32(0)
   out.align(2) // no crosses
-  out.u32(0) // no vertices
   out.u32(1)
   out.align(4)
   out.u32(0)
@@ -75,7 +74,7 @@ function mesh(out: Bytes, withQuad: boolean) {
 
 function snapshotFixture(withEntity = false, withRegion = false): Uint8Array {
   const out = new Bytes()
-  for (const byte of [0x56, 0x53, 0x53, 0x37]) out.u8(byte)
+  for (const byte of [0x56, 0x53, 0x53, 0x38]) out.u8(byte)
   out.u64(3)
   out.u32(1)
   out.u32(1)
@@ -123,7 +122,7 @@ function snapshotFixture(withEntity = false, withRegion = false): Uint8Array {
 describe('structure scene binary', () => {
   it('decodes metadata patches and rejects invalid metadata flags', () => {
     const out = new Bytes()
-    for (const byte of [0x56, 0x53, 0x50, 0x38]) out.u8(byte)
+    for (const byte of [0x56, 0x53, 0x50, 0x39]) out.u8(byte)
     out.u64(4)
     out.u8(0)
     out.u32(0)
@@ -194,7 +193,7 @@ describe('structure scene binary', () => {
 
   it('decodes dense voxel runs into packed SoA columns', () => {
     const out = new Bytes()
-    for (const byte of [0x56, 0x53, 0x50, 0x38]) out.u8(byte)
+    for (const byte of [0x56, 0x53, 0x50, 0x39]) out.u8(byte)
     out.u64(1)
     out.u8(0)
     out.u32(0) // palette append
@@ -226,7 +225,7 @@ describe('structure scene binary', () => {
     const trailing = new Uint8Array(fixture.length + 1)
     trailing.set(fixture)
     expect(() => decodeStructureSceneSnapshot(trailing)).toThrow(/trailing/)
-    expect(() => decodeStructureScenePatch(Uint8Array.of(0x56, 0x53, 0x50, 0x38))).toThrow(
+    expect(() => decodeStructureScenePatch(Uint8Array.of(0x56, 0x53, 0x50, 0x39))).toThrow(
       /truncated/
     )
   })

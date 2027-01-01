@@ -39,18 +39,17 @@ export function useSpatialRuntime(model: SpatialPaneModel) {
   return untrack(() => createSpatialRuntime(model))
 }
 function createSpatialRuntime(model: SpatialPaneModel) {
-  const [snapshot, setSnapshot] = createSignal(model.getSnapshot(), { equals: false })
-  const props = new Proxy({} as ReturnType<typeof model.getSnapshot>, {
+  const props = new Proxy({} as ReturnType<typeof model.props>, {
     get(_target, key) {
-      return Reflect.get(snapshot(), key)
+      return Reflect.get(model.props(), key)
     }
   })
   const kind = untrack(() => props.kind)
   const isJigsaw = kind === 'structure' && !/\.mcstructure$/i.test(untrack(() => props.path))
   // Source admission depends on canonical owner identity, not status/revision
   // packets emitted by that owner's own asynchronous summary read.
-  const resource = createMemo(() => snapshot().resource)
-  const saved = untrack(() => model.getSnapshot().viewState)
+  const resource = createMemo(() => model.props().resource)
+  const saved = untrack(() => model.props().viewState)
   // Hydrate plain values before allocating reactive presentation state.
   const viewState: Record<string, unknown> = { ...saved }
   const [preferences, setPreferences] = createStore({
@@ -190,7 +189,7 @@ function createSpatialRuntime(model: SpatialPaneModel) {
       setIconRevision(value => value + 1)
     }
   )
-  const focus = () => studio.viewport[0]()?.focus({ preventScroll: true })
+  const focus = () => studio.viewport()?.focus({ preventScroll: true })
   /** A jigsaw's own resource only reads its assembly again; `discard` also drops its files' edits. */
   const revert = async (discard = true) => {
     const admitted = resource()
@@ -227,7 +226,7 @@ function createSpatialRuntime(model: SpatialPaneModel) {
       await jigsaw?.editor.flush()
       if (jigsaw) await props.files?.flush()
     },
-    hasPendingEdits: () => studio.busy[0]() || !!jigsaw?.editor.busy[0](),
+    hasPendingEdits: () => studio.busy() || !!jigsaw?.editor.busy(),
     revert: () => revert(),
     reload: async () => {
       await revert(!jigsaw)
@@ -236,7 +235,7 @@ function createSpatialRuntime(model: SpatialPaneModel) {
       voxel: {
         tool: () => studio.persisted.tool,
         setTool: tool => studio.setTool(tool),
-        view: () => studio.view[0](),
+        view: () => studio.view(),
         setView: view => studio.setView(view),
         editable: () => studio.editable(),
         grid: () => studio.persisted.grid,
@@ -299,13 +298,11 @@ function createSpatialRuntime(model: SpatialPaneModel) {
   )
   onCleanup(() => source.dispose?.())
   onSettled(() => {
-    const release = model.subscribe(() => setSnapshot(model.getSnapshot()))
     const disconnect = model.commands.connect(guardedHandle, layout)
     return () => {
       persistTransientState()
       disposed = true
       disconnect()
-      release()
     }
   })
   const panels: EditorPanelCommands = {
@@ -354,8 +351,8 @@ function createSpatialRuntime(model: SpatialPaneModel) {
     }),
     focus,
     attach: (viewport: HTMLElement, canvas: HTMLCanvasElement) => {
-      studio.viewport[1](viewport)
-      studio.canvas[1](canvas)
+      studio.setViewport(viewport)
+      studio.setCanvas(canvas)
     },
     revert: () => revert()
   }

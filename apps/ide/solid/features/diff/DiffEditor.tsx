@@ -23,8 +23,8 @@ import {
   selectablePatchHunks,
   type GitEditorContext
 } from '../../../app/workbench/editor/gitDiffSelection'
-import { useCanonicalFeature } from '../studio/useCanonicalFeature'
-import type { CanonicalFeatureModel } from '../studio/canonicalFeature'
+import { useDocumentStudio } from '../studio/useDocumentStudio'
+import type { DocumentStudioModel } from '../studio/documentStudio'
 import { TextDiff } from './TextDiff'
 import { TextureComparison } from './TextureComparison'
 import { PatchSelection } from './PatchSelection'
@@ -46,7 +46,7 @@ type Snapshot = {
   error: string | null
 }
 
-export function DiffEditor(props: { model: CanonicalFeatureModel<DiffProps> }) {
+export function DiffEditor(props: { model: DocumentStudioModel<DiffProps> }) {
   return (
     <Errored
       fallback={error => (
@@ -59,9 +59,9 @@ export function DiffEditor(props: { model: CanonicalFeatureModel<DiffProps> }) {
     </Errored>
   )
 }
-function DiffContent(props: { model: CanonicalFeatureModel<DiffProps> }) {
+function DiffContent(props: { model: DocumentStudioModel<DiffProps> }) {
   const model = createMemo(() => props.model)
-  const feature = useCanonicalFeature(untrack(model)),
+  const feature = useDocumentStudio(untrack(model)),
     p = feature.props
   feature.connect({})
   const [refresh, setRefresh] = createSignal(0)

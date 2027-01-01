@@ -69,14 +69,12 @@ class ContractWorker {
             })
           else if (pauseBuild === 'compute') {
             finishBuild = () =>
-              reply({ type: 'prepared', requestId, permit: { session: 'contract', revision: 7 } })
+              reply({ type: 'prepared', requestId, session: 'contract', revision: 7 })
             onBuildStarted()
-          } else
-            reply({ type: 'prepared', requestId, permit: { session: 'contract', revision: 7 } })
+          } else reply({ type: 'prepared', requestId, session: 'contract', revision: 7 })
           break
         case 'authorize': {
-          const complete = () =>
-            reply({ type: 'built', requestId, stats, permit: { session: 'contract', revision: 7 } })
+          const complete = () => reply({ type: 'built', requestId, stats })
           if (pauseBuild === 'commit') {
             publishing = true
             finishBuild = () => completePublication(complete)

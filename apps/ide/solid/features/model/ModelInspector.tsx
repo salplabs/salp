@@ -37,14 +37,14 @@ export function selectionHeading(api: ModelController) {
       : {
           kind: 'Cube',
           icon: 'box',
-          name: `Cube ${(api.selectedCubeIndex[0]() ?? 0) + 1}`,
+          name: `Cube ${(api.selectedCubeIndex() ?? 0) + 1}`,
           description: `in ${bone}`
         }
   if (api.currentLocator())
     return {
       kind: 'Locator',
       icon: 'crosshair',
-      name: api.selectedLocatorName[0]() ?? 'Locator',
+      name: api.selectedLocatorName() ?? 'Locator',
       description: `in ${bone}`
     }
   if (bone)
@@ -65,8 +65,8 @@ export function ModelInspector(props: { api: ModelController }) {
   const api = () => props.api
   const disabled = () => api().currentElementLocked()
   // Snapping drives keyboard and scrub increments, like the viewport gizmo.
-  const step = () => (api().snap[0]() ? api().viewport[0]().snapStep : 1)
-  const rotationStep = () => (api().snap[0]() ? api().viewport[0]().rotationSnapStep : 1)
+  const step = () => (api().snap() ? api().viewport().snapStep : 1)
+  const rotationStep = () => (api().snap() ? api().viewport().rotationSnapStep : 1)
   const gesture = (label: string) => ({
     onGestureStart: () => api().beginGesture(),
     onGestureEnd: () => api().endGesture(label)
@@ -168,7 +168,7 @@ export function ModelInspector(props: { api: ModelController }) {
                   <PropertyRow label="Name">
                     <Input
                       ariaLabel="Locator name"
-                      value={api().selectedLocatorName[0]() ?? ''}
+                      value={api().selectedLocatorName() ?? ''}
                       size="xs"
                       class="w-full font-mono"
                       disabled={disabled()}

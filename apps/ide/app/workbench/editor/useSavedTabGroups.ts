@@ -116,9 +116,9 @@ type SavedTabGroupsOptions = {
 /** Per-project saved groups are metadata bookmarks, separate from automatic working-copy recovery. */
 export function useSavedTabGroups(options: SavedTabGroupsOptions) {
   let store: ReturnType<typeof createSavedTabGroupStore> | null = null
-  const list = createSignal<SavedTabGroup[]>([])
-  const loading = createSignal(false)
-  const error = createSignal<string | null>(null)
+  const [list, setList] = createSignal<SavedTabGroup[]>([])
+  const [loading, setLoading] = createSignal(false)
+  const [error, writeError] = createSignal<string | null>(null)
   let machine: SavedTabGroupsMachine = initialSavedTabGroups()
   let disposed = false
   const syncing = new Set<Promise<void>>()
@@ -143,24 +143,24 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
     current(): boolean
   }
   let pendingChanges = new Map<string, PendingSync>()
-  const pendingLayouts = createSignal(new Map<string, PendingSync>())
+  const [pendingLayouts, setPendingLayouts] = createSignal(new Map<string, PendingSync>())
   function publishPending(next: Map<string, PendingSync>) {
     pendingChanges = next
-    pendingLayouts[1](next)
+    setPendingLayouts(next)
   }
   let savedGroups: SavedTabGroup[] = []
-  const syncingIds = createSignal(new Set<string>())
+  const [syncingIds, setSyncingIds] = createSignal(new Set<string>())
   const writingCounts = new Map<string, number>()
   const observedOpen = new Map<string, { record: TabGroupRecord; signature: string }>()
   const membershipSignature = (group: TabGroupRecord) =>
     JSON.stringify([group.savedGroupId, group.tabIds])
   function hasPending(id: string): boolean {
-    return !!pendingLayouts[0]().get(id)?.current()
+    return !!pendingLayouts().get(id)?.current()
   }
   const hasPendingChange = (id: string) => !!pendingChanges.get(id)?.current()
   const isWriting = (id: string) => (writingCounts.get(id) ?? 0) > 0
   function isSyncing(id: string): boolean {
-    return syncingIds[0]().has(id)
+    return syncingIds().has(id)
   }
   function forgetPending(id: string, entry?: PendingSync) {
     if (entry && pendingChanges.get(id) !== entry) return
@@ -178,7 +178,7 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
     return task
   }
   function fail(cause: unknown) {
-    error[1](() => (cause instanceof Error ? cause.message : String(cause)))
+    writeError(() => (cause instanceof Error ? cause.message : String(cause)))
   }
   /** Project/store admission without exposing generation tokens. */
   function scope(): SavedScope | null {
@@ -224,7 +224,7 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
       ) {
         machine = finishSavedGroupsReload(machine, token, request)
         savedGroups = values
-        list[1](values)
+        setList(values)
         const savedIds = new Set(values.map(group => group.id))
         for (const [id, entry] of pendingChanges) {
           if (
@@ -243,7 +243,7 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
             if (group.savedGroupId && !savedIds.has(group.savedGroupId))
               options.documents.tabGroups.linkSaved(group.id, null)
           }
-        error[1](() => null)
+        writeError(() => null)
       }
     } catch (cause) {
       if (
@@ -253,7 +253,7 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
         store === selected
       ) {
         savedGroups = []
-        list[1]([])
+        setList([])
         fail(cause)
       }
     }
@@ -268,13 +268,13 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
     const configured = beginSavedGroupsConfigure(machine)
     machine = configured.state
     publishPending(new Map())
-    syncingIds[1](new Set<string>())
+    setSyncingIds(new Set<string>())
     observedOpen.clear()
     writingCounts.clear()
     syncing.clear()
-    loading[1](false)
+    setLoading(false)
     savedGroups = []
-    list[1]([])
+    setList([])
     const io = untrack(options.io)
     store = io ? createSavedTabGroupStore(io) : null
     void reload()
@@ -329,7 +329,7 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
         )
       ) {
         forgetPending(group.savedGroupId!, entry)
-        error[1](() => null)
+        writeError(() => null)
       }
     } catch (cause) {
       if (entry.current()) fail(cause)
@@ -381,7 +381,7 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
           const selected = entry
           const current = () => selected.current() && (!automatic || currentMode() === 'live')
           writingCounts.set(id, (writingCounts.get(id) ?? 0) + 1)
-          syncingIds[1](new Set(writingCounts.keys()))
+          setSyncingIds(new Set(writingCounts.keys()))
           if (machine.phase !== 'syncing') machine = beginSavedGroupsSync(machine)
           const writing = (async () => {
             try {
@@ -401,7 +401,7 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
                   writingCounts.delete(id)
                   const next = new Set(writingCounts.keys())
                   next.delete(id)
-                  syncingIds[1](() => next)
+                  setSyncingIds(() => next)
                 }
                 if (!writingCounts.size) machine = finishSavedGroupsSync(machine)
               }
@@ -436,8 +436,8 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
     createEffect(
       () => ({
         manual: syncMode() === 'manual',
-        loading: loading[0](),
-        saved: list[0](),
+        loading: loading(),
+        saved: list(),
         groups: options.documents.tabGroups.read().groups
       }),
       publication => {
@@ -615,8 +615,8 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
     if (!admitted) return null
     const current = () =>
       admitted.current() && request === machine.opening && (requestOptions.isCurrent?.() ?? true)
-    loading[1](() => true)
-    error[1](() => null)
+    setLoading(() => true)
+    writeError(() => null)
     const prepared: PreparedSavedTabView[] = []
     try {
       await flushSync()
@@ -701,7 +701,7 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
       return null
     } finally {
       for (const view of prepared) view.dispose()
-      if (request === machine.opening) loading[1](() => false)
+      if (request === machine.opening) setLoading(() => false)
     }
   }
   function open(id: string, requestOptions: OpenOptions = {}): Promise<string | null> {
@@ -717,8 +717,8 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
     machine = { ...machine, opening: machine.opening + 1 }
     const request = machine.opening
     const current = () => admitted.current() && request === machine.opening && isCurrent()
-    loading[1](() => true)
-    error[1](() => null)
+    setLoading(() => true)
+    writeError(() => null)
     try {
       // Hardly any file is in a saved group. Such a file opens with the click, not after a read.
       const isKnown = machine.phase === 'ready' && !syncing.size
@@ -745,25 +745,24 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
       if (current()) fail(cause)
       return null
     } finally {
-      if (request === machine.opening) loading[1](() => false)
+      if (request === machine.opening) setLoading(() => false)
     }
   }
   function dispose() {
     disposed = true
     machine = { ...disposeSavedTabGroups(machine), opening: machine.opening + 1 }
-    loading[1](() => false)
+    setLoading(() => false)
     stopOwner?.()
     stop()
     stopMembership()
     stopRecovered()
     stopMode()
     publishPending(new Map())
-    syncingIds[1](new Set<string>())
+    setSyncingIds(new Set<string>())
   }
   if (getOwner()) onCleanup(dispose)
   return {
     currentGroups: () => savedGroups,
-    configureOwner,
     list,
     loading,
     error,

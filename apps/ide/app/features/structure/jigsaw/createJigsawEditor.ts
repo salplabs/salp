@@ -82,7 +82,7 @@ export function createJigsawEditor(options: {
       ? new JigsawModel(current.graph, current.structurePath ?? options.path())
       : null
   })
-  const busy = createSignal(false)
+  const [busy, setBusy] = createSignal(false)
 
   /** Structure set opened directly, otherwise null. */
   const structureSet = createMemo(
@@ -119,8 +119,8 @@ export function createJigsawEditor(options: {
   })
   const issues = createMemo(() => model()?.issues(structure()) ?? [])
 
-  const selection = createSignal<JigsawSelection | null>(null)
-  const hovered = createSignal<JigsawSelection | null>(null)
+  const [selection, setSelection] = createSignal<JigsawSelection | null>(null)
+  const [hovered, setHovered] = createSignal<JigsawSelection | null>(null)
   createEffect(options.resource, resource => {
     const stop = resource?.subscribePathRemap?.((from, to) => {
       const remap = (path: string) => {
@@ -133,19 +133,19 @@ export function createJigsawEditor(options: {
         if (value.kind === 'connector') return { ...value, template: remap(value.template) }
         return value
       }
-      selection[1](remapSelection(selection[0]()))
-      hovered[1](remapSelection(hovered[0]()))
+      setSelection(remapSelection(selection()))
+      setHovered(remapSelection(hovered()))
     })
     return stop
   })
   createEffect(
     () => ({ value: structure(), set: structureSet() }),
     ({ value, set }) => {
-      const current = untrack(selection[0])
-      if (!current && set) selection[1]({ kind: 'set', path: set.path })
-      else if (!current && value) selection[1]({ kind: 'structure', path: value.path })
+      const current = untrack(selection)
+      if (!current && set) setSelection({ kind: 'set', path: set.path })
+      else if (!current && value) setSelection({ kind: 'structure', path: value.path })
       else if (current?.kind === 'structure' && (!value || current.path !== value.path))
-        selection[1](value ? { kind: 'structure', path: value.path } : null)
+        setSelection(value ? { kind: 'structure', path: value.path } : null)
     }
   )
 
@@ -229,11 +229,11 @@ export function createJigsawEditor(options: {
   }
 
   function select(value: JigsawSelection | null) {
-    selection[1](value)
+    setSelection(value)
   }
 
   function hover(value: JigsawSelection | null) {
-    hovered[1](value)
+    setHovered(value)
   }
 
   // --- Writes --------------------------------------------------------------
@@ -247,14 +247,14 @@ export function createJigsawEditor(options: {
       return Promise.resolve(undefined)
     }
     const run = tail.then(async () => {
-      busy[1](true)
+      setBusy(true)
       try {
         return await work()
       } catch (cause) {
         options.notify(cause instanceof Error ? cause.message : String(cause), 'error')
         return undefined
       } finally {
-        busy[1](false)
+        setBusy(false)
       }
     })
     tail = run.then(
@@ -456,7 +456,7 @@ export function createJigsawEditor(options: {
         ],
         'structure setup'
       )
-      selection[1]({ kind: 'pool', identifier: pool })
+      setSelection({ kind: 'pool', identifier: pool })
       return identifier
     })
   }
@@ -477,7 +477,7 @@ export function createJigsawEditor(options: {
         ],
         'structure set setup'
       )
-      selection[1]({ kind: 'set', path })
+      setSelection({ kind: 'set', path })
       return identifier
     })
   }
@@ -497,7 +497,7 @@ export function createJigsawEditor(options: {
         if (missing.length) await linked.createAll(missing, label)
         else await linked.edit(blank, label)
       } else await linked.edit([{ path: place.path, edit: place.edit! }], 'add structure to set')
-      selection[1]({ kind: 'set', path: place.path })
+      setSelection({ kind: 'set', path: place.path })
       return place.path
     })
   }
@@ -575,9 +575,9 @@ export function createJigsawEditor(options: {
   }
 
   function removeElement(pool: string, index: number) {
-    const selected = selection[0]()
+    const selected = selection()
     if (selected?.kind === 'element' && selected.pool === pool && selected.index === index) {
-      selection[1]({ kind: 'pool', identifier: pool })
+      setSelection({ kind: 'pool', identifier: pool })
     }
     return editPiece('remove piece', pool, index, removePoolElement)
   }
@@ -603,7 +603,7 @@ export function createJigsawEditor(options: {
       // One plan: refuses a file on disk or open in an editor, and writes all or nothing.
       await linked.create(path, newPoolSource(identifier, elements), `new pool ${identifier}`)
       options.notify(`Created ${identifier}`)
-      if (selects) selection[1]({ kind: 'pool', identifier })
+      if (selects) setSelection({ kind: 'pool', identifier })
       return path
     })
   }
@@ -678,9 +678,10 @@ export function createJigsawEditor(options: {
     namespace,
     issues,
     busy,
+    setBusy,
     selection,
     hovered,
-    selectionKey: createMemo(() => selectionKey(selection[0]())),
+    selectionKey: createMemo(() => selectionKey(selection())),
     seed,
     depthOverride,
     pieces,

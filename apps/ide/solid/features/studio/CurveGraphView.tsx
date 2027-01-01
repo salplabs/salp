@@ -20,18 +20,18 @@ export function CurveGraphView(props: {
   const time = (value: number) => props.formatTime?.(value) ?? `${formatStudioNumber(value, 2)}s`
   const spoken = (value: number) => props.formatTime?.(value) ?? `${value} seconds`
   /** A label at the right edge sits before its line. */
-  const last = (tick: number) => view.x(tick) > view.size[0]().width - 28
+  const last = (tick: number) => view.x(tick) > view.size().width - 28
   return (
     <div
       ref={element => {
-        view.host[1](element)
+        view.setHost(element)
       }}
       class="relative min-h-28 flex-1 overflow-hidden rounded border border-[var(--salp-border)]"
     >
       <Show when={!props.empty} fallback={props.empty}>
         <svg
-          width={view.size[0]().width}
-          height={view.size[0]().height}
+          width={view.size().width}
+          height={view.size().height}
           class="absolute inset-0 touch-none select-none"
           role="img"
           aria-label={props.ariaLabel}
@@ -43,7 +43,7 @@ export function CurveGraphView(props: {
               <g>
                 <line
                   x1={view.PAD_X}
-                  x2={view.size[0]().width}
+                  x2={view.size().width}
                   y1={view.y(tick)}
                   y2={view.y(tick)}
                   stroke="var(--salp-border)"
@@ -67,14 +67,14 @@ export function CurveGraphView(props: {
                   x1={view.x(tick)}
                   x2={view.x(tick)}
                   y1={0}
-                  y2={view.size[0]().height}
+                  y2={view.size().height}
                   stroke="var(--salp-border)"
                   stroke-dasharray="2 4"
                 />
                 <text
                   x={view.x(tick) + (last(tick) ? -2 : 2)}
                   text-anchor={last(tick) ? 'end' : 'start'}
-                  y={view.size[0]().height - 2}
+                  y={view.size().height - 2}
                   font-size="9"
                   fill="var(--salp-text-muted)"
                 >
@@ -103,7 +103,7 @@ export function CurveGraphView(props: {
               x1={view.x(Math.min(graph.currentTime ?? 0, view.span()))}
               x2={view.x(Math.min(graph.currentTime ?? 0, view.span()))}
               y1={0}
-              y2={view.size[0]().height}
+              y2={view.size().height}
               stroke="var(--salp-accent)"
             />
           </Show>
@@ -136,8 +136,7 @@ export function CurveGraphView(props: {
                   {(axis, index) => (
                     <Show
                       when={
-                        view.visible[0]()[index()] &&
-                        view.keyValue(key, index() as 0 | 1 | 2) !== null
+                        view.visible()[index()] && view.keyValue(key, index() as 0 | 1 | 2) !== null
                       }
                     >
                       <circle
@@ -172,7 +171,7 @@ export function CurveGraphView(props: {
                   {side => (
                     <Show
                       when={
-                        view.visible[0]()[index()] &&
+                        view.visible()[index()] &&
                         view.selectedKey() &&
                         view.canShowHandle(view.selectedKey()!, side)
                       }
@@ -225,7 +224,7 @@ export function CurveGraphView(props: {
           </Show>
         </svg>
       </Show>
-      <Show when={view.drag[0]()}>
+      <Show when={view.drag()}>
         {drag => (
           <span
             role="status"

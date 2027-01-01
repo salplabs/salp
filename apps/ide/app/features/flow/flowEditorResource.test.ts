@@ -1,3 +1,4 @@
+import { readTextDocument } from '~/workbench/editor/sourceText'
 import { describe, expect, it } from 'vitest'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { createProjectDocumentResource } from '~/workbench/resources/editorResources'
@@ -25,7 +26,7 @@ describe('flowEditorResource', () => {
         createProjectDocumentResource({
           identity: `document:json:${normalizeDocumentPath(path)}`,
           path: () => path,
-          parse: async source => JSON.parse(source || '{}'),
+          readValue: doc => JSON.parse(doc.text.toString() || '{}'),
           initialSource: sources.get(path) ?? '',
           load: options?.load ?? (async () => sources.get(path)),
           revert: options?.revert ?? (async () => sources.get(path)),
@@ -51,9 +52,11 @@ describe('flowEditorResource', () => {
     expect(flow.identity).toBe('flow:BP/entities/Cow.json')
     expect(flow.value.value?.layoutKey).toBe('bp/entities/cow.json')
 
-    await source.commitSource('{"minecraft:entity":{"edited":true}}')
+    await source.commit('{"minecraft:entity":{"edited":true}}', { allowInvalid: true })
     expect(flow.dirty.value).toBe(true)
-    await layout.commitSource('{"version":3,"layouts":{"bp/entities/cow.json":{"cards":{}}}}')
+    await layout.commit('{"version":3,"layouts":{"bp/entities/cow.json":{"cards":{}}}}', {
+      allowInvalid: true
+    })
     expect(flow.dirty.value).toBe(true)
 
     await expect(flow.save()).resolves.toBe(true)
@@ -87,7 +90,7 @@ describe('flowEditorResource', () => {
       sources.set(renamed, savedSource)
       sources.delete(original)
       source.remapPath?.(original, renamed)
-      await source.commitSource('{"minecraft:entity":{"edited":true}}')
+      await source.commit('{"minecraft:entity":{"edited":true}}', { allowInvalid: true })
 
       expect(await source.revert()).toBe(true)
       expect(source.source.value).toBe(savedSource)
@@ -104,7 +107,7 @@ describe('flowEditorResource', () => {
         createProjectDocumentResource({
           identity: `document:json:${normalizeDocumentPath(path)}`,
           path: () => path,
-          parse: async source => source,
+          readValue: readTextDocument,
           initialSource: path === FLOW_LAYOUT_FILE ? '{"version":3,"layouts":{}}\n' : '{}',
           services: {}
         })

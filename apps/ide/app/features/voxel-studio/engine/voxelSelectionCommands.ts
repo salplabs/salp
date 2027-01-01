@@ -1,6 +1,7 @@
+import type { Accessor, Setter } from '@solidjs/signals'
 import type { VoxelClipboard, VoxelClipboardBinding } from '~/shared/voxelClipboardModel'
 import type { BuilderTransform } from '~/features/shared/voxelBuilderTransforms'
-import type { StudioCell, StudioReadCell } from '../../studio/runtime/types'
+import type { StudioReadCell } from '../../studio/runtime/types'
 import type { VoxelStudioSource } from './studioSource'
 import type { StudioPersistedState, StudioPlacement } from './studioState'
 import type { StudioTool } from '../tools/toolTypes'
@@ -32,8 +33,9 @@ export function createVoxelSelectionCommands(options: {
   persisted: StudioPersistedState
   snapshotState(): StudioPersistedState
   activeBlock: StudioReadCell<StudioBlock | null>
-  placement: StudioCell<StudioPlacement | null>
-  hint: StudioCell<string | null>
+  placement: Accessor<StudioPlacement | null>
+  setPlacement: Setter<StudioPlacement | null>
+  writeHint: Setter<string | null>
   clipboard: VoxelClipboardBinding
   commit(edits: StudioEdit[], label: string, operation?: 'move'): Promise<number>
   notify(message: string, tone?: 'info' | 'error'): void
@@ -43,7 +45,8 @@ export function createVoxelSelectionCommands(options: {
   followPointer(event: PointerEvent): void
   setSelection(box: Box | null): void
 }) {
-  const { source, activeBlock, placement, hint, commit, notify, setSelection } = options
+  const { source, activeBlock, placement, setPlacement, writeHint, commit, notify, setSelection } =
+    options
   const { readVoxelClipboard, writeVoxelClipboard } = options.clipboard
   const errorMessage = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
   async function readSelection(): Promise<{ box: Box; cells: ReadCell[] } | null> {
@@ -146,7 +149,7 @@ export function createVoxelSelectionCommands(options: {
   ) {
     options.currentTool().cancel?.()
     const anchor = settings.anchor ?? options.snapshotState().selection?.min ?? options.targetCell()
-    placement[1]({
+    setPlacement({
       clipboard,
       anchor: { ...anchor },
       follow: settings.follow ?? true,
@@ -187,15 +190,15 @@ export function createVoxelSelectionCommands(options: {
   }
 
   function transformPlacement(transform: BuilderTransform) {
-    const current = placement[0]()
+    const current = placement()
     if (!current) return
-    placement[1]({ ...current, clipboard: transformClipboard(current.clipboard, transform) })
+    setPlacement({ ...current, clipboard: transformClipboard(current.clipboard, transform) })
   }
 
   function nudgePlacement(delta: Cell) {
-    const current = placement[0]()
+    const current = placement()
     if (!current) return
-    placement[1]({
+    setPlacement({
       ...current,
       follow: false,
       anchor: {
@@ -207,7 +210,7 @@ export function createVoxelSelectionCommands(options: {
   }
 
   async function commitPlacement(keep = false) {
-    const current = placement[0]()
+    const current = placement()
     if (!current) return
     const edits = placementEdits(
       current.clipboard,
@@ -233,8 +236,8 @@ export function createVoxelSelectionCommands(options: {
     }
     const outside = current.clear ? 0 : edits.filter(edit => !source.canEdit(edit)).length
     if (!keep) {
-      placement[1](null)
-      hint[1](null)
+      setPlacement(null)
+      writeHint(null)
     }
     const size = current.clipboard.size
     setSelection({
@@ -254,9 +257,9 @@ export function createVoxelSelectionCommands(options: {
   }
 
   function cancelPlacement() {
-    if (!placement[0]()) return false
-    placement[1](null)
-    hint[1](null)
+    if (!placement()) return false
+    setPlacement(null)
+    writeHint(null)
     return true
   }
 

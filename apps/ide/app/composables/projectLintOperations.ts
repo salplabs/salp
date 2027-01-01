@@ -8,7 +8,7 @@ import { createMissingFixTargets } from './useProjectLint'
 export function createProjectLintPlanApplier(options: {
   project: Accessor<OpenedProject | null>
   documents: IdeDocuments
-  created(path: string): Promise<void>
+  create(path: string): Promise<void>
 }): IdeDocuments['controller']['applyPlan'] {
   return async (paths, plan, onProgress) => {
     const operation = captureProjectOperation(() => options.project(), options.documents)
@@ -20,16 +20,7 @@ export function createProjectLintPlanApplier(options: {
             async () =>
               Boolean(options.documents.getByPath(path)) || (await operation.fs.exists(path))
           ),
-        create: async path => {
-          try {
-            await operation.fs.createFile(path, '')
-          } catch (cause) {
-            // One that appeared since the check stays, and the fix edits it.
-            if (await operation.run(() => operation.fs.exists(path))) return
-            throw cause
-          }
-          await operation.run(() => options.created(path))
-        }
+        create: path => operation.run(() => options.create(path))
       })
     )
     return operation.run(() =>

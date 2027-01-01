@@ -1,23 +1,11 @@
 import { ReportedSaveError } from '~/utils/reportSave'
 import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import { whenSettled } from '~/runtime/settled'
-import {
-  Context,
-  createEffect,
-  createMemo,
-  createSignal,
-  getContext,
-  getOwner,
-  onCleanup,
-  onSettled,
-  setContext
-} from '@solidjs/signals'
+import { createEffect, createMemo, onCleanup, onSettled, setContext } from '@solidjs/signals'
 import { untrack } from '@solidjs/signals'
 import { bindProjectEditorServices } from './projectEditorServices'
 import { useWorkbenchEditorActivation } from './useWorkbenchEditorActivation'
 
-import { IdeDocumentsKey } from './ideInjectionKeys'
-import type { IdeDocuments as IdeDocumentsApi } from '~/composables/useIdeDocuments'
 import type { LanguageServerConnection, OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { getAssetDocumentBytes } from '~/shared/preview/assetStore'
 import type { DocumentResource, ProjectResourceServices } from '../resources/editorResources'
@@ -32,10 +20,8 @@ import { formatOnSaveEnabled } from './formatOnSave'
 import { useHorizontalSplitSizes } from '../panels/useHorizontalSplitSizes'
 import { MAX_EDITOR_GROUPS } from './ideGroups'
 import { bindEditorDropTarget, installFileDropMonitor, type TabSplitDropHandlers } from './dnd'
-import type { HistoryController } from './history'
-import type { TabHost } from './tabHost'
+import type { useSalpEditorGroup } from './useSalpEditorGroup'
 import { configureIdeFeatureEditors } from '~/workbench/editor/ideComposition'
-import type { EditorPaneEvent, EditorPaneHandle, SourcePosition } from './editorRegistry'
 import type { FooterHint } from '../panels/footerHints'
 import { flushResourceWork, hasPendingResourceWork } from '../resources/resourcePendingWork'
 import type { EditorTabCommand } from './tabCommands'
@@ -44,8 +30,7 @@ type WorkspaceApi = ReturnType<typeof useIdeWorkspace>
 
 export type SalpEditorWorkspaceInput = {
   readonly: boolean
-  /** Optional externally owned workspace store (IDE shell). */
-  documents: WorkspaceApi | null
+  documents: WorkspaceApi
   /** Connected LSP client for the active project. */
   lspClient: IdeLanguageClient | null
   lspConnection: LanguageServerConnection | null
@@ -89,80 +74,36 @@ export type SalpEditorWorkspaceInput = {
     | FileSystemDirectoryHandle
     | null
 }
-export type SalpEditorWorkspaceEmits = {
-  'request-close': [
-    payload: {
-      id: string
-      path: string
-      dirty: boolean
-      documentId: string
-    }
-  ]
-  'request-close-many': [
-    payload: Array<{
-      id: string
-      path: string
-      dirty: boolean
-      documentId: string
-    }>
-  ]
-  'update:cursor': [payload: { line: number; column: number }]
-  'open-path': [
-    payload: {
-      path: string
-      preview?: boolean
-      beside?: { groupId: string; side: 'before' | 'after' }
-      targetGroupId?: string
-    }
-  ]
-  'reveal-path': [path: string]
-  'open-source': [path: string, position?: SourcePosition]
-  'open-with': [request: Omit<Extract<EditorPaneEvent, { type: 'open-with' }>, 'type'>]
-  'footer-hints-change': [hints: FooterHint[]]
+type CloseTab = { id: string; path: string; dirty: boolean; documentId: string }
+
+export type EditorWorkspaceActions = {
+  requestClose(tab: CloseTab): void
+  requestCloseMany(tabs: CloseTab[]): void
+  updateCursor(cursor: { line: number; column: number }): void
+  openPath(file: {
+    path: string
+    preview?: boolean
+    beside?: { groupId: string; side: 'before' | 'after' }
+    targetGroupId?: string
+  }): void
+  setHints(hints: FooterHint[]): void
 }
+
 export function useSalpEditorWorkspace(
   props: SalpEditorWorkspaceInput,
-  emit: <K extends keyof SalpEditorWorkspaceEmits>(
-    event: K,
-    ...args: SalpEditorWorkspaceEmits[K]
-  ) => void
+  actions: EditorWorkspaceActions
 ) {
-  const injected = (
-    getOwner() ? (getContext(IdeDocumentsKey as Context<IdeDocumentsApi | null>) ?? null) : null
-  ) as WorkspaceApi | null
-  const fallbackDocuments = useIdeWorkspace([])
-  let docs: WorkspaceApi = props.documents ?? injected ?? fallbackDocuments
-  const [boundDocuments, setBoundDocuments] = createSignal(docs)
-  setContext(
-    TabGroupsKey,
-    createMemo(() => (props.documents ?? injected ?? fallbackDocuments).tabGroups)
-  )
-  type GroupExpose = {
-    openTabMenu?: () => boolean
-    canOpenTabMenu?: () => boolean
-    runTabCommand?: (command: EditorTabCommand) => boolean
-    canRunTabCommand?: (command: EditorTabCommand) => boolean
-    flush?: () => void | Promise<void>
-    hasPendingEdits?: () => boolean
-    getActionGroups?: () => import('./editorActions').EditorActionGroup[]
-    runEditorAction?: (id: string) => boolean
-    canRunEditorAction?: (id: string) => boolean
-    canUndo?: () => boolean
-    canRedo?: () => boolean
-    selectAll?: () => void
-    getHistoryController?: () => HistoryController
-    getFooterHints?: () => FooterHint[]
-    getEditor: () => EditorPaneHandle | null
-  }
+  const docs = props.documents
+  setContext(TabGroupsKey, () => docs.tabGroups)
 
-  function createProjectPorts(owner: WorkspaceApi) {
+  function createProjectPorts() {
     const captured = { ...props }
-    const controller = owner.controller
+    const controller = docs.controller
     const activation = controller.captureOperation()
     const authoredProject = captured.projectResourceServices?.authoredProject
     if (authoredProject) controller.bindAuthoredProject(authoredProject)
     const operation = controller.captureOperation(
-      () => docs === owner && (!authoredProject || controller.ownsAuthoredProject(authoredProject))
+      () => !authoredProject || controller.ownsAuthoredProject(authoredProject)
     )
     const ports = {
       importExternalFile: (path: string) =>
@@ -171,7 +112,7 @@ export function useSalpEditorWorkspace(
       authoredProject,
       lspClient: captured.lspClient,
       getContext: (key: string) => props.editorContexts?.[key] ?? null,
-      listFiles: () => captured.listProjectFiles?.() ?? owner.files().map(file => file.path),
+      listFiles: () => captured.listProjectFiles?.() ?? docs.files().map(file => file.path),
       webProjectRoot: () => captured.webProjectRoot?.() ?? null,
       subscribeBytes: (path: string, listener: (bytes: Uint8Array) => void) =>
         captured.projectResourceServices?.subscribeBytes?.(path, listener) ?? (() => undefined),
@@ -179,7 +120,7 @@ export function useSalpEditorWorkspace(
         captured.projectResourceServices?.subscribeProjectChanges?.(listener) ?? (() => undefined),
       previewEdit: captured.projectResourceServices?.previewEdit,
       publishOverlay: (path: string, source: DraftSource, dirty: boolean) => {
-        return publishSourceOverlay(owner, captured.publishOverlay, { path, source, dirty })
+        return publishSourceOverlay(docs, captured.publishOverlay, { path, source, dirty })
       },
       publishBinaryOverlay: (path: string, bytes: Uint8Array, dirty: boolean) =>
         captured.publishBinaryOverlay?.(path, bytes, dirty),
@@ -203,20 +144,20 @@ export function useSalpEditorWorkspace(
       },
       formatText: async (path: string, source: string) =>
         (await captured.projectResourceServices?.formatText?.(path, source)) ?? source,
-      deleteFile: async (path: string) => {
+      deleteFile: async (path: string, options: { discard: boolean }) => {
         const context = captured.projectResourceServices
         if (!context?.deleteFile) throw new Error(`Deleting is not available for ${path}.`)
-        await context.deleteFile(path)
+        await context.deleteFile(path, options)
       },
       readText: async (path: string) => {
-        const live = await owner.readResourceSource(path)
+        const live = await docs.readResourceSource(path)
         if (live !== undefined) return live
         const context = captured.projectResourceServices
         if (context?.readText) return context.readText(path)
         throw new Error(`Text lookup is not available for ${path}.`)
       },
       readBytes: async (path: string) => {
-        const live = getAssetDocumentBytes(owner.controller.sources, path)
+        const live = getAssetDocumentBytes(docs.controller.sources, path)
         if (live) return live
         const context = captured.projectResourceServices
         if (context?.readBytes) return context.readBytes(path)
@@ -259,7 +200,7 @@ export function useSalpEditorWorkspace(
       ownsProject: operation.isCurrent
     }
   }
-  let servicePorts = createProjectPorts(docs)
+  let servicePorts = createProjectPorts()
   let serviceOwner = bindProjectEditorServices(servicePorts.ports, servicePorts.ownsProject)
   let editorServices = serviceOwner.services
 
@@ -274,92 +215,72 @@ export function useSalpEditorWorkspace(
     { defer: true }
   )
   docs.configureDocuments(editorServices)
-  const tabHost = createSignal<TabHost>(docs.tabHost)
-  let editorRegistration = configureIdeFeatureEditors(tabHost[0]())
-  tabHost[0]().configureServices(editorServices)
+  const editorRegistration = configureIdeFeatureEditors(docs.tabHost)
+  docs.tabHost.configureServices(editorServices)
 
-  // Read through the current binding so these views follow workspace store replacements.
-  const fileRead = createMemo(() => boundDocuments().files())
-  const groupRead = createMemo(() => boundDocuments().groups())
-  const tabRead = createMemo(() => boundDocuments().tabs())
-  const focusedGroupRead = createMemo(() => boundDocuments().focusedGroupId())
-  // Transitional read-only output ports serve the unconverted group presentation.
-  // Canonical document/activation commands own their state and admission separately.
-  const files = createMemo(fileRead)
-  const groups = createMemo(groupRead)
-  const tabs = createMemo(tabRead)
-  const focusedGroupId = createMemo(focusedGroupRead)
+  const { files, groups, tabs, focusedGroupId, tabHost } = docs
 
   const synchronizeActivation = useWorkbenchEditorActivation({
-    documents: () => props.documents ?? injected ?? fallbackDocuments,
+    documents: docs,
     subscribeProjectChange: props.subscribeProjectChange,
     suspend: () => serviceOwner.rebind(null),
     synchronize() {
-      const replacement = props.documents ?? injected ?? fallbackDocuments
-      if (
-        docs === replacement &&
-        servicePorts.controller === replacement.controller &&
-        servicePorts.activation.isCurrent() &&
-        servicePorts.resourceContext === props.projectResourceServices
-      )
-        return
-      const replacingHost = replacement.tabHost !== tabHost[0]()
-      const nextRegistration = replacingHost
-        ? configureIdeFeatureEditors(replacement.tabHost)
-        : editorRegistration
-      const retiringRegistration = editorRegistration
-      const nextPorts = createProjectPorts(replacement)
-      const controller = servicePorts.controller
-      const nextProject = props.projectResourceServices?.authoredProject
-      const sameActivation =
-        docs === replacement &&
-        servicePorts.controller === nextPorts.controller &&
-        servicePorts.activation.isCurrent()
+      const next = props.projectResourceServices
+      const { controller } = servicePorts
+      const sameActivation = controller === docs.controller && servicePorts.activation.isCurrent()
+      if (sameActivation && servicePorts.resourceContext === next) return
+      const nextPorts = createProjectPorts()
+      const nextProject = next?.authoredProject
       const retainingAuthoredProject =
         sameActivation &&
         controller.authoredProject &&
-        (props.projectResourceServices === null ||
-          (nextProject && controller.ownsAuthoredProject(nextProject)))
-      docs = replacement
-      setBoundDocuments(replacement)
+        (next === null || (nextProject && controller.ownsAuthoredProject(nextProject)))
       if (retainingAuthoredProject) {
-        // Keep the facade captured by retained resources. Newer services of the
-        // open project let running requests finish; a suspension retires them.
-        serviceOwner.rebind(
-          props.projectResourceServices === null ? null : nextPorts.ports,
-          nextPorts.ownsProject
-        )
+        // Open documents keep their `editorServices`. Newer services of the same project let
+        // running requests finish. Without services, running requests fail.
+        serviceOwner.rebind(next === null ? null : nextPorts.ports, nextPorts.ownsProject)
         if (nextProject) servicePorts = nextPorts
       } else {
         serviceOwner.revoke()
         servicePorts = nextPorts
         serviceOwner = bindProjectEditorServices(servicePorts.ports, servicePorts.ownsProject)
         editorServices = serviceOwner.services
+        // Only new services are passed on. Documents that stay open already use the current ones.
+        docs.configureDocuments(editorServices)
       }
-      // Retained canonical documents already hold the stable facade. Reparsing
-      // during its suspended interval would manufacture a temporary source error.
-      if (!retainingAuthoredProject) docs.configureDocuments(editorServices)
-      tabHost[1](() => replacement.tabHost)
-      editorRegistration = nextRegistration
-      tabHost[0]().configureServices(editorServices)
-      if (replacingHost) void retiringRegistration.close()
+      docs.tabHost.configureServices(editorServices)
     }
   })
-  // Presentation-provided service changes reconcile normally; canonical clear
-  // and project-selection commands use the explicit event path above. Not deferred:
-  // after a switch the project can arrive between this mount and the first run.
+  // Handles services that change through props. Closing or switching a project goes through
+  // `useWorkbenchEditorActivation` above. Not deferred: after a switch, the project can arrive
+  // between this mount and the first run.
   createEffect(
-    () => [props.documents, props.projectResourceServices] as const,
-    () => {
-      synchronizeActivation()
-    }
+    () => props.projectResourceServices,
+    () => synchronizeActivation()
   )
 
-  // The runtime session fills these imperative group handles. Keep them non-reactive.
-  const groupRefs: Array<GroupExpose | null> = []
+  type Group = Pick<
+    ReturnType<typeof useSalpEditorGroup>,
+    | 'pane'
+    | 'openTabMenu'
+    | 'canOpenTabMenu'
+    | 'runTabCommand'
+    | 'canRunTabCommand'
+    | 'localActionGroups'
+    | 'runEditorAction'
+    | 'canRunEditorAction'
+    | 'getHistoryController'
+    | 'getFooterHints'
+  >
+  const mounted = new Map<string, Group>()
+  function bindGroup(id: string, group: Group) {
+    mounted.set(id, group)
+    return () => {
+      if (mounted.get(id) === group) mounted.delete(id)
+    }
+  }
 
-  const paneCountRead = createMemo(() => groupRead().length)
-  const paneCount = createMemo(paneCountRead)
+  const paneCount = createMemo(() => groups().length)
   const splits = useHorizontalSplitSizes({
     storageKey: 'salp-ide-editor-split-widths',
     paneCount,
@@ -395,21 +316,19 @@ export function useSalpEditorWorkspace(
       .filter(group => group.id !== groupId)
   }
 
-  function focusedGroupIndex() {
-    // Capability projections track native focus; commands target the admitted
-    // pane even when that publication has not settled yet.
+  function focusedGroup() {
+    // Track the signal, so that views update on a focus change. The store already has the new focus
+    // when a command runs.
     void focusedGroupId()
-    const current = docs.groupStore.getFocusedGroupId()
-    return groups().findIndex(group => group.id === current)
+    return mounted.get(docs.groupStore.getFocusedGroupId())
   }
 
   function focusedEditor() {
-    const index = focusedGroupIndex()
-    return groupRefs[index]?.getEditor?.() ?? null
+    return focusedGroup()?.pane()
   }
 
   /** UI effects release caches after canonical commands have changed membership. */
-  const fileMembership = () => fileRead().map(file => file.path)
+  const fileMembership = () => files().map(file => file.path)
   let previousFiles = fileMembership()
   createEffect(
     () => ({ files: fileMembership(), toFileUri: props.toFileUri, client: props.lspClient }),
@@ -423,35 +342,26 @@ export function useSalpEditorWorkspace(
       }
     }
   )
-  let previousTabs = tabRead().map(tab => tab.id)
+  let previousTabs = tabs().map(tab => tab.id)
   createEffect(
-    () => ({ ids: tabRead().map(tab => tab.id), host: tabHost[0]() }),
-    ({ ids: next, host }) => {
+    () => tabs().map(tab => tab.id),
+    next => {
       const previous = previousTabs
       previousTabs = next
       const nextIds = new Set(next)
       for (const id of previous) {
-        if (!nextIds.has(id)) untrack(() => host.release(id))
+        if (!nextIds.has(id)) untrack(() => tabHost.release(id))
       }
     }
   )
 
   /** Canonical selection/host admission, revoked in the same command as departure. */
-  function isCurrentTab(
-    groupId: string,
-    tab: IdeTab,
-    expectedHost: TabHost = docs.tabHost
-  ): boolean {
-    return (
-      docs.tabHost === expectedHost &&
-      docs.groupStore.getTab(tab.id) === tab &&
-      docs.groupStore.getActiveTab(groupId) === tab
-    )
+  function isCurrentTab(groupId: string, tab: IdeTab): boolean {
+    return docs.groupStore.getTab(tab.id) === tab && docs.groupStore.getActiveTab(groupId) === tab
   }
   /** Whether a tab is open in a group, whether or not it shows. */
-  function isOpenTab(groupId: string, tab: IdeTab, expectedHost: TabHost): boolean {
+  function isOpenTab(groupId: string, tab: IdeTab): boolean {
     return (
-      docs.tabHost === expectedHost &&
       docs.groupStore.getTab(tab.id) === tab &&
       !!docs.groupStore.getGroup(groupId)?.tabIds.includes(tab.id)
     )
@@ -467,18 +377,18 @@ export function useSalpEditorWorkspace(
     }
     docs.focusGroup(groupId)
     void whenSettled(() => {
-      const index = groups().findIndex(group => group.id === groupId)
-      emit('footer-hints-change', groupRefs[index]?.getFooterHints?.() ?? [])
+      if (groupId === docs.groupStore.getFocusedGroupId())
+        actions.setHints(mounted.get(groupId)?.getFooterHints() ?? [])
     })
   }
 
   function onGroupFooterHintsChange(groupId: string, hints: FooterHint[]) {
     if (groupId === docs.groupStore.getFocusedGroupId()) {
-      emit('footer-hints-change', hints)
+      actions.setHints(hints)
     }
   }
 
-  function onSelectTab(groupId: string, tabId: string) {
+  function activateTab(groupId: string, tabId: string) {
     docs.setActiveTab(groupId, tabId)
   }
 
@@ -499,7 +409,7 @@ export function useSalpEditorWorkspace(
             {
               id,
               path: 'path' in tab ? tab.path : '',
-              dirty: tabHost[0]().isDirty(id),
+              dirty: docs.tabHost.isDirty(id),
               documentId: isSourceDocumentTab(tab) ? tab.documentId : ''
             }
           ]
@@ -507,21 +417,14 @@ export function useSalpEditorWorkspace(
     })
   }
 
-  function onRequestClose(payload: {
-    tabId: string
-    path: string
-    dirty: boolean
-    documentId: string
-  }) {
-    const members = featureClosePayloads([payload.tabId])
-    if (members.length > 1) emit('request-close-many', members)
-    else if (members[0]) emit('request-close', members[0])
+  function onRequestClose(tabId: string) {
+    const members = featureClosePayloads([tabId])
+    if (members.length > 1) actions.requestCloseMany(members)
+    else if (members[0]) actions.requestClose(members[0])
   }
 
-  function onRequestCloseMany(
-    payload: Array<{ tabId: string; path: string; dirty: boolean; documentId: string }>
-  ) {
-    emit('request-close-many', featureClosePayloads(payload.map(entry => entry.tabId)))
+  function onRequestCloseMany(tabIds: readonly string[]) {
+    actions.requestCloseMany(featureClosePayloads(tabIds))
   }
 
   async function publishSourceOverlay(
@@ -549,7 +452,7 @@ export function useSalpEditorWorkspace(
 
   function onCursor(payload: { line: number; column: number }, groupId: string) {
     if (groupId === docs.groupStore.getFocusedGroupId()) {
-      emit('update:cursor', payload)
+      actions.updateCursor(payload)
     }
   }
 
@@ -572,13 +475,11 @@ export function useSalpEditorWorkspace(
    */
   async function formatResource(path: string): Promise<boolean> {
     const format = props.projectResourceServices?.formatText
-    if (!format) return false
-    return (
-      docs
-        .getResource(path)
-        ?.transform(source => format(path, source), { amend: true })
-        .catch(() => false) ?? false
-    )
+    const resource = docs.getResource(path)
+    if (!format || !resource) return false
+    return resource
+      .edit(() => format(path, resource.snapshot().source), { amend: true })
+      .catch(() => false)
   }
 
   /** Whether a file is formatted on save: as set, and always once a studio wrote it out anew. */
@@ -619,19 +520,19 @@ export function useSalpEditorWorkspace(
 
   async function saveActive(options: { format?: boolean } = {}) {
     const activeTab = docs.groupStore.getActiveTab(docs.groupStore.getFocusedGroupId())
-    await groupRefs[focusedGroupIndex()]?.flush?.()
+    await focusedGroup()?.pane()?.flush?.()
     const initialFile = isSourceDocumentTab(activeTab) ? docs.getByPath(activeTab.path) : null
     if (activeTab && options.format !== false) {
       // A studio settles its own edits before its files show them.
       if (!initialFile) await flushTab(activeTab.id)
-      const paths = unsavedPaths(tabHost[0]().unsavedDocuments(activeTab.id))
+      const paths = unsavedPaths(docs.tabHost.unsavedDocuments(activeTab.id))
       if (initialFile) await formatForSave(initialFile.path)
       // Even one a text editor shows too: its own format would add an undo step.
       for (const path of paths)
         if (!sameDocumentPath(path, initialFile?.path ?? '') && formatsOnSave(path))
           await formatResource(path)
     }
-    if (activeTab && (await tabHost[0]().save(activeTab.id))) return
+    if (activeTab && (await docs.tabHost.save(activeTab.id))) return
     const file = initialFile ? docs.getByPath(initialFile.path) : null
     if (!file || !docs.isDirty(file)) {
       return
@@ -647,15 +548,16 @@ export function useSalpEditorWorkspace(
     /** The pane that shows the tab, once it has followed the last switch. */
     const pane = async () => {
       await whenSettled()
-      return groupRefs[groups().findIndex(group => group.activeTabId === tab.id)]
+      const shown = groups().find(group => group.activeTabId === tab.id)
+      return shown && mounted.get(shown.id)?.pane()
     }
     return () =>
       docs.controller.discardDirty({
         async revert() {
           await (await pane())?.flush?.()
-          const editor = (await pane())?.getEditor?.()
-          if (editor?.revert) await editor.revert()
-          else await tabHost[0]().revert(tab.id)
+          const shown = await pane()
+          if (shown?.revert) await shown.revert()
+          else await docs.tabHost.revert(tab.id)
         }
       })
   }
@@ -663,12 +565,12 @@ export function useSalpEditorWorkspace(
   function canRevertActive(): boolean {
     void focusedGroupId()
     const activeTab = docs.groupStore.getActiveTab(docs.groupStore.getFocusedGroupId())
-    return activeTab ? tabHost[0]().isDirty(activeTab.id) : false
+    return activeTab ? docs.tabHost.isDirty(activeTab.id) : false
   }
 
   async function saveAll() {
     await docs.saveAll(async () => {
-      for (const group of groupRefs) await group?.flush?.()
+      for (const group of groups()) await mounted.get(group.id)?.pane()?.flush?.()
       await docs.controller.flush()
       const unsaved = docs.resources
         .list()
@@ -686,15 +588,11 @@ export function useSalpEditorWorkspace(
     // prevents a panel unmount hook from recreating a session just cleared by
     // useIdeWorkspace.closeTab().
     if (tab) {
-      const ownerIndex = groups().findIndex(group => group.tabIds.includes(tab.id))
-      const owner = groups()[ownerIndex]
-      if (owner?.activeTabId === tab.id) {
-        const editor = groupRefs[ownerIndex]?.getEditor?.()
-        editor?.beforeClose?.()
-      }
+      const owner = groups().find(group => group.activeTabId === tab.id)
+      if (owner) mounted.get(owner.id)?.pane()?.beforeClose?.()
     }
     const result = docs.closeTab(tabId)
-    if (tab) await tabHost[0]().close(tab.id)
+    if (tab) await docs.tabHost.close(tab.id)
     if (result?.documentOrphaned && isSourceDocumentTab(result.tab) && props.toFileUri) {
       props.lspClient?.dropFile(props.toFileUri(result.tab.path))
     }
@@ -755,13 +653,9 @@ export function useSalpEditorWorkspace(
         }
       }
     }
-    const owner = docs
     const target = docs.groupStore.getActiveTab()
     const ownsReveal = () =>
-      !!target &&
-      docs === owner &&
-      docs.groupStore.getActiveTab() === target &&
-      isCurrent?.() !== false
+      !!target && docs.groupStore.getActiveTab() === target && isCurrent?.() !== false
     await whenSettled()
     if (ownsReveal()) focusedEditor()?.revealPosition?.(line, column, ownsReveal)
   }
@@ -770,17 +664,16 @@ export function useSalpEditorWorkspace(
     // A tab switch may have scheduled the old pane's unmount for this tick.
     // Let its close hook submit accepted edits before checking resource dirtiness.
     await whenSettled()
-    const index = groups().findIndex(group => group.tabIds.includes(tabId))
-    const owner = index >= 0 ? groups()[index] : undefined
+    const owner = groups().find(group => group.activeTabId === tabId)
     const failures: unknown[] = []
-    if (owner?.activeTabId === tabId) {
+    if (owner) {
       try {
-        await groupRefs[index]?.flush?.()
+        await mounted.get(owner.id)?.pane()?.flush?.()
       } catch (error) {
         failures.push(error)
       }
     }
-    const session = tabHost[0]().get(tabId)
+    const session = docs.tabHost.get(tabId)
     const settled = await Promise.allSettled((session?.resources ?? []).map(flushResourceWork))
     for (const result of settled) {
       if (result.status === 'rejected') failures.push(result.reason)
@@ -790,22 +683,20 @@ export function useSalpEditorWorkspace(
   }
 
   function hasPendingEdits(): boolean {
-    return (
-      groupRefs.some(group => group?.hasPendingEdits?.()) ||
-      tabHost[0]().resources.list().some(hasPendingResourceWork)
-    )
+    for (const group of mounted.values()) if (group.pane()?.hasPendingEdits?.()) return true
+    return docs.tabHost.resources.list().some(hasPendingResourceWork)
   }
 
   async function saveTab(tabId: string) {
     await flushTab(tabId)
-    return tabHost[0]().save(tabId)
+    return docs.tabHost.save(tabId)
   }
 
   async function discardTab(tabId: string) {
     let discarded = false
     await docs.controller.discardDirty({
       async revert() {
-        discarded = await tabHost[0]().discard(tabId)
+        discarded = await docs.tabHost.discard(tabId)
       }
     })
     return discarded
@@ -813,22 +704,17 @@ export function useSalpEditorWorkspace(
 
   async function saveTabs(tabIds: readonly string[]) {
     for (const id of tabIds) await flushTab(id)
-    return tabHost[0]().saveTabs(tabIds)
+    return docs.tabHost.saveTabs(tabIds)
   }
 
   async function discardTabs(tabIds: readonly string[]) {
     let discarded = false
     await docs.controller.discardDirty({
       async revert() {
-        discarded = await tabHost[0]().discardTabs(tabIds)
+        discarded = await docs.tabHost.discardTabs(tabIds)
       }
     })
     return discarded
-  }
-
-  function selectAll() {
-    const group = groupRefs[focusedGroupIndex()]
-    group?.selectAll?.()
   }
 
   function onSplitRight(groupId?: string) {
@@ -862,21 +748,11 @@ export function useSalpEditorWorkspace(
     if (docs.groupStore.getFocusedGroupId() !== groupId) {
       docs.focusGroup(groupId)
     }
-    emit('open-path', {
+    actions.openPath({
       path: payload.path,
       preview: payload.preview ?? false,
       ...(payload.targetGroupId ? { targetGroupId: payload.targetGroupId } : {})
     })
-  }
-
-  function setGroupRef(index: number, el: unknown) {
-    groupRefs[index] = (el as GroupExpose | null) ?? null
-    // Drop trailing holes when groups shrink.
-    if (el == null && index === groupRefs.length - 1) {
-      while (groupRefs.length > 0 && groupRefs[groupRefs.length - 1] == null) {
-        groupRefs.pop()
-      }
-    }
   }
 
   let uninstallSplitMonitor: (() => void) | null = null
@@ -898,7 +774,7 @@ export function useSalpEditorWorkspace(
         return !!group && group.tabIds.length > 0
       },
       openExplorerBeside: (path, groupId, side) => {
-        emit('open-path', {
+        actions.openPath({
           path,
           preview: false,
           beside: { groupId, side }
@@ -908,7 +784,7 @@ export function useSalpEditorWorkspace(
         if (docs.groupStore.getFocusedGroupId() !== groupId) {
           docs.focusGroup(groupId)
         }
-        emit('open-path', { path, preview: false, targetGroupId: groupId })
+        actions.openPath({ path, preview: false, targetGroupId: groupId })
       }
     }
     const unbind = bindEditorDropTarget(document.documentElement, handlers)
@@ -927,13 +803,12 @@ export function useSalpEditorWorkspace(
     return editorRegistration.close()
   })
 
-  const __exposed = {
-    openTabMenu: () => groupRefs[focusedGroupIndex()]?.openTabMenu?.() ?? false,
-    canOpenTabMenu: () => groupRefs[focusedGroupIndex()]?.canOpenTabMenu?.() ?? false,
-    runTabCommand: (command: EditorTabCommand) =>
-      groupRefs[focusedGroupIndex()]?.runTabCommand?.(command) ?? false,
+  const commands = {
+    openTabMenu: () => focusedGroup()?.openTabMenu() ?? false,
+    canOpenTabMenu: () => focusedGroup()?.canOpenTabMenu() ?? false,
+    runTabCommand: (command: EditorTabCommand) => focusedGroup()?.runTabCommand(command) ?? false,
     canRunTabCommand: (command: EditorTabCommand) =>
-      groupRefs[focusedGroupIndex()]?.canRunTabCommand?.(command) ?? false,
+      focusedGroup()?.canRunTabCommand(command) ?? false,
     closeFile,
     formatForSave,
     saveTab,
@@ -954,45 +829,24 @@ export function useSalpEditorWorkspace(
     flushTab,
     saveTabs,
     discardTabs,
-    dirtyCloseFiles: (tabIds: readonly string[]) => tabHost[0]().dirtyCloseFiles(tabIds),
+    dirtyCloseFiles: (tabIds: readonly string[]) => docs.tabHost.dirtyCloseFiles(tabIds),
     hasPendingEdits,
-    isTabDirty: (tabId: string) => tabHost[0]().isDirty(tabId),
-    hasExclusiveDirtyResources: (tabId: string) => tabHost[0]().hasExclusiveDirtyResources(tabId),
+    isTabDirty: (tabId: string) => docs.tabHost.isDirty(tabId),
+    hasExclusiveDirtyResources: (tabId: string) => docs.tabHost.hasExclusiveDirtyResources(tabId),
     focusEditor,
     revealPath,
-    getActionGroups: () => {
-      const group = groupRefs[focusedGroupIndex()]
-      return group?.getActionGroups?.() ?? []
-    },
-    runEditorAction: (id: string) => {
-      const group = groupRefs[focusedGroupIndex()]
-      return group?.runEditorAction?.(id) ?? false
-    },
-    canRunEditorAction: (id: string) => {
-      const group = groupRefs[focusedGroupIndex()]
-      return group?.canRunEditorAction?.(id) ?? false
-    },
-    canUndo: () => {
-      const group = groupRefs[focusedGroupIndex()]
-      return group?.canUndo?.() ?? false
-    },
-    canRedo: () => {
-      const group = groupRefs[focusedGroupIndex()]
-      return group?.canRedo?.() ?? false
-    },
-    selectAll,
-    getHistoryController: () => {
-      const group = groupRefs[focusedGroupIndex()]
-      return group?.getHistoryController?.()
-    },
-    getFooterHints: () => {
-      const group = groupRefs[focusedGroupIndex()]
-      return group?.getFooterHints?.() ?? []
-    }
+    getActionGroups: () => focusedGroup()?.localActionGroups() ?? [],
+    runEditorAction: (id: string) => focusedGroup()?.runEditorAction(id) ?? false,
+    canRunEditorAction: (id: string) => focusedGroup()?.canRunEditorAction(id) ?? false,
+    canUndo: () => focusedEditor()?.canUndo?.() ?? false,
+    canRedo: () => focusedEditor()?.canRedo?.() ?? false,
+    selectAll: () => focusedEditor()?.selectAll?.(),
+    getHistoryController: () => focusedGroup()?.getHistoryController(),
+    getFooterHints: () => focusedGroup()?.getFooterHints() ?? []
   }
 
   return {
-    __exposed,
+    commands,
     /** External hosts admit a service/store replacement through this command. */
     configureActivation: synchronizeActivation,
     parseSourceJsonc: (source: string) => editorServices.parseJsonc!(source),
@@ -1013,7 +867,7 @@ export function useSalpEditorWorkspace(
     isSaving,
     onGroupFocus,
     onGroupFooterHintsChange,
-    onSelectTab,
+    activateTab,
     onPinTab,
     onUnpinTab,
     onRequestClose,
@@ -1024,10 +878,10 @@ export function useSalpEditorWorkspace(
     onMoveTab,
     onSplitTab,
     onOpenPath,
-    setGroupRef,
-    canSplitTab: (tabId: string, groupId: string) =>
-      (props.documents ?? injected ?? fallbackDocuments).canSplitTabBeside(tabId, groupId)
+    bindGroup,
+    canSplitTab: docs.canSplitTabBeside
   }
 }
 
 export type SalpEditorWorkspaceView = ReturnType<typeof useSalpEditorWorkspace>
+export type EditorCommands = SalpEditorWorkspaceView['commands']

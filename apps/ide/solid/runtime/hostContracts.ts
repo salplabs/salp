@@ -6,7 +6,7 @@ import type { Notifications } from './notifications'
 import type { AgentView } from './agent/agentView'
 import type { Notices } from './notices'
 import type { UiExtensionHost } from '@salplabs/ide-extension-api'
-import type { Windows } from '../windows/contracts'
+import type { WindowsModel } from '../windows/contracts'
 import type { CommandBar } from './commandBar'
 import type { Output } from './output'
 import type { Panels } from './panels'
@@ -167,7 +167,7 @@ export type WorkbenchHost = {
   /** Reads the session directly, so whoever reads a field follows that field alone. */
   readonly state: WorkbenchState
   commands: WorkbenchCommands
-  getWindows?(): Windows | null
+  getWindows?(): WindowsModel | null
   getNotifications?(): Notifications | null
   getAgent?(): AgentView | null
   getUiExtensions?(): UiExtensionHost | null
@@ -176,7 +176,7 @@ export type WorkbenchHost = {
 export type WorkbenchSessionServices = {
   notifications?: Notifications
   agent?: () => AgentView | null
-  windows?: Windows
+  windows?: WindowsModel
 }
 
 /** Only the canonical session bridge provides the state and installs command implementations. */

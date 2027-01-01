@@ -52,14 +52,14 @@ function harness(existing: Record<string, string> = {}) {
   const options = {
     workspace: createTestProjectWorkspace(project) as never,
     documents: createIdeDocuments(),
-    build: { scheduleWatchBuild: vi.fn() },
-    captureFileChangeNotifications: () => vi.fn(async () => undefined),
-    emitAssetChange: vi.fn(),
-    markProjectIndexDirty: vi.fn(),
+    publisher: {
+      scheduleWatchBuild: vi.fn(),
+      captureFileChangeNotifications: () => vi.fn(async () => undefined),
+      emitAssetChange: vi.fn(),
+      markProjectIndexDirty: vi.fn()
+    },
     packRoots: () => ({ behaviorPack: 'BP', resourcePack: 'RP' }),
     projectNamespace: () => 'demo',
-    openExplorerFile: vi.fn(async () => undefined),
-    toast: { add: vi.fn() },
     projectFeatureGroup: vi.fn(async () => projectGroup),
     projectFeatureCatalog: vi.fn(async () => []),
     listFiles: async () => [...files.keys()],
@@ -78,7 +78,7 @@ function harness(existing: Record<string, string> = {}) {
 }
 
 describe('useFeatureStudio', () => {
-  it('creates a plan, opens its definition and reports it', async () => {
+  it('writes a plan once', async () => {
     const test = harness({
       'BP/entities/pig.json': '{"minecraft:entity":{"description":{"identifier":"demo:pig"}}}'
     })
@@ -90,14 +90,8 @@ describe('useFeatureStudio', () => {
       name: 'Pig Two'
     })
     if (!result.ok) throw new Error('planned')
-    expect(await test.studio.create(result.plan)).toMatchObject({ identifier: 'demo:pig_two' })
-    expect(test.options.openExplorerFile).toHaveBeenCalledWith('BP/entities/pig_two.json')
-    expect(test.options.toast.add).toHaveBeenCalledWith(
-      expect.objectContaining({ title: 'Feature created', color: 'success' })
-    )
-    // The same plan cannot be written twice.
-    expect(await test.studio.create(result.plan)).toBeNull()
-    expect(test.studio.error()).toContain('already created')
+    expect(await test.studio.write(result.plan)).toMatchObject({ identifier: 'demo:pig_two' })
+    await expect(test.studio.write(result.plan)).rejects.toThrow('already created')
   })
 
   it('duplicates beside the original through the planner, refusing existing files', async () => {

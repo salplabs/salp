@@ -12,9 +12,10 @@ import type {
   VanillaVersion
 } from '@salplabs/ide-runtime/protocol'
 import type { ExtensionHost } from '~/composables/useIdeExtensions'
-import type { ExplorerMutation } from '~/composables/useIdeFileMutations'
+import type { EntryChange } from '~/utils/projectFiles'
 import type { LatePart } from '~/runtime/latePart'
 import type { TextureCreateDraft } from '~/shared/assets/textureCreateTarget'
+import type { CreationDialog } from '~/runtime/creationDialog'
 import type { VanillaImportEntry, VanillaImportMode } from '~/shared/vanillaImport'
 import type { ProblemPathSummary } from '~/utils/problems'
 import type { SidebarPaneId } from '~/utils/sidebarPanes'
@@ -126,28 +127,25 @@ export type SidebarVanillaImport = {
   confirm(): Promise<void>
 }
 
-export type SidebarFeatureDuplicateSnapshot = {
-  /** The definition file being duplicated; null while closed. */
-  path: string | null
+export type FeatureDuplicateRequest = {
+  path: string
+  kind: string
   /** What the feature is called, such as `Entity`. */
-  label: string | null
-  baseIdentifier: string | null
-  /** What the copy is called unless the person changes it, from the planner. */
-  suggested: { identifier: string; name: string } | null
-  /** Whether the copy gets a name in the language file; particles and biomes have none. */
-  named: boolean
-  loading: boolean
-  pending: boolean
-  error: string | null
+  label: string
 }
-
-export type SidebarFeatureDuplicate = {
+export type SidebarFeatureDuplicate = CreationDialog<FeatureDuplicateRequest> & {
   /** What a duplicate of the feature `path` roots is called, or null when it has none. */
   labelOf(path: string): string | null
-  snapshot(): SidebarFeatureDuplicateSnapshot
-  open(path: string): Promise<void>
-  close(): void
-  confirm(input: { identifier: string; name?: string; copyLinkedFiles: boolean }): Promise<void>
+  /** The feature to copy. Empty until the planner has inspected it. */
+  original(): {
+    base?: { identifier: string }
+    /** The default identifier and name of the copy. */
+    suggested?: { identifier: string; name: string }
+    /** Whether the copy gets a name in the language file. Particles and biomes have none. */
+    named?: boolean
+  }
+  show(path: string): Promise<void>
+  create(input: { identifier: string; name?: string; copyLinkedFiles: boolean }): Promise<void>
 }
 
 export type SidebarHost = {
@@ -200,13 +198,7 @@ export type SidebarHost = {
   importFiles?(files: readonly File[], destination?: string): Promise<void>
   pickImportFiles?(destination?: string): Promise<void>
   captureProjectOperation(): SidebarProjectOperation | null
-  applyMutation(payload: {
-    kind: 'rename' | 'delete'
-    path: string
-    to?: string
-    isCurrent?: () => boolean
-  }): Promise<void>
-  notifyMutation(payload: ExplorerMutation): void | Promise<void>
+  applyMutation(payload: EntryChange): Promise<void>
   revealInFileManager: ((path: string) => Promise<void>) | null
   revealNativePath: ((path: string) => Promise<void>) | null
   createTexture(draft: TextureCreateDraft): void

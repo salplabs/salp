@@ -35,7 +35,7 @@ export function createStructureStudioSource(options: {
   const preview = createMemo<McStructurePreview | null>(
     () => options.resource()?.value.value?.preview ?? null
   )
-  const revision = createSignal(0)
+  const [revision, setRevision] = createSignal(0)
   const error = createMemo(() => options.resource()?.error.value ?? null)
   const loading = createMemo(() => {
     const resource = options.resource()
@@ -68,7 +68,7 @@ export function createStructureStudioSource(options: {
         : ''
     },
     () => {
-      revision[1](previous => previous + 1)
+      setRevision(previous => previous + 1)
     },
     { defer: true }
   )
@@ -289,7 +289,7 @@ export function createStructureStudioSource(options: {
     editable,
     loading,
     error,
-    revision: revision[0],
+    revision,
     limits,
     contentBounds,
     planeY: () => 0,

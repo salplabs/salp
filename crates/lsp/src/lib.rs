@@ -34,6 +34,7 @@ pub use salp_analysis::{
     DocumentSnapshot, Language, Languages, WorkspaceError, WorkspaceFileEntry, WorkspacePathKind,
     WorkspaceSnapshot,
 };
+pub use schedulers::StartupDiagnostics;
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 pub use transport::run_stdio;
 pub use transport::{read_message, write_message, ServerError};

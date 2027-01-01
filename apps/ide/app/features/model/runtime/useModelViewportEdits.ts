@@ -1,5 +1,5 @@
 import { cloneJson } from '@salplabs/json-source'
-import type { Accessor, Signal } from '@solidjs/signals'
+import type { Accessor, Setter } from '@solidjs/signals'
 import {
   animationChannelLanes,
   FACE_NAMES,
@@ -41,36 +41,39 @@ export type ViewportTransformPayload = {
 
 export type UseModelViewportEditsOptions = {
   sidePanel: Accessor<ModelSidePanel>
-  tool:
-    | Signal<'select' | 'move' | 'rotate' | 'scale' | 'pivot'>
-    | Signal<'select' | 'move' | 'rotate' | 'scale' | 'pivot'>
-  snap: Signal<boolean>
+  tool: Accessor<'select' | 'move' | 'rotate' | 'scale' | 'pivot'>
+  writeTool: Setter<'select' | 'move' | 'rotate' | 'scale' | 'pivot'>
+  snap: Accessor<boolean>
   /** Translation snap increment (model pixels). */
   snapStep: Accessor<number>
   bones: Accessor<EditableBone[]>
-  selectedBoneName: Signal<string | null>
-  selectedBoneGroup: Signal<string[]>
-  selectedCubeIndex: Signal<number | null>
+  setSelectedBoneName: Setter<string | null>
+  selectedBoneGroup: Accessor<string[]>
+  setSelectedCubeIndex: Setter<number | null>
   /** Every selected cube, primary first. */
   selectedCubes: Accessor<SelectedCube[]>
-  selectedLocatorName: Signal<string | null>
-  selectedFace: Signal<FaceName>
+  setSelectedLocatorName: Setter<string | null>
+  setSelectedFace: Setter<FaceName>
   /** Animate-mode state (all optional — absent outside ModelEditPanel). */
   animate?: {
     playing: Accessor<boolean>
-    playingAnimationIds: Signal<string[]>
-    selectedAnimation: Signal<string | null>
-    animationDocument: Signal<AnimationDocument | null>
-    animateTime: Signal<number>
-    selectedKeyframeTime: Signal<number | null>
-    selectedKeyframeChannel: Signal<'position' | 'rotation' | 'scale'>
-    selectedAnimationMarker: Signal<{
+    playingAnimationIds: Accessor<string[]>
+    setPlayingAnimationIds: Setter<string[]>
+    selectedAnimation: Accessor<string | null>
+    animationDocument: Accessor<AnimationDocument | null>
+    animateTime: Accessor<number>
+    setAnimateTime: Setter<number>
+    selectedKeyframeTime: Accessor<number | null>
+    setSelectedKeyframeTime: Setter<number | null>
+    setSelectedKeyframeChannel: Setter<'position' | 'rotation' | 'scale'>
+    setSelectedAnimationMarker: Setter<{
       channel: 'position' | 'rotation' | 'scale'
       time: number
       bones: string[]
     } | null>
-    posedBoneNames: Signal<string[]>
-    animateStatus: Signal<string | null>
+    posedBoneNames: Accessor<string[]>
+    setPosedBoneNames: Setter<string[]>
+    setAnimateStatus: Setter<string | null>
     capturePoses: (onlyBones?: string[] | null) => Record<
       string,
       {
@@ -117,7 +120,7 @@ export function useModelViewportEdits(options: UseModelViewportEditsOptions) {
   }
   /** Translation snapping at the configured increment, only on axes that moved. */
   function snapMoved(value: number, movement: number) {
-    return snapMovedModelValue(value, options.snap[0](), movement, options.snapStep())
+    return snapMovedModelValue(value, options.snap(), movement, options.snapStep())
   }
 
   function onViewportSelect(selection: ViewportSelection, modifiers: { additive?: boolean } = {}) {
@@ -129,7 +132,7 @@ export function useModelViewportEdits(options: UseModelViewportEditsOptions) {
       // A missed raycast means the user clicked empty space. Return to the
       // selection tool so the next click cannot transform a stale object.
       if (sidePanelValue1 !== 'animate') {
-        options.tool[1]('select')
+        options.writeTool('select')
         options.emitState()
       }
       return
@@ -142,7 +145,7 @@ export function useModelViewportEdits(options: UseModelViewportEditsOptions) {
           ? { kind: 'cube', bone: bone.name, index: selection.cube }
           : { kind: 'bone', bone: bone.name }
       )
-      if (options.tool[0]() === 'select') options.tool[1]('move')
+      if (options.tool() === 'select') options.writeTool('move')
       return
     }
     if (sidePanelValue1 === 'animate') {
@@ -152,18 +155,18 @@ export function useModelViewportEdits(options: UseModelViewportEditsOptions) {
     }
     if (selection.locator != null && bone.locators?.[selection.locator]) {
       options.selectLocator(bone, selection.locator)
-      options.tool[1]('move')
+      options.writeTool('move')
     } else if (selection.cube !== null && bone.cubes[selection.cube]) {
       options.selectCube(bone, selection.cube)
       if (selection.face && (FACE_NAMES as readonly string[]).includes(selection.face)) {
-        options.selectedFace[1](selection.face as FaceName)
+        options.setSelectedFace(selection.face as FaceName)
       }
       // Selection immediately exposes a tangible transform gizmo; Orbit remains
       // available from the shared action bar whenever camera movement is needed.
-      options.tool[1]('move')
+      options.writeTool('move')
     } else {
       options.selectBone(bone)
-      options.tool[1]('move')
+      options.writeTool('move')
     }
   }
 
@@ -213,7 +216,7 @@ export function useModelViewportEdits(options: UseModelViewportEditsOptions) {
     }
 
     const roots = [bones[primary]!]
-    if (options.selectedBoneGroup[0]().length > 1) roots.push(...options.selectedBoneRoots())
+    if (options.selectedBoneGroup().length > 1) roots.push(...options.selectedBoneRoots())
     // Rotating a bone changes only the bone; moving or scaling it changes its whole subtree.
     const subtree = mode !== 'rotate'
     for (const bone of new Set(subtree ? roots.flatMap(options.boneSubtree) : roots)) {
@@ -283,11 +286,11 @@ export function useModelViewportEdits(options: UseModelViewportEditsOptions) {
         )
       )
         return
-      const posedBoneNamesValue4 = animate.posedBoneNames[0]()
-      const playingAnimationIdsValue3 = animate.playingAnimationIds[0]()
-      const selectedAnimationValue2 = animate.selectedAnimation[0]()
-      // TransformControls already moved the bone in the scene. Keep the visual pose;
-      // do not mutate geometry — keyframing captures bone transforms relative to rest.
+      const posedBoneNamesValue4 = animate.posedBoneNames()
+      const playingAnimationIdsValue3 = animate.playingAnimationIds()
+      const selectedAnimationValue2 = animate.selectedAnimation()
+      // TransformControls has already moved the bone in the scene. Don't change the geometry,
+      // because keyframes store the transform relative to the rest pose.
       if (animate.playing()) {
         const id = selectedAnimationValue2
         const viewer = animate.getViewer()
@@ -295,7 +298,7 @@ export function useModelViewportEdits(options: UseModelViewportEditsOptions) {
           ? playingAnimationIdsValue3.filter(pid => pid !== id)
           : playingAnimationIdsValue3
         if (id) {
-          animate.playingAnimationIds[1](remaining)
+          animate.setPlayingAnimationIds(remaining)
           animate.stopViewerClip(viewer, id)
         }
         if (remaining.length === 0) {
@@ -304,16 +307,15 @@ export function useModelViewportEdits(options: UseModelViewportEditsOptions) {
       }
       const boneName = payload.selection.bone
       if (!posedBoneNamesValue4.includes(boneName)) {
-        animate.posedBoneNames[1]([...posedBoneNamesValue4, boneName])
+        animate.setPosedBoneNames([...posedBoneNamesValue4, boneName])
       }
-      options.selectedBoneName[1](boneName)
-      options.selectedCubeIndex[1](null)
-      options.selectedLocatorName[1](null)
+      options.setSelectedBoneName(boneName)
+      options.setSelectedCubeIndex(null)
+      options.setSelectedLocatorName(null)
 
       // Gizmo edits always target the selected keyframe or the current playhead.
-      const time =
-        animate.selectedKeyframeTime[0]() ?? Math.round(animate.animateTime[0]() * 100) / 100
-      const doc = animate.animationDocument[0]()
+      const time = animate.selectedKeyframeTime() ?? Math.round(animate.animateTime() * 100) / 100
+      const doc = animate.animationDocument()
       const id = selectedAnimationValue2
       if (doc && id) {
         const clip = doc.animations[id]
@@ -334,15 +336,15 @@ export function useModelViewportEdits(options: UseModelViewportEditsOptions) {
             }
           )
           if (result.blockedReason) {
-            animate.animateStatus[1](result.blockedReason)
+            animate.setAnimateStatus(result.blockedReason)
           } else if (result.changed) {
-            animate.animateTime[1](time)
-            animate.selectedKeyframeTime[1](time)
-            animate.selectedKeyframeChannel[1](channel)
+            animate.setAnimateTime(time)
+            animate.setSelectedKeyframeTime(time)
+            animate.setSelectedKeyframeChannel(channel)
             const marker = animationChannelLanes(result.clip)
               .find(lane => lane.channel === channel)
               ?.markers.find(entry => Math.abs(entry.time - time) < 1e-6)
-            animate.selectedAnimationMarker[1](
+            animate.setSelectedAnimationMarker(
               marker
                 ? { channel, time, bones: [...marker.bones] }
                 : { channel, time, bones: [boneName] }
@@ -379,7 +381,7 @@ export function useModelViewportEdits(options: UseModelViewportEditsOptions) {
       payload.selection.cube !== null &&
       payload.selection.locator == null &&
       cubes.length > 1 &&
-      options.tool[0]() !== 'pivot'
+      options.tool() !== 'pivot'
     ) {
       const targets = cubes.filter(entry => !options.isElementLocked(entry.bone.name, entry.index))
       if (targets.length === 0) return
@@ -396,7 +398,7 @@ export function useModelViewportEdits(options: UseModelViewportEditsOptions) {
     if (
       payload.selection.cube === null &&
       payload.selection.locator == null &&
-      options.selectedBoneGroup[0]().length > 1
+      options.selectedBoneGroup().length > 1
     ) {
       const roots = options
         .selectedBoneRoots()
@@ -447,7 +449,7 @@ export function useModelViewportEdits(options: UseModelViewportEditsOptions) {
         }
         const cube =
           payload.selection.cube === null ? null : (bone.cubes[payload.selection.cube] ?? null)
-        const toolValue5 = options.tool[0]()
+        const toolValue5 = options.tool()
         if (cube) {
           if (toolValue5 === 'pivot' && payload.mode === 'move') {
             promoteCubeField(cube, 'pivot')

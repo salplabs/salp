@@ -224,7 +224,7 @@ fn large_texture_completion_uses_snapshot_tokens_at_incomplete_document_end() {
         document.object_path_at(offset),
         vec![JsonPathSegment::Property("texture_data".into())]
     );
-    let replace = schema_property_replace_range(&source, offset, &index).unwrap();
+    let replace = schema_property_replace_range(document.revision(), offset, &index).unwrap();
     assert_eq!(&source[replace.clone()], r#""texture_"#);
     assert_eq!(replace.end, offset);
 }
@@ -1032,7 +1032,7 @@ mod json_editor {
         .into();
         let source = marked.replace('|', "");
         crate::transformer::completions(
-            &source,
+            &source.as_str().into(),
             marked.find('|').unwrap(),
             &analysis,
             &LineIndex::new(&source),

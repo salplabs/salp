@@ -311,7 +311,7 @@ class ChangeCard {
       })
     )
     header.replaceChildren(
-      label(KIND_NAMES[kind], kind, 'salp-code-change-kind'),
+      label(KIND_NAMES[kind], kind, 'pegea-change-kind'),
       label(position),
       ...(to > from ? [label(`+${to - from}`, 'added')] : []),
       ...(oldTo > oldFrom ? [label(`−${oldTo - oldFrom}`, 'deleted')] : []),
@@ -323,7 +323,7 @@ class ChangeCard {
 function label(text: string, color?: ChangeKind, className = ''): HTMLElement {
   const element = document.createElement('span')
   element.className = className
-  if (color) element.style.color = `var(--salp-code-${color})`
+  if (color) element.style.color = `var(--pegea-${color})`
   element.textContent = text
   return element
 }

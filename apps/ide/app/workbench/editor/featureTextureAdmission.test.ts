@@ -1,6 +1,6 @@
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
 import { createLifetime } from '~/runtime/owner'
-import { createEffect, createMemo, createRoot, createSignal, setContext } from '@solidjs/signals'
+import { createEffect, createMemo, createRoot, setContext } from '@solidjs/signals'
 
 import { afterEach, expect, it, vi } from 'vitest'
 import { createIdeDocuments } from '~/composables/useIdeDocuments'
@@ -79,11 +79,11 @@ it.each([
       workspace: project as never,
       documents,
       panels: { showPanel: vi.fn() } as never,
-      languageService: { connection: createSignal(null) } as never,
+      languageService: { connection: () => null } as never,
       modelPreviewContext: createMemo(() => null),
       textureContext: createMemo(() => null),
       requestFeatureGroup: async () => ({}),
-      editor: createSignal(null)[0]
+      editor: () => null
     })
     let navigation!: ReturnType<typeof useFeatureTabNavigation>
     const owner = createLifetime()
@@ -135,13 +135,13 @@ it.each([
       let initialized = false
       createEffect(
         () => (() => documents.groups().find(pane => pane.id === paneId)?.activeTabId)(),
-        (_nativeNext, _nativePrevious) => {
+        (_next, _previous) => {
           if (!initialized) {
             initialized = true
             return
           }
           ;(() => {
-            const id = _nativeNext
+            const id = _next
 
             const tab = id ? documents.groupStore.getTab(id) : undefined
             if (tab?.kind !== 'image') return

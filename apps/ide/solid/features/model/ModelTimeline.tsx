@@ -37,11 +37,9 @@ export function ModelTimeline(props: {
       'move-event': t.onAnimateMoveEvent,
       'add-event': t.onAnimateAddEvent,
       'remove-event': t.onAnimateRemoveEvent,
-      'update:zoom': t.updateTimelineZoom,
       'toggle-pose': t.toggleTimelinePoseRows,
       'toggle-events': t.toggleTimelineEventRows,
-      'scrub-start': t.onAnimateScrubStart,
-      'scrub-end': t.onAnimateScrubEnd
+      'scrub-start': t.onAnimateScrubStart
     }
     const callback = Reflect.get(methods, event)
     if (typeof callback === 'function') Reflect.apply(callback, t, args)
@@ -74,7 +72,7 @@ export function ModelTimeline(props: {
       >
         <div class="flex min-h-0 min-w-0 flex-1 flex-col">
           <Show
-            when={props.api.timelineView[0]() === 'dope'}
+            when={props.api.timelineView() === 'dope'}
             fallback={<ModelGraph api={props.api} />}
           >
             <ModelTimelineSurface
@@ -87,7 +85,7 @@ export function ModelTimeline(props: {
               groups={controller.rows().groups}
               zoom={t.zoom}
               ref={value => {
-                controller.surfaceRef[1](value)
+                controller.setSurfaceRef(value)
               }}
               onSeek={time => t.onAnimateSeek(time)}
               onSelectMarker={controller.onSelectMarker}

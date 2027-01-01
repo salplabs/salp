@@ -12,12 +12,12 @@ export function bindProjectEditorServices(
   type Subscription = { attach(binding: Binding): () => void; release?: () => void }
   let active = true
   let binding: Binding | null = { ports: initialPorts, ownsProject: initialOwnsProject }
-  const revision = createSignal(0)
+  const [revision, setRevision] = createSignal(0)
   const subscriptions = new Set<Subscription>()
   const isCurrent = (owner: Binding | null): owner is Binding =>
     active && owner !== null && binding === owner && owner.ownsProject()
   const current = () => {
-    void revision[0]()
+    void revision()
     return isCurrent(binding) ? binding : null
   }
   const assertCurrent = (owner: Binding | null): Binding => {
@@ -83,7 +83,7 @@ export function bindProjectEditorServices(
       }
     }
     if (retiring) subscriptions.clear()
-    runWithOwner(null, () => revision[1](previous => previous + 1))
+    runWithOwner(null, () => setRevision(previous => previous + 1))
     if (errors.length)
       throw new AggregateError(errors, 'Failed to rebind editor project subscriptions.')
   }

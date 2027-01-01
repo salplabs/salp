@@ -2,12 +2,10 @@ import { createMemo, untrack } from '@solidjs/signals'
 import type { PreviewResource } from './editorResources'
 
 /**
- * Reactive adapter for preview resources passed through a reusable pane.
- * Renderers keep their own scenes, while generation,
- * replacement, and disposal always resolve against the current host resource.
+ * Gives a pane access to the preview resource of the tab that the host shows.
  *
- * The host shows the next tab's session before this pane is gone. A tab without
- * a preview has no resource, so the pane finishes on the last one it had.
+ * The host switches to the next tab before this pane is disposed. If that tab has no preview
+ * resource, the pane keeps using the last one.
  */
 export function usePreviewResourceBinding<T>(hostResource: () => PreviewResource<T> | undefined) {
   let last: PreviewResource<T> | undefined

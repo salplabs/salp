@@ -40,7 +40,7 @@ describe('studio palettes', () => {
     await Promise.resolve()
     await new Promise(resolve => setTimeout(resolve))
     flush()
-    expect(store.palettes[0]()[0]?.colors).toEqual(['#ff0000', '#0000ff'])
+    expect(store.palettes()[0]?.colors).toEqual(['#ff0000', '#0000ff'])
     expect(palettes.colors()).toEqual([red, blue])
     // The texture's own colors stay as they were.
     expect(textureColors()).toEqual([red])
@@ -84,16 +84,16 @@ describe('studio palettes', () => {
     await settle()
     palettes.move(1, 0)
     await settle()
-    expect(store.palettes[0]()[0]?.colors).toEqual(['#00ff00', '#ff0000'])
+    expect(store.palettes()[0]?.colors).toEqual(['#00ff00', '#ff0000'])
 
     palettes.update(1, blue)
     flush()
     // The new color shows at once; the file follows when the edit settles.
     expect(palettes.colors()).toEqual([green, blue])
-    expect(store.palettes[0]()[0]?.colors).toEqual(['#00ff00', '#ff0000'])
+    expect(store.palettes()[0]?.colors).toEqual(['#00ff00', '#ff0000'])
     await palettes.flush()
     flush()
-    expect(store.palettes[0]()[0]?.colors).toEqual(['#00ff00', '#0000ff'])
+    expect(store.palettes()[0]?.colors).toEqual(['#00ff00', '#0000ff'])
     expect(palettes.colors()).toEqual([green, blue])
   })
 
@@ -115,7 +115,7 @@ describe('studio palettes', () => {
     expect(await moving).toBe(true)
     await palettes.flush()
     flush()
-    expect(store.palettes[0]()[0]?.colors).toEqual(['#00ff00', '#0000ff'])
+    expect(store.palettes()[0]?.colors).toEqual(['#00ff00', '#0000ff'])
     expect(palettes.colors()).toEqual([green, blue])
   })
 
@@ -133,7 +133,7 @@ describe('studio palettes', () => {
     expect(palettes.colors()).toEqual([blue, white])
     await palettes.flush()
     await settle()
-    expect(store.palettes[0]()[0]?.colors).toEqual(['#0000ff', '#ffffff'])
+    expect(store.palettes()[0]?.colors).toEqual(['#0000ff', '#ffffff'])
     expect(palettes.colors()).toEqual([blue, white])
   })
 })

@@ -10,7 +10,7 @@ use std::sync::{atomic::AtomicBool, Arc};
 use camino::{Utf8Path, Utf8PathBuf};
 use futures_util::future::{join, join5, join_all, try_join_all};
 use salp_extension_host::{notify_compiling, ExtensionError, ExtensionModule, LanguageDefinition};
-use salp_fs::{FsError, ProjectFs};
+use salp_fs::{FsError, ProjectFs, SharedSource};
 use salp_json::parse_transformer_statements;
 
 use crate::language_loader::LanguageLoader;
@@ -175,7 +175,7 @@ impl LintRuleEntry {
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedScript {
     pub source: String,
-    pub dependencies: BTreeSet<Utf8PathBuf>,
+    pub dependencies: Vec<(Utf8PathBuf, SharedSource)>,
     pub absent: BTreeSet<Utf8PathBuf>,
 }
 

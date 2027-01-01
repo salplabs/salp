@@ -108,4 +108,4 @@ Extensions are removed when the view switches documents or is disposed. Install 
 - **Peek:** the host provides a function that returns the document, or null for a read-only preview. All views of a file must share one document and language server subscription. The host saves the file and has to keep unsaved text alive before the peek releases it. Close the peek before removing its block, and don't write previews to disk.
 - **Suggestions:** inline suggestions supplied by the host. Salp has no provider for them.
 
-Themes can set `--salp-code-keyword-weight` and `--salp-code-keyword-style`, and the same for other tokens. Call `view.measure()` after changing a theme directly.
+Themes can set `--pegea-keyword-weight` and `--pegea-keyword-style`, and the same for other tokens. Call `view.measure()` after changing a theme directly.

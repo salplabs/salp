@@ -11,6 +11,7 @@ import {
   untrack
 } from 'solid-js'
 import { useBiomeTintPreviewState } from '../biome'
+import type { ModelPreviewSelection } from '../../../app/features/model/types'
 import type { ModelRuntime } from '../../../app/features/model/runtime/runtime'
 import type { ModelPreviewPanelInput } from '../../../app/features/model/runtime/useModelPreviewPanel'
 import { useModelPreviewPanel } from '../../../app/features/model/runtime/useModelPreviewPanel'
@@ -20,12 +21,13 @@ import type {
 } from '../../../app/features/serverPreview/types'
 import type { PreviewResource } from '../../../app/workbench/resources/editorResources'
 import { ModelViewport } from '../model/ModelViewport'
-import type { CanonicalFeatureModel } from '../studio/canonicalFeature'
-import { useCanonicalFeature } from '../studio/useCanonicalFeature'
+import type { DocumentStudioModel } from '../studio/documentStudio'
+import { useDocumentStudio } from '../studio/useDocumentStudio'
 
 type ServerCoordinateProps = Omit<ModelPreviewPanelInput, 'previewResource'> & {
   previewResource: PreviewResource<ServerCoordinatePreviewData>
   extractor: ServerCoordinatePreviewExtractor
+  onSelectionChange?(selection: ModelPreviewSelection | null): void
   title: string
   description: string
   viewerResource: ModelPreviewPanelInput['previewResource']
@@ -51,7 +53,7 @@ const PANELS = [
   }
 ]
 export function ServerCoordinateEditor(props: {
-  model: CanonicalFeatureModel<ServerCoordinateProps>
+  model: DocumentStudioModel<ServerCoordinateProps>
 }) {
   return (
     <Errored
@@ -65,10 +67,9 @@ export function ServerCoordinateEditor(props: {
     </Errored>
   )
 }
-function CoordinateContent(props: { model: CanonicalFeatureModel<ServerCoordinateProps> }) {
-  const model = createMemo(() => props.model)
-  const feature = untrack(() => useCanonicalFeature(model())),
-    input = feature.props
+function CoordinateContent(props: { model: DocumentStudioModel<ServerCoordinateProps> }) {
+  const feature = useDocumentStudio(untrack(() => props.model))
+  const input = feature.props
   const [reloadRevision, invalidate] = createSignal(0)
   const request = createMemo(
     () => {
@@ -142,9 +143,7 @@ function CoordinateContent(props: { model: CanonicalFeatureModel<ServerCoordinat
   const preview = untrack(() =>
     useModelPreviewPanel(
       previewInput,
-      (event, ...args) => {
-        if (event === 'selection-change') feature.emit('selection-change', ...args)
-      },
+      { onSelectionChange: selection => feature.callbacks()?.onSelectionChange?.(selection) },
       ports
     )
   )

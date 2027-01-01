@@ -161,8 +161,8 @@ export function ModelEntitySetupCard(props: {
   const vanillaItem = () => value().startsWith('minecraft:')
   const showTexture = (path: string | null) => {
     if (!path) return
-    props.api.texturePaths[1]([...new Set([...props.api.texturePaths[0](), path])])
-    props.api.texturePath[1](path)
+    props.api.setTexturePaths([...new Set([...props.api.texturePaths(), path])])
+    props.api.setTexturePath(path)
   }
   const create = async () => {
     const problem = identifierIssue(value())
@@ -355,7 +355,7 @@ export function ModelGeometrySetupCard(props: {
       label="Set up geometry"
       icon="box"
       title={
-        props.api.missingAssets[0]().some(({ kind }) => kind === 'geometry')
+        props.api.missingAssets().some(({ kind }) => kind === 'geometry')
           ? 'Its geometry is missing'
           : block
             ? 'This block draws the default cube'

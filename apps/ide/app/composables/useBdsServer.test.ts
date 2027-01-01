@@ -33,18 +33,21 @@ async function setup() {
   server.logs.mockResolvedValue({ lines: [], cursor: 0 })
   server.settings.mockResolvedValue(saved)
   server.versions.mockResolvedValue({ edition: 'stable', installed: [] })
-  const project = createSignal({ origin: 'native', locationKey: '/first' } as OpenedProject)
+  const [project, setProject] = createSignal({
+    origin: 'native',
+    locationKey: '/first'
+  } as OpenedProject)
   const owner = createLifetime()
   owners.push(owner)
   const controller = owner.run(() =>
     useBdsServer({
-      project: project[0],
+      project,
       native: () => true,
       toast: { add: vi.fn() }
     })
   )
   await flush()
-  return { controller, project }
+  return { controller, setProject }
 }
 
 afterEach(() => {
@@ -55,22 +58,22 @@ afterEach(() => {
 
 describe('dedicated server request lifetimes', () => {
   it('ignores a settings save completed after switching projects', async () => {
-    const { controller, project } = await setup()
+    const { controller, setProject } = await setup()
     const saving = Promise.withResolvers<BdsSettings>()
     server.updateSettings.mockReturnValueOnce(saving.promise)
     const action = controller.updateSettings({ ...saved, port: 20000 })
     await flush()
     const second = { ...saved, port: 21000 }
     server.settings.mockResolvedValue(second)
-    project[1]({ origin: 'native', locationKey: '/second' } as OpenedProject)
+    setProject({ origin: 'native', locationKey: '/second' } as OpenedProject)
     await flush()
     await controller.refreshDetails()
     await flush()
-    expect(controller.settings[0]()).toEqual(second)
+    expect(controller.settings()).toEqual(second)
     saving.resolve({ ...saved, port: 20000 })
     expect(await action).toBeUndefined()
     await flush()
-    expect(controller.settings[0]()?.port).toBe(21000)
+    expect(controller.settings()?.port).toBe(21000)
   })
 
   it('keeps the latest requested edition when version requests finish out of order', async () => {
@@ -86,7 +89,7 @@ describe('dedicated server request lifetimes', () => {
     stable.resolve({ edition: 'stable', installed: [] })
     await first
     await flush()
-    expect(controller.versions[0]()?.edition).toBe('preview')
+    expect(controller.versions()?.edition).toBe('preview')
   })
 
   it('retires an in-flight poll when an action refreshes status', async () => {
@@ -100,7 +103,7 @@ describe('dedicated server request lifetimes', () => {
     await flush()
     oldStatus.resolve(stopped)
     await flush()
-    expect(controller.status[0]()?.state).toBe('running')
+    expect(controller.status()?.state).toBe('running')
     const before = server.status.mock.calls.length
     await vi.advanceTimersByTimeAsync(750)
     await flush()
@@ -137,23 +140,23 @@ it('logs frozen lines up to the limit and keeps the status while only lines arri
     await flush()
   }
   await poll(0, 1500, status(1500))
-  const shown = controller.status[0]()
-  const first = controller.log[0]()
+  const shown = controller.status()
+  const first = controller.log()
   expect(first).toHaveLength(1500)
   expect(first.every(Object.isFrozen)).toBe(true)
 
   await poll(1500, 600, status(2100))
-  const second = controller.log[0]()
+  const second = controller.log()
   expect(second).toHaveLength(2000)
   expect(second[0]).toBe(first[100])
   expect(second.at(-1)).toEqual({ seq: 2099, text: '[ERROR] line 2099', level: 'error' })
-  expect(controller.status[0]()).toBe(shown)
+  expect(controller.status()).toBe(shown)
 
   await poll(2100, 2500, status(4600, '10.0.0.3:19132'))
-  expect(controller.log[0]().map(line => line.seq)).toEqual(
+  expect(controller.log().map(line => line.seq)).toEqual(
     Array.from({ length: 2000 }, (_, index) => 2600 + index)
   )
-  expect(controller.status[0]()?.addresses).toEqual(['10.0.0.3:19132'])
+  expect(controller.status()?.addresses).toEqual(['10.0.0.3:19132'])
 })
 
 it('writes rapid server changes in order and ignores a late details response', async () => {
@@ -177,11 +180,11 @@ it('writes rapid server changes in order and ignores a late details response', a
   earlier.resolve(saved)
   await reading
   await flush()
-  expect(controller.settings[0]()).toEqual(on)
+  expect(controller.settings()).toEqual(on)
 })
 
 it('finishes an accepted reversal for its original project after switching', async () => {
-  const { controller, project } = await setup()
+  const { controller, setProject } = await setup()
   const first = Promise.withResolvers<BdsSettings>()
   const off = { ...saved, allowCheats: false }
   const on = { ...saved, allowCheats: true }
@@ -192,7 +195,7 @@ it('finishes an accepted reversal for its original project after switching', asy
   expect(server.updateSettings).toHaveBeenCalledOnce()
   const other = { ...saved, port: 21912 }
   server.settings.mockResolvedValue(other)
-  project[1]({ origin: 'native', locationKey: '/second' } as OpenedProject)
+  setProject({ origin: 'native', locationKey: '/second' } as OpenedProject)
   await flush()
   first.resolve(off)
   await Promise.all([turningOff, turningOn])
@@ -201,7 +204,7 @@ it('finishes an accepted reversal for its original project after switching', asy
     ['/first', off],
     ['/first', on]
   ])
-  expect(controller.settings[0]()).toEqual(other)
+  expect(controller.settings()).toEqual(other)
 })
 
 it('uses the submitted port when the settings section reopens during a save', async () => {
@@ -213,14 +216,14 @@ it('uses the submitted port when the settings section reopens during a save', as
   const saving = controller.updateSettings(port)
   await flush()
   // The new section takes its initial draft from the controller snapshot.
-  const switching = controller.updateSettings({ ...controller.settings[0]()!, allowCheats: false })
+  const switching = controller.updateSettings({ ...controller.settings()!, allowCheats: false })
   first.resolve(port)
   await Promise.all([saving, switching])
   expect(server.updateSettings).toHaveBeenLastCalledWith('/first', both)
 })
 
 it('keeps the queued reversal visible when returning before the final save completes', async () => {
-  const { controller, project } = await setup()
+  const { controller, setProject } = await setup()
   const off = { ...saved, allowCheats: false }
   const on = { ...saved, allowCheats: true }
   const first = Promise.withResolvers<BdsSettings>()
@@ -229,18 +232,18 @@ it('keeps the queued reversal visible when returning before the final save compl
   const turningOff = controller.updateSettings(off)
   const turningOn = controller.updateSettings(on)
   await flush()
-  project[1]({ origin: 'native', locationKey: '/second' } as OpenedProject)
+  setProject({ origin: 'native', locationKey: '/second' } as OpenedProject)
   await flush()
   first.resolve(off)
   await turningOff
   server.settings.mockResolvedValue(off)
-  project[1]({ origin: 'native', locationKey: '/first' } as OpenedProject)
+  setProject({ origin: 'native', locationKey: '/first' } as OpenedProject)
   await flush()
-  const reopened = controller.settings[0]()
+  const reopened = controller.settings()
   server.settings.mockResolvedValue(on)
   last.resolve(on)
   await turningOn
   await flush()
-  expect(controller.settings[0]()).toEqual(on)
+  expect(controller.settings()).toEqual(on)
   expect(reopened).toEqual(on)
 })

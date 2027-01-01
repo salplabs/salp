@@ -1,4 +1,4 @@
-//! Retained host-owned authored bytes. Engine databases consume captured views.
+//! The saved files of a workspace and the overlays of each session.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -51,6 +51,40 @@ impl Drop for ReadTickets<'_> {
 }
 
 impl Sources {
+    fn publish(&mut self, owner: &str, edits: Option<Arc<SourcePages>>) {
+        if let Some(edits) = edits {
+            match self.overlays.get_mut(owner) {
+                Some(held) if Arc::ptr_eq(held, &edits) => return,
+                Some(held) => *held = edits,
+                None => {
+                    self.overlays.insert(owner.to_owned(), edits);
+                }
+            }
+        } else if self.overlays.remove(owner).is_none() {
+            return;
+        }
+        self.revision += 1;
+    }
+
+    /// If an overlay has the same contents as a newly read save, use its
+    /// allocation for both.
+    fn share_edit(&self, key: &PathStr, source: &mut SourceContent) {
+        // The contents are the ones that are already stored.
+        if self.overlays.is_empty()
+            || self
+                .saved
+                .view
+                .get(key)
+                .is_some_and(|held| held.same(source))
+        {
+            return;
+        }
+        let mut edits = self.overlays.values().filter_map(|lane| lane.get(key));
+        if let Some(edit) = edits.find(|edit| *edit == &*source) {
+            *source = edit.clone();
+        }
+    }
+
     pub(crate) fn retain_saved(&mut self, keep: impl Fn(&Utf8Path) -> bool) {
         self.reads.retain(|path, _| keep(path));
         if self.saved.retain(keep) {
@@ -145,7 +179,10 @@ impl WorkspaceSources {
         }
         state.note_change(&key);
         let changed = match source {
-            Some(source) => state.saved.insert(key, source, None),
+            Some(mut source) => {
+                state.share_edit(key.as_path_str(), &mut source);
+                state.saved.insert(key, source, None)
+            }
             None => state.saved.remove(key.as_path_str()),
         };
         state.revision += u64::from(changed);
@@ -154,90 +191,48 @@ impl WorkspaceSources {
         }
     }
 
-    /// Update one existing document without rebuilding this owner's other
-    /// overlays. A missing entry asks the host to reconcile membership.
-    pub fn replace_overlay(&self, owner: &str, path: &Utf8Path, content: SourceContent) -> bool {
-        let mut state = self.lock();
-        let Some(lane) = state.overlays.get_mut(owner) else {
-            return false;
-        };
-        let path = canonical_path_str(path.as_str());
-        let Some(changed) = SourcePages::replace(lane, PathStr::new(&path), content) else {
-            return false;
-        };
-        state.revision += u64::from(changed);
-        true
-    }
-
-    pub fn set_overlays(&self, owner: &str, sources: BTreeMap<PathKey, SourceContent>) {
-        self.publish(owner, SourcePages::from_sorted(sources.into_iter()));
-    }
-
-    /// Replace what `owner` has unsaved at the given paths, `None` for nothing.
+    /// Set the overlays of some files of `owner` as one change and keep its
+    /// others. `None` removes an overlay.
     pub fn update_overlays(
         &self,
         owner: &str,
-        changes: impl Iterator<Item = (PathKey, Option<SourceContent>)>,
+        edits: impl IntoIterator<Item = (PathKey, Option<SourceContent>)>,
     ) {
-        let mut overlays = self.overlays_of(owner);
-        for (path, source) in changes {
-            match source {
-                Some(source) => overlays.insert(path, source),
-                None => overlays.remove(&path),
-            };
+        let mut state = self.lock();
+        let lane = state.overlays.entry(owner.to_owned()).or_default();
+        let mut changed = false;
+        for (path, content) in edits {
+            changed |= SourcePages::set(lane, path.as_path_str(), content);
         }
-        self.set_overlays(owner, overlays);
+        if lane.is_empty() {
+            state.overlays.remove(owner);
+        }
+        state.revision += u64::from(changed);
     }
 
-    /// Reconcile open documents in URI order. When aliases share a path,
-    /// use the last document's project revision if it has one. The native
-    /// host also needs to know when single-document updates are ambiguous.
-    pub fn sync_documents<'a>(
-        &self,
-        owner: &str,
-        documents: impl Iterator<Item = (PathKey, &'a Revision, Option<&'a Revision>)>,
-    ) -> bool {
-        let (min, max) = documents.size_hint();
-        let mut entries = Vec::with_capacity(max.unwrap_or(min));
-        entries.extend(documents);
-        // Path order can differ from URI order after decoding. Stable sort
-        // keeps the host's tie-breaking order for aliases.
-        if !entries.is_sorted_by(|a, b| a.0 <= b.0) {
-            entries.sort_by(|a, b| a.0.cmp(&b.0));
-        }
-        let count = entries.len();
-        entries.dedup_by(|later, first| {
-            if later.0 != first.0 {
-                return false;
-            }
-            first.1 = later.2.unwrap_or(later.1);
-            true
-        });
-        let aliased = count != entries.len();
-        let edits = entries
-            .into_iter()
-            .map(|(key, text, _)| (key, SourceContent::Text(text.clone())));
-        self.publish(owner, SourcePages::from_sorted(edits));
-        aliased
-    }
-
-    fn publish(&self, owner: &str, sources: SourcePages) {
+    pub fn set_overlays(&self, owner: &str, sources: BTreeMap<PathKey, SourceContent>) {
         let mut state = self.lock();
         if state
             .overlays
             .get(owner)
-            .map_or(sources.is_empty(), |current| {
-                current.len() == sources.len() && current.iter().eq(sources.iter())
+            .map_or(sources.is_empty(), |held| {
+                held.len() == sources.len()
+                    && held.iter().eq(sources
+                        .iter()
+                        .map(|(path, text)| (path.as_path_str(), text)))
             })
         {
             return;
         }
-        state.revision += 1;
-        if sources.is_empty() {
-            state.overlays.remove(owner);
-        } else {
-            state.overlays.insert(owner.to_owned(), Arc::new(sources));
-        }
+        let lane = SourcePages::from_sorted(sources.into_iter());
+        state.publish(owner, (!lane.is_empty()).then(|| Arc::new(lane)));
+    }
+
+    /// Replace the overlays of `owner` with those of `view`, without copying
+    /// them. The saved files of `view` aren't used, because a build may have
+    /// older or fewer ones.
+    pub fn share_overlays(&self, owner: &str, view: &SourceSnapshot) {
+        self.lock().publish(owner, view.overlays.clone());
     }
 
     /// Whether this owner would build from any unsaved inputs.
@@ -251,10 +246,15 @@ impl WorkspaceSources {
     }
 
     pub fn saved_revision(&self, path: &Utf8Path) -> Option<Revision> {
-        match self.lock().saved.view.get_path(path)? {
-            SourceContent::Text(text) => Some(text.clone()),
+        match self.saved_source(path)? {
+            SourceContent::Text(text) => Some(text),
             SourceContent::Binary(_) => None,
         }
+    }
+
+    /// The contents `path` had when it was last read.
+    pub fn saved_source(&self, path: &Utf8Path) -> Option<SourceContent> {
+        self.lock().saved.view.get_path(path).cloned()
     }
 
     /// Metadata observed with exactly this saved text, in whichever allocation:
@@ -435,7 +435,7 @@ impl WorkspaceSources {
             .map(|(source, _)| source)
     }
 
-    async fn read_shared_with_metadata(
+    pub async fn read_shared_with_metadata(
         &self,
         fs: &dyn ProjectFs,
         path: &Utf8Path,
@@ -594,14 +594,15 @@ impl WorkspaceSources {
         path: &Utf8Path,
         ticket: u64,
         excluded: bool,
-        result: Result<(SourceContent, FsMetadata), FsError>,
+        mut result: Result<(SourceContent, FsMetadata), FsError>,
     ) -> Result<(SourceContent, FsMetadata), FsError> {
         let canonical = canonical_path_str(path.as_str());
         let key = PathStr::new(&canonical);
         if state.reads.get(key) == Some(&ticket) {
             let (owned, _) = state.reads.remove_entry(key).unwrap();
-            match &result {
+            match &mut result {
                 Ok((source, metadata)) if !excluded => {
+                    state.share_edit(key, source);
                     let changed = state
                         .saved
                         .insert(owned, source.clone(), Some(metadata.clone()));
@@ -609,8 +610,6 @@ impl WorkspaceSources {
                     if state.config_path.as_deref() == Some(path) {
                         Self::refresh_config(state);
                     }
-                    // A current ticket still owns its original entry.
-                    // Matching bytes already reused it before settlement.
                     return result;
                 }
                 Ok(_) | Err(FsError::NotFound { .. }) => {
@@ -676,6 +675,19 @@ struct SourceFs {
 }
 
 impl SourceFs {
+    async fn remember(&self, path: &Utf8Path, bytes: &[u8]) {
+        if !self
+            .sources
+            .exclusions(self.inner.as_ref())
+            .await
+            .contains(self.inner.as_ref(), path)
+            .await
+        {
+            self.sources
+                .set_saved(path.to_owned(), Some(SourceContent::from(bytes.to_vec())));
+        }
+    }
+
     /// Run `write`, which gives `path` these bytes, and remember them.
     fn written<'a>(
         &'a self,
@@ -686,16 +698,7 @@ impl SourceFs {
         Box::pin(async move {
             self.sources.invalidate(path);
             write.await?;
-            if !self
-                .sources
-                .exclusions(self.inner.as_ref())
-                .await
-                .contains(self.inner.as_ref(), path)
-                .await
-            {
-                self.sources
-                    .set_saved(path.to_owned(), Some(SourceContent::from(bytes.to_vec())));
-            }
+            self.remember(path, bytes).await;
             Ok(())
         })
     }
@@ -722,7 +725,7 @@ impl ProjectFs for SourceFs {
         })
     }
     /// The saved source every consumer of this root reads, without a copy,
-    /// so the build and language engines hold one allocation (and one parse).
+    /// so the build and language engines hold one allocation.
     fn read_shared_source<'a>(
         &'a self,
         path: &'a Utf8Path,
@@ -775,6 +778,23 @@ impl ProjectFs for SourceFs {
     }
     fn save<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
         self.written(path, bytes, self.inner.save(path, bytes))
+    }
+    fn save_batch<'a>(
+        &'a self,
+        files: &'a [(&'a Utf8Path, &'a [u8])],
+    ) -> FsFuture<'a, Vec<Result<(), FsError>>> {
+        Box::pin(async move {
+            for (path, _) in files {
+                self.sources.invalidate(path);
+            }
+            let results = self.inner.save_batch(files).await?;
+            for ((path, bytes), result) in files.iter().zip(&results) {
+                if result.is_ok() {
+                    self.remember(path, bytes).await;
+                }
+            }
+            Ok(results)
+        })
     }
     fn append<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
         Box::pin(async move {
@@ -1054,6 +1074,15 @@ mod tests {
             .same(&draft));
         assert!(sources.equal_text(path, "{\"other\":1}").is_none());
         assert!(sources.equal_text(path, "{}").unwrap().same(&first));
+
+        inner.write(path, draft.as_bytes()).await.unwrap();
+        sources.invalidate(path);
+        let saved = text(fs.read_shared_source(path).await.unwrap());
+        assert!(saved.same(&draft));
+        assert!(sources.saved_revision(path).unwrap().same(&draft));
+        sources.forget(path);
+        sources.set_saved(path.into(), Some("{\"draft\":1}".into()));
+        assert!(sources.saved_revision(path).unwrap().same(&draft));
     }
 
     #[tokio::test]
@@ -1618,7 +1647,7 @@ mod tests {
             .map(|(p, _)| p.as_str())
             .eq(["a", "b", "c", "d"]));
         let path = Utf8Path::new("b");
-        assert!(sources.replace_overlay("editor", path, SourceContent::from("new")));
+        sources.update_overlays("editor", [(path.into(), Some("new".into()))]);
         sources.set_saved("b".into(), Some(SourceContent::Text(rev.clone())));
         for view in [&snapshot, &sources.snapshot(None)] {
             let Some(SourceContent::Text(text)) = view.content(path) else {
@@ -1630,38 +1659,6 @@ mod tests {
             assert_eq!(chunks, 3);
         }
         assert_eq!(sources.snapshot(Some("editor")).source(path), Some("new"));
-    }
-
-    #[test]
-    fn open_documents_keep_the_active_revision_across_uri_aliases() {
-        let sources = WorkspaceSources::default();
-        let first = Revision::from("first");
-        let later = Revision::from("later");
-        let active = Revision::from("active");
-        let alias = Utf8Path::new("BP/雪.json");
-        let documents = [
-            (PathKey::new("BP/雪.json"), &first, None),
-            (PathKey::new("BP-old/a"), &first, Some(&active)),
-            (PathKey::new("BP/./雪.json"), &later, Some(&active)),
-            (PathKey::new("BP/a.json"), &first, None),
-        ];
-        assert!(sources.sync_documents("e", documents.into_iter()));
-        let held = sources.snapshot(Some("e"));
-        assert_eq!(held.source(alias), Some("active"));
-        assert_eq!(held.source("BP-old/a".into()), Some("first"));
-        assert!(held.entries().map(|(key, _)| key.as_str()).eq([
-            "BP/a.json",
-            "BP/雪.json",
-            "BP-old/a"
-        ]));
-        assert!(sources.sync_documents(
-            "e",
-            [(alias.into(), &first, None), (alias.into(), &later, None)].into_iter()
-        ));
-        assert_eq!(sources.snapshot(Some("e")).source(alias), Some("later"));
-        assert!(!sources.sync_documents("e", std::iter::empty()));
-        assert!(sources.snapshot(Some("e")).is_empty());
-        assert_eq!(held.source(alias), Some("active"));
     }
 
     fn rows<'a>(
@@ -1698,7 +1695,7 @@ mod tests {
         assert!(rows(before.entries()).eq(rows(expected.iter().map(|(p, s)| (p.as_path_str(), s)))));
         for i in (0..4096).step_by(95) {
             let path = PathKey::new(format!("BP/{i:05}"));
-            assert!(sources.replace_overlay("e", &path, "changed".into()));
+            sources.update_overlays("e", [(path.clone(), Some("changed".into()))]);
             assert_eq!(before.source(&path), expected[&path].text());
             expected.insert(path, "changed".into());
         }
@@ -1723,7 +1720,7 @@ mod tests {
         sources.set_overlays("e", edits);
         let before = sources.snapshot(Some("e"));
         sources.forget("BP".into());
-        assert!(sources.replace_overlay("e", r"BP\雪.json".into(), "edited".into()));
+        sources.update_overlays("e", [(r"BP\雪.json".into(), Some("edited".into()))]);
         let edit = sources.snapshot(Some("e"));
         assert_eq!(edit.len(), 1001);
         sources.set_overlays("e", BTreeMap::new());

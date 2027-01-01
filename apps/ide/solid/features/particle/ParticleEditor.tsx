@@ -11,17 +11,7 @@ import {
   ToolbarToggleButton,
   ViewShown
 } from '@salplabs/ui'
-import {
-  Errored,
-  Loading,
-  createMemo,
-  Match,
-  onSettled,
-  Show,
-  Switch,
-  untrack,
-  useContext
-} from 'solid-js'
+import { Errored, Loading, Match, onSettled, Show, Switch, untrack, useContext } from 'solid-js'
 import {
   createParticlePreviewPanel,
   type ParticlePreviewPanelInput
@@ -30,9 +20,9 @@ import {
   createParticleStudio,
   type ParticleStudioProps
 } from '../../../app/features/particle/runtime/createParticleStudio'
-import type { CanonicalFeatureModel } from '../studio/canonicalFeature'
+import type { DocumentStudioModel } from '../studio/documentStudio'
 import { StudioOpening } from '../studio/StudioOpening'
-import { useCanonicalFeature } from '../studio/useCanonicalFeature'
+import { useDocumentStudio } from '../studio/useDocumentStudio'
 import { ParticleContext } from './ParticleContext'
 import { ParticleRecipe, ParticleRecipeActions } from './ParticleRecipe'
 import { ParticleScenarioPanel } from './ParticleScenario'
@@ -50,8 +40,7 @@ import { ParticleStart } from './ParticleStart'
 import { ParticleProblems } from './ParticleViews'
 import type { ParticleStudio } from './types'
 
-type ParticleProps = ParticleStudioProps & { readonly?: boolean }
-export function ParticleEditor(props: { model: CanonicalFeatureModel<ParticleProps> }) {
+export function ParticleEditor(props: { model: DocumentStudioModel<ParticleStudioProps> }) {
   return (
     <Errored
       fallback={error => (
@@ -65,19 +54,19 @@ export function ParticleEditor(props: { model: CanonicalFeatureModel<ParticlePro
   )
 }
 
-function ParticleContent(props: { model: CanonicalFeatureModel<ParticleProps> }) {
-  const model = createMemo(() => props.model)
-  const feature = untrack(() => useCanonicalFeature(model()))
-  const edit = untrack(() => model().getSnapshot().kind === 'particle-edit')
+function ParticleContent(props: { model: DocumentStudioModel<ParticleStudioProps> }) {
+  const model = untrack(() => props.model)
+  const feature = useDocumentStudio(model)
+  const edit = model.kind === 'particle-edit'
   const studio = edit
-    ? untrack(() => createParticleStudio(feature.props, feature.emit, feature.runtime))
+    ? untrack(() => createParticleStudio(feature.props, feature.callbacks, feature.runtime))
     : null
   const isPanelShown = useContext(ViewShown)
   const previewInput = new Proxy({} as ParticlePreviewPanelInput, {
     get(_target, key) {
       if (key === 'isPanelShown') return isPanelShown
       if (key === 'liveEdit') return edit
-      if (key === 'initialPlaying') return studio?.transport.playing[0]()
+      if (key === 'initialPlaying') return studio?.transport.playing()
       if (key === 'previewSettings') return studio?.previewSettings
       if (key === 'guides') return studio?.guides()
       if (key === 'onHandle') return studio?.stage.onHandle
@@ -99,9 +88,9 @@ function ParticleContent(props: { model: CanonicalFeatureModel<ParticleProps> })
   const preview = untrack(() => createParticlePreviewPanel(previewInput, feature.runtime))
   if (studio)
     onSettled(() => {
-      studio.transport.preview[1](preview.exposed)
+      studio.transport.setPreview(preview.exposed)
       return () => {
-        studio.transport.preview[1](null)
+        studio.transport.setPreview(null)
       }
     })
   feature.connect(
@@ -125,7 +114,7 @@ function ParticleContent(props: { model: CanonicalFeatureModel<ParticleProps> })
   if (!studio) return <ParticleViewport preview={preview} />
   /** The timeline draws what a run of the effect does. A broken effect has none. */
   const isReady = () =>
-    (studio.traces.settled() && !preview.loading[0]()) ||
+    (studio.traces.settled() && !preview.loading()) ||
     !!studio.document.sourceError() ||
     (feature.runtime.document()?.loading.value === false && !studio.document.parsed())
   return (
@@ -158,7 +147,7 @@ function ParticleWorkspace(props: {
   const stageBar = createStageBar(studio)
   const { document, transport, timeline } = studio
   // Same states and badge as Model Studio's timeline dock.
-  const playState = () => playbackState(transport.playing[0](), transport.time[0]() > 0)
+  const playState = () => playbackState(transport.playing(), transport.time() > 0)
   const name = () => document.effect()?.identifier?.replace(/^[^:]+:/, '') ?? 'Unnamed effect'
   const file = () => studio.partPath().split('/').at(-1) ?? studio.partPath()
   const otherView = () => {
@@ -268,13 +257,13 @@ function ParticleWorkspace(props: {
                 label="Graph editor"
                 icon="chart-spline"
                 size="xs"
-                pressed={studio.curves.open[0]()}
-                onPressedChange={open => studio.curves.open[1](open)}
+                pressed={studio.curves.open()}
+                onPressedChange={open => studio.curves.writeOpen(open)}
               />
               <TransportControls
                 subject="particles"
                 marker="event"
-                playing={transport.playing[0]()}
+                playing={transport.playing()}
                 disabled={!transport.ready() || !!document.sourceError()}
                 onTogglePlay={() => void transport.toggle()}
                 onStop={() => void transport.stop()}
@@ -314,7 +303,7 @@ function ParticleWorkspace(props: {
           if (panel.id === 'parts') return <ParticleParts />
           if (panel.id === 'timeline')
             return (
-              <Show when={studio.curves.open[0]()} fallback={<ParticleTimeline />}>
+              <Show when={studio.curves.open()} fallback={<ParticleTimeline />}>
                 <ParticleGraph />
               </Show>
             )

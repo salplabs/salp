@@ -10,24 +10,16 @@ import { DOCUMENTATION_LINKS } from '~/utils/documentationLinks'
 import type { SidebarClipboardTarget } from '~/shared/sidebarHost'
 import { sidebarActions } from '~/utils/ideNavigation'
 import type { SidebarPaneId } from '~/utils/sidebarPanes'
-import {
-  createSignal,
-  onCleanup,
-  onSettled,
-  runWithOwner,
-  type Accessor,
-  type Signal
-} from '@solidjs/signals'
+import { createSignal, onCleanup, onSettled, type Accessor } from '@solidjs/signals'
 import {
   launchMinecraft,
   openMinecraftWorld,
   openDocumentationUrl,
   type WorldEntry
 } from '@salplabs/ide-runtime/browser/shell'
-import type { EditorActionGroup } from '~/workbench/editor/editorActions'
+import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
 import type { EditorTabCommand } from '~/workbench/editor/tabCommands'
 import type { HistoryController } from '~/workbench/editor/history'
-import type { FooterHint } from '~/workbench/panels/footerHints'
 import { controlsDialog } from '~/workbench/panels/controlsDialog'
 import { projectAttentionLabel, selectRecentProjects } from '~/utils/libraryCatalog'
 import { playableWorlds } from '~/utils/playableWorlds'
@@ -44,12 +36,12 @@ import {
 } from '~/utils/actions'
 import {
   isContentEditableTarget,
-  nativeCopyTarget,
-  nativeEditTarget,
-  nativePasteTarget,
-  runNativeEditCommand,
+  browserCopyTarget,
+  browserEditTarget,
+  browserPasteTarget,
+  runBrowserEditCommand,
   selectAllUiInput,
-  type NativeEditTarget
+  type BrowserEditTarget
 } from '~/utils/keyboard'
 import type { useProjectWorkspace } from './useProjectWorkspace'
 import { featureKinds } from '~/shared/featurePlanning'
@@ -71,47 +63,14 @@ export const PACK_ARCHIVE_FORMATS = ['mcpack', 'mcaddon', 'mcworld', 'mctemplate
 export type PackArchiveFormat = (typeof PACK_ARCHIVE_FORMATS)[number]
 export const PACK_IMPORT_SUPPORTED = new Set<PackArchiveFormat>(['mcpack', 'mcaddon'])
 
-export type IdeEditorActionsHandle = {
-  openTabMenu?: () => boolean
-  canOpenTabMenu?: () => boolean
-  /** Close or cycle tabs in the focused editor group. */
-  runTabCommand?: (command: EditorTabCommand) => boolean
-  canRunTabCommand?: (command: EditorTabCommand) => boolean
-  saveActive: () => void | Promise<void>
-  saveActiveWithoutFormatting?: () => void | Promise<void>
-  saveAll: () => void | Promise<void>
-  captureRevert?: () => (() => Promise<void>) | null
-  canRevertActive?: () => boolean
-  formatForSave?: (path: string) => Promise<boolean>
-  closeFile: (id: string) => void
-  flushTab?: (tabId: string) => void | Promise<void>
-  hasPendingEdits?: () => boolean
-  revealPath?: (path: string, line?: number, column?: number) => Promise<void> | void
-  focusEditor?: () => void
-  format?: (scope?: 'auto' | 'document') => Promise<boolean>
-  canFormat?: () => boolean
-  copySelection?: () => void | Promise<boolean>
-  cutSelection?: () => void | Promise<boolean>
-  pasteClipboard?: () => void | Promise<boolean>
-  canCopySelection?: () => boolean
-  canCutSelection?: () => boolean
-  canPasteClipboard?: () => boolean
-  selectAll?: () => void
-  getActionGroups?: () => EditorActionGroup[]
-  runEditorAction?: (id: string) => boolean
-  canUndo?: () => boolean
-  canRedo?: () => boolean
-  getHistoryController?: () => HistoryController | undefined
-  getFooterHints?: () => FooterHint[]
-}
-
 export type IdeAppActionsOptions = {
   workspace: ReturnType<typeof useProjectWorkspace>
   hasEditor?: Accessor<boolean>
   openFiles?: () => void | Promise<void>
   importFiles?: () => void | Promise<void>
-  editor: Accessor<IdeEditorActionsHandle | null>
-  focusedGroupId?: Accessor<string | null>
+  editor: Accessor<
+    (Pick<EditorCommands, 'saveActive' | 'saveAll' | 'closeFile'> & Partial<EditorCommands>) | null
+  >
   /** The focused sidebar view that owns Cut, Copy and Paste, if any. */
   clipboardTarget?: Accessor<SidebarClipboardTarget | null>
   workspaceHistory?: (direction: 'undo' | 'redo') => HistoryController | undefined
@@ -219,7 +178,7 @@ export type IdeAppActionsOptions = {
   openAbout?: () => void
   /** Shows a guided tour from its first step; omitted by hosts without the tour overlay. */
   startGuidedTour?: (id: GuidedTourId) => void
-  settingsOpen: Signal<boolean>
+  openSettings: () => void
 }
 
 /**
@@ -326,7 +285,7 @@ function minecraftSyncActions(
 export function useIdeAppActions(options: IdeAppActionsOptions) {
   const {
     workspace,
-    editor: editorRef,
+    editor,
     dirtyCount,
     editorRevision,
     discoveredWorlds,
@@ -367,7 +326,7 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
     exportWorldAction,
     importPackAction,
     refreshProjectContext,
-    settingsOpen
+    openSettings
   } = options
   const saving = async (save: () => void | Promise<void>) => {
     await reportSave(toast, save)
@@ -406,19 +365,22 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
     }))
   }
 
-  const inputTarget = createSignal<NativeEditTarget | null>(nativeEditTarget(), {
-    equals: (previous, next) =>
-      previous?.element === next?.element &&
-      previous?.canCopy === next?.canCopy &&
-      previous?.canCut === next?.canCut &&
-      previous?.canPaste === next?.canPaste
-  })
-  const nativeCopyAvailable = createSignal(nativeCopyTarget() !== null)
-  const nativePasteAvailable = createSignal(nativePasteTarget())
+  const [inputTarget, setInputTarget] = createSignal<BrowserEditTarget | null>(
+    browserEditTarget(),
+    {
+      equals: (previous, next) =>
+        previous?.element === next?.element &&
+        previous?.canCopy === next?.canCopy &&
+        previous?.canCut === next?.canCut &&
+        previous?.canPaste === next?.canPaste
+    }
+  )
+  const [browserCopyAvailable, setBrowserCopyAvailable] = createSignal(browserCopyTarget() !== null)
+  const [browserPasteAvailable, setBrowserPasteAvailable] = createSignal(browserPasteTarget())
   function refreshInputTarget() {
-    inputTarget[1](nativeEditTarget())
-    nativeCopyAvailable[1](nativeCopyTarget() !== null)
-    nativePasteAvailable[1](nativePasteTarget())
+    setInputTarget(browserEditTarget())
+    setBrowserCopyAvailable(browserCopyTarget() !== null)
+    setBrowserPasteAvailable(browserPasteTarget())
   }
   // One click moves the focus and the selection, and each of them is an event.
   let refresh: ReturnType<typeof setTimeout> | undefined
@@ -442,8 +404,8 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
   })
 
   function currentInputTarget() {
-    void inputTarget[0]()
-    return nativeEditTarget()
+    void inputTarget()
+    return browserEditTarget()
   }
 
   const clipboardTarget = () => options.clipboardTarget?.() ?? null
@@ -454,31 +416,28 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
     get hasProject() {
       return !!workspace.project()
     },
-    get nativeInputFocused() {
-      return inputTarget[0]() !== null
+    get inputFocused() {
+      return inputTarget() !== null
     },
-    get nativeCopyAvailable() {
-      return nativeCopyAvailable[0]() && !clipboardTarget()
+    get browserCopyAvailable() {
+      return browserCopyAvailable() && !clipboardTarget()
     },
-    get nativePasteAvailable() {
-      return nativePasteAvailable[0]() && !clipboardTarget()
+    get browserPasteAvailable() {
+      return browserPasteAvailable() && !clipboardTarget()
     },
     get dirtyCount() {
       return dirtyCount()
     },
     get actionRevision() {
       return editorRevision()
-    },
-    get editorGroupId() {
-      return options.focusedGroupId?.() ?? undefined
     }
   }
   /** The same as the browser has it now, for an action that is about to run. */
   const currentContext: ActionContext = Object.create(context, {
     hasProject: { get: () => !!workspace.currentProject() },
-    nativeInputFocused: { get: () => nativeEditTarget() !== null },
-    nativeCopyAvailable: { get: () => nativeCopyTarget() !== null && !clipboardTarget() },
-    nativePasteAvailable: { get: () => nativePasteTarget() && !clipboardTarget() }
+    inputFocused: { get: () => browserEditTarget() !== null },
+    browserCopyAvailable: { get: () => browserCopyTarget() !== null && !clipboardTarget() },
+    browserPasteAvailable: { get: () => browserPasteTarget() && !clipboardTarget() }
   })
   const actionContext = () => context
   const editorAvailable = (ctx: ActionContext) => ctx.hasProject || Boolean(options.hasEditor?.())
@@ -507,17 +466,17 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
     ...action,
     id,
     when: editorAvailable,
-    disabled: () => !editorRef()?.canRunTabCommand?.(command),
+    disabled: () => !editor()?.canRunTabCommand?.(command),
     run: () => {
-      editorRef()?.runTabCommand?.(command)
+      editor()?.runTabCommand?.(command)
     }
   })
 
   const historyFor = (direction: 'undo' | 'redo') =>
-    options.workspaceHistory?.(direction) ?? editorRef()?.getHistoryController?.()
+    options.workspaceHistory?.(direction) ?? editor()?.getHistoryController?.()
 
   async function moveHistory(direction: 'undo' | 'redo') {
-    if (runNativeEditCommand(direction)) return
+    if (runBrowserEditCommand(direction)) return
     try {
       await historyFor(direction)?.[direction]()
     } catch (error) {
@@ -531,7 +490,7 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
 
   function selectAllActiveTarget() {
     if (typeof document === 'undefined') return
-    if (runNativeEditCommand('selectAll')) return
+    if (runBrowserEditCommand('selectAll')) return
     const active = document.activeElement
     if (!active) return
     if (selectAllUiInput(active)) return
@@ -539,7 +498,7 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
     if (isContentEditableTarget(active)) {
       const editorGroup = active.closest('[data-salp-editor-group]')
       if (editorGroup) {
-        editorRef()?.selectAll?.()
+        editor()?.selectAll?.()
         return
       }
       try {
@@ -550,7 +509,7 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
       return
     }
 
-    editorRef()?.selectAll?.()
+    editor()?.selectAll?.()
   }
 
   function projectActions(favorites: boolean): IdeAction[] {
@@ -580,7 +539,7 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         icon: 'i-lucide-undo-2',
         defaultKeybind: HISTORY_KEYBINDS.undo,
         surfaces: { tabBar: false, menu: true, command: true },
-        when: ctx => !!ctx.nativeInputFocused || editorAvailable(ctx),
+        when: ctx => !!ctx.inputFocused || editorAvailable(ctx),
         disabled: () => !currentInputTarget() && !historyFor('undo')?.canUndo,
         menuSection: 'History',
         run: () => {
@@ -595,7 +554,7 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         icon: 'i-lucide-redo-2',
         defaultKeybind: HISTORY_KEYBINDS.redo,
         surfaces: { tabBar: false, menu: true, command: true },
-        when: ctx => !!ctx.nativeInputFocused || editorAvailable(ctx),
+        when: ctx => !!ctx.inputFocused || editorAvailable(ctx),
         disabled: () => !currentInputTarget() && !historyFor('redo')?.canRedo,
         menuSection: 'History',
         run: () => {
@@ -624,23 +583,23 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         surfaces: { tabBar: false, menu: true, command: true },
         when: ctx =>
           !!clipboardTarget() ||
-          !!ctx.nativeCopyAvailable ||
-          !!ctx.nativeInputFocused ||
+          !!ctx.browserCopyAvailable ||
+          !!ctx.inputFocused ||
           (editorAvailable(ctx) && ctx.editorFocused !== false),
         disabled: () => {
           const target = clipboardTarget()
           if (target) return !target.canCopy
           return (
-            !nativeCopyAvailable[0]() &&
+            !browserCopyAvailable() &&
             (currentInputTarget()
               ? !currentInputTarget()!.canCopy
-              : !editorRef()?.canCopySelection?.())
+              : !editor()?.canCopySelection?.())
           )
         },
         run: () => {
           const target = clipboardTarget()
           if (target) return target.copy()
-          if (!runNativeEditCommand('copy')) void editorRef()?.copySelection?.()
+          if (!runBrowserEditCommand('copy')) void editor()?.copySelection?.()
         }
       },
       {
@@ -654,19 +613,19 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         surfaces: { tabBar: false, menu: true, command: true },
         when: ctx =>
           !!clipboardTarget() ||
-          !!ctx.nativeInputFocused ||
+          !!ctx.inputFocused ||
           (editorAvailable(ctx) && ctx.editorFocused !== false),
         disabled: () => {
           const target = clipboardTarget()
           if (target) return !target.canCopy
           return currentInputTarget()
             ? !currentInputTarget()!.canCut
-            : !editorRef()?.canCutSelection?.()
+            : !editor()?.canCutSelection?.()
         },
         run: () => {
           const target = clipboardTarget()
           if (target) return target.cut()
-          if (!runNativeEditCommand('cut')) void editorRef()?.cutSelection?.()
+          if (!runBrowserEditCommand('cut')) void editor()?.cutSelection?.()
         }
       },
       {
@@ -680,19 +639,19 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         surfaces: { tabBar: false, menu: true, command: true },
         when: ctx =>
           !!clipboardTarget() ||
-          !!ctx.nativeInputFocused ||
+          !!ctx.inputFocused ||
           (editorAvailable(ctx) && ctx.editorFocused !== false),
         disabled: () => {
           const target = clipboardTarget()
           if (target) return !target.canPaste
           return currentInputTarget()
             ? !currentInputTarget()!.canPaste
-            : !editorRef()?.canPasteClipboard?.()
+            : !editor()?.canPasteClipboard?.()
         },
         run: () => {
           const target = clipboardTarget()
           if (target) return target.paste()
-          if (!runNativeEditCommand('paste')) void editorRef()?.pasteClipboard?.()
+          if (!runBrowserEditCommand('paste')) void editor()?.pasteClipboard?.()
         }
       },
       {
@@ -707,9 +666,9 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         surfaces: { tabBar: false, menu: true, command: true },
         requiresEditorFocus: true,
         when: ctx => ctx.hasProject,
-        disabled: () => !editorRef()?.canFormat?.(),
+        disabled: () => !editor()?.canFormat?.(),
         run: () => {
-          void editorRef()?.format?.()
+          void editor()?.format?.()
         }
       },
       ...([-1, 1] as const).map(direction => ({
@@ -1065,7 +1024,7 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         icon: 'i-lucide-save',
         defaultKeybind: { key: 's', primary: true },
         when: editorAvailable,
-        run: () => saving(() => editorRef()?.saveActive())
+        run: () => saving(() => editor()?.saveActive())
       },
       {
         id: 'file.saveWithoutFormatting',
@@ -1075,8 +1034,8 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         menuSection: 'Save',
         icon: 'i-lucide-save',
         defaultKeybind: { key: 'k', primary: true, second: { key: 's' } },
-        when: ctx => editorAvailable(ctx) && !!editorRef()?.saveActiveWithoutFormatting,
-        run: () => saving(() => editorRef()?.saveActiveWithoutFormatting?.())
+        when: ctx => editorAvailable(ctx) && !!editor()?.saveActiveWithoutFormatting,
+        run: () => saving(() => editor()?.saveActiveWithoutFormatting?.())
       },
       {
         id: 'file.saveAll',
@@ -1087,7 +1046,7 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         icon: 'i-lucide-save-all',
         defaultKeybind: { key: 's', primary: true, shift: true },
         when: ctx => editorAvailable(ctx) && ctx.dirtyCount > 0,
-        run: () => saving(() => editorRef()?.saveAll())
+        run: () => saving(() => editor()?.saveAll())
       },
       {
         id: 'file.revert',
@@ -1097,10 +1056,10 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         menuSection: 'Save',
         icon: 'i-lucide-rotate-ccw',
         when: editorAvailable,
-        disabled: () => !editorRef()?.canRevertActive?.(),
+        disabled: () => !editor()?.canRevertActive?.(),
         run: () => {
           // Another tab can be chosen before the answer arrives.
-          const revert = editorRef()?.captureRevert?.()
+          const revert = editor()?.captureRevert?.()
           if (!revert) return
           void withDirtyGuard(
             revert,
@@ -1154,9 +1113,9 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         icon: 'i-lucide-files',
         keywords: ['connected files', 'related files', 'group files', 'tab actions', 'tab group'],
         when: ctx => ctx.hasProject,
-        disabled: () => !editorRef()?.canOpenTabMenu?.(),
+        disabled: () => !editor()?.canOpenTabMenu?.(),
         run: () => {
-          editorRef()?.openTabMenu?.()
+          editor()?.openTabMenu?.()
         }
       },
       ...(
@@ -1195,7 +1154,7 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         icon: 'i-lucide-keyboard',
         keywords: ['shortcuts', 'hints', 'keys', 'mouse', 'help', 'controls'],
         when: ctx => ctx.hasProject,
-        disabled: () => !editorRef()?.getFooterHints?.().length,
+        disabled: () => !editor()?.getFooterHints?.().length,
         run: () => controlsDialog.toggle()
       },
       {
@@ -1629,34 +1588,32 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         menuSection: 'Preferences',
         icon: 'i-lucide-settings',
         defaultKeybind: { key: ',', primary: true },
-        run: () => {
-          runWithOwner(null, () => settingsOpen[1](true))
-        }
+        run: openSettings
       }
     ],
-    groups: () => editorRef()?.getActionGroups?.() ?? []
+    groups: () => editor()?.getActionGroups?.() ?? []
   })
 
   /** Leave the standard Copy gesture to the browser even if Copy was rebound. */
-  const isNativeCopy = (event: KeyboardEvent) =>
+  const isBrowserCopy = (event: KeyboardEvent) =>
     !clipboardTarget() &&
     eventMatchesKeybind(event, { key: 'c', primary: true }) &&
-    !!nativeCopyTarget()
+    !!browserCopyTarget()
 
   /** Leave the standard Paste gesture to the native paste event even if Paste was rebound. */
-  const isNativePaste = (event: KeyboardEvent) =>
+  const isBrowserPaste = (event: KeyboardEvent) =>
     !clipboardTarget() &&
     eventMatchesKeybind(event, { key: 'v', primary: true }) &&
-    nativePasteTarget()
+    browserPasteTarget()
 
-  const isNativeClipboardShortcut = (event: KeyboardEvent) =>
-    isNativeCopy(event) || isNativePaste(event)
+  const isBrowserClipboardShortcut = (event: KeyboardEvent) =>
+    isBrowserCopy(event) || isBrowserPaste(event)
 
   return {
     ideActions: {
       ...ideActions,
       handleKeydown(event: KeyboardEvent, contextOverride?: Partial<ActionContext>) {
-        if (isNativeClipboardShortcut(event)) return Promise.resolve(false)
+        if (isBrowserClipboardShortcut(event)) return Promise.resolve(false)
         return ideActions.handleKeydown(event, contextOverride)
       },
       /** The actions `event` could trigger, for the chord tracker. */
@@ -1665,7 +1622,7 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         pressed: PressedKeys,
         contextOverride?: Partial<ActionContext>
       ) {
-        return isNativeClipboardShortcut(event)
+        return isBrowserClipboardShortcut(event)
           ? []
           : ideActions.keybindTargets(pressed, contextOverride)
       }

@@ -2,7 +2,7 @@ import { Blob as NodeBlob } from 'node:buffer'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen, within } from '@testing-library/dom'
 import { ViewShown } from '@salplabs/ui'
-import { createSignal, flush } from 'solid-js'
+import { createEffect, createRoot, createSignal, flush } from 'solid-js'
 import { whenSettled as settledTick } from '~/runtime/settled'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ColorPanel, LayersPanel } from './studio/StudioPanels'
@@ -157,6 +157,25 @@ async function openTexture(services = {}, height = 1, isShown = () => true) {
   return { view, source, resource }
 }
 
+it('keeps the mounted studio when the edit context becomes read-only', async () => {
+  const { view, source } = await openTexture()
+  const root = screen.getByLabelText('Texture Studio')
+  const handle = source.handle()
+  const context = source.model.props().context
+  expect(context).toBeTruthy()
+  source.setReadonly(true)
+  flush()
+  expect(source.model.props().context).toBeNull()
+  expect(source.pane()?.model).toBe(source.model)
+  expect(source.handle()).toBe(handle)
+  expect(screen.getByLabelText('Texture Studio')).toBe(root)
+  source.setReadonly(false)
+  flush()
+  expect(source.model.props().context).toBe(context)
+  expect(source.handle()).toBe(handle)
+  view.unmount()
+})
+
 it('leaves Space and Enter to the focused studio button', async () => {
   const { view } = await openTexture()
   const button = screen.getByRole('button', { name: 'New layer' })
@@ -277,7 +296,7 @@ it('keeps rejected layers protected until moving the old file to Trash succeeds'
   const disk = new Map([[layers, '{']])
   const readText = async (target: string) => disk.get(target) ?? ''
   const deleteFile = vi
-    .fn(async (target: string) => {
+    .fn(async (target: string, _options: { discard: boolean }) => {
       disk.delete(target)
     })
     .mockRejectedValueOnce(new Error('Cannot move file'))
@@ -323,7 +342,8 @@ it('keeps rejected layers protected until moving the old file to Trash succeeds'
     flush()
     expect(screen.queryByRole('button', { name: 'Move layer file to Trash' })).toBeNull()
   })
-  expect(deleteFile).toHaveBeenLastCalledWith(layers)
+  // Edits of the layer file in another tab are not discarded.
+  expect(deleteFile).toHaveBeenLastCalledWith(layers, { discard: false })
   expect(disk.has(layers)).toBe(false)
   add()
   expect(screen.getByRole('listbox', { name: 'Layers' }).children.length).toBe(2)
@@ -405,7 +425,13 @@ it('looks for the models of a texture once, however often it is edited', async (
     parseJsonc: async () => ({})
   })
   const publications = vi.fn()
-  cleanup.push(source.model.subscribe(publications))
+  createRoot(dispose => {
+    cleanup.push(dispose)
+    createEffect(() => source.model.commands.resource()?.revision.value, publications, {
+      defer: true
+    })
+  })
+  flush()
   source.handle()!.capabilities!.texture!.flip!('horizontal')
   await source.handle()!.flush!()
   await settledTick()

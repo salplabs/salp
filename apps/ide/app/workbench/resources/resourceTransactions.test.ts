@@ -1,3 +1,4 @@
+import { readTextDocument } from '~/workbench/editor/sourceText'
 import { afterEach, expect, it, vi } from 'vitest'
 import { resourceHistory } from '@salplabs/ide-core/workspace'
 import { createDocumentResource } from './documentResource'
@@ -20,7 +21,7 @@ async function fixture(limit = 100, reuse = false) {
         sourcePath: path,
         initialSource: path,
         historyLimit: limit,
-        parse: async source => source,
+        readValue: readTextDocument,
         onOverlay: ({ source }) => {
           overlays.set(path, source.toString())
         }
@@ -59,7 +60,7 @@ it('undoes source and sidecar together from either canonical source view', async
 
 it('blocks the whole gesture while a peer has an intervening edit, then follows canonical chronology', async () => {
   const f = await fixture()
-  await f.b.commitSource('newer')
+  await f.b.commit('newer', { allowInvalid: true })
   expect(await f.a.undo()).toBe(false)
   expect([f.a.source.value, f.b.source.value]).toEqual(['A', 'newer'])
   expect(await f.history.move('undo')).toBe(true)
@@ -84,12 +85,12 @@ it('routes standalone documents through the grouped owner before reserving eithe
   const a = createDocumentResource({
     identity: 'a',
     initialSource: 'a',
-    parse: async source => source
+    readValue: readTextDocument
   })
   const b = createDocumentResource({
     identity: 'b',
     initialSource: 'b',
-    parse: async source => source
+    readValue: readTextDocument
   })
   await Promise.all([a.flush(), b.flush()])
   await commitDocumentTransaction(
@@ -109,7 +110,7 @@ it('keeps the latest overlay and view when a source edit is admitted behind an u
   const restore = vi.fn()
   f.transaction.restore.add(restore)
   const undo = f.a.undo()
-  const edit = f.a.commitSource('newest')
+  const edit = f.a.commit('newest', { allowInvalid: true })
   await Promise.all([undo, edit])
   expect(f.a.source.value).toBe('newest')
   expect(f.overlays.get('a')).toBe('newest')
@@ -210,7 +211,7 @@ it('drains a grouped undo already admitted by every member when close begins', a
 it('settles a queued reservation when disposal skips its mutation slot', async () => {
   const f = await fixture()
   let finish!: () => void
-  const editing = f.a.transform(
+  const editing = f.a.edit(
     () =>
       new Promise<string>(resolve => {
         finish = () => resolve('late')
@@ -234,13 +235,13 @@ it('orders standalone dirty initial history before later edits in the same activ
         identity: path,
         initialSource: path,
         initialDirty: path === 'a',
-        parse: async source => source
+        readValue: readTextDocument
       })
     )
   )
   const [a, b] = handles.map(handle => handle.resource)
   await Promise.all(handles.map(handle => handle.resource.flush()))
-  await b!.commitSource('B')
+  await b!.commit('B', { allowInvalid: true })
   const history = resourceHistory(() => [a!, b!])
   expect(await history.move('undo')).toBe(true)
   expect([a!.source.value, b!.source.value]).toEqual(['a', 'b'])

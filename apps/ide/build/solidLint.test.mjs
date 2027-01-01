@@ -253,6 +253,23 @@ test('a signal is taken apart where it is made', () => {
   ])
 })
 
+test('editor groups call typed actions and keep pane events structured', () => {
+  const probes = {
+    'app/workbench/editor/commands.ts': 'export const __exposed = {}',
+    'app/workbench/editor/group.ts': "export const focus = emit => emit('focus')",
+    'app/workbench/editor/menu.ts': "export const close = api => api.emit('request-close')",
+    'app/workbench/editor/pane.ts': "export const open = api => api.emit({ type: 'open-path' })",
+    'app/workbench/editor/tabs.ts':
+      'export const select = (actions, id) => actions.activateTab(id)',
+    'app/other.ts': "export const log = events => events.emit('log')"
+  }
+  assert.deepEqual(breaking('salp/direct-editor-commands', probes), [
+    'app/workbench/editor/commands.ts',
+    'app/workbench/editor/group.ts',
+    'app/workbench/editor/menu.ts'
+  ])
+})
+
 test('state and logic do not import components', () => {
   const component = '../solid/library/ProjectLibrary'
   const load = `export const load = () => import('${component}')`

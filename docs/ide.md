@@ -13,7 +13,7 @@ Paths are relative to `apps/ide/app`, except `solid/`, which is in `apps/ide`.
 | A setting | `utils/idePreferences.ts`. Settings creates the control from the definition |
 | A sidebar pane | `utils/sidebarPanes.ts`, and a panel in `solid/panels/` |
 | A panel in an editor | `defineEditorPanels`. Change size and visibility through its layout controller |
-| A feature or studio | `features/composeIdeContributions.ts` |
+| A feature or studio | `solid/features/ideFeatures.ts` |
 
 ## Add an editor
 

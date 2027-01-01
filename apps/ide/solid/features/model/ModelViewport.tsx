@@ -66,22 +66,17 @@ export function ModelViewport(
       class="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-[var(--salp-surface)]"
       tabindex="-1"
     >
-      <div
-        ref={element => {
-          props.preview.canvasHostRef[1](element)
-        }}
-        class="absolute inset-0"
-      />
+      <div ref={element => props.preview.attachCanvasHost(element)} class="absolute inset-0" />
       <Show when={props.api}>
         {api => (
           <>
             <ViewportToolbar
-              view={api().cameraView[0]()}
-              projection={api().viewport[0]().projection}
-              quaternion={api().cameraQuaternion[0]()}
-              grid={api().viewport[0]().grid}
+              view={api().cameraView()}
+              projection={api().viewport().projection}
+              quaternion={api().cameraQuaternion()}
+              grid={api().viewport().grid}
               toggles={[
-                { id: 'wireframe', label: 'Wireframe', checked: api().viewport[0]().wireframe }
+                { id: 'wireframe', label: 'Wireframe', checked: api().viewport().wireframe }
               ]}
               onView={view => api().setCameraView(view)}
               onProjection={() => api().toggleProjection()}
@@ -93,29 +88,29 @@ export function ModelViewport(
               <ModelItemDisplayMenu preview={props.preview} />
             </ViewportToolbar>
             {/* The studio's one tool surface: transform tools, then their snap and gizmo options. */}
-            <Show when={api().sidePanel[0]() !== 'animate'}>
+            <Show when={api().sidePanel() !== 'animate'}>
               <ViewportToolRail
                 ariaLabel="Model tools"
                 tools={MODEL_TOOLS}
-                value={api().tool[0]()}
+                value={api().tool()}
                 onValueChange={tool => api().setTool(tool as (typeof MODEL_TOOLS)[number]['id'])}
               >
-                <Show when={['move', 'rotate', 'pivot'].includes(api().tool[0]())}>
+                <Show when={['move', 'rotate', 'pivot'].includes(api().tool())}>
                   <ToolbarButton
                     label={
-                      api().viewport[0]().transformSpace === 'local'
+                      api().viewport().transformSpace === 'local'
                         ? 'Gizmo space: local'
                         : 'Gizmo space: world'
                     }
                     tooltip={
-                      api().viewport[0]().transformSpace === 'local' ? 'Local axes' : 'World axes'
+                      api().viewport().transformSpace === 'local' ? 'Local axes' : 'World axes'
                     }
-                    icon={api().viewport[0]().transformSpace === 'local' ? 'locate' : 'globe'}
+                    icon={api().viewport().transformSpace === 'local' ? 'locate' : 'globe'}
                     size="sm"
                     onClick={() =>
                       api().updateViewport({
                         transformSpace:
-                          api().viewport[0]().transformSpace === 'local' ? 'world' : 'local'
+                          api().viewport().transformSpace === 'local' ? 'world' : 'local'
                       })
                     }
                   />
@@ -124,7 +119,7 @@ export function ModelViewport(
                   label="Snap transforms"
                   tooltip="Snap"
                   icon="magnet"
-                  pressed={api().snap[0]()}
+                  pressed={api().snap()}
                   onPressedChange={value => api().setSnap(value)}
                   size="sm"
                 />
@@ -137,20 +132,20 @@ export function ModelViewport(
                       size="sm"
                       icon="ruler"
                       label="Snap increments"
-                      tooltip={`${formatStep(api().viewport[0]().snapStep)} px · ${api().viewport[0]().rotationSnapStep}°`}
+                      tooltip={`${formatStep(api().viewport().snapStep)} px · ${api().viewport().rotationSnapStep}°`}
                     />
                   )}
                   groups={[
                     MODEL_SNAP_STEPS.map(step => ({
                       id: `move:${step}`,
                       label: `Move / scale: ${formatStep(step)} px`,
-                      checked: api().viewport[0]().snapStep === step,
+                      checked: api().viewport().snapStep === step,
                       onCheckedChange: () => api().updateViewport({ snapStep: step })
                     })),
                     MODEL_ROTATION_SNAP_STEPS.map(step => ({
                       id: `rotation:${step}`,
                       label: `Rotation: ${step}°`,
-                      checked: api().viewport[0]().rotationSnapStep === step,
+                      checked: api().viewport().rotationSnapStep === step,
                       onCheckedChange: () => api().updateViewport({ rotationSnapStep: step })
                     }))
                   ]}
@@ -217,7 +212,7 @@ export function ModelViewport(
             label="Biome"
             size="xs"
             value={props.preview.selectedBiomeTintId[0]()}
-            onOpenChange={open => props.preview.biomeTintOpen[1](open)}
+            onOpenChange={open => props.preview.setBiomeTintOpen(open)}
             options={props.preview
               .visibleBiomeTints()
               .map(tint => ({ value: tint.id, label: `${tint.biomeId} · ${tint.category}` }))}
@@ -249,10 +244,10 @@ export function ModelViewport(
           </Show>
         </div>
       </Show>
-      <Show when={!props.preview.loading[0]()}>
+      <Show when={!props.preview.loading()}>
         {/* Above the play bar of the studio. */}
         <ViewportSlot position="bottom-center" class={props.api ? 'bottom-24!' : undefined}>
-          <Show when={props.preview.undrawnReason[0]()}>
+          <Show when={props.preview.undrawnReason()}>
             {reason => (
               <ViewportNotice role="status" icon="info">
                 {reason()}
@@ -262,18 +257,18 @@ export function ModelViewport(
           <MissingAssetsNotice missing={props.preview.missingAssets()} />
         </ViewportSlot>
       </Show>
-      <Show when={props.preview.loading[0]()}>
+      <Show when={props.preview.loading()}>
         <div
           role="status"
           class="absolute inset-0 z-30 grid place-items-center bg-[var(--salp-surface)]/70 text-xs text-[var(--salp-text-muted)]"
         >
-          {props.preview.status[0]() ?? 'Loading 3D preview…'}
+          {props.preview.status() ?? 'Loading 3D preview…'}
         </div>
       </Show>
-      <Show when={props.preview.error[0]() && !props.api?.error[0]()}>
+      <Show when={props.preview.error() && !props.api?.error()}>
         <Alert
           tone="danger"
-          title={props.preview.error[0]() ?? ''}
+          title={props.preview.error() ?? ''}
           class="absolute inset-x-2 top-2 z-30"
         />
       </Show>

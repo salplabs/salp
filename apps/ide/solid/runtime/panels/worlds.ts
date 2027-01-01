@@ -70,7 +70,7 @@ export type Worlds = ReturnType<typeof createWorlds>
 export function createWorlds(options: PanelDependencies & { active: () => boolean }) {
   const { host } = options
   const owner = usePanelOwner(options)
-  const revision = owner.revision[0]
+  const revision = owner.revision
   const { worldSyncBackup } = useIdePrefs()
   const [draft, update] = createPanelDraft(host, 'worlds', { filter: '' })
   // Another project starts over with these.

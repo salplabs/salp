@@ -37,7 +37,7 @@ function open() {
   Object.defineProperty(host, 'clientWidth', { get: readWidth })
   const strip = new OverviewStrip(host)
   strip.show({} as EditorView)
-  return { strip, reserved: () => host.style.getPropertyValue('--salp-code-width') }
+  return { strip, reserved: () => host.style.getPropertyValue('--pegea-width') }
 }
 const settled = () => vi.dynamicImportSettled()
 

@@ -1,8 +1,8 @@
 import { singleSelection } from '@salplabs/pegea/document'
 import { it, expect } from 'vitest'
 import { createRoot, flush } from 'solid-js'
-import { canonicalFeatureFixture } from '../../runtime/editor/remainders/canonicalFeatureFixture'
-import { useCanonicalFeature } from '../studio/useCanonicalFeature'
+import { documentStudioFixture } from '../../runtime/editor/remainders/documentStudioFixture'
+import { useDocumentStudio } from '../studio/useDocumentStudio'
 import { createDialogueStudio } from '../../../app/features/dialogue/runtime/createDialogueStudio'
 import { DialogueGraph } from './dialogueGraph'
 // SALP_DIALOGUE_BENCH=1 pnpm -C apps/ide test dialogue.speed --silent=false
@@ -30,12 +30,12 @@ it.runIf(!!mode)(
       )
       const times: Record<string, number[]> = {}
       for (let i = 0; i < 22; i++) {
-        const f = await canonicalFeatureFixture('dialogue', source, modelValue => ({ modelValue }))
+        const f = await documentStudioFixture('dialogue', source, modelValue => ({ modelValue }))
         try {
           let start = performance.now()
           const [api, dispose] = createRoot(stop => {
-            const feature = useCanonicalFeature(f.model())
-            return [createDialogueStudio(feature.props, feature.runtime), stop] as const
+            const feature = useDocumentStudio(f.model())
+            return [createDialogueStudio(feature), stop] as const
           })
           function read() {
             flush()
@@ -56,10 +56,10 @@ it.runIf(!!mode)(
             const graph = new DialogueGraph(api.file())
             end('map')
             if (!barrier) api.file().listeners.add(event => graph.update(event))
-            api.sceneQuery[1]('gue 15')
+            api.setSceneQuery('gue 15')
             read()
             end('search')
-            api.sceneQuery[1]('')
+            api.setSceneQuery('')
             read()
             start = performance.now()
             api.setSceneField('text', 'Edit')
@@ -98,7 +98,7 @@ it.runIf(!!mode)(
               await api.exposed.capabilities.dialogue.duplicateScene()
               read()
               end('duplicate')
-              api.selectedSceneIndex[1](0)
+              api.setSelectedSceneIndex(0)
               read()
               start = performance.now()
               api.setButtonField(0, 'name', 'Forward')

@@ -18,7 +18,7 @@ import {
 } from '@salplabs/agent-host/capabilities'
 
 import { editVisualSource } from './modelCommands'
-import { AuthoredPlanConflict } from '@salplabs/ide-core/workspace'
+import { FileChangedError } from '@salplabs/ide-core/workspace'
 import { errorMessage } from '@salplabs/agent-host/protocol'
 import { IDE_TOOLS } from '@salplabs/agent-host/tools'
 import {
@@ -291,7 +291,7 @@ async function run(work: () => Promise<ToolOutput> | ToolOutput): Promise<ToolOu
     return done(errorMessage(error), false, {
       version: 1,
       error: {
-        code: error instanceof AuthoredPlanConflict ? 'CONFLICT' : 'TOOL_FAILED',
+        code: error instanceof FileChangedError ? 'CONFLICT' : 'TOOL_FAILED',
         details: errorMessage(error)
       }
     })

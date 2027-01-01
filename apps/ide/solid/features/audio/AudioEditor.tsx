@@ -12,8 +12,8 @@ import { Alert, Empty, LoadingState, Select } from '@salplabs/ui'
 import type { ReadonlyResource } from '../../../app/workbench/resources/editorResources'
 import type { FsbBank } from '../../../app/workbench/audio/fsb'
 import { extensionOf } from '../../../app/workbench/editor/mediaKinds'
-import { useCanonicalFeature } from '../studio/useCanonicalFeature'
-import type { CanonicalFeatureModel } from '../studio/canonicalFeature'
+import { useDocumentStudio } from '../studio/useDocumentStudio'
+import type { DocumentStudioModel } from '../studio/documentStudio'
 
 type AudioProps = {
   path: string
@@ -28,7 +28,7 @@ type BankState = {
 }
 const equalBytes = (a: Uint8Array | null | undefined, b: Uint8Array | null | undefined) =>
   a === b || (!!a && !!b && a.length === b.length && a.every((value, index) => value === b[index]))
-export function AudioEditor(props: { model: CanonicalFeatureModel<AudioProps> }) {
+export function AudioEditor(props: { model: DocumentStudioModel<AudioProps> }) {
   return (
     <Errored
       fallback={error => (
@@ -41,9 +41,9 @@ export function AudioEditor(props: { model: CanonicalFeatureModel<AudioProps> })
     </Errored>
   )
 }
-function AudioContent(props: { model: CanonicalFeatureModel<AudioProps> }) {
+function AudioContent(props: { model: DocumentStudioModel<AudioProps> }) {
   const model = createMemo(() => props.model)
-  const feature = useCanonicalFeature(untrack(model)),
+  const feature = useDocumentStudio(untrack(model)),
     input = feature.props
   const saved = untrack(() => model().commands.viewState())
   let audio: HTMLAudioElement | undefined

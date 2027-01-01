@@ -1,3 +1,4 @@
+import { readTextDocument } from '~/workbench/editor/sourceText'
 import { createEffect } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
 import { createLifetime } from '~/runtime/owner'
@@ -13,7 +14,7 @@ it('notifies native field observers for actual value changes while preserving un
     document: createDocumentResource({
       identity: 'field-source',
       initialSource: 'zero',
-      parse: async source => source
+      readValue: readTextDocument
     }),
     binary: createBinaryResource({
       identity: 'field-bytes',

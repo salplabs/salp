@@ -98,9 +98,9 @@ pub(crate) fn apply(
             .filter(|manifest| manifest.kind == PackKind::Resource)
             .filter_map(|manifest| manifest.manifest.parent().map(Utf8PathBuf::from))
             .collect::<Vec<_>>();
-        // An output the cache or this session's memory can vouch for is
-        // unchanged, `--no-cache` builds included; anything else in a resource
-        // pack, or a file removed from one, is new to clients.
+        // An output that the cache or this session knows is unchanged, also in
+        // `--no-cache` builds. Anything else in a resource pack, or a file
+        // removed from one, is new to clients.
         let resources_changed = outputs.iter().any(|output| {
             let path = output.input.target_path.as_path();
             !found.iter().any(|(manifest, _)| manifest == path)

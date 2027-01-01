@@ -17,7 +17,7 @@ export type ParticleEditorActionState = {
   time: number
   cameraView: PreviewCameraView
   texturePath: string | null
-  diagnostics?: ParticleDiagnostic[]
+  diagnostics?: readonly ParticleDiagnostic[]
   previewSettings?: ParticlePreviewSettings
 }
 

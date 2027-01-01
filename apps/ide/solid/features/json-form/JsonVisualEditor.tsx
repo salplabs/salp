@@ -1,7 +1,6 @@
 import { createMemo, lazy, Loading, Show, untrack } from 'solid-js'
 import { Button, classes, Empty, hintRef, IconButton, onViewHidden } from '@salplabs/ui'
 import type { JsonPane } from '../../../app/features/json-form/jsonPane'
-import type { NativeFeatureModel } from '../../editor/nativePane'
 import { JsonFormSurface } from './JsonFormSurface'
 import { JsonSearch } from './JsonSearch'
 
@@ -15,8 +14,8 @@ const BuildSettings = lazy(() =>
 )
 
 /** The form draws itself. Solid only owns the bars around it, so scrolling and typing run none of it. */
-export function JsonVisualEditor(props: { model: NativeFeatureModel<JsonPane, unknown> }) {
-  const pane = untrack(() => props.model.getSnapshot())
+export function JsonVisualEditor(props: { model: JsonPane }) {
+  const pane = untrack(() => props.model)
   let root!: HTMLDivElement
   // It stays after the first time, so that it can fade out.
   const hasBuildSettings = createMemo<boolean>(had => !!had || pane.isBuildOpen.value)

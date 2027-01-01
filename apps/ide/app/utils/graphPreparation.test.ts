@@ -14,9 +14,9 @@ beforeEach(() => {
 
 it('prepares graphs once, for the font of the canvas, when the first canvas loads', async () => {
   await Promise.all([
-    import('~/features/flow/flowFeature'),
-    import('~/features/model/modelFeature'),
-    import('~/features/dialogue/dialogueFeature')
+    import('../../solid/features/flowFeature'),
+    import('../../solid/features/modelFeature'),
+    import('../../solid/features/dialogueFeature')
   ])
   expect(catena.prepareGraph).not.toHaveBeenCalled()
 

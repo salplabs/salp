@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use camino::Utf8Path;
 use salp_fs::{is_within, remove_subtree, FsError, PathKey, PathMapExt, ProjectFs};
-use salp_project::BuildChange;
+use salp_project::DiskChange;
 use salp_workspace::{SourceContent, WorkspaceSources};
 
 use crate::watch::WatchedPath;
@@ -14,7 +14,7 @@ use crate::watch::WatchedPath;
 #[derive(Default)]
 pub(super) struct Reported {
     saved: BTreeMap<PathKey, Option<SourceContent>>,
-    /// Whether the session read all files since, maybe with other contents.
+    /// Whether the session may have read files since, maybe with other contents.
     pub(super) unchecked: bool,
 }
 
@@ -40,41 +40,37 @@ impl Reported {
         }
     }
 
-    /// Note the change the session is about to be told. Returns whether it is news.
-    pub(super) async fn note(
+    /// Record a save or a removal and return whether it is new to the session.
+    /// This reads a save and puts the contents into `change`, so that the build
+    /// uses the same ones. The file must already be invalidated in `sources`.
+    pub(super) async fn record(
         &mut self,
-        change: &BuildChange,
+        path: &Utf8Path,
+        change: &mut DiskChange,
         fs: &dyn ProjectFs,
         sources: &WorkspaceSources,
     ) -> bool {
-        let (path, saved) = match change {
-            BuildChange::Upsert(path) => {
-                self.note_ancestors(path);
-                sources.invalidate(path);
-                let Ok(saved) = sources.read_shared(fs, path).await else {
-                    self.saved.remove_path(path);
-                    return true;
-                };
-                (path, Some(saved))
+        let saved = match change {
+            DiskChange::Save => {
+                self.record_ancestors(path);
+                match sources.read_shared_with_metadata(fs, path).await {
+                    Ok((saved, meta)) => {
+                        *change = DiskChange::Observed(saved.clone(), meta);
+                        Some(saved)
+                    }
+                    Err(FsError::NotFound { .. }) => {
+                        *change = DiskChange::Remove;
+                        None
+                    }
+                    Err(_) => {
+                        self.saved.remove_path(path);
+                        return true;
+                    }
+                }
             }
-            BuildChange::Remove(path) => (path, None),
-            // Events don't tell a removed file from a removed folder.
-            BuildChange::Directory(path) => {
-                let key = PathKey::from(path);
-                let gone = gone(fs, path).await;
-                if gone && self.saved.get(&key) == Some(&None) {
-                    return false;
-                }
-                // A file that comes back with the same contents is news.
-                if gone {
-                    remove_subtree(&mut self.saved, &key);
-                    self.saved.insert(key, None);
-                } else {
-                    // Its files stay as told until the session has looked at
-                    // them: a new folder is reported with the save in it.
-                    self.forget(&key, |_, saved| saved.is_none());
-                    self.note_ancestors(path);
-                }
+            DiskChange::Remove => None,
+            DiskChange::Observed(saved, _) => {
+                self.saved.insert(PathKey::from(path), Some(saved.clone()));
                 return true;
             }
             _ => return true,
@@ -82,9 +78,28 @@ impl Reported {
         self.saved.insert(PathKey::from(path), saved.clone()) != Some(saved)
     }
 
-    /// After the session read the files in `folder` again, forget those it now
-    /// holds other contents of, or none: their next event is news.
-    pub(super) fn keep_held(
+    /// Record a changed folder and return whether the session has to handle it.
+    /// A removed path may have been a folder, so the records below it are
+    /// removed too.
+    pub(super) async fn directory(&mut self, path: &Utf8Path, fs: &dyn ProjectFs) -> bool {
+        let key = PathKey::from(path);
+        if gone(fs, path).await {
+            if self.saved.get(&key) == Some(&None) {
+                return false;
+            }
+            remove_subtree(&mut self.saved, &key);
+            self.saved.insert(key, None);
+        } else {
+            self.forget(&key, |_, saved| saved.is_none());
+            self.record_ancestors(path);
+        }
+        true
+    }
+
+    /// After the session read the files in `folder` again, forget the contents
+    /// that differ from what it holds now. The next event of those files is then
+    /// new to it.
+    pub(super) fn forget_outdated(
         &mut self,
         folder: &PathKey,
         held: impl Fn(&Utf8Path) -> Option<SourceContent>,
@@ -110,7 +125,7 @@ impl Reported {
 
     // A child save or directory rescan may be the only event for a
     // recreated tree. Its parents can be removed again.
-    fn note_ancestors(&mut self, path: &Utf8Path) {
+    fn record_ancestors(&mut self, path: &Utf8Path) {
         for directory in path.ancestors().skip(1) {
             if self.saved.get_path(directory) == Some(&None) {
                 self.saved.remove_path(directory);
@@ -145,14 +160,18 @@ mod tests {
         id: BuildSessionId,
     }
 
+    const CONFIG: &str =
+        r#"{"name":"Demo","packs":{"behavior":"BP"},"salp":{"profiles":{"dev":{"target":"out"}}}}"#;
+
     impl Project {
         async fn open() -> Self {
+            Self::open_with(CONFIG).await
+        }
+
+        async fn open_with(config: &str) -> Self {
             let folder = tempfile::tempdir().unwrap();
             for (path, text) in [
-                (
-                    "config.json",
-                    r#"{"name":"Demo","packs":{"behavior":"BP"},"salp":{"profiles":{"dev":{"target":"out"}}}}"#,
-                ),
+                ("config.json", config),
                 ("BP/a.txt", "a"),
                 ("BP/b.txt", "b"),
             ] {
@@ -265,7 +284,11 @@ mod tests {
 
         /// Open a project that hears only of the batches a test hands it.
         async fn open_unwatched() -> Self {
-            let project = Self::open().await;
+            Self::open_unwatched_with(CONFIG).await
+        }
+
+        async fn open_unwatched_with(config: &str) -> Self {
+            let project = Self::open_with(config).await;
             project.build(false).await;
             let handles = project.service.state.builds.lookup(&project.id).unwrap();
             handles.watch().take();
@@ -363,14 +386,33 @@ mod tests {
         project.write("BP/new/c.txt", "elsewhere");
         assert_eq!(project.take_in(both).await.changed, ["BP/new/c.txt"]);
         assert!(project.take_in(both).await.changed.is_empty());
-        // Only the folder's event told of this one, so ours is news again.
+        // The folder's event told of this one, so its own is no news. Ours is.
         project.save("BP/new/c.txt", "here").await;
         project.write("BP/new/c.txt", "replaced");
         assert_eq!(project.take_in([both[0]]).await.changed, ["BP/new/c.txt"]);
+        assert!(project.take_in([both[1]]).await.changed.is_empty());
         project.write("BP/new/c.txt", "here");
         assert_eq!(project.take_in([both[1]]).await.changed, ["BP/new/c.txt"]);
         project.build(true).await;
         assert_eq!(project.output("BP/new/c.txt").as_deref(), Some("here"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_folder_reported_as_a_saved_path_updates_the_reports_in_it() {
+        let project = Project::open_unwatched().await;
+        std::fs::create_dir(project.folder.path().join("BP/sub")).unwrap();
+        project.save("BP/sub/c.txt", "ours").await;
+        project.build(true).await;
+        project.write("BP/sub/c.txt", "elsewhere");
+        let folder = vec![SessionChange::Path("BP/sub".into())];
+        let told = project.service.apply_build_changes(&project.id, folder);
+        assert_eq!(told.await.unwrap().changed, ["BP/sub/c.txt"]);
+
+        project.write("BP/sub/c.txt", "ours");
+        let event = [("BP/sub/c.txt", false)];
+        assert_eq!(project.take_in(event).await.changed, ["BP/sub/c.txt"]);
+        project.build(true).await;
+        assert_eq!(project.output("BP/sub/c.txt").as_deref(), Some("ours"));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -384,12 +426,20 @@ mod tests {
         project.write("BP/a.txt", "ours");
         let taken = handles.actor.call(move |entry| {
             Box::pin(async move {
-                let saved = BuildChange::Upsert("BP/a.txt".into());
+                let path = Utf8Path::new("BP/a.txt");
+                entry.sources.invalidate(path);
                 let reported = entry.reported.as_mut().unwrap();
-                assert!(reported.note(&saved, fs.as_ref(), &entry.sources).await);
-                // Another program writes before the session reads the file.
+                let mut save = DiskChange::Save;
+                assert!(
+                    reported
+                        .record(path, &mut save, fs.as_ref(), &entry.sources)
+                        .await
+                );
+                // Another program writes before the session applies the save.
                 std::fs::write(&file, "between").unwrap();
-                entry.apply(vec![saved]).await.unwrap();
+                let saved = salp_project::BuildChange::Upsert(path.to_owned());
+                entry.apply(&[saved], fs.as_ref(), false).await.unwrap();
+                assert_eq!(entry.session.source(path), Some("between"));
                 std::fs::write(&file, "ours").unwrap();
             })
         });
@@ -398,6 +448,25 @@ mod tests {
         assert_eq!(project.take_in(event).await.changed, ["BP/a.txt"]);
         project.build(true).await;
         assert_eq!(project.output("BP/a.txt").as_deref(), Some("ours"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_save_in_a_failed_batch_is_still_news() {
+        let project = Project::open_unwatched().await;
+        project.take_in([]).await;
+        project.write("BP/a.txt", "saved");
+        // Reading an empty folder as a file fails the whole batch, after the
+        // contents of a.txt were already recorded.
+        std::fs::create_dir(project.folder.path().join("BP/empty")).unwrap();
+        let changes = ["BP/a.txt", "BP/empty"].map(|path| SessionChange::Path(path.into()));
+        let apply = project
+            .service
+            .apply_build_changes(&project.id, changes.into());
+        assert!(apply.await.is_err());
+        let seen = project.take_in([("BP/a.txt", false)]).await;
+        assert_eq!(seen.changed, ["BP/a.txt"]);
+        project.build(true).await;
+        assert_eq!(project.output("BP/a.txt").as_deref(), Some("saved"));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -422,6 +491,68 @@ mod tests {
             project.build(true).await;
             assert_eq!(project.output("BP/a.txt").as_deref(), Some(ours));
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_tracked_build_that_reads_files_itself_keeps_the_saves_it_read() {
+        // Saving a manifest makes the first project read all files again. Dash
+        // reads the packs of the second.
+        let by_kind = r#"{"name":"Demo","packs":{"behaviorPack":"BP"},"salp":{"profiles":{"dev":{"target":"out","packFolder":"[packType]"}}}}"#;
+        let dash = r#"{"name":"Demo","namespace":"demo","packs":{"behaviorPack":"BP"},"compiler":{"plugins":["typeScript"]},"salp":{"profiles":{"dev":{"target":"out"}}}}"#;
+        for (config, path, built) in [
+            (by_kind, "BP/a.txt", "behavior/a.txt"),
+            (dash, "BP/a.txt", "BP/a.txt"),
+            (dash, "BP/scripts/a.ts", "BP/scripts/a.js"),
+        ] {
+            let project = Project::open_unwatched_with(config).await;
+            std::fs::create_dir_all(project.folder.path().join("BP/scripts")).unwrap();
+            let builds = |text: &str| {
+                let output = project.output(built).unwrap();
+                assert!(output.contains(text), "{path}: {output}");
+            };
+            let ours = "const a = 'ours'";
+            let event = [(path, false)];
+            project.save("BP/manifest.json", "{}").await;
+            project.save(path, ours).await;
+            project.build(true).await;
+            builds("ours");
+            assert!(project.take_in(event).await.changed.is_empty(), "{path}");
+
+            project.save("BP/manifest.json", "{}").await;
+            project.save(path, ours).await;
+            project.write(path, "const a = 'elsewhere'");
+            project.build(true).await;
+            builds("elsewhere");
+            project.write(path, ours);
+            assert_eq!(project.take_in(event).await.changed, [path]);
+            project.build(true).await;
+            builds("ours");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_tracked_build_takes_only_the_saves_it_was_told_of() {
+        let project = Project::open_unwatched().await;
+        project.save("BP/a.txt", "ours").await;
+        project.write("BP/a.txt", "elsewhere");
+        project.build(true).await;
+        assert_eq!(project.output("BP/a.txt").as_deref(), Some("ours"));
+        let event = [("BP/a.txt", false)];
+        assert_eq!(project.take_in(event).await.changed, ["BP/a.txt"]);
+        project.build(true).await;
+        assert_eq!(project.output("BP/a.txt").as_deref(), Some("elsewhere"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_build_between_two_saves_does_not_hide_the_second() {
+        let project = Project::open_unwatched().await;
+        project.save("BP/a.txt", "ours").await;
+        project.write("BP/a.txt", "elsewhere");
+        project.build(true).await;
+        project.write("BP/a.txt", "ours");
+        project.take_in([("BP/a.txt", false)]).await;
+        project.build(true).await;
+        assert_eq!(project.output("BP/a.txt").as_deref(), Some("ours"));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -507,28 +638,40 @@ mod tests {
 
     #[tokio::test]
     async fn a_recreated_child_makes_another_directory_removal_news() {
-        check_recreated_directory(BuildChange::Upsert("BP/sub/nested/a.txt".into())).await;
+        check_recreated_directory(false).await;
     }
 
     #[tokio::test]
     async fn a_nested_rescan_makes_another_directory_removal_news() {
-        check_recreated_directory(BuildChange::Directory("BP/sub/nested".into())).await;
+        check_recreated_directory(true).await;
     }
 
-    async fn check_recreated_directory(change: BuildChange) {
+    async fn check_recreated_directory(rescan: bool) {
         let fs = salp_fs::MemFs::new();
         let sources = WorkspaceSources::default();
         let mut reported = Reported::default();
-        let directory = BuildChange::Directory("BP/sub".into());
-        assert!(reported.note(&directory, &fs, &sources).await);
-        assert!(!reported.note(&directory, &fs, &sources).await);
+        let directory = Utf8Path::new("BP/sub");
+        assert!(reported.directory(directory, &fs).await);
+        assert!(!reported.directory(directory, &fs).await);
         fs.write(Utf8Path::new("BP/sub/nested/a.txt"), b"back")
             .await
             .unwrap();
-        assert!(reported.note(&change, &fs, &sources).await);
+        if rescan {
+            assert!(reported.directory("BP/sub/nested".into(), &fs).await);
+        } else {
+            let file = Utf8Path::new("BP/sub/nested/a.txt");
+            let mut save = DiskChange::Save;
+            assert!(reported.record(file, &mut save, &fs, &sources).await);
+            let DiskChange::Observed(source, metadata) = save else {
+                panic!("the session must receive the watcher's read");
+            };
+            assert!(source.same(reported.saved.get_path(file).unwrap().as_ref().unwrap()));
+            assert_eq!(source.bytes(), b"back");
+            assert_eq!(metadata, fs.metadata(file).await.unwrap());
+        }
         fs.remove_dir_all(Utf8Path::new("BP/sub")).await.unwrap();
-        assert!(reported.note(&directory, &fs, &sources).await);
-        assert!(!reported.note(&directory, &fs, &sources).await);
+        assert!(reported.directory(directory, &fs).await);
+        assert!(!reported.directory(directory, &fs).await);
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -620,20 +763,25 @@ mod tests {
         let sources = WorkspaceSources::default();
         let mut reported = Reported::default();
         let path = Utf8Path::new("BP/a.txt");
-        let saved = BuildChange::Upsert(path.into());
         for removed in ["BP/a.txt", "BP"] {
-            assert!(reported.note(&saved, &fs, &sources).await);
-            assert!(!reported.note(&saved, &fs, &sources).await);
+            assert!(
+                reported
+                    .record(path, &mut DiskChange::Save, &fs, &sources)
+                    .await
+            );
+            assert!(
+                !reported
+                    .record(path, &mut DiskChange::Save, &fs, &sources)
+                    .await
+            );
             fs.remove_file(path).await.unwrap();
-            let removed = BuildChange::Directory(removed.into());
-            assert!(reported.note(&removed, &fs, &sources).await);
+            assert!(reported.directory(removed.into(), &fs).await);
             fs.write_string(path, "a").await.unwrap();
         }
         // Reporting a removal twice is not.
         fs.remove_file(path).await.unwrap();
-        let removed = BuildChange::Directory(path.into());
-        assert!(reported.note(&removed, &fs, &sources).await);
-        assert!(!reported.note(&removed, &fs, &sources).await);
+        assert!(reported.directory(path, &fs).await);
+        assert!(!reported.directory(path, &fs).await);
     }
 
     #[tokio::test(flavor = "multi_thread")]

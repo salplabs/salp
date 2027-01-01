@@ -13,7 +13,7 @@ function resourceFor(
   if (kind === 'document') {
     const resource = createDocumentResource({
       identity: kind,
-      parse: async source => Number(source),
+      readValue: doc => Number(doc.text.toString()),
       save: hooks.save,
       onOverlay: ({ source }, isCurrent) => hooks.publish?.(Number(source), isCurrent)
     })
@@ -156,13 +156,16 @@ describe.each<Kind>(['document', 'binary'])('%s resource lifetime', kind => {
 })
 
 describe('resource adapter-specific pending work', () => {
-  it('exposes accepted document parsing before the first source change', async () => {
-    const gate = Promise.withResolvers<number>()
-    const resource = createDocumentResource({ identity: 'pending-text', parse: () => gate.promise })
-    const editing = resource.commit('1')
+  it('exposes accepted document work before the first source change', async () => {
+    const resource = createDocumentResource({
+      identity: 'pending-text',
+      readValue: doc => Number(doc.text.toString())
+    })
+    const gate = Promise.withResolvers<string>()
+    const editing = resource.edit(() => gate.promise)
     expect(resource.source.value).toBe('')
     expect(resource.hasPendingWork!()).toBe(true)
-    gate.resolve(1)
+    gate.resolve('1')
     await editing
     expect(resource.hasPendingWork!()).toBe(false)
     resource.dispose()
@@ -222,12 +225,12 @@ describe('document transform preparation lifetime', () => {
     const resource = createDocumentResource({
       identity: 'failed-transform',
       initialSource: '0',
-      parse: async source => Number(source)
+      readValue: doc => Number(doc.text.toString())
     })
     await resource.flush()
     const gate = Promise.withResolvers<void>()
     const started = Promise.withResolvers<void>()
-    const failed = resource.transform(async () => {
+    const failed = resource.edit(async () => {
       started.resolve()
       await gate.promise
       throw new Error('field preparation failed')
@@ -236,7 +239,7 @@ describe('document transform preparation lifetime', () => {
     const caught = expect(failed).rejects.toThrow('field preparation failed')
     gate.resolve()
     await caught
-    await resource.transform(source => String(Number(source) + 1))
+    await resource.edit((_, value) => String(value()! + 1))
     expect(resource.source.value).toBe('1')
     expect(resource.hasPendingWork!()).toBe(true)
     await expect(resource.flush()).rejects.toThrow('field preparation failed')
@@ -250,15 +253,15 @@ describe('document transform preparation lifetime', () => {
     const resource = createDocumentResource({
       identity: 'transform-publication-retry',
       initialSource: '0',
-      parse: async source => Number(source),
+      readValue: doc => Number(doc.text.toString()),
       onOverlay: () => {
         if (failPublication) throw new Error('publication failed')
       }
     })
     await resource.flush()
-    await expect(resource.transform(() => '1')).rejects.toThrow('publication failed')
+    await expect(resource.edit(() => '1')).rejects.toThrow('publication failed')
     failPublication = false
-    await expect(resource.transform(() => '2')).resolves.toBe(true)
+    await expect(resource.edit(() => '2')).resolves.toBe(true)
     await expect(resource.flush()).resolves.toBeUndefined()
     expect(resource.source.value).toBe('2')
     expect(resource.hasPendingWork!()).toBe(false)

@@ -41,12 +41,12 @@ const built = (filesWritten: number): BuildStats => ({
 })
 
 function mount(developmentExport: () => Promise<unknown>, followsBuilds = true) {
-  const project = createSignal({ origin: 'native', locationKey: '/p' } as OpenedProject)
+  const [project] = createSignal({ origin: 'native', locationKey: '/p' } as OpenedProject)
   const owner = createLifetime()
   owners.push(owner)
   return owner.run(() =>
     useDeviceLink({
-      project: project[0],
+      project,
       native: () => true,
       followsBuilds: () => followsBuilds,
       describe: () => ({ name: 'Demo', profile: 'dev', label: 'dev' }),

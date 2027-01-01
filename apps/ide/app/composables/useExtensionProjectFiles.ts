@@ -1,9 +1,7 @@
-import { AuthoredPlanConflict, sameAuthoredBytes } from '@salplabs/ide-core/workspace'
+import { FileChangedError, sameAuthoredBytes } from '@salplabs/ide-core/workspace'
 import type { ProjectFileHost, ProjectFileOpenOptions } from '@salplabs/ide-extension-api'
-import { decodeFileText } from '@salplabs/ide-runtime/browser/shell'
 import { captureProjectOperation } from '~/utils/projectOperation'
-import { createAuthoredPlanCapture, unsavedDocumentPaths } from '~/utils/authoredPlanCapture'
-import { applyAuthoredFeaturePlan } from '~/utils/authoredFeaturePlan'
+import { unsavedDocumentPaths } from '~/utils/projectFiles'
 import type { VanillaImportOptions } from './useVanillaImport'
 
 const normalize = (path: string) => {
@@ -35,21 +33,6 @@ export function useExtensionProjectFiles(
     const unsaved = unsavedDocumentPaths(options.documents, paths)
     if (unsaved.length) throw new Error(`Save or revert ${unsaved.join(', ')} first.`)
   }
-  const publish = async (
-    owner: NonNullable<ReturnType<typeof captureProjectOperation>>,
-    capture: ReturnType<typeof createAuthoredPlanCapture>,
-    writes: Array<{ path: string; bytes: Uint8Array; text?: string }>
-  ) => {
-    await applyAuthoredFeaturePlan({
-      ...options,
-      operation: owner,
-      capture,
-      writes,
-      notify: options.captureFileChangeNotifications()
-    })
-    owner.assertCurrent()
-    options.imported?.(writes.map(write => write.path))
-  }
   return {
     icon: (path, fileType) => options.icon(normalize(path), fileType),
     async read(path, signal) {
@@ -64,7 +47,8 @@ export function useExtensionProjectFiles(
     async write(files, signal) {
       if (!files.length) return
       const owner = operation(signal)
-      const capture = createAuthoredPlanCapture(owner, options.documents)
+      const { createFilePlan } = await import('~/utils/filePlan')
+      const capture = createFilePlan(owner, options.documents, options)
       const encoder = new TextEncoder()
       const writes = files.map(file => {
         const path = normalize(file.path)
@@ -79,33 +63,25 @@ export function useExtensionProjectFiles(
         const { disk } = await capture.capture(write.path)
         const expected = files[index]!.expected
         if (expected !== undefined && !sameAuthoredBytes(expected, disk))
-          throw new AuthoredPlanConflict(write.path)
+          throw new FileChangedError(write.path)
       }
-      // Edits typed while the capture read the disk are unsaved now; later
-      // ones change the captured revision, which publishing reports.
-      assertSaved(writes.map(write => write.path))
-      await publish(owner, capture, writes)
+      await capture.apply(writes)
+      owner.assertCurrent()
+      options.imported?.(writes.map(write => write.path))
     },
     async editText(path, change, signal) {
       path = normalize(path)
       const owner = operation(signal)
       assertSaved([path])
-      // The plan writes over exactly the input captured here, or reports a
-      // conflict, so an edit saved in between is never lost.
-      const capture = createAuthoredPlanCapture(owner, options.documents)
-      const { disk, document } = await capture.capture(path)
-      // Edits typed while the capture read the disk are unsaved now.
+      const { createFilePlan } = await import('~/utils/filePlan')
+      const plan = createFilePlan(owner, options.documents, options)
+      const current = await plan.readText(path)
       assertSaved([path])
-      let current: string | null = null
-      if (document) {
-        // An open, saved document holds the file's text as editors read it.
-        current = document.source
-      } else if (disk) {
-        current = decodeFileText(path, disk)
-      }
       const text = change(current)
       if (text === null || text === current) return false
-      await publish(owner, capture, [{ path, bytes: new TextEncoder().encode(text), text }])
+      await plan.apply([{ path, bytes: new TextEncoder().encode(text), text }])
+      owner.assertCurrent()
+      options.imported?.([path])
       return true
     },
     async remove(path, signal) {

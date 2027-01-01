@@ -20,6 +20,14 @@ struct Compiled {
     module: Arc<CompiledModule>,
 }
 
+/// What bundling one entry script read. `probes` are the paths it tested or
+/// listed, with `true` for a whole folder.
+#[derive(Clone, Default)]
+pub(crate) struct EntryReads {
+    pub(crate) probes: Arc<BTreeSet<(Utf8PathBuf, bool)>>,
+    pub(crate) graph: Option<Arc<EntryGraph>>,
+}
+
 #[derive(Default)]
 pub(crate) struct ScriptInputs {
     modules: BTreeMap<PathKey, Vec<Compiled>>,
@@ -27,12 +35,11 @@ pub(crate) struct ScriptInputs {
     outputs: BTreeMap<PathKey, EntryOutput>,
     ownership: BTreeMap<PathKey, Arc<BTreeSet<PathKey>>>,
     ownership_revision: u64,
-    observations: BTreeMap<PathKey, Arc<BTreeSet<(Utf8PathBuf, bool)>>>,
-    /// Inverted index of `observations` for O(|changed| log M) affected-entry lookups.
+    entries: BTreeMap<PathKey, EntryReads>,
+    /// The entries by the files and folders they read, to find those that a
+    /// change affects.
     observed_files: BTreeMap<PathKey, BTreeSet<PathKey>>,
     observed_subtrees: BTreeMap<PathKey, BTreeSet<PathKey>>,
-    /// Retained incremental import graphs per entry.
-    graphs: BTreeMap<PathKey, Arc<EntryGraph>>,
     /// Retained incremental flat-bundle link caches per entry.
     flat_links: BTreeMap<PathKey, Arc<FlatLinkCache>>,
     skip_output: bool,
@@ -82,36 +89,54 @@ impl ScriptInputs {
         }
     }
 
-    fn add_observation(&mut self, entry: PathKey, path: Utf8PathBuf, subtree: bool) {
-        let obs = self.observations.entry(entry.clone()).or_default();
-        if obs.contains(&(path.clone(), subtree)) {
-            return;
+    fn extend(&mut self, entry: &PathKey, probes: BTreeSet<(Utf8PathBuf, bool)>) {
+        for probe in probes {
+            if self
+                .entries
+                .get(entry)
+                .is_some_and(|reads| reads.probes.contains(&probe))
+            {
+                continue;
+            }
+            self.index_observation(entry, &probe.0, probe.1);
+            let reads = self.entries.entry(entry.clone()).or_default();
+            Arc::make_mut(&mut reads.probes).insert(probe);
         }
-        Arc::make_mut(obs).insert((path.clone(), subtree));
-        self.index_observation(&entry, &path, subtree);
     }
 
-    fn replace_observations(&mut self, entry: PathKey, next: BTreeSet<(Utf8PathBuf, bool)>) {
-        if self.observations.get(&entry).map(Arc::as_ref) == Some(&next) {
+    fn replace(&mut self, entry: &PathKey, probes: BTreeSet<(Utf8PathBuf, bool)>) {
+        if self
+            .entries
+            .get(entry)
+            .is_some_and(|held| *held.probes == probes)
+        {
             return;
         }
-        if let Some(old) = self.observations.remove(&entry) {
-            self.unindex_entry(&entry, &old);
+        if let Some(old) = self.entries.remove(entry) {
+            self.unindex_entry(entry, &old.probes);
         }
-        for (path, subtree) in &next {
-            self.index_observation(&entry, path, *subtree);
+        for (path, subtree) in &probes {
+            self.index_observation(entry, path, *subtree);
         }
-        self.observations.insert(entry, Arc::new(next));
+        self.entries.insert(
+            entry.clone(),
+            EntryReads {
+                probes: Arc::new(probes),
+                graph: None,
+            },
+        );
     }
 
     fn rebuild_observation_index(&mut self) {
         self.observed_files.clear();
         self.observed_subtrees.clear();
         let pairs: Vec<(PathKey, Utf8PathBuf, bool)> = self
-            .observations
+            .entries
             .iter()
-            .flat_map(|(entry, obs)| {
-                obs.iter()
+            .flat_map(|(entry, reads)| {
+                reads
+                    .probes
+                    .iter()
                     .map(|(path, subtree)| (entry.clone(), path.clone(), *subtree))
             })
             .collect();
@@ -128,8 +153,7 @@ impl ScriptInputs {
 pub struct ScriptCheckpoint {
     ownership: BTreeMap<PathKey, Arc<BTreeSet<PathKey>>>,
     ownership_revision: u64,
-    observations: BTreeMap<PathKey, Arc<BTreeSet<(Utf8PathBuf, bool)>>>,
-    graphs: BTreeMap<PathKey, Arc<EntryGraph>>,
+    entries: BTreeMap<PathKey, EntryReads>,
     flat_links: BTreeMap<PathKey, Arc<FlatLinkCache>>,
 }
 impl SourceCapture {
@@ -137,20 +161,19 @@ impl SourceCapture {
         ScriptCheckpoint {
             ownership: self.scripts.ownership.clone(),
             ownership_revision: self.scripts.ownership_revision,
-            observations: self.scripts.observations.clone(),
-            graphs: self.scripts.graphs.clone(),
+            entries: self.scripts.entries.clone(),
             flat_links: self.scripts.flat_links.clone(),
         }
     }
     pub(crate) fn rollback_scripts(&mut self, checkpoint: ScriptCheckpoint) {
         self.scripts.ownership = checkpoint.ownership;
         self.scripts.ownership_revision = checkpoint.ownership_revision;
-        self.scripts.graphs = checkpoint.graphs;
         self.scripts.flat_links = checkpoint.flat_links;
-        for (entry, observations) in checkpoint.observations {
-            let slot = self.scripts.observations.entry(entry).or_default();
-            if !Arc::ptr_eq(slot, &observations) {
-                Arc::make_mut(slot).extend(observations.iter().cloned());
+        let failed = std::mem::replace(&mut self.scripts.entries, checkpoint.entries);
+        for (entry, reads) in failed {
+            let previous = &mut self.scripts.entries.entry(entry).or_default().probes;
+            if !Arc::ptr_eq(previous, &reads.probes) {
+                Arc::make_mut(previous).extend(reads.probes.iter().cloned());
             }
         }
         self.scripts.rebuild_observation_index();
@@ -189,14 +212,13 @@ impl SourceCapture {
     pub(crate) fn retain_script_entries(&mut self, paths: &BTreeSet<PathKey>) {
         let removed: Vec<_> = self
             .scripts
-            .observations
-            .iter()
-            .filter(|(path, _)| !paths.contains(*path))
-            .map(|(path, obs)| (path.clone(), Arc::clone(obs)))
+            .entries
+            .keys()
+            .filter(|path| !paths.contains(*path))
+            .cloned()
             .collect();
-        for (path, obs) in removed {
-            self.scripts.observations.remove(&path);
-            self.scripts.unindex_entry(&path, &obs);
+        for path in removed {
+            self.remove_script_entry(&path);
         }
         let prev_len = self.scripts.ownership.len();
         self.scripts
@@ -205,7 +227,6 @@ impl SourceCapture {
         if self.scripts.ownership.len() != prev_len {
             self.scripts.ownership_revision = self.scripts.ownership_revision.wrapping_add(1);
         }
-        self.scripts.graphs.retain(|path, _| paths.contains(path));
         self.scripts
             .flat_links
             .retain(|path, _| paths.contains(path));
@@ -219,98 +240,86 @@ impl SourceCapture {
         if self.scripts.ownership.remove_path(path).is_some() {
             self.scripts.ownership_revision = self.scripts.ownership_revision.wrapping_add(1);
         }
-        self.scripts.graphs.remove_path(path);
         self.scripts.flat_links.remove_path(path);
         self.scripts.outputs.remove_path(path);
         let key = PathKey::from(path);
-        if let Some(old) = self.scripts.observations.remove(&key) {
-            self.scripts.unindex_entry(&key, &old);
+        if let Some(old) = self.scripts.entries.remove(&key) {
+            self.scripts.unindex_entry(&key, &old.probes);
         }
     }
-    /// Each script entry with the paths its bundling looked at: `(path, subtree)`.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn script_observations(
-        &self,
-    ) -> impl Iterator<Item = (&PathKey, &BTreeSet<(Utf8PathBuf, bool)>)> {
-        self.scripts
-            .observations
-            .iter()
-            .map(|(entry, obs)| (entry, obs.as_ref()))
+    pub(crate) fn script_reads(&self) -> impl Iterator<Item = (&PathKey, &EntryReads)> {
+        self.scripts.entries.iter()
     }
 
-    /// The modules `entry` bundled last, with every path their imports led to.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn script_graph(&self, entry: &Utf8Path) -> Option<&EntryGraph> {
-        self.scripts.graphs.get_path(entry).map(Arc::as_ref)
+        self.scripts.entries.get_path(entry)?.graph.as_deref()
     }
 
-    /// Whether `changed` affects any script entry (O(log M) via inverted index).
-    pub(crate) fn path_affects_script(&self, changed: &Utf8Path) -> bool {
+    /// The entries that tested `changed` or a path below it, or that listed a
+    /// folder containing it or below it.
+    fn script_observers<'a>(
+        &'a self,
+        changed: &'a Utf8Path,
+    ) -> impl Iterator<Item = &'a BTreeSet<PathKey>> {
         let key = PathKey::from(changed);
-        if self.scripts.observed_files.contains_key(&key) {
-            return true;
-        }
-        if self
-            .scripts
-            .observed_files
-            .range(key.clone()..)
-            .take_while(|(p, _)| p.as_str().starts_with(key.as_str()))
-            .any(|(p, _)| p.as_path().starts_with(changed))
-        {
-            return true;
-        }
-        self.scripts
-            .observed_subtrees
-            .keys()
-            .any(|root| overlaps(root, changed))
+        let files = self.scripts.observed_files.range(key.clone()..);
+        let files = files
+            .take_while(move |(path, _)| path.as_str().starts_with(key.as_str()))
+            .filter(move |(path, _)| path.starts_with(changed));
+        let subtrees = self.scripts.observed_subtrees.iter();
+        files
+            .chain(subtrees.filter(move |(root, _)| overlaps(root, changed)))
+            .map(|(_, entries)| entries)
     }
 
-    /// Entries whose resolution or candidate enumeration observed a changed path.
+    pub(crate) fn path_affects_script(&self, changed: &Utf8Path) -> bool {
+        self.script_observers(changed).next().is_some()
+    }
+
     pub(crate) fn script_affected_entries(&self, changed: &[Utf8PathBuf]) -> BTreeSet<PathKey> {
-        let mut affected = BTreeSet::new();
-        for path in changed {
-            let key = PathKey::from(path.as_path());
-            if let Some(entries) = self.scripts.observed_files.get(&key) {
-                affected.extend(entries.iter().cloned());
-            }
-            for (observed, entries) in self
-                .scripts
-                .observed_files
-                .range(key.clone()..)
-                .take_while(|(p, _)| p.as_str().starts_with(key.as_str()))
-            {
-                if observed.as_path() != path.as_path() && observed.as_path().starts_with(path) {
-                    affected.extend(entries.iter().cloned());
-                }
-            }
-            for (root, entries) in &self.scripts.observed_subtrees {
-                if overlaps(root, path) {
-                    affected.extend(entries.iter().cloned());
-                }
-            }
-        }
-        affected
+        let observers = changed.iter().flat_map(|path| self.script_observers(path));
+        observers.flatten().cloned().collect()
     }
 }
-/// Borrows the source store during asynchronous prepare effects.
-/// Compiler calls are synchronous; no lock is held across a filesystem await.
+
+#[derive(Default)]
+struct PendingEntry {
+    probes: BTreeSet<(Utf8PathBuf, bool)>,
+    graph: Option<(Arc<EntryGraph>, bool)>,
+    flat: Option<Option<Arc<FlatLinkCache>>>,
+}
+
+/// Compiles the scripts of a build and records what they read. Compiler calls
+/// are synchronous, so no lock is held while waiting for the filesystem.
 pub struct ScriptSession<'a> {
     restricted_program: Option<&'a salp_bundler::RestrictedScriptProgram>,
     changed: Option<&'a [Utf8PathBuf]>,
     capture: Mutex<&'a mut SourceCapture>,
-    observations: Mutex<BTreeMap<PathKey, BTreeSet<(Utf8PathBuf, bool)>>>,
-    pending_graphs: Mutex<BTreeMap<PathKey, (Arc<EntryGraph>, bool)>>,
-    pending_flat_links: Mutex<BTreeMap<PathKey, Option<Arc<FlatLinkCache>>>>,
+    pending: Mutex<BTreeMap<PathKey, PendingEntry>>,
 }
+
+impl Drop for ScriptSession<'_> {
+    fn drop(&mut self) {
+        // If the build failed, `finish` wasn't called. Keep the tested paths,
+        // so that creating a missing file runs the entry again, but drop the
+        // graph.
+        let (Ok(pending), Ok(capture)) = (self.pending.get_mut(), self.capture.get_mut()) else {
+            return;
+        };
+        for (entry, reads) in std::mem::take(pending) {
+            capture.scripts.extend(&entry, reads.probes);
+        }
+    }
+}
+
 impl<'a> ScriptSession<'a> {
     pub fn new(capture: &'a mut SourceCapture) -> Self {
         Self {
             restricted_program: None,
             changed: None,
             capture: Mutex::new(capture),
-            observations: Mutex::new(BTreeMap::new()),
-            pending_graphs: Mutex::new(BTreeMap::new()),
-            pending_flat_links: Mutex::new(BTreeMap::new()),
+            pending: Mutex::new(BTreeMap::new()),
         }
     }
     pub(crate) fn with_restricted_program(
@@ -371,17 +380,18 @@ impl<'a> ScriptSession<'a> {
     ///
     /// Returns `true` when the entry's graph topology or observations changed.
     pub fn finish(&self, entry: &Utf8Path) -> bool {
-        let trace = self
-            .observations
-            .lock()
-            .unwrap()
-            .remove_path(entry)
-            .unwrap_or_default();
-        let pending_graph = self.pending_graphs.lock().unwrap().remove_path(entry);
-        let pending_flat = self.pending_flat_links.lock().unwrap().remove_path(entry);
-        let entry_key = PathKey::from(entry.to_owned());
+        let pending = self.pending.lock().unwrap().remove_path(entry);
         let mut capture = self.capture.lock().unwrap();
-        if let Some(flat_update) = pending_flat {
+        let Some(pending) = pending else {
+            // This file wasn't bundled. Remove what an earlier build recorded
+            // for it.
+            if capture.scripts.entries.get_path(entry).is_some() {
+                capture.remove_script_entry(entry);
+            }
+            return true;
+        };
+        let entry_key = PathKey::from(entry);
+        if let Some(flat_update) = pending.flat {
             match flat_update {
                 Some(cache) => {
                     capture.scripts.outputs.remove(&entry_key);
@@ -392,56 +402,35 @@ impl<'a> ScriptSession<'a> {
                 }
             }
         }
-        match pending_graph {
-            Some((graph, observations_changed)) => {
-                if observations_changed {
-                    let mut full_trace = trace;
-                    full_trace.extend(graph.observations());
-                    capture
-                        .scripts
-                        .replace_observations(entry_key.clone(), full_trace);
-                    let next_sources: BTreeSet<PathKey> =
-                        graph.bundled_sources().iter().map(PathKey::from).collect();
-                    if capture.scripts.ownership.get(&entry_key).map(Arc::as_ref)
-                        != Some(&next_sources)
-                    {
-                        capture
-                            .scripts
-                            .ownership
-                            .insert(entry_key.clone(), Arc::new(next_sources));
-                        capture.scripts.ownership_revision =
-                            capture.scripts.ownership_revision.wrapping_add(1);
-                    }
+        let scripts = &mut capture.scripts;
+        match pending.graph {
+            Some((graph, changed)) => {
+                if changed {
+                    scripts.replace(&entry_key, pending.probes);
                 } else {
-                    // Fast path: topology did not change; keep existing observations
-                    // and ownership intact (merge any manifest/entry probes if new).
-                    for (path, subtree) in trace {
-                        capture
-                            .scripts
-                            .add_observation(entry_key.clone(), path, subtree);
-                    }
-                    if !capture.scripts.ownership.contains_key(&entry_key) {
-                        let sources =
-                            Arc::new(graph.bundled_sources().iter().map(PathKey::from).collect());
-                        capture.scripts.ownership.insert(entry_key.clone(), sources);
-                        capture.scripts.ownership_revision =
-                            capture.scripts.ownership_revision.wrapping_add(1);
+                    scripts.extend(&entry_key, pending.probes);
+                }
+                if changed || !scripts.ownership.contains_key(&entry_key) {
+                    let sources: BTreeSet<_> =
+                        graph.bundled_sources().iter().map(PathKey::from).collect();
+                    if scripts.ownership.get(&entry_key).map(Arc::as_ref) != Some(&sources) {
+                        scripts
+                            .ownership
+                            .insert(entry_key.clone(), Arc::new(sources));
+                        scripts.ownership_revision = scripts.ownership_revision.wrapping_add(1);
                     }
                 }
-                capture.scripts.graphs.insert(entry_key, graph);
-                observations_changed
+                scripts.entries.entry(entry_key).or_default().graph = Some(graph);
+                changed
             }
             None => {
-                capture
-                    .scripts
-                    .replace_observations(entry_key.clone(), trace);
-                if capture.scripts.ownership.remove(&entry_key).is_some() {
-                    capture.scripts.ownership_revision =
-                        capture.scripts.ownership_revision.wrapping_add(1);
+                scripts.replace(&entry_key, pending.probes);
+                scripts.entries.get_mut(&entry_key).unwrap().graph = None;
+                if scripts.ownership.remove(&entry_key).is_some() {
+                    scripts.ownership_revision = scripts.ownership_revision.wrapping_add(1);
                 }
-                capture.scripts.graphs.remove(&entry_key);
-                capture.scripts.flat_links.remove(&entry_key);
-                capture.scripts.outputs.remove(&entry_key);
+                scripts.flat_links.remove(&entry_key);
+                scripts.outputs.remove(&entry_key);
                 true
             }
         }
@@ -509,16 +498,18 @@ impl Compiler for ScriptSession<'_> {
             .cloned()
     }
     fn commit_flat_link(&self, entry: &Utf8Path, cache: Option<Arc<FlatLinkCache>>) {
-        self.pending_flat_links
+        self.pending
             .lock()
             .unwrap()
-            .insert(PathKey::from(entry.to_owned()), cache);
+            .entry(PathKey::from(entry))
+            .or_default()
+            .flat = Some(cache);
     }
     fn has_source(&self, path: &Utf8Path) -> bool {
-        self.capture.lock().unwrap().has_effective_source(path)
+        self.capture.lock().unwrap().view.content(path).is_some()
     }
     fn source(&self, path: &Utf8Path) -> Option<SharedSource> {
-        self.capture.lock().unwrap().shared_effective_source(path)
+        self.capture.lock().unwrap().view.content(path).cloned()
     }
     fn source_paths_under(&self, root: &Utf8Path) -> Vec<Utf8PathBuf> {
         self.capture.lock().unwrap().effective_paths_under(root)
@@ -528,9 +519,10 @@ impl Compiler for ScriptSession<'_> {
             .lock()
             .unwrap()
             .scripts
-            .graphs
-            .get_path(entry)
-            .cloned()
+            .entries
+            .get_path(entry)?
+            .graph
+            .clone()
     }
     fn changed_paths(&self) -> Option<&[Utf8PathBuf]> {
         self.changed
@@ -541,27 +533,12 @@ impl Compiler for ScriptSession<'_> {
         graph: Arc<EntryGraph>,
         observations_changed: bool,
     ) {
+        let mut entries = self.pending.lock().unwrap();
+        let pending = entries.entry(PathKey::from(entry)).or_default();
         if observations_changed {
-            let obs = graph.observations();
-            let entry_key = PathKey::from(entry.to_owned());
-            {
-                let mut local = self.observations.lock().unwrap();
-                local
-                    .entry(entry_key.clone())
-                    .or_default()
-                    .extend(obs.iter().cloned());
-            }
-            let mut capture = self.capture.lock().unwrap();
-            for (path, subtree) in obs {
-                capture
-                    .scripts
-                    .add_observation(entry_key.clone(), path, subtree);
-            }
+            pending.probes.extend(graph.observations());
         }
-        self.pending_graphs.lock().unwrap().insert(
-            PathKey::from(entry.to_owned()),
-            (graph, observations_changed),
-        );
+        pending.graph = Some((graph, observations_changed));
     }
     fn emit(&self, graph: &BundleInput) -> Result<Bundle, BundleError> {
         let mut capture = self.capture.lock().unwrap();
@@ -576,19 +553,13 @@ impl Compiler for ScriptSession<'_> {
         self.capture.lock().unwrap().scripts.skip_output
     }
     fn observe(&self, entry: &Utf8Path, path: &Utf8Path, subtree: bool) {
-        let entry_key = PathKey::from(entry.to_owned());
-        let observation = (path.to_owned(), subtree);
-        self.observations
+        self.pending
             .lock()
             .unwrap()
-            .entry(entry_key.clone())
+            .entry(PathKey::from(entry))
             .or_default()
-            .insert(observation.clone());
-        self.capture.lock().unwrap().scripts.add_observation(
-            entry_key,
-            observation.0,
-            observation.1,
-        );
+            .probes
+            .insert((path.to_owned(), subtree));
     }
 }
 

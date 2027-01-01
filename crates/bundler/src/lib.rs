@@ -816,17 +816,6 @@ fn bundle_prefix(modules: &[ModuleInput]) -> String {
     prefix
 }
 
-async fn read(
-    fs: &dyn ProjectFs,
-    path: &Utf8Path,
-    ctx: &BundleContext<'_>,
-) -> Result<Vec<u8>, BundleError> {
-    if let Some(bytes) = ctx.read_bytes_sync(path) {
-        return Ok(bytes);
-    }
-    Ok(fs.read(path).await?)
-}
-
 struct Graph {
     policy: GraphPolicy,
     resolver: resolve::Resolver,
@@ -834,7 +823,8 @@ struct Graph {
     ids: BTreeMap<Utf8PathBuf, usize>,
     pending: BTreeSet<usize>,
     order: Vec<usize>,
-    imports: BTreeSet<Utf8PathBuf>,
+    /// Every imported module with the source that was compiled.
+    imports: Vec<(Utf8PathBuf, SharedSource)>,
     absent: BTreeSet<Utf8PathBuf>,
     external: BTreeSet<String>,
 }
@@ -851,7 +841,7 @@ impl Graph {
         &'a mut self,
         fs: &'a dyn ProjectFs,
         path: Utf8PathBuf,
-        bytes: Option<Vec<u8>>,
+        entry: Option<&'a str>,
         ctx: &'a BundleContext<'a>,
     ) -> GraphFuture<'a> {
         Box::pin(async move {
@@ -867,11 +857,15 @@ impl Graph {
                 }
                 return Ok(*id);
             }
-            let source = String::from_utf8(match bytes {
-                Some(bytes) => bytes,
-                None => read(fs, &path, ctx).await?,
-            })
-            .map_err(|e| BundleError::other(format!("{path}: {e}")))?;
+            let source = match entry {
+                Some(source) => source.into(),
+                None => {
+                    let (source, _) = graph::read_source_shared(fs, &path, None, ctx).await?;
+                    let read = SharedSource::Text(source.clone());
+                    self.imports.push((path.clone(), read));
+                    source
+                }
+            };
             let compiled = match ctx.restricted_program {
                 Some(program) => program.compile(&path, &source, &self.external)?,
                 None => Arc::new(script::compile_restricted(&path, &source, &self.external)?),
@@ -923,7 +917,6 @@ impl Graph {
                     } else {
                         resolve::resolve_script(fs, &path, specifier, &mut self.absent, ctx).await?
                     };
-                    self.imports.insert(resolved.clone());
                     Some(self.visit(fs, resolved, None, ctx).await?)
                 };
                 deps.insert(specifier.to_string(), dep);

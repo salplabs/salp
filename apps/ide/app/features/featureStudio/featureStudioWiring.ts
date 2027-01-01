@@ -2,7 +2,8 @@ import type { ThumbnailContext, ThumbnailDrawers } from '~/shared/preview/featur
 import { captureProjectOperation } from '~/utils/projectOperation'
 import { projectMetadataIo } from '~/utils/projectMetadata'
 import { createFeaturePinStore, FEATURE_PINS_FILE, type PinChange } from './featurePins'
-import { useExplorerFeatureDuplicate } from './useExplorerFeatureDuplicate'
+import type { NotificationSink } from '~/utils/notifications'
+import { createFeatureDuplicate } from './featureDuplicate'
 import { useFeatureStudio, type FeatureStudioOptions } from './useFeatureStudio'
 
 /**
@@ -14,6 +15,8 @@ export function useFeatureStudioWiring(
   options: FeatureStudioOptions & {
     /** The classified file type of a project path. */
     fileType(path: string): string | null
+    openExplorerFile: (path: string) => Promise<void> | void
+    toast: NotificationSink
     openExplorerFileFromEditor(payload: {
       path: string
       preview?: boolean
@@ -110,7 +113,7 @@ export function useFeatureStudioWiring(
       operation,
       FEATURE_PINS_FILE,
       'pinned-features',
-      options.refreshGitStatus
+      options.publisher.refreshGitStatus
     )
     pinScope = { project: opened, controller, operation, store: createFeaturePinStore(io) }
     return pinScope.store
@@ -122,15 +125,15 @@ export function useFeatureStudioWiring(
     activation: () => documents.activationRevision()
   }
 
-  const duplicate = useExplorerFeatureDuplicate({
-    currentProject: options.workspace.currentProject,
+  const duplicate = createFeatureDuplicate({
+    project: options.workspace.project,
+    capture: () => captureProjectOperation(options.workspace.currentProject, documents),
     fileType: options.fileType,
     planner: studio.planner,
-    async duplicate(kind, path, input) {
-      const created = await studio.duplicate(kind, path, input)
-      if (created) options.created()
-      return created
-    }
+    duplicate: studio.duplicate,
+    openFile: options.openExplorerFile,
+    toast: options.toast,
+    created: options.created
   })
 
   return {

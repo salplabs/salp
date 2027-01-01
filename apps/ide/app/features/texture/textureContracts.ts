@@ -1,3 +1,4 @@
+import type { TextureSetupRequest } from '~/shared/assets/textureCreation'
 import type { WorkspaceController } from '@salplabs/ide-core/workspace'
 import type { ImageEditContext } from '~/shared/preview/previewContext'
 import type { ToolId } from '@salplabs/editor-texture/sprite'
@@ -118,12 +119,7 @@ declare module '@salplabs/ide-core' {
   }
 }
 
-export type TextureSetupPayload = {
-  kind: 'animation' | 'texture-set'
-  width: number
-  height: number
-}
-type TextureSetupRequest = TextureSetupPayload & { path: string }
+export type TextureSetupPayload = Omit<TextureSetupRequest, 'path'>
 export type TextureHostActions = {
   updatePreview(payload: { path: string; objectUrl: string }): void
   requestSetup(payload: TextureSetupRequest): void

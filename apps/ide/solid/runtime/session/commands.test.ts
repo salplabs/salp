@@ -10,7 +10,11 @@ it('loads what shows the agent before it opens the agent', async () => {
   const attach = vi.fn()
   const failed = vi.fn()
   attachSessionCommands({
-    page: { shell: { agent: { load: async () => ({ requestSummon }) } } },
+    session: {
+      shell: { dialogs: { openSettings: vi.fn() } },
+      output: { setMaximized: vi.fn() },
+      agent: { load: async () => ({ requestSummon }) }
+    },
     host: { attach },
     agent: { load },
     safely: (operation: () => Promise<unknown>) => operation().catch(failed)

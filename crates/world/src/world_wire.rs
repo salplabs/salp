@@ -14,7 +14,7 @@ use crate::world_region::{WorldRegionMesh, WorldRegionPart};
 use salp_bedrock_formats::nbt::{NbtCompound, NbtList, NbtTag};
 
 const MAGIC: &[u8; 4] = b"SWP1";
-const REGION_MAGIC: &[u8; 4] = b"SWR9";
+const REGION_MAGIC: &[u8; 4] = b"SWRA";
 /// One streamed world-column result before it crosses the IPC boundary.
 ///
 /// The wire encoder borrows the renderer data so callers do not need to clone
@@ -438,8 +438,6 @@ mod tests {
             palette: vec![McStructureBlock::air(); 301],
             rects: Vec::new(),
             crosses: Vec::new(),
-            positions: Vec::new(),
-            faces: Vec::new(),
             groups: Vec::new(),
             model_instances: Vec::new(),
             pick_columns: vec![crate::WorldRegionPickColumn {

@@ -20,7 +20,7 @@ function fixture() {
         'solid/extensions/createUiExtensions.ts'
       ]
     },
-    '_compose-hash.js': { name: 'composeIdeContributions', file: 'assets/compose-hash.js' },
+    '_compose-hash.js': { name: 'ideFeatures', file: 'assets/compose-hash.js' },
     '_composition-hash.js': { name: 'ideComposition', file: 'assets/composition-hash.js' }
   }
   for (const source of [
@@ -46,7 +46,7 @@ function fixture() {
     manifest[source] = { src: source, file: `assets/${name}-hash.js`, isDynamicEntry: true }
   }
   manifest['_compose-hash.js'].dynamicImports = Object.keys(manifest).filter(key =>
-    key.startsWith('app/features/')
+    key.startsWith('solid/features/')
   )
   return {
     manifest,
@@ -80,7 +80,7 @@ test('recognizes the workbench loader inlined into the HTML entry', () => {
 test('detects a studio reached through an async shell bootstrap and through a new main async module', () => {
   for (const edge of ['shell', 'main']) {
     const input = fixture(),
-      studio = 'app/features/flow/flowFeatureContribution.ts'
+      studio = 'solid/features/flow/flowFeatureContribution.ts'
     if (edge === 'shell') input.manifest['solid/shell/mountShell.tsx'].imports = [studio]
     else {
       input.manifest['new-bootstrap'] = { file: 'assets/new.js', imports: [studio] }
@@ -102,10 +102,10 @@ test('rejects missing manifest references, absent bootstrap modules, and missing
   ].dynamicImports.filter(key => key !== '_compose-hash.js')
   assert.throws(
     () => checkIdeStartup(missingBootstrap),
-    /startup bootstrap app\/features\/composeIdeContributions.ts is missing/
+    /startup bootstrap solid\/features\/ideFeatures.ts is missing/
   )
   const missingStudio = fixture()
-  delete missingStudio.manifest['app/features/flow/flowFeatureContribution.ts']
+  delete missingStudio.manifest['solid/features/flow/flowFeatureContribution.ts']
   assert.throws(() => checkIdeStartup(missingStudio), /exactly one flow studio/)
   assert.throws(
     () =>
@@ -127,7 +127,7 @@ test('requires offline icons in the startup graph and rejects contribution HTML 
 
 test('requires the separately lazy server preview and rejects loading it through bootstrap', () => {
   const input = fixture(),
-    source = 'app/features/serverPreview/serverPreviewFeatureContribution.ts'
+    source = 'solid/features/serverPreview/serverPreviewFeatureContribution.ts'
   input.manifest['solid/runtime/mount.ts'].imports = [source]
   assert.throws(() => checkIdeStartup(input), /serverPreviewFeatureContribution.ts leaked/)
   delete input.manifest[source]

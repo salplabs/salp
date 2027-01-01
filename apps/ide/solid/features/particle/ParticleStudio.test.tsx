@@ -3,13 +3,16 @@ import { createSignal, OBSERVE, flush } from 'solid-js'
 import { ViewShown } from '@salplabs/ui'
 import { afterEach, expect, it, vi } from 'vitest'
 import { whenSettled as settledTick } from '~/runtime/settled'
-import { createParticleEditorActions } from '../../../app/features/particle/particleActions'
+import {
+  createParticleEditorActions,
+  type ParticleEditorActionState
+} from '../../../app/features/particle/particleActions'
 import { previewReleaseChanged } from '../../../app/shared/preview/previewReleaseRevision'
 import {
   createDocumentResource,
   createPreviewResource
 } from '../../../app/workbench/resources/editorResources'
-import { canonicalFeatureFixture } from '../../runtime/editor/remainders/canonicalFeatureFixture'
+import { documentStudioFixture } from '../../runtime/editor/remainders/documentStudioFixture'
 import { opens } from '../studio/opens.fixture'
 import { ParticleEditor } from './ParticleEditor'
 
@@ -112,7 +115,7 @@ async function fixture(initialSource = source, extra: Record<string, unknown> = 
     requestLightningCacheData: async () => [],
     ...(extra.context as object)
   }
-  const f = await canonicalFeatureFixture('particle-edit', initialSource, () => ({
+  const f = await documentStudioFixture('particle-edit', initialSource, () => ({
     path: 'RP/particles/test.json',
     context,
     previewResource: preview as never,
@@ -165,7 +168,7 @@ it('mounts the Recipe and Timeline and keeps the canvas stable through edits', a
     expect(view.container.querySelector('canvas'), view.container.textContent ?? '').toBeTruthy()
     expect(counts.renderer).toBe(1)
   })
-  f.chrome[1](f.adapter.handle())
+  f.setChrome(f.adapter.handle())
   const canvas = view.container.querySelector('canvas')
   // Closed sections say what they do on their title line.
   view.getAllByText('5/s')
@@ -409,32 +412,31 @@ it('plays from the stage while the Timeline is closed', async () => {
 })
 
 it('enables Edit Texture from the actual preview resolution before texture indexing finishes', async () => {
-  const f = await fixture()
-  const emit = vi.spyOn(f.model().commands, 'emit')
+  const onOpenTexture = vi.fn()
+  const onStateChange = vi.fn<(state: ParticleEditorActionState) => void>()
+  const f = await fixture(source, { props: { onOpenTexture, onStateChange } })
   const view = render(() => <ParticleEditor model={f.model()} />)
   cleanups.push(view.unmount)
   await vi.waitFor(() => {
-    expect(
-      f.events.some(
-        args => (args[0] as { texturePath?: string })?.texturePath === 'RP/textures/smoke.png'
-      )
-    ).toBe(true)
+    expect(onStateChange).toHaveBeenCalledWith(
+      expect.objectContaining({ texturePath: 'RP/textures/smoke.png' })
+    )
   })
-  const state = f.events.at(-1)![0] as Parameters<typeof createParticleEditorActions>[0]
+  const state = onStateChange.mock.calls.at(-1)![0]
   const groups = createParticleEditorActions(state, f.adapter.handle()!)
   const action = groups
     .flatMap(group => group.actions ?? [])
     .find(action => action.id === 'particle.texture.edit')!
   expect(typeof action.disabled === 'function' ? action.disabled() : action.disabled).toBe(false)
   action.run?.()
-  expect(emit).toHaveBeenCalledWith('openTexture', 'RP/textures/smoke.png')
+  expect(onOpenTexture).toHaveBeenCalledWith('RP/textures/smoke.png')
 })
 
 it('shows and resolves external source conflicts without leaving the inspector', async () => {
   const { f, view } = await mounted()
   const local = source.replace('spawn_rate":5', 'spawn_rate":9')
   const external = source.replace('test:smoke', 'test:external')
-  await f.resource.commitSource(local)
+  await f.resource.commit(local, { allowInvalid: true })
   expect(await f.resource.applyExternal(external)).toBe('conflict')
   flush()
   await settledTick()
@@ -544,6 +546,17 @@ it('lists what fires the effect, leads back to Model Studio and duplicates a sha
   expect(f.resource.source.value).toBe(source)
 })
 
+it('keeps the mounted particle studio when the project becomes readonly', async () => {
+  const { f, view } = await mounted()
+  const handle = f.adapter.handle()
+  const recipe = view.getByRole('region', { name: 'Recipe' })
+  f.setReadonly(true)
+  await settle(f)
+  expect(view.getByText(/cannot be edited here/)).toBeTruthy()
+  expect(view.getByRole('region', { name: 'Recipe' })).toBe(recipe)
+  expect(f.adapter.handle()).toBe(handle)
+})
+
 it('shows a vanilla effect without letting it be edited', async () => {
   const extra = usedByTwo()
   const { f, view } = await mounted(source, {
@@ -600,7 +613,7 @@ it('shows the effects an effect starts as parts, each with its own recipe', asyn
     identity: 'document:debris',
     sourcePath: 'RP/particles/debris.json',
     initialSource: debris,
-    parse: async text => JSON.parse(text)
+    readValue: doc => JSON.parse(doc.text.toString())
   })
   await child.flush()
   cleanups.push(() => child.dispose())
@@ -771,7 +784,7 @@ it('keeps the camera when its tab comes back', async () => {
   second.view.unmount()
 
   // The entity it was framed with is gone meanwhile.
-  const viewState = f.session[0]()!.viewState as {
+  const viewState = f.session()!.viewState as {
     framed: { shown: string | null; entity: string | null }
     previewSettings: { entity: unknown }
   }

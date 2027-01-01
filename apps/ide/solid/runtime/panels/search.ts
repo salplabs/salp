@@ -36,7 +36,7 @@ export type Search = ReturnType<typeof createSearch>
 export function createSearch(options: PanelDependencies) {
   const { host } = options
   const owner = usePanelOwner(options)
-  const revision = owner.revision[0]
+  const revision = owner.revision
   const [settings, change] = createPanelDraft(host, 'search', DEFAULTS)
   const [collapsed, setCollapsed] = createSignal<ReadonlySet<string>>(
     () => (revision(), new Set<string>())

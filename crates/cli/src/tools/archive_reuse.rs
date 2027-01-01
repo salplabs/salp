@@ -76,8 +76,8 @@ pub(super) struct Inputs {
     pub world: Vec<Seen>,
 }
 
-/// Every file under `folder`, sorted, or `None` when metadata can't vouch for
-/// one: it was written just before `started_ns`, or is a link.
+/// Every file under `folder`, sorted, or `None` if the metadata of
+/// one can't prove that it is unchanged: it was written just before `started_ns`, or is a link.
 pub(super) fn world_files(folder: &Path, started_ns: u128) -> Option<Vec<Seen>> {
     let mut files = Vec::new();
     let mut folders = vec![folder.to_path_buf()];
@@ -116,7 +116,7 @@ struct ArchiveRecord {
     destination: PathBuf,
     /// Tells everything besides the sources that decides what is in the archives.
     key: String,
-    /// Absent when an input changed just before the build, so its metadata can't vouch for it.
+    /// Absent when an input changed just before the build, so its metadata can't prove that it is unchanged.
     inputs: Option<Inputs>,
     /// The built manifests before versioning, which name the packs in the ledger.
     manifests: Vec<(String, String)>,

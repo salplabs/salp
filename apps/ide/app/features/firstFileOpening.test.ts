@@ -16,7 +16,6 @@ function host() {
   const opened = { fs: { readText: vi.fn(() => new Promise<string>(() => {})) } }
   return {
     project: () => opened,
-    languageReady: () => false,
     requestFeatureGroup: vi.fn(() => new Promise(() => {})),
     documents: {
       getByPath: () => undefined,

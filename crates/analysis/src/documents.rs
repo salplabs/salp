@@ -537,7 +537,7 @@ pub(crate) enum JsonInstance<'a> {
 }
 
 impl<'a> JsonInstance<'a> {
-    fn node(self) -> JsonNode<'a> {
+    pub(crate) fn node(self) -> JsonNode<'a> {
         match self {
             Self::Node(node) | Self::Partial(node) => node,
         }
@@ -1163,7 +1163,7 @@ impl DocumentSnapshot {
             _ => None,
         }
     }
-    pub fn json_index(&self) -> Option<&JsonSourceIndex> {
+    pub(crate) fn json_index(&self) -> Option<&JsonSourceIndex> {
         self.json().map(|json| json.index.as_ref())
     }
     pub(crate) fn validation_cache(
@@ -1171,7 +1171,7 @@ impl DocumentSnapshot {
     ) -> Option<&Mutex<Option<salp_bedrock_catalog::CachedValidationResult>>> {
         self.json().map(|json| &json.cache.validation_result)
     }
-    pub fn json_tokens(&self) -> Option<&salp_json::JsonTokens> {
+    pub(crate) fn json_tokens(&self) -> Option<&salp_json::JsonTokens> {
         self.json_index().map(JsonSourceIndex::tokens)
     }
     /// The strict parsed document. Prefer it over [`Self::json_value`].
@@ -1193,13 +1193,13 @@ impl DocumentSnapshot {
             _ => None,
         }
     }
-    pub fn molang(&self) -> Option<&Arc<MolangParsed>> {
+    pub(crate) fn molang(&self) -> Option<&Arc<MolangParsed>> {
         match &self.payload {
             DocumentPayload::Molang(parsed) => parsed.parsed(),
             _ => None,
         }
     }
-    pub fn lang(&self) -> Option<&Arc<LangDocument>> {
+    pub(crate) fn lang(&self) -> Option<&Arc<LangDocument>> {
         match &self.payload {
             DocumentPayload::Lang(parsed) => parsed.parsed(),
             _ => None,
@@ -1262,7 +1262,7 @@ impl DocumentSnapshot {
         let Some(index) = self.json_index() else {
             return true;
         };
-        if !index.in_value_string_at_offset(&self.source, offset) {
+        if !index.in_value_string_at_offset(self.source.len(), offset) {
             return false;
         }
         let Some(json) = self.json() else {

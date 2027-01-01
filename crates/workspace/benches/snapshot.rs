@@ -83,12 +83,14 @@ fn bench_live_snapshot(c: &mut Criterion) {
             )
         });
     });
-    let text = salp_revision::Revision::from("edited");
+    let text = salp_workspace::SourceContent::from("edited");
     let reopen = || {
         store.set_overlays("editor", Default::default());
-        store.sync_documents(
+        store.update_overlays(
             "editor",
-            keys[..10_000].iter().map(|key| (key.clone(), &text, None)),
+            keys[..10_000]
+                .iter()
+                .map(|key| (key.clone(), Some(text.clone()))),
         );
     };
     c.bench_function("reopen_10k_overlays", |b| b.iter(reopen));
@@ -99,7 +101,7 @@ fn bench_live_snapshot(c: &mut Criterion) {
             let snapshot = store.snapshot(Some("editor"));
             toggle = !toggle;
             let source = if toggle { "[]" } else { "{}" };
-            assert!(store.replace_overlay("editor", edit_path, source.into()));
+            store.update_overlays("editor", [(edit_path.clone(), Some(source.into()))]);
             std::hint::black_box(snapshot)
         });
     });

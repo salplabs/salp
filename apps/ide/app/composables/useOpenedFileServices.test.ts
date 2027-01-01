@@ -261,21 +261,21 @@ function mixedFixture() {
   const projectAssets = { seedKind: 'geometry', seedIdentifiers: ['demo:project'], owners: [] }
   const requestModelAssets = vi.fn(async () => projectAssets)
   const owner = { id: 'project', fs: { readText, readBytes } }
-  const revision = createSignal(7)
-  const indexReady = createSignal(true)
-  const indexError = createSignal<string | null>(null)
+  const [revision] = createSignal(7)
+  const [indexReady] = createSignal(true)
+  const [indexError] = createSignal<string | null>(null)
   const paletteStore = { id: 'project-palettes' } as never
   const common = {
     readText,
     readBytes,
     parseJsonc: async (source: string) => JSON.parse(source),
     listFiles,
-    revision: revision[0]
+    revision
   }
   const model = createMemo<ModelPreviewContext>(() => ({
     ...common,
-    indexReady: indexReady[0],
-    indexError: indexError[0],
+    indexReady,
+    indexError,
     requestLightningCacheData,
     requestLightningFind,
     requestLightningFindMultiple,
@@ -382,9 +382,9 @@ it('reads external geometry and text alongside a project without changing its au
 it('preserves project indexes and palettes while path-scoped external queries stay outside the index', async () => {
   const f = mixedFixture()
   const model = f.services.model()
-  expect(model.indexReady).toBe(f.project.indexReady[0])
-  expect(model.indexError).toBe(f.project.indexError[0])
-  expect(model.revision).toBe(f.project.revision[0])
+  expect(model.indexReady).toBe(f.project.indexReady)
+  expect(model.indexError).toBe(f.project.indexError)
+  expect(model.revision).toBe(f.project.revision)
   expect(f.services.image().paletteStore).toBe(f.project.paletteStore)
   const params = {
     fileType: 'geometry',
@@ -557,7 +557,7 @@ it('routes direct document-resource saves and reverts to the external text host'
     identity: `text:${f.path}`,
     path: () => f.path,
     initialSource: disk,
-    parse: async source => JSON.parse(source),
+    readValue: doc => JSON.parse(doc.text.toString()),
     services: f.services.resources()
   })
   try {
@@ -863,8 +863,8 @@ it('retains a newer text edit when the original read for conflict resolution fin
   expect(f.resource.source.value).toBe('{"newerMine":true}')
   expect(f.resource.sourceConflict.value).toBe(true)
   expect(f.resource.externalSourceText.value).toBe('{"otherApp":1}')
-  expect(f.services.conflicts.error[0]()).toContain('changed while resolving')
-  expect(f.services.conflicts.busy[0]()).toBe(false)
+  expect(f.services.conflicts.error()).toContain('changed while resolving')
+  expect(f.services.conflicts.busy()).toBe(false)
   expect(f.write).not.toHaveBeenCalled()
 })
 
@@ -887,8 +887,8 @@ it.each(['activation reset', 'unmount'] as const)(
     expect(f.resource.source.value).toBe('{"mine":true}')
     expect(f.resource.sourceConflict.value).toBe(true)
     expect(f.resource.externalSourceText.value).toBe('{"otherApp":1}')
-    expect(f.services.conflicts.error[0]()).toBe(null)
-    expect(f.services.conflicts.busy[0]()).toBe(false)
+    expect(f.services.conflicts.error()).toBe(null)
+    expect(f.services.conflicts.busy()).toBe(false)
     expect(f.write).not.toHaveBeenCalled()
   }
 )
@@ -897,12 +897,12 @@ it('keeps unreadable originals conflicted and allows retrying after access retur
   const f = await conflictedTextFixture()
   f.read.mockRejectedValueOnce(new Error('Original file access was denied'))
   expect(await f.services.conflicts.resolve(f.path, false)).toBe(false)
-  expect(f.services.conflicts.error[0]()).toBe('Original file access was denied')
+  expect(f.services.conflicts.error()).toBe('Original file access was denied')
   expect(f.resource.sourceConflict.value).toBe(true)
   expect(f.resource.dirty.value).toBe(true)
-  expect(f.services.conflicts.busy[0]()).toBe(false)
+  expect(f.services.conflicts.busy()).toBe(false)
   expect(await f.services.conflicts.resolve(f.path, false)).toBe(true)
-  expect(f.services.conflicts.error[0]()).toBe(null)
+  expect(f.services.conflicts.error()).toBe(null)
   expect(f.resource.sourceConflict.value).toBe(false)
   expect(f.resource.dirty.value).toBe(true)
   expect(f.write).not.toHaveBeenCalled()
@@ -931,8 +931,8 @@ it('does not resolve or report errors for a released resource when its original 
     finish(new Uint8Array([9]))
     expect(await resolving).toBe(false)
     expect(replacement.resource.value.value).toEqual(new Uint8Array([8]))
-    expect(f.services.conflicts.error[0]()).toBe(null)
-    expect(f.services.conflicts.busy[0]()).toBe(false)
+    expect(f.services.conflicts.error()).toBe(null)
+    expect(f.services.conflicts.busy()).toBe(false)
     expect(f.write).not.toHaveBeenCalled()
   } finally {
     replacement.release()

@@ -1,3 +1,4 @@
+import { readTextDocument } from '~/workbench/editor/sourceText'
 import { createSignal } from '@solidjs/signals'
 import { whenSettled as settled } from '~/runtime/settled'
 import { expect, it } from 'vitest'
@@ -14,12 +15,12 @@ it('publishes native history and tracks resource dirtiness after undo and redo w
     createDocumentResource({
       identity: 'native-history-binding',
       initialSource: 'before',
-      parse: async source => source
+      readValue: readTextDocument
     })
   )
   try {
     await resource.flush()
-    await resource.commitSource('after')
+    await resource.commit('after', { allowInvalid: true })
     const session = {
       resources: [resource],
       history: historyControllerFor({

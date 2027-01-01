@@ -28,7 +28,7 @@ input:not([type='button']):not([type='checkbox']):not([type='color']):not([type=
     [type='submit']
   ),
 textarea,
-.salp-code-content {
+.pegea-content {
   user-select: text;
   -webkit-user-select: text;
 }

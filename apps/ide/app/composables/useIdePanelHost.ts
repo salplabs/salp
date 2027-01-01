@@ -42,7 +42,7 @@ export function useIdePanelHost(deps: {
   runBuild: () => void
 }): PanelHost {
   const { build, terminal, languageService, server } = deps
-  const buildState = build.state[0]
+  const buildState = build.state
 
   return {
     get projectOpen() {
@@ -69,33 +69,33 @@ export function useIdePanelHost(deps: {
           return deps.contentLog.rawText()
         },
         get paths() {
-          return deps.contentLog.paths[0]()
+          return deps.contentLog.paths()
         },
         get path() {
-          return deps.contentLog.path[0]()
+          return deps.contentLog.path()
         },
         get selectedPath() {
-          return deps.contentLog.selectedPath[0]()
+          return deps.contentLog.selectedPath()
         },
         get error() {
-          return deps.contentLog.error[0]()
+          return deps.contentLog.error()
         },
         get truncated() {
-          return deps.contentLog.truncated[0]()
+          return deps.contentLog.truncated()
         },
         get following() {
-          return deps.contentLog.following[0]()
+          return deps.contentLog.following()
         },
         get native() {
           return deps.terminalAvailable()
         },
         select(path) {
-          deps.contentLog.selectedPath[1](() => path)
+          deps.contentLog.setSelectedPath(() => path)
         },
         clear: () => deps.contentLog.clear(),
         importLog: file => deps.contentLog.importLog(file),
         toggleFollowing() {
-          if (deps.contentLog.following[0]()) deps.contentLog.following[1](() => false)
+          if (deps.contentLog.following()) deps.contentLog.setFollowing(() => false)
           else deps.contentLog.resume()
         }
       }
@@ -135,16 +135,16 @@ export function useIdePanelHost(deps: {
         return deps.terminalAvailable()
       },
       get sessions() {
-        return terminal.sessions[0]()
+        return terminal.sessions()
       },
       get activeSessionId() {
-        return terminal.activeSessionId[0]()
+        return terminal.activeSessionId()
       },
       get creating() {
-        return terminal.creating[0]()
+        return terminal.creating()
       },
       get error() {
-        return terminal.error[0]()
+        return terminal.error()
       },
       create: () => void terminal.createSession(),
       select: id => terminal.selectSession(id),
@@ -161,22 +161,22 @@ export function useIdePanelHost(deps: {
         return server.available()
       },
       get status() {
-        return server.status[0]()
+        return server.status()
       },
       get settings() {
-        return server.settings[0]()
+        return server.settings()
       },
       get versions() {
-        return server.versions[0]()
+        return server.versions()
       },
       get log() {
-        return server.log[0]()
+        return server.log()
       },
       get pending() {
-        return server.pending[0]()
+        return server.pending()
       },
       get error() {
-        return server.error[0]()
+        return server.error()
       },
       start: () => void server.start(),
       stop: () => void server.stop(),
@@ -194,16 +194,16 @@ export function useIdePanelHost(deps: {
 
     language: {
       get status() {
-        return languageService.status[0]()
+        return languageService.status()
       },
       get error() {
-        return languageService.error[0]()
+        return languageService.error()
       },
       get log() {
-        return languageService.log[0]()
+        return languageService.log()
       },
       get indexing() {
-        return languageService.indexing[0]()
+        return languageService.indexing()
       },
       restart: () => void deps.restartLanguageServer(),
       copyReport: () => void deps.copyLanguageServerReport(),

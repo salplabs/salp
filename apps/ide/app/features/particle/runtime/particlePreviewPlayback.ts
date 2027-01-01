@@ -1,17 +1,17 @@
-import type { Accessor } from '@solidjs/signals'
+import type { Accessor, Setter } from '@solidjs/signals'
 import type { createParticleSeekController } from '@salplabs/editor-particle'
 import type { ParticleRuntime } from '@salplabs/particle-renderer'
-import type { StudioCell } from '../../studio/runtime/types'
 
 type Context = {
   runtime: Accessor<ParticleRuntime | null>
-  playing: StudioCell<boolean>
+  playing: Accessor<boolean>
+  setPlaying: Setter<boolean>
   cancelSeek: () => void
-  previewTime: StudioCell<number>
+  setPreviewTime: Setter<number>
   playbackGeneration: number
   previewDuration: () => number
   seekController: ReturnType<typeof createParticleSeekController>
-  error: StudioCell<string | null>
+  setError: Setter<string | null>
   pendingPlayback: { time: number; playing: boolean } | null
   /** Draws what the runtime holds now, which a paused stage does not do by itself. */
   requestFrame: () => void
@@ -21,25 +21,25 @@ export function createParticlePreviewPlayback(bindings: Context) {
   async function togglePlayback() {
     const active = bindings.runtime()
     if (!active) return
-    if (bindings.playing[0]()) {
+    if (bindings.playing()) {
       active.pause()
-      bindings.playing[1](false)
+      bindings.setPlaying(false)
       return
     }
     await active.play()
-    bindings.playing[1](true)
+    bindings.setPlaying(true)
   }
 
   async function resetPlayback() {
     const active = bindings.runtime()
     if (!active) return
     bindings.cancelSeek()
-    const wasPlaying = bindings.playing[0]()
+    const wasPlaying = bindings.playing()
     await active.reset()
     if (wasPlaying) await active.play()
     else active.pause()
-    bindings.playing[1](wasPlaying)
-    bindings.previewTime[1](0)
+    bindings.setPlaying(wasPlaying)
+    bindings.setPreviewTime(0)
     bindings.requestFrame()
   }
 
@@ -51,7 +51,7 @@ export function createParticlePreviewPlayback(bindings: Context) {
     replaying = true
     try {
       await active.reset()
-      if (bindings.runtime() === active && bindings.playing[0]()) await active.play()
+      if (bindings.runtime() === active && bindings.playing()) await active.play()
     } finally {
       replaying = false
     }
@@ -63,8 +63,8 @@ export function createParticlePreviewPlayback(bindings: Context) {
     bindings.cancelSeek()
     await active.reset()
     active.pause()
-    bindings.playing[1](false)
-    bindings.previewTime[1](0)
+    bindings.setPlaying(false)
+    bindings.setPreviewTime(0)
     bindings.requestFrame()
   }
 
@@ -73,7 +73,7 @@ export function createParticlePreviewPlayback(bindings: Context) {
     if (!active) return false
     const playbackToken = bindings.playbackGeneration
     const target = Math.max(0, clampToDuration ? Math.min(bindings.previewDuration(), time) : time)
-    bindings.previewTime[1](target)
+    bindings.setPreviewTime(target)
     try {
       const completed = await bindings.seekController.request(target)
       if (
@@ -85,7 +85,7 @@ export function createParticlePreviewPlayback(bindings: Context) {
       return true
     } catch (err) {
       if (playbackToken === bindings.playbackGeneration && bindings.runtime() === active)
-        bindings.error[1](err instanceof Error ? err.message : String(err))
+        bindings.setError(err instanceof Error ? err.message : String(err))
       return false
     }
   }
@@ -101,7 +101,7 @@ export function createParticlePreviewPlayback(bindings: Context) {
 
   async function restoreParticlePlayback(time: number, isPlaying: boolean) {
     bindings.pendingPlayback = { time, playing: isPlaying }
-    bindings.playing[1](isPlaying)
+    bindings.setPlaying(isPlaying)
     const active = bindings.runtime()
     if (!active) return
     bindings.pendingPlayback = null
@@ -109,21 +109,21 @@ export function createParticlePreviewPlayback(bindings: Context) {
     if (!completed || bindings.runtime() !== active) return
     if (!isPlaying) active.pause()
     else await active.play()
-    bindings.playing[1](isPlaying)
+    bindings.setPlaying(isPlaying)
   }
 
   async function pausePlayback() {
     const active = bindings.runtime()
     if (!active) return
     active.pause()
-    bindings.playing[1](false)
+    bindings.setPlaying(false)
   }
 
   async function resumePlayback() {
     const active = bindings.runtime()
     if (!active) return
     await active.play()
-    bindings.playing[1](true)
+    bindings.setPlaying(true)
   }
 
   return {

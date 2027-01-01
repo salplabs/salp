@@ -5,9 +5,9 @@ import { AboutMinecraftConnection } from '../minecraft/AboutMinecraftConnection'
 import type { DeviceDependencies } from '../runtime/serviceContracts'
 
 /** The first build asks where to test it; Settings and the Build menu change it later. */
-export function BuildMethodWindow(props: { page: DeviceDependencies }) {
+export function BuildMethodWindow(props: { session: DeviceDependencies }) {
   /** Salp can make Minecraft's worlds connect to it; in place of another debugger only if asked. */
-  const setup = () => props.page.liveReload.setup()
+  const setup = () => props.session.liveReload.setup()
   const replaces = () => setup() === 'otherDebugger'
   const [method, setMethod] = createSignal<BuildMethod>('dev')
   const [chosen, setChosen] = createSignal<boolean | null>(null)
@@ -15,12 +15,12 @@ export function BuildMethodWindow(props: { page: DeviceDependencies }) {
   const offered = () => method() === 'dev' && (setup() === 'needed' || replaces())
   return (
     <Window
-      open={props.page.buildMethod.choosing()}
+      open={props.session.buildMethod.choosing()}
       title="Where do you test?"
       icon="hammer"
       description="You can change this later in Settings or the Build menu."
       onOpenChange={open => {
-        if (!open) props.page.buildMethod.cancel()
+        if (!open) props.session.buildMethod.cancel()
       }}
     >
       <div class="space-y-5">
@@ -45,20 +45,20 @@ export function BuildMethodWindow(props: { page: DeviceDependencies }) {
             description={
               <AboutMinecraftConnection
                 replaces={replaces()}
-                games={props.page.shell.minecraftSync.games()}
+                games={props.session.shell.minecraftSync.games()}
               />
             }
           />
         </Show>
         <div class="flex justify-end gap-2">
-          <Button variant="ghost" size="sm" onClick={() => props.page.buildMethod.cancel()}>
+          <Button variant="ghost" size="sm" onClick={() => props.session.buildMethod.cancel()}>
             Cancel
           </Button>
           <Button
             size="sm"
             tone="primary"
             icon="hammer"
-            onClick={() => void props.page.buildMethod.choose(method(), offered() && connect())}
+            onClick={() => void props.session.buildMethod.choose(method(), offered() && connect())}
           >
             Build
           </Button>

@@ -86,6 +86,10 @@ impl BuildSession {
             None => return Ok(()),
         };
         if let Some(dash) = &mut self.dash {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(reported) = self.reported.as_mut().filter(|_| !dash.is_current()) {
+                reported.unchecked = true;
+            }
             dash.run(&mut self.session, overlays, &self.cancel).await?;
         }
         Ok(())
@@ -102,6 +106,18 @@ impl BuildSession {
 
     /// Build without publishing, up to the permit to do so.
     async fn prepare(&mut self) -> Result<(BuildStats, CommitPermit), HostError> {
+        let prepared = self.prepare_build().await;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(reported) = &mut self.reported {
+                reported.unchecked |= self.session.read_all_files();
+            }
+            self.check_reports();
+        }
+        prepared
+    }
+
+    async fn prepare_build(&mut self) -> Result<(BuildStats, CommitPermit), HostError> {
         // Only this build, even when it fails.
         let uncached = std::mem::take(&mut self.uncached);
         // Cancelled while the session was refreshed.
@@ -123,7 +139,12 @@ impl BuildSession {
     }
 
     /// Tell the session about `changes` of its sources.
-    async fn apply(&mut self, changes: Vec<BuildChange>) -> Result<SourceDelta, HostError> {
+    async fn apply(
+        &mut self,
+        changes: &[BuildChange],
+        #[cfg(not(target_arch = "wasm32"))] fs: &dyn salp_fs::ProjectFs,
+        #[cfg(not(target_arch = "wasm32"))] watching: bool,
+    ) -> Result<SourceDelta, HostError> {
         if changes.is_empty() {
             return Ok(SourceDelta {
                 revision: self.session.revision(),
@@ -135,34 +156,59 @@ impl BuildSession {
                 "Cannot apply source changes while output commit is in progress",
             ));
         }
-        let owner = self.session.output_session_id().to_owned();
-        #[cfg(not(target_arch = "wasm32"))]
-        let read_again = changes
-            .iter()
-            .filter(|change| match change {
-                BuildChange::Directory(_) => true,
-                // The compiler of a bridge. project reads its files later.
-                BuildChange::Upsert(_) => self.dash.is_none(),
-                _ => false,
-            })
-            .map(|change| salp_fs::PathKey::from(change.path()))
-            .collect::<Vec<_>>();
-        let (changes, compiled_later) = match &mut self.dash {
-            Some(dash) => dash.apply(changes, self.sources.as_ref()),
-            None => (changes, Vec::new()),
-        };
-        let mut delta = self
+        let planned = self
             .session
-            .apply_workspace_changes(&changes, self.sources.as_ref(), &owner)
+            .plan_changes(changes, Some(&self.sources), false, |path| {
+                self.dash.as_ref().is_some_and(|dash| dash.stages(path))
+            })
             .await
             .map_err(error::build)?;
+        let mut files = planned.files;
         #[cfg(not(target_arch = "wasm32"))]
-        for path in &read_again {
-            self.keep_held_reports(path);
+        if let Some(reported) = &mut self.reported {
+            if !watching {
+                for folder in &planned.folders {
+                    reported.directory(folder, fs).await;
+                }
+            }
+            let mut echoes = Vec::new();
+            for (path, file) in &mut files {
+                if let Some(disk) = &mut file.disk {
+                    if !reported.record(path, disk, fs, &self.sources).await && watching {
+                        echoes.push(path.clone());
+                    }
+                }
+            }
+            for path in echoes {
+                files.remove(&path);
+            }
         }
-        if self.dash.is_some() {
-            self.sources.set_overlays(&owner, self.overlays());
-            delta.changed.extend(compiled_later);
+        let compiled = self
+            .dash
+            .as_mut()
+            .map(|dash| dash.apply(changes, &mut files));
+        let applied = self.session.apply_files(files).await;
+        #[cfg(not(target_arch = "wasm32"))]
+        if applied.is_err() {
+            // `reported` may contain saves of the failed batch that the session
+            // didn't apply.
+            if let Some(reported) = &mut self.reported {
+                reported.unchecked = true;
+            }
+        } else {
+            // The session got the contents of each save from `reported`. It
+            // read folders itself, and their files may have changed in between.
+            for folder in &planned.folders {
+                self.forget_outdated_reports(folder);
+            }
+        }
+        let mut delta = applied.map_err(error::build)?;
+        let owner = self.session.output_session_id();
+        if let Some(compiled) = compiled {
+            self.sources.set_overlays(owner, self.overlays());
+            delta.changed.extend(compiled);
+        } else {
+            self.session.share_overlays(&self.sources, owner);
         }
         if !delta.changed.is_empty() {
             self.publication.mark_graph_stale();
@@ -173,21 +219,23 @@ impl BuildSession {
     /// Forget the reports of the file or files at `path` that the session, which
     /// just read them again, holds other contents of: they changed in between.
     #[cfg(not(target_arch = "wasm32"))]
-    fn keep_held_reports(&mut self, path: &salp_fs::PathKey) {
+    fn forget_outdated_reports(&mut self, path: &salp_fs::PathKey) {
         if let Some(reported) = &mut self.reported {
-            // The packs of a bridge. project are read by its compiler instead.
-            let session = self.dash.is_none().then_some(&self.session);
-            reported.keep_held(path, |path| session?.saved_source(path));
+            reported.forget_outdated(path, |path| match self.dash {
+                None => self.session.saved_source(path),
+                // The session holds the compiled packs of a bridge. project.
+                Some(_) => self.sources.saved_source(path),
+            });
         }
     }
 
-    /// [`Self::keep_held_reports`] of all files if a build read them since.
-    /// Done late, as a session that starts over reads them while it builds.
+    /// [`Self::forget_outdated_reports`] of all files if the session read them
+    /// since.
     #[cfg(not(target_arch = "wasm32"))]
     fn check_reports(&mut self) {
         let reported = self.reported.as_mut();
         if reported.is_some_and(|reported| std::mem::take(&mut reported.unchecked)) {
-            self.keep_held_reports(&salp_fs::PathKey::from(""));
+            self.forget_outdated_reports(&salp_fs::PathKey::from(""));
         }
     }
 
@@ -228,18 +276,18 @@ impl BuildSession {
         }
         let mut news = Vec::new();
         for changed in paths {
-            let change = BuildChange::try_from(changed.change()).map_err(invalid)?;
-            let is_news = match &mut self.reported {
-                Some(reported) => reported.note(&change, fs, &self.sources).await,
-                None => true,
-            };
-            if is_news {
-                news.push(change);
+            if changed.rescan {
+                if let Some(reported) = &mut self.reported {
+                    if !reported.directory(&changed.path, fs).await {
+                        continue;
+                    }
+                }
+                news.push(BuildChange::Directory(changed.path));
+            } else {
+                news.push(BuildChange::Upsert(changed.path));
             }
         }
-        let changed = news.iter().map(|change| change.path().to_string());
-        let changed = changed.collect();
-        match self.apply(news).await {
+        match self.apply(&news, fs, true).await {
             Ok(delta) => Ok(delta),
             // These events don't come again, and an error would end the watch.
             // The next build reads everything and reports what is still wrong.
@@ -249,7 +297,10 @@ impl BuildSession {
                 self.publication.mark_graph_stale();
                 Ok(SourceDelta {
                     revision: self.session.revision(),
-                    changed,
+                    changed: news
+                        .iter()
+                        .map(|change| change.path().to_string())
+                        .collect(),
                 })
             }
         }
@@ -942,13 +993,11 @@ impl BuildSessions {
                     #[cfg(not(target_arch = "wasm32"))]
                     entry.check_reports();
                     #[cfg(not(target_arch = "wasm32"))]
-                    if let Some(reported) = &mut entry.reported {
-                        for change in &changes {
-                            let fs = _operation.admitted.source_fs.as_ref();
-                            reported.note(change, fs, &entry.sources).await;
-                        }
-                    }
-                    let applied = entry.apply(changes).await;
+                    let applied = entry
+                        .apply(&changes, _operation.admitted.source_fs.as_ref(), false)
+                        .await;
+                    #[cfg(target_arch = "wasm32")]
+                    let applied = entry.apply(&changes).await;
                     // Events for changes noted above are ignored from now on.
                     #[cfg(not(target_arch = "wasm32"))]
                     if applied.is_err() && entry.reported.is_some() {
@@ -1363,6 +1412,15 @@ mod tests {
 
     fn assert_code(error: HostError, expected: ErrorCode) {
         assert_eq!(error.code, expected);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn desktop_can_send_the_build_request_future_to_its_runtime() {
+        fn assert_send<T: Send>(_: T) {}
+        let service = Service::new(crate::test_support::NativeHost::new());
+        let request = BuildRequest::BuildSession(BuildSessionId::from("build".to_owned()).into());
+        assert_send(service.handle(Request::Build(request)));
     }
 
     #[tokio::test]

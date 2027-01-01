@@ -92,6 +92,9 @@ describe('Particle Studio actions', () => {
 })
 
 it('projects live playback and camera selection plus real preview diagnostics into its actions', () => {
+  const diagnostics: import('@salplabs/particle-renderer/core').ParticleDiagnostic[] = [
+    { severity: 'warning', code: 'texture-missing', message: 'Texture unavailable' }
+  ]
   const state: ParticleEditorActionState = {
     view: 'recipe',
     panels: { sizes: {}, collapsed: {}, open: {}, activeMobileTab: 'preview' },
@@ -100,7 +103,7 @@ it('projects live playback and camera selection plus real preview diagnostics in
     cameraView: 'perspective',
     projection: 'perspective',
     texturePath: null,
-    diagnostics: [{ severity: 'warning', code: 'texture-missing', message: 'Texture unavailable' }]
+    diagnostics
   }
   const { actions } = actionsFor(state)
   const effect = actions.find(action => action.id === 'particle.panel.recipe')!
@@ -118,7 +121,7 @@ it('projects live playback and camera selection plus real preview diagnostics in
   state.playing = true
   state.cameraView = 'front'
   state.projection = 'orthographic'
-  state.diagnostics!.push({
+  diagnostics.push({
     severity: 'error',
     code: 'invalid-particle-document',
     message: 'Invalid source'

@@ -27,7 +27,6 @@ export {
 } from './mcstructure'
 
 export { packModelInstances } from './modelInstances'
-export { createWorld } from './worldCreation'
 export { createProjectSearch } from './projectSearch'
 export { discoverProjectFiles } from './projectDiscovery'
 export { LanguageServerReleaseError, openLanguageServer } from './lsp'

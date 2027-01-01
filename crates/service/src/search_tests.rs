@@ -1008,6 +1008,7 @@ async fn media_is_neither_read_nor_held() {
 /// Counts every question it is asked.
 struct AskedFs {
     inner: MemFs,
+    resolutions: AtomicUsize,
     calls: AtomicUsize,
     reads: AtomicUsize,
     listing_gate: Mutex<Option<Gate>>,
@@ -1018,6 +1019,7 @@ impl AskedFs {
     fn new(files: &[(&str, &str)]) -> Arc<Self> {
         Arc::new(Self {
             inner: MemFs::with_files(files.iter().copied()),
+            resolutions: AtomicUsize::new(0),
             calls: AtomicUsize::new(0),
             reads: AtomicUsize::new(0),
             listing_gate: Mutex::default(),
@@ -1079,6 +1081,7 @@ impl ProjectFs for AskedFs {
         })
     }
     fn canonicalize<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, camino::Utf8PathBuf> {
+        self.resolutions.fetch_add(1, Ordering::SeqCst);
         self.ask().canonicalize(path)
     }
     fn case_insensitive(&self) -> FsFuture<'_, bool> {
@@ -1235,7 +1238,9 @@ async fn watched_changes_reach_the_next_search() {
     // The same length and timestamp.
     project.fs.put("BP/a.json", "absent").await;
     project.saw("BP/a.json");
+    project.fs.resolutions.store(0, Ordering::SeqCst);
     let edited = project.all().await;
+    assert_eq!(project.fs.resolutions.load(Ordering::SeqCst), 1);
     assert_eq!(edited.paths, ["BP/sub/c.json", "RP/d.txt"]);
     assert_eq!(edited.reads, 1);
     assert_eq!(project.all().await.calls, 0);
@@ -1476,8 +1481,7 @@ async fn a_real_watcher_keeps_searches_right() {
     let target = outside.path().join("c.json");
     std::fs::write(&target, "needle").unwrap();
     std::os::unix::fs::symlink(&target, root.join("BP/c.json")).unwrap();
-    // Change a known file after each link operation. Wait for the search
-    // to see that later event before changing the unwatched target.
+    // Wait until both the known file and the link are in the results.
     let marker = root.join("BP/a.json");
     std::fs::write(&marker, "needle").unwrap();
     settles(&mut state, &["BP/a.json", "BP/c.json"]).await;
@@ -1494,7 +1498,17 @@ async fn a_real_watcher_keeps_searches_right() {
     let target = outside.path().join("later");
     std::os::unix::fs::symlink(&target, root.join("BP/later")).unwrap();
     std::fs::write(&marker, "needle").unwrap();
-    settles(&mut state, &["BP/a.json"]).await;
+    // The marker event can arrive before the link event. A broken link has no
+    // search result, so wait until the workspace requires a new walk.
+    let start = Instant::now();
+    loop {
+        settles(&mut state, &["BP/a.json"]).await;
+        if matches!(sources.trust(|_| true), Trust::None) {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "link not seen");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
     std::fs::create_dir(&target).unwrap();
     std::fs::write(target.join("d.json"), "needle").unwrap();
     let cancel = SearchCancellation::default();

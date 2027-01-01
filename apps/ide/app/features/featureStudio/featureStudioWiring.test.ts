@@ -39,10 +39,12 @@ function harness() {
     showEditor,
     workspace: workspace as never,
     documents,
-    build: { scheduleWatchBuild: vi.fn() },
-    captureFileChangeNotifications: () => vi.fn(async () => undefined),
-    emitAssetChange: vi.fn(),
-    markProjectIndexDirty: vi.fn(),
+    publisher: {
+      scheduleWatchBuild: vi.fn(),
+      captureFileChangeNotifications: () => vi.fn(async () => undefined),
+      emitAssetChange: vi.fn(),
+      markProjectIndexDirty: vi.fn()
+    },
     packRoots: () => ({ behaviorPack: 'BP', resourcePack: 'RP' }),
     projectNamespace: () => 'demo',
     openExplorerFile: vi.fn(),

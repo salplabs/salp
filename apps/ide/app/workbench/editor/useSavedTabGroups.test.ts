@@ -43,23 +43,23 @@ function setup(
   let currentOwner: object | null = {}
   let currentKey: string | null = 'native:/project'
   let currentMode: 'live' | 'manual' = 'live'
-  const owner = createSignal<object | null>(currentOwner)
-  const key = createSignal<string | null>(currentKey)
-  const syncMode = createSignal<'live' | 'manual'>(currentMode)
+  const [owner, writeOwner] = createSignal<object | null>(currentOwner)
+  const [key, writeKey] = createSignal<string | null>(currentKey)
+  const [syncMode, setSyncMode] = createSignal<'live' | 'manual'>(currentMode)
   const ownerListeners = new Set<() => void>()
   const setOwner = (next: object | null) => {
     currentOwner = next
-    owner[1](next)
+    writeOwner(next)
     for (const listener of ownerListeners) listener()
   }
   const setKey = (next: string | null) => {
     currentKey = next
-    key[1](next)
+    writeKey(next)
     for (const listener of ownerListeners) listener()
   }
   const setMode = (next: 'live' | 'manual') => {
     currentMode = next
-    syncMode[1](next)
+    setSyncMode(next)
   }
   const readText = vi.fn(async (path: string) => {
     if (!disk.has(path)) throw new DOMException(`Missing ${path}`, 'NotFoundError')
@@ -88,10 +88,10 @@ function setup(
   const provider = scope.run(() =>
     useSavedTabGroups({
       documents,
-      owner: owner[0],
+      owner,
       currentOwner: () => currentOwner,
       projectKey: () => currentKey,
-      syncMode: syncMode[0],
+      syncMode,
       currentSyncMode: () => currentMode,
       subscribeOwnerChange: listener => {
         ownerListeners.add(listener)
@@ -281,7 +281,7 @@ describe('saved tab group workflow', () => {
     expect(dispose).toHaveBeenCalledOnce()
     expect(test.documents.tabs()).toHaveLength(0)
     expect(test.documents.tabGroups.list()).toEqual([])
-    expect(test.provider.error[0]()).toContain('preserved')
+    expect(test.provider.error()).toContain('preserved')
   })
   it.each(['live', 'manual'] as const)(
     'updates renamed source paths through %s synchronization',
@@ -294,13 +294,13 @@ describe('saved tab group workflow', () => {
       await test.provider.flushSync()
       if (mode === 'manual') {
         expect(test.provider.hasPending(record.id)).toBe(true)
-        expect(test.provider.list[0]()[0]?.members.map(member => member.memberPath)).toEqual([
+        expect(test.provider.list()[0]?.members.map(member => member.memberPath)).toEqual([
           'b.ts',
           'a.ts'
         ])
         expect(await test.provider.syncSaved(record.id)).toBe(true)
       }
-      expect(test.provider.list[0]()[0]?.members).toEqual([
+      expect(test.provider.list()[0]?.members).toEqual([
         { memberPath: 'b.ts', descriptor: { kind: 'file', path: 'b.ts', sourceDocument: true } },
         {
           memberPath: 'renamed.ts',
@@ -323,11 +323,11 @@ describe('saved tab group workflow', () => {
     test.documents.tabGroups.merge(composite.id, notes.id)
     const record = test.documents.tabGroups.groupForTab(composite.id)!
     expect(await test.provider.save(record.id)).toBe(record.id)
-    const original = test.provider.list[0]().find(saved => saved.id === unrelated.id)
+    const original = test.provider.list().find(saved => saved.id === unrelated.id)
     test.write.mockClear()
     test.documents.remapPath('animations', 'moved')
     await test.provider.flushSync()
-    expect(test.provider.list[0]().find(saved => saved.id === record.id)?.members[1]).toEqual({
+    expect(test.provider.list().find(saved => saved.id === record.id)?.members[1]).toEqual({
       memberPath: 'moved/walk.json',
       descriptor: {
         kind: 'feature-composite-probe',
@@ -335,7 +335,7 @@ describe('saved tab group workflow', () => {
         memberSource: 'moved/walk.json'
       }
     })
-    expect(test.provider.list[0]().find(saved => saved.id === unrelated.id)).toEqual(original)
+    expect(test.provider.list().find(saved => saved.id === unrelated.id)).toEqual(original)
     expect(test.write).toHaveBeenCalledOnce()
   })
 
@@ -358,7 +358,7 @@ describe('saved tab group workflow', () => {
     expect(test.provider.hasPending(record.id)).toBe(true)
     expect(await test.provider.syncOpenGroup(record.id)).toBe(true)
     expect(test.provider.hasPending(record.id)).toBe(false)
-    expect(test.provider.list[0]()[0]?.members.map(member => member.memberPath)).toEqual([
+    expect(test.provider.list()[0]?.members.map(member => member.memberPath)).toEqual([
       'b.ts',
       'a.ts',
       'c.ts'
@@ -375,10 +375,10 @@ describe('saved tab group workflow', () => {
     await test.provider.flushSync()
     expect(test.documents.tabGroups.list()).toHaveLength(0)
     expect(test.provider.hasPending(record.id)).toBe(true)
-    expect(test.provider.list[0]()[0]?.members).toHaveLength(2)
+    expect(test.provider.list()[0]?.members).toHaveLength(2)
     test.documents.closeTab(a.id)
     expect(await test.provider.syncSaved(record.id)).toBe(true)
-    expect(test.provider.list[0]()[0]?.members.map(member => member.memberPath)).toEqual(['a.ts'])
+    expect(test.provider.list()[0]?.members.map(member => member.memberPath)).toEqual(['a.ts'])
     expect(test.provider.hasPending(record.id)).toBe(false)
   })
 
@@ -391,7 +391,7 @@ describe('saved tab group workflow', () => {
     test.documents.tabGroups.merge(c.id, a.id)
     await test.provider.flushSync()
     expect(test.provider.hasPending(record.id)).toBe(true)
-    const saved = test.provider.list[0]()[0]!
+    const saved = test.provider.list()[0]!
     test.disk.set(
       SAVED_TAB_GROUPS_FILE,
       JSON.stringify({
@@ -428,7 +428,7 @@ describe('saved tab group workflow', () => {
     test.setMode('live')
     await test.provider.flushSync()
     expect(test.provider.hasPending(record.id)).toBe(false)
-    expect(test.provider.list[0]()[0]?.members).toHaveLength(3)
+    expect(test.provider.list()[0]?.members).toHaveLength(3)
   })
 
   it('keeps a failed sync pending so the same layout can be retried', async () => {
@@ -442,11 +442,11 @@ describe('saved tab group workflow', () => {
     test.write.mockRejectedValueOnce(new Error('Permission denied'))
     expect(await test.provider.syncSaved(record.id)).toBe(false)
     expect(test.provider.hasPending(record.id)).toBe(true)
-    expect(test.provider.error[0]()).toBe('Permission denied')
+    expect(test.provider.error()).toBe('Permission denied')
     expect(await test.provider.syncSaved(record.id)).toBe(true)
     expect(test.provider.hasPending(record.id)).toBe(false)
-    expect(test.provider.error[0]()).toBeNull()
-    expect(test.provider.list[0]()[0]?.members).toHaveLength(3)
+    expect(test.provider.error()).toBeNull()
+    expect(test.provider.list()[0]?.members).toHaveLength(3)
   })
 
   it('detects unsynced manual membership restored after a restart', async () => {
@@ -469,7 +469,7 @@ describe('saved tab group workflow', () => {
     await whenSettled()
     await test.provider.flushSync()
     expect(test.provider.hasPending(record.id)).toBe(true)
-    expect(test.provider.list[0]()[0]?.members).toHaveLength(2)
+    expect(test.provider.list()[0]?.members).toHaveLength(2)
     const restored = test.documents.tabGroups.get(record.id)!
     const end = test.documents.tabGroups.beginClose(restored.tabIds)
     try {
@@ -479,7 +479,7 @@ describe('saved tab group workflow', () => {
     }
     expect(test.provider.hasPending(record.id)).toBe(true)
     expect(await test.provider.syncSaved(record.id)).toBe(true)
-    expect(test.provider.list[0]()[0]?.members).toHaveLength(3)
+    expect(test.provider.list()[0]?.members).toHaveLength(3)
   })
 
   it('automatically persists added, reordered and individually closed members', async () => {
@@ -490,25 +490,25 @@ describe('saved tab group workflow', () => {
     test.documents.tabGroups.toggleExpanded(record.id)
     test.documents.tabGroups.merge(c.id, a.id)
     await test.provider.flushSync()
-    expect(test.provider.list[0]()[0]?.members.map(member => member.memberPath)).toEqual([
+    expect(test.provider.list()[0]?.members.map(member => member.memberPath)).toEqual([
       'b.ts',
       'a.ts',
       'c.ts'
     ])
     test.documents.moveTab(c.id, record.paneId, 0, record.id)
     await test.provider.flushSync()
-    expect(test.provider.list[0]()[0]?.members.map(member => member.memberPath)).toEqual([
+    expect(test.provider.list()[0]?.members.map(member => member.memberPath)).toEqual([
       'c.ts',
       'b.ts',
       'a.ts'
     ])
     test.documents.closeTab(b.id)
     await test.provider.flushSync()
-    expect(test.provider.list[0]()[0]?.members.map(member => member.memberPath)).toEqual([
+    expect(test.provider.list()[0]?.members.map(member => member.memberPath)).toEqual([
       'c.ts',
       'a.ts'
     ])
-    expect(test.provider.list[0]()[0]?.name).toBe('My Files')
+    expect(test.provider.list()[0]?.name).toBe('My Files')
     expect(JSON.parse(test.disk.get(SAVED_TAB_GROUPS_FILE)!).groups).toHaveLength(1)
   })
 
@@ -518,13 +518,13 @@ describe('saved tab group workflow', () => {
     test.documents.closeTab(b.id)
     await test.provider.flushSync()
     expect(test.documents.tabGroups.list()).toEqual([])
-    expect(test.provider.list[0]()[0]?.members.map(member => member.memberPath)).toEqual(['a.ts'])
+    expect(test.provider.list()[0]?.members.map(member => member.memberPath)).toEqual(['a.ts'])
     test.documents.closeTab(a.id)
     const reopened = await test.provider.open(record.id)
     expect(reopened).toBe(test.documents.activeTab()?.id)
     expect(test.documents.activeTab()?.path).toBe('a.ts')
     expect(test.documents.tabGroups.list()).toEqual([])
-    expect(test.provider.list[0]()[0]?.name).toBe('My Files')
+    expect(test.provider.list()[0]?.name).toBe('My Files')
   })
 
   it('preserves the complete bookmark when its whole group is closed', async () => {
@@ -573,7 +573,7 @@ describe('saved tab group workflow', () => {
     finish()
     await test.provider.flushSync()
     expect(test.write).not.toHaveBeenCalled()
-    expect(test.provider.list[0]()[0]?.members.map(member => member.memberPath)).toEqual([
+    expect(test.provider.list()[0]?.members.map(member => member.memberPath)).toEqual([
       'b.ts',
       'a.ts'
     ])
@@ -589,7 +589,7 @@ describe('saved tab group workflow', () => {
     expect(await test.provider.remove(record.id)).toBe(true)
     release()
     await test.provider.flushSync()
-    expect(test.provider.list[0]()).toEqual([])
+    expect(test.provider.list()).toEqual([])
     expect(JSON.parse(test.disk.get(SAVED_TAB_GROUPS_FILE)!).groups).toEqual([])
   })
 
@@ -613,7 +613,7 @@ describe('saved tab group workflow', () => {
     finish()
     await test.provider.flushSync()
     expect(test.provider.hasPending(record.id)).toBe(false)
-    expect(test.provider.list[0]()[0]?.members.map(member => member.memberPath)).toEqual([
+    expect(test.provider.list()[0]?.members.map(member => member.memberPath)).toEqual([
       'b.ts',
       'a.ts'
     ])
@@ -638,7 +638,7 @@ describe('saved tab group workflow', () => {
     expect(test.write).not.toHaveBeenCalled()
     expect(test.provider.hasPending(record.id)).toBe(true)
     expect(await test.provider.syncSaved(record.id)).toBe(true)
-    expect(test.provider.list[0]()[0]?.members).toHaveLength(3)
+    expect(test.provider.list()[0]?.members).toHaveLength(3)
   })
 
   it('preserves a concurrent bookmark rename while syncing membership', async () => {
@@ -651,11 +651,11 @@ describe('saved tab group workflow', () => {
     expect(await test.provider.rename(record.id, 'Renamed Bookmark')).toBe(true)
     finish()
     await test.provider.flushSync()
-    expect(test.provider.list[0]()[0]).toMatchObject({
+    expect(test.provider.list()[0]).toMatchObject({
       name: 'Renamed Bookmark',
       label: 'Renamed Bookmark'
     })
-    expect(test.provider.list[0]()[0]?.members).toHaveLength(3)
+    expect(test.provider.list()[0]?.members).toHaveLength(3)
   })
 
   it('keeps failed membership writes visible and recovers on the next edit', async () => {
@@ -667,13 +667,13 @@ describe('saved tab group workflow', () => {
     test.write.mockRejectedValueOnce(new Error('Permission denied'))
     test.documents.tabGroups.merge(c.id, a.id)
     await test.provider.flushSync()
-    expect(test.provider.error[0]()).toBe('Permission denied')
+    expect(test.provider.error()).toBe('Permission denied')
     expect(test.disk.get(SAVED_TAB_GROUPS_FILE)).toBe(source)
     expect(record.tabIds).toHaveLength(3)
     test.documents.tabGroups.detach(c.id)
     await test.provider.flushSync()
-    expect(test.provider.error[0]()).toBeNull()
-    expect(test.provider.list[0]()[0]?.members).toHaveLength(2)
+    expect(test.provider.error()).toBeNull()
+    expect(test.provider.list()[0]?.members).toHaveLength(2)
   })
 
   it.each(['project', 'recovery'] as const)(
@@ -700,7 +700,7 @@ describe('saved tab group workflow', () => {
       finish()
       await test.provider.flushSync()
       expect(test.write).not.toHaveBeenCalled()
-      expect(test.provider.error[0]()).toBeNull()
+      expect(test.provider.error()).toBeNull()
     }
   )
 
@@ -724,7 +724,7 @@ describe('saved tab group workflow', () => {
     finish()
     await opening
     await test.provider.flushSync()
-    expect(test.provider.list[0]()[0]?.members).toHaveLength(2)
+    expect(test.provider.list()[0]?.members).toHaveLength(2)
   })
 
   it('clears a missing recovered bookmark association after reloading project metadata', async () => {
@@ -733,7 +733,7 @@ describe('saved tab group workflow', () => {
     test.disk.set(SAVED_TAB_GROUPS_FILE, JSON.stringify({ version: 1, groups: [] }))
     await test.provider.reload()
     expect(record.savedGroupId).toBeUndefined()
-    expect(test.provider.list[0]()).toEqual([])
+    expect(test.provider.list()).toEqual([])
   })
 
   it.each([
@@ -746,7 +746,7 @@ describe('saved tab group workflow', () => {
       const test = setup()
       const { record } = await saveFixture(test)
       test.disk.set('c.ts', 'saved c')
-      const saved = test.provider.list[0]()[0]!
+      const saved = test.provider.list()[0]!
       const overlapping = {
         ...saved,
         id: 'overlapping',
@@ -783,7 +783,7 @@ describe('saved tab group workflow', () => {
       const first = test.documents.tabGroups.get(firstId)!
       const firstIds = [...first.tabIds]
       const resource = test.documents.getResource('a.ts')!
-      await resource.commitSource('shared unsaved source')
+      await resource.commit('shared unsaved source', { allowInvalid: true })
       const bookmarkSource = test.disk.get(SAVED_TAB_GROUPS_FILE)
       test.write.mockClear()
       expect(await test.provider.open(secondId)).toBe(secondId)
@@ -930,11 +930,11 @@ describe('saved tab group workflow', () => {
     expect(test.documents.tabGroups.groupForTab(b.id)).toBe(custom)
     expect(test.documents.tabGroups.groupForTab(a.id)).toBeNull()
     expect(test.documents.tabGroups.get(record.id)).toBeNull()
-    expect(test.provider.error[0]()).toContain('joined another tab group')
+    expect(test.provider.error()).toContain('joined another tab group')
     await test.provider.flushSync()
     expect(test.write).not.toHaveBeenCalled()
     expect(test.disk.get(SAVED_TAB_GROUPS_FILE)).toBe(bookmarkSource)
-    expect(test.provider.list[0]()[0]?.members.map(member => member.memberPath)).toEqual([
+    expect(test.provider.list()[0]?.members.map(member => member.memberPath)).toEqual([
       'b.ts',
       'a.ts'
     ])
@@ -965,7 +965,9 @@ describe('saved tab group workflow', () => {
     first.documents.tabGroups.merge(a.id, b.id)
     const record = first.documents.tabGroups.groupForTab(a.id)!
     first.documents.tabGroups.rename(record.id, 'Working Set')
-    await first.documents.getResource('a.ts')!.commitSource('unsaved secret content')
+    await first.documents
+      .getResource('a.ts')!
+      .commit('unsaved secret content', { allowInvalid: true })
     await first.provider.save(record.id)
     const source = first.disk.get(SAVED_TAB_GROUPS_FILE)!
     expect(source).not.toContain('unsaved secret content')
@@ -973,7 +975,7 @@ describe('saved tab group workflow', () => {
     expect(source).not.toContain(a.id)
     const restarted = setup(first.disk)
     await restarted.provider.reload()
-    expect(restarted.provider.list[0]().map(item => item.name)).toEqual(['Working Set'])
+    expect(restarted.provider.list().map(item => item.name)).toEqual(['Working Set'])
     const openedId = await restarted.provider.open(record.id)
     expect(openedId).toBe(record.id)
     expect(restarted.documents.tabGroups.get(openedId!)).toMatchObject({
@@ -988,7 +990,7 @@ describe('saved tab group workflow', () => {
     const test = setup()
     const { a, b, record } = await saveFixture(test)
     const resource = test.documents.getResource(a.path)!
-    await resource.commitSource('unsaved a')
+    await resource.commit('unsaved a', { allowInvalid: true })
     test.readText.mockClear()
     expect(await test.provider.open(record.id)).toBe(record.id)
     expect(test.documents.tabs()).toHaveLength(2)
@@ -1009,7 +1011,7 @@ describe('saved tab group workflow', () => {
     test.documents.tabGroups.clear()
     const pane = test.documents.focusedGroupId()
     const resource = test.documents.getResource(a.path)!
-    await resource.commitSource('retained standalone draft')
+    await resource.commit('retained standalone draft', { allowInvalid: true })
     test.readText.mockClear()
     expect(await test.provider.open(record.id)).toBe(record.id)
     const restored = test.documents.tabGroups.get(record.id)!
@@ -1066,7 +1068,7 @@ describe('saved tab group workflow', () => {
     const custom = test.documents.tabGroups.groupForTab(a.id)!
     const customIds = [...custom.tabIds]
     const resource = test.documents.getResource(a.path)!
-    await resource.commitSource('retained draft')
+    await resource.commit('retained draft', { allowInvalid: true })
     expect(await test.provider.open(record.id)).toBe(record.id)
     const restored = test.documents.tabGroups.get(record.id)!
     expect(restored.tabIds[0]).not.toBe(b.id)
@@ -1088,12 +1090,12 @@ describe('saved tab group workflow', () => {
     const test = setup()
     const { record } = await saveFixture(test)
     expect(await test.provider.rename(record.id, 'Pinned Work')).toBe(true)
-    expect(test.provider.list[0]()[0]?.name).toBe('Pinned Work')
+    expect(test.provider.list()[0]?.name).toBe('Pinned Work')
     expect(record.label).toBe('My Files')
     expect(await test.provider.open(record.id)).toBe(record.id)
     expect(record.label).toBe('Pinned Work')
     expect(await test.provider.remove(record.id)).toBe(true)
-    expect(test.provider.list[0]()).toEqual([])
+    expect(test.provider.list()).toEqual([])
     expect(test.documents.tabGroups.get(record.id)).toBe(record)
     expect([...test.disk.keys()].sort()).toEqual([SAVED_TAB_GROUPS_FILE, 'a.ts', 'b.ts'].sort())
   })
@@ -1105,8 +1107,8 @@ describe('saved tab group workflow', () => {
     test.prepareView.mockResolvedValueOnce(retainedView(a.id)).mockResolvedValueOnce(null)
     expect(await test.provider.open(record.id)).toBeNull()
     expect(test.documents.tabGroups.list()).toEqual([])
-    expect(test.provider.list[0]()).toHaveLength(1)
-    expect(test.provider.error[0]()).toContain('preserved')
+    expect(test.provider.list()).toHaveLength(1)
+    expect(test.provider.error()).toContain('preserved')
   })
 
   it('rejects a pending bookmark save after project ownership changes', async () => {
@@ -1121,7 +1123,7 @@ describe('saved tab group workflow', () => {
     finish()
     expect(await pending).toBeNull()
     expect(test.write).not.toHaveBeenCalled()
-    expect(test.provider.list[0]()).toEqual([])
+    expect(test.provider.list()).toEqual([])
   })
   it('saves and reopens distinct composite member identities without persisting live source data', async () => {
     const first = setup()
@@ -1169,8 +1171,8 @@ describe('saved tab group workflow', () => {
     await test.provider.reload()
     reject(new Error('Old project permission error'))
     await pending
-    expect(test.provider.list[0]()).toEqual([])
-    expect(test.provider.error[0]()).toBeNull()
+    expect(test.provider.list()).toEqual([])
+    expect(test.provider.error()).toBeNull()
   })
 
   it('abandons delayed reopening after project ownership changes without publishing membership', async () => {
@@ -1192,8 +1194,8 @@ describe('saved tab group workflow', () => {
     finish(a.id)
     expect(await pending).toBeNull()
     expect(test.documents.tabGroups.list()).toEqual([])
-    expect(test.provider.loading[0]()).toBe(false)
-    expect(test.provider.error[0]()).toBeNull()
+    expect(test.provider.loading()).toBe(false)
+    expect(test.provider.error()).toBeNull()
   })
   it('restores two explicitly saved views of the same source after restart and reuses each existing view once', async () => {
     const first = setup()
@@ -1209,7 +1211,7 @@ describe('saved tab group workflow', () => {
     expect(duplicate.id).not.toBe(a.id)
     first.documents.tabGroups.merge(a.id, duplicate.id)
     const record = first.documents.tabGroups.groupForTab(a.id)!
-    await resource.commitSource('unsaved canonical copy')
+    await resource.commit('unsaved canonical copy', { allowInvalid: true })
     expect(await first.provider.save(record.id)).toBe(record.id)
     expect(await first.provider.open(record.id)).toBe(record.id)
     expect(
@@ -1247,7 +1249,7 @@ describe('saved tab group workflow', () => {
     expect(record.savedGroupId).toBe(record.id)
     expect(await test.provider.renameOpenGroup(record.id, 'Renamed Work')).toBe(true)
     expect(record.label).toBe('Renamed Work')
-    expect(test.provider.list[0]()).toEqual([
+    expect(test.provider.list()).toEqual([
       expect.objectContaining({ id: record.id, name: 'Renamed Work', label: 'Renamed Work' })
     ])
     expect(JSON.parse(test.disk.get(SAVED_TAB_GROUPS_FILE)!).groups[0].name).toBe('Renamed Work')
@@ -1273,11 +1275,11 @@ describe('saved tab group workflow', () => {
     expect(test.documents.tabGroups.get(actual.id)?.savedGroupId).toBe(saved.id)
     expect(await test.provider.renameOpenGroup(actual.id, 'Recovered Work')).toBe(true)
     expect(test.documents.tabGroups.get(actual.id)?.label).toBe('Recovered Work')
-    expect(test.provider.list[0]()).toEqual([
+    expect(test.provider.list()).toEqual([
       expect.objectContaining({ id: saved.id, name: 'Recovered Work', label: 'Recovered Work' })
     ])
     expect(await test.provider.save(actual.id)).toBe(saved.id)
-    expect(test.provider.list[0]()).toHaveLength(1)
+    expect(test.provider.list()).toHaveLength(1)
   })
 
   it('keeps the saved and current name unchanged when a tab-bar bookmark rename fails', async () => {
@@ -1286,9 +1288,9 @@ describe('saved tab group workflow', () => {
     test.write.mockRejectedValueOnce(new Error('The project is read-only'))
     expect(await test.provider.renameOpenGroup(record.id, 'Cannot Persist')).toBe(false)
     expect(record.label).toBe('My Files')
-    expect(test.provider.list[0]()[0]?.name).toBe('My Files')
+    expect(test.provider.list()[0]?.name).toBe('My Files')
     expect(JSON.parse(test.disk.get(SAVED_TAB_GROUPS_FILE)!).groups[0].name).toBe('My Files')
-    expect(test.provider.error[0]()).toBe('The project is read-only')
+    expect(test.provider.error()).toBe('The project is read-only')
   })
 
   it('renames an unsaved custom group and clears associations after removing a bookmark', async () => {
@@ -1300,7 +1302,7 @@ describe('saved tab group workflow', () => {
     expect(await test.provider.renameOpenGroup(record.id, 'Local Work')).toBe(true)
     expect(record.label).toBe('Local Work')
     expect(test.write).not.toHaveBeenCalled()
-    expect(test.provider.list[0]()).toEqual([])
+    expect(test.provider.list()).toEqual([])
   })
 })
 
@@ -1335,7 +1337,7 @@ describe('saved group file-open routing', () => {
     await test.provider.reload()
     test.disk.set(SAVED_TAB_GROUPS_FILE, original.disk.get(SAVED_TAB_GROUPS_FILE)!)
     expect(await test.provider.openForFile('unmatched.ts')).toBeNull()
-    await vi.waitFor(() => expect(test.provider.list[0]()).toHaveLength(1))
+    await vi.waitFor(() => expect(test.provider.list()).toHaveLength(1))
     expect(await test.provider.openForFile('b.ts')).toBeTruthy()
   })
 
@@ -1344,7 +1346,7 @@ describe('saved group file-open routing', () => {
     const { a, b, record } = await saveFixture(test)
     test.documents.tabGroups.clear()
     const resource = test.documents.getResource(b.path)!
-    await resource.commitSource('dirty shared b')
+    await resource.commit('dirty shared b', { allowInvalid: true })
     const id = await test.provider.openForFile(b.path)
     expect(id).toBeTruthy()
     expect(id).not.toBe(b.id)
@@ -1369,7 +1371,7 @@ describe('saved group file-open routing', () => {
   it('uses an already open matching bookmark before a newer one, then chooses newest after its group closes', async () => {
     const test = setup()
     const { record } = await saveFixture(test)
-    const saved = test.provider.list[0]()[0]!
+    const saved = test.provider.list()[0]!
     const newer = {
       ...saved,
       id: 'newer-bookmark',
@@ -1449,8 +1451,8 @@ describe('saved group file-open routing', () => {
       finish(source)
       expect(await pending).toBeNull()
       expect(test.documents.activeTab()?.id).toBe(active)
-      expect(test.provider.loading[0]()).toBe(false)
-      expect(test.provider.error[0]()).toBeNull()
+      expect(test.provider.loading()).toBe(false)
+      expect(test.provider.error()).toBeNull()
     }
   )
 
@@ -1464,8 +1466,8 @@ describe('saved group file-open routing', () => {
       expect(await pending).toBeNull()
       expect(test.prepareView).not.toHaveBeenCalled()
       expect(test.documents.tabs()).toHaveLength(0)
-      expect(test.provider.loading[0]()).toBe(false)
-      expect(test.provider.error[0]()).toBeNull()
+      expect(test.provider.loading()).toBe(false)
+      expect(test.provider.error()).toBeNull()
     }
   )
 
@@ -1490,7 +1492,7 @@ describe('saved group file-open routing', () => {
     expect(release).toHaveBeenCalled()
     expect(test.documents.tabs()).toHaveLength(0)
     expect(test.documents.tabGroups.list()).toEqual([])
-    expect(test.provider.loading[0]()).toBe(false)
+    expect(test.provider.loading()).toBe(false)
   })
 
   it('reuses one-member bookmarks without replacing an existing standalone view or its dirty resource', async () => {
@@ -1508,7 +1510,7 @@ describe('saved group file-open routing', () => {
     await test.provider.reload()
     const standalone = test.open('a.ts')
     const resource = test.documents.getResource('a.ts')!
-    await resource.commitSource('retained singleton draft')
+    await resource.commit('retained singleton draft', { allowInvalid: true })
     expect(await test.provider.open(record.id)).toBe(standalone.id)
     expect(await test.provider.openForFile('a.ts')).toBe(standalone.id)
     expect(await test.provider.open(record.id)).toBe(standalone.id)

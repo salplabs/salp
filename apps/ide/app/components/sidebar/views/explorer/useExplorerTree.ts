@@ -48,49 +48,53 @@ export function useExplorerTree(options: {
   fs: () => ProjectFileSystem | null
   projectKey: () => string | undefined
   /** Its owner remembers it for each project. */
-  filterInput: readonly [Accessor<string>, (value: string) => void]
+  filterInput: Accessor<string>
+  setFilterInput: (value: string) => void
   listProjectFiles: () => Promise<string[]> | string[]
   onError: (message: string) => void
 }) {
   let currentChildren = new Map<string, FileTreeEntry[]>()
-  const children = createSignal(new Map<string, FileTreeEntry[]>())
+  const [children, setChildren] = createSignal(new Map<string, FileTreeEntry[]>())
   function replaceChildren(next: typeof currentChildren) {
     currentChildren = next
-    children[1](() => new Map(next))
+    setChildren(() => new Map(next))
   }
   let currentExpanded = new Set<string>()
-  const expanded = createSignal(new Set<string>())
+  const [expanded, setExpanded] = createSignal(new Set<string>())
   function replaceExpanded(next: typeof currentExpanded) {
     currentExpanded = next
-    expanded[1](() => new Set(next))
+    setExpanded(() => new Set(next))
   }
   let currentLoading = new Set<string>()
-  const loadingDirs = createSignal(new Set<string>())
+  const [loadingDirs, setLoadingDirs] = createSignal(new Set<string>())
   function replaceLoadingDirs(next: typeof currentLoading) {
     currentLoading = next
-    loadingDirs[1](() => new Set(next))
+    setLoadingDirs(() => new Set(next))
   }
-  const loading = createSignal(false)
+  const [loading, writeLoading] = createSignal(false)
   /** Pending inline "new file/folder" row. */
-  const pendingCreate = createSignal<{ parent: string; kind: 'file' | 'directory' } | null>(null)
-  const renamingPath = createSignal<string | null>(null)
+  const [pendingCreate, setPendingCreate] = createSignal<{
+    parent: string
+    kind: 'file' | 'directory'
+  } | null>(null)
+  const [renamingPath, setRenamingPath] = createSignal<string | null>(null)
 
-  const { filterInput } = options
-  const filterQuery = createSignal('')
-  const filterLoading = createSignal(false)
-  const filterTree = createSignal<Map<string, FileTreeEntry[]> | null>(null)
+  const { filterInput, setFilterInput } = options
+  const [filterQuery, setFilterQuery] = createSignal('')
+  const [filterLoading, setFilterLoading] = createSignal(false)
+  const [filterTree, setFilterTree] = createSignal<Map<string, FileTreeEntry[]> | null>(null)
   let currentCollapsed = new Set<string>()
-  const filterCollapsed = createSignal(new Set<string>())
+  const [filterCollapsed, setFilterCollapsed] = createSignal(new Set<string>())
   function replaceFilterCollapsed(next: typeof currentCollapsed) {
     currentCollapsed = next
-    filterCollapsed[1](() => new Set(next))
+    setFilterCollapsed(() => new Set(next))
   }
-  const filterMatchCount = createSignal(0)
+  const [filterMatchCount, setFilterMatchCount] = createSignal(0)
   let filterTimer: ReturnType<typeof setTimeout> | null = null
   let filterSerial = 0
   let loadSerial = 0
 
-  const isFiltering = createMemo(() => filterQuery[0]().length > 0)
+  const isFiltering = createMemo(() => filterQuery().length > 0)
 
   function storageKey() {
     const key = options.projectKey()
@@ -192,7 +196,7 @@ export function useExplorerTree(options: {
       if (isRemoved(path)) collapsed = currentExpanded.delete(path) || collapsed
     }
     if (collapsed) {
-      expanded[1](() => new Set(currentExpanded))
+      setExpanded(() => new Set(currentExpanded))
       persistExpanded()
     }
   }
@@ -207,13 +211,13 @@ export function useExplorerTree(options: {
       const previous = currentChildren.get(path)
       currentChildren.set(path, entries)
       if (previous) forgetRemovedDirectories(previous, entries)
-      children[1](() => new Map(currentChildren))
+      setChildren(() => new Map(currentChildren))
       return true
     } catch (err) {
       if (serial !== loadSerial) return true
       if (path === '') options.onError(err instanceof Error ? err.message : String(err))
       currentChildren.delete(path)
-      children[1](() => new Map(currentChildren))
+      setChildren(() => new Map(currentChildren))
       return false
     } finally {
       setLoading(path, false)
@@ -223,7 +227,7 @@ export function useExplorerTree(options: {
   async function expand(path: string) {
     if (!currentExpanded.has(path)) {
       currentExpanded.add(path)
-      expanded[1](() => new Set(currentExpanded))
+      setExpanded(() => new Set(currentExpanded))
       persistExpanded()
     }
     if (!currentChildren.has(path)) {
@@ -234,7 +238,7 @@ export function useExplorerTree(options: {
 
   function collapse(path: string) {
     if (!currentExpanded.delete(path)) return
-    expanded[1](() => new Set(currentExpanded))
+    setExpanded(() => new Set(currentExpanded))
     persistExpanded()
   }
 
@@ -253,7 +257,7 @@ export function useExplorerTree(options: {
   function collapseAll() {
     if (isFiltering()) {
       const all = new Set<string>()
-      for (const [parent, list] of filterTree[0]() ?? []) {
+      for (const [parent, list] of filterTree() ?? []) {
         if (parent) all.add(parent)
         for (const entry of list) if (entry.kind === 'directory') all.add(entry.path)
       }
@@ -275,7 +279,7 @@ export function useExplorerTree(options: {
       }
     }
     if (changed) {
-      expanded[1](() => new Set(currentExpanded))
+      setExpanded(() => new Set(currentExpanded))
       persistExpanded()
     }
     await Promise.all(
@@ -289,7 +293,7 @@ export function useExplorerTree(options: {
       replaceChildren(new Map())
       return
     }
-    loading[1](() => true)
+    writeLoading(() => true)
     try {
       const targets = ['', ...currentExpanded]
       // Drop cached folders that are collapsed: they reload on next expand.
@@ -302,12 +306,12 @@ export function useExplorerTree(options: {
       const missing = results.filter(([path, ok]) => !ok && path !== '').map(([path]) => path)
       if (missing.length > 0) {
         for (const path of missing) currentExpanded.delete(path)
-        expanded[1](() => new Set(currentExpanded))
+        setExpanded(() => new Set(currentExpanded))
         persistExpanded()
       }
-      if (filterQuery[0]()) await runFilter(filterQuery[0]())
+      if (filterQuery()) await runFilter(filterQuery())
     } finally {
-      loading[1](() => false)
+      writeLoading(() => false)
     }
   }
 
@@ -315,7 +319,7 @@ export function useExplorerTree(options: {
   async function refreshDirectories(paths: Iterable<string>) {
     const unique = [...new Set(paths)].filter(path => path === '' || currentChildren.has(path))
     await Promise.all(unique.map(loadDirectory))
-    if (filterQuery[0]()) await runFilter(filterQuery[0]())
+    if (filterQuery()) await runFilter(filterQuery())
   }
 
   /** Re-key expansion state and cached listings after a folder is renamed or moved. */
@@ -342,18 +346,18 @@ export function useExplorerTree(options: {
 
   async function runFilter(query: string) {
     const serial = ++filterSerial
-    filterLoading[1](() => true)
+    setFilterLoading(() => true)
     try {
       const files = await options.listProjectFiles()
       if (serial !== filterSerial) return
       const matches = filterPaths(files, query)
-      filterMatchCount[1](() => matches.length)
-      filterTree[1](() => buildPathTree(matches))
+      setFilterMatchCount(() => matches.length)
+      setFilterTree(() => buildPathTree(matches))
       replaceFilterCollapsed(new Set<string>())
     } catch (err) {
       if (serial === filterSerial) options.onError(err instanceof Error ? err.message : String(err))
     } finally {
-      if (serial === filterSerial) filterLoading[1](() => false)
+      if (serial === filterSerial) setFilterLoading(() => false)
     }
   }
 
@@ -363,31 +367,31 @@ export function useExplorerTree(options: {
     const query = value.trim()
     if (!query) {
       filterSerial++
-      filterQuery[1](() => '')
-      filterTree[1](() => null)
-      filterLoading[1](() => false)
+      setFilterQuery(() => '')
+      setFilterTree(() => null)
+      setFilterLoading(() => false)
       return
     }
     filterTimer = setTimeout(() => {
       filterTimer = null
-      filterQuery[1](() => query)
+      setFilterQuery(() => query)
       void runFilter(query)
     }, delay)
   }
-  createEffect(filterInput[0], value => applyFilter(value), { defer: true })
+  createEffect(filterInput, value => applyFilter(value), { defer: true })
 
   /** The rows of each listing, in its order, so that opening a folder only makes rows for its files. */
   const shownRows = new WeakMap<readonly FileTreeEntry[], ExplorerEntryRow[]>()
   /** Raw: a view reads thousands of rows, and a store would follow each of their fields. */
   const rows = createMemo<ExplorerRow[]>(() => {
     const out: ExplorerRow[] = []
-    const create = pendingCreate[0]()
-    const map = children[0]()
+    const create = pendingCreate()
+    const map = children()
     if (isFiltering()) {
-      const tree = filterTree[0]()
+      const tree = filterTree()
       if (!tree) return markRaw(out)
-      const collapsed = filterCollapsed[0]()
-      const query = filterQuery[0]()
+      const collapsed = filterCollapsed()
+      const query = filterQuery()
       const walk = (parent: string, depth: number, inherited: Match) => {
         const matches = matchChildren(parent, map.get(parent), inherited)
         for (const entry of tree.get(parent) ?? []) {
@@ -413,8 +417,8 @@ export function useExplorerTree(options: {
       return markRaw(out)
     }
 
-    const open = expanded[0]()
-    const busy = loadingDirs[0]()
+    const open = expanded()
+    const busy = loadingDirs()
     const walk = (parent: string, depth: number, inherited: Match) => {
       const matches = matchChildren(parent, map.get(parent), inherited)
       if (create && create.parent === parent) {
@@ -462,7 +466,7 @@ export function useExplorerTree(options: {
   }
 
   function findEntry(path: string): FileTreeEntry | null {
-    const list = (isFiltering() ? filterTree[0]() : currentChildren)?.get(parentPath(path))
+    const list = (isFiltering() ? filterTree() : currentChildren)?.get(parentPath(path))
     return list?.find(entry => entry.path === path) ?? null
   }
 
@@ -470,12 +474,12 @@ export function useExplorerTree(options: {
     loadSerial++
     replaceChildren(new Map())
     replaceExpanded(new Set(readPersistedExpanded()))
-    pendingCreate[1](() => null)
-    renamingPath[1](() => null)
+    setPendingCreate(() => null)
+    setRenamingPath(() => null)
     // No file of another project may show as a match in this one.
     applyFilter('')
     if (!options.fs()) return
-    applyFilter(filterInput[0](), 0)
+    applyFilter(filterInput(), 0)
     await refresh()
   }
 
@@ -491,8 +495,11 @@ export function useExplorerTree(options: {
     expanded,
     loading,
     pendingCreate,
+    setPendingCreate,
     renamingPath,
+    setRenamingPath,
     filterInput,
+    setFilterInput,
     filterLoading,
     filterMatchCount,
     isFiltering,

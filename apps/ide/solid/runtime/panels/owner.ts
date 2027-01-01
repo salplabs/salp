@@ -21,7 +21,7 @@ export type PanelDependencies = {
 export function usePanelOwner(options: PanelDependencies) {
   let version = 0,
     disposed = false
-  const revision = createSignal(version)
+  const [revision, setRevision] = createSignal(version)
   const state = () => ({
     fs: options.host.fs,
     key: options.host.projectKey,
@@ -32,7 +32,7 @@ export function usePanelOwner(options: PanelDependencies) {
     if (next.fs !== binding.fs || next.key !== binding.key || next.external !== binding.external) {
       binding = next
       version++
-      runWithOwner(null, () => revision[1](version))
+      runWithOwner(null, () => setRevision(version))
     }
   }
   createEffect(state, next => synchronize(next))
@@ -73,7 +73,7 @@ export function usePanelOwner(options: PanelDependencies) {
   let serial = 0
   // A question that another project asked is gone with it.
   const [confirmation, setConfirmation] = createSignal<Confirmation | null>(
-    () => (revision[0](), null)
+    () => (revision(), null)
   )
   function confirm(ticket: Omit<Confirmation, 'id'>) {
     const admission = capture()

@@ -264,10 +264,10 @@ export function useFeatureTabProject(options: FeatureTabProjectOptions) {
     onCleanup(dispose)
     return {
       ...options,
-      groups: [() => (disposed ? [] : readGroups())] as const,
+      groups: () => (disposed ? [] : readGroups()),
       /** The features that a file belongs to, by its normalized path. */
       featuresAt: (path: string) => (disposed ? [] : featuresAt(featuresByPath(), path)),
-      loading: [() => !disposed && readLoading()] as const,
+      loading: () => !disposed && readLoading(),
       error: () => (disposed ? null : readError()),
       snapshot: () => ({
         groups: successful?.capture.isCurrent() ? successful.groups : [],

@@ -1,6 +1,6 @@
 import type { ModelViewerAnimationState } from '@salplabs/model-viewer/editor'
-import type { Signal } from '@solidjs/signals'
-import { createMemo as computed, getOwner } from '@solidjs/signals'
+import type { Accessor, Setter } from '@solidjs/signals'
+import { createMemo, getOwner } from '@solidjs/signals'
 import { whenSettled } from '~/runtime/settled'
 
 export type AnimationTransportViewer = {
@@ -14,11 +14,14 @@ export type AnimationTransportViewer = {
 }
 
 type AnimationTransportOptions = {
-  selectedAnimation: Signal<string | null>
-  playingAnimationIds: Signal<string[]>
-  pausedAnimationIds: Signal<string[]>
-  animateTime: Signal<number>
-  animateLength: Signal<number>
+  selectedAnimation: Accessor<string | null>
+  playingAnimationIds: Accessor<string[]>
+  setPlayingAnimationIds: Setter<string[]>
+  pausedAnimationIds: Accessor<string[]>
+  setPausedAnimationIds: Setter<string[]>
+  animateTime: Accessor<number>
+  setAnimateTime: Setter<number>
+  setAnimateLength: Setter<number>
   activeClip: () => { loop?: boolean | 'hold_on_last_frame' } | null
   duration: () => number
   getViewer: () => AnimationTransportViewer | null
@@ -42,18 +45,18 @@ export function useAnimationTransport(options: AnimationTransportOptions) {
 
   let transportTimer: ReturnType<typeof setInterval> | null = null
 
-  const animatePlaying = computed(() => {
-    const id = options.selectedAnimation[0]()
+  const animatePlaying = createMemo(() => {
+    const id = options.selectedAnimation()
     return (
       id != null &&
-      options.playingAnimationIds[0]().includes(id) &&
-      !options.pausedAnimationIds[0]().includes(id)
+      options.playingAnimationIds().includes(id) &&
+      !options.pausedAnimationIds().includes(id)
     )
   })
 
-  const timelinePlayhead = computed(() => {
+  const timelinePlayhead = createMemo(() => {
     const length = options.duration()
-    const time = Math.max(0, options.animateTime[0]())
+    const time = Math.max(0, options.animateTime())
     if (length <= 0) return time
     if (options.activeClip()?.loop === true) {
       if (time < length) return time
@@ -86,19 +89,19 @@ export function useAnimationTransport(options: AnimationTransportOptions) {
     transportTimer = setInterval(() => {
       const state = options.getViewer()?.getAnimationState?.()
       if (!state) return
-      if (state.length > 0) options.animateLength[1](state.length)
+      if (state.length > 0) options.setAnimateLength(state.length)
       const length = state.length > 0 ? state.length : options.duration()
       let nextTime = Math.max(0, state.time)
       if (options.activeClip()?.loop === true && length > 0 && nextTime >= length) {
         const wrapped = nextTime % length
         nextTime = wrapped === 0 ? 0 : wrapped
       }
-      options.animateTime[1](nextTime)
+      options.setAnimateTime(nextTime)
       const { playingIds: playing, pausedIds: paused } = state
-      const previous = options.playingAnimationIds[0]()
-      const previousPaused = options.pausedAnimationIds[0]()
-      options.playingAnimationIds[1](playing)
-      options.pausedAnimationIds[1](paused)
+      const previous = options.playingAnimationIds()
+      const previousPaused = options.pausedAnimationIds()
+      options.setPlayingAnimationIds(playing)
+      options.setPausedAnimationIds(paused)
       if (playing.length === paused.length) stopAnimateTransport()
       if (
         paused.some(id => !previousPaused.includes(id)) ||
@@ -112,31 +115,30 @@ export function useAnimationTransport(options: AnimationTransportOptions) {
   }
 
   function isClipMarkedPlaying(id: string) {
-    return options.playingAnimationIds[0]().includes(id)
+    return options.playingAnimationIds().includes(id)
   }
 
   function isClipPaused(id: string) {
-    return isClipMarkedPlaying(id) && options.pausedAnimationIds[0]().includes(id)
+    return isClipMarkedPlaying(id) && options.pausedAnimationIds().includes(id)
   }
 
   function pauseSelectedAnimation() {
-    const id = options.selectedAnimation[0]()
+    const id = options.selectedAnimation()
     if (!id || !isClipMarkedPlaying(id)) return
     options.getViewer()?.pauseAnimation?.(id)
-    const previous = options.pausedAnimationIds[0]()
+    const previous = options.pausedAnimationIds()
     const paused = previous.includes(id) ? previous : [...previous, id]
-    options.pausedAnimationIds[1](paused)
-    if (options.playingAnimationIds[0]().every(clip => paused.includes(clip)))
-      stopAnimateTransport()
+    options.setPausedAnimationIds(paused)
+    if (options.playingAnimationIds().every(clip => paused.includes(clip))) stopAnimateTransport()
     publishPlayback()
   }
 
   function resumeSelectedAnimation() {
-    const id = options.selectedAnimation[0]()
+    const id = options.selectedAnimation()
     if (!id || !isClipPaused(id)) return
     const played = options.getViewer()?.playAnimation?.(id, { exclusive: false })
     if (played === false) return
-    options.pausedAnimationIds[1](options.pausedAnimationIds[0]().filter(clipId => clipId !== id))
+    options.setPausedAnimationIds(options.pausedAnimationIds().filter(clipId => clipId !== id))
     startAnimateTransport()
     publishPlayback()
   }
@@ -146,14 +148,14 @@ export function useAnimationTransport(options: AnimationTransportOptions) {
     if (!ids.length) return
     const viewer = options.getViewer()
     for (const id of ids) stopViewerAnimation(viewer, id)
-    const playingAnimationIdsValue3 = options.playingAnimationIds[0]()
+    const playingAnimationIdsValue3 = options.playingAnimationIds()
     const playing = playingAnimationIdsValue3.filter(clipId => !ids.includes(clipId))
-    const paused = options.pausedAnimationIds[0]().filter(clipId => !ids.includes(clipId))
-    options.playingAnimationIds[1](playing)
-    options.pausedAnimationIds[1](paused)
+    const paused = options.pausedAnimationIds().filter(clipId => !ids.includes(clipId))
+    options.setPlayingAnimationIds(playing)
+    options.setPausedAnimationIds(paused)
     if (playing.length === 0) {
       stopAnimateTransport()
-      options.animateTime[1](0)
+      options.setAnimateTime(0)
       for (const id of ids) viewer?.seekAnimation?.(id, 0)
       viewer?.resetToBindPose?.()
     } else if (playing.every(clipId => paused.includes(clipId))) {
@@ -163,7 +165,7 @@ export function useAnimationTransport(options: AnimationTransportOptions) {
   }
 
   function stopSelectedAnimation() {
-    const id = options.selectedAnimation[0]()
+    const id = options.selectedAnimation()
     if (id) stopAnimationClip(id)
   }
 

@@ -17,7 +17,7 @@ export function DialogueScenes(props: { api: DialogueController; readOnly?: bool
   const items = api.filteredScenes
   const count = createMemo(() => items().length)
   const selected = createMemo(() => {
-    const index = api.selectedSceneIndex[0]()
+    const index = api.selectedSceneIndex()
     const rows = items()
     if (rows[index]?.index === index) return index
     let low = 0,
@@ -152,7 +152,7 @@ export function DialogueScenes(props: { api: DialogueController; readOnly?: bool
               items()[at]!.scene.scene_tag +
               '. Use arrow keys to move, Space to drop or Escape to cancel.'
           )
-        } else api.selectedSceneIndex[1](items()[at]!.index)
+        } else api.setSelectedSceneIndex(items()[at]!.index)
         event.preventDefault()
         event.stopPropagation()
         return
@@ -180,7 +180,7 @@ export function DialogueScenes(props: { api: DialogueController; readOnly?: bool
       reveal(next)
       say('Position ' + (next + 1) + ' of ' + count())
     } else {
-      api.selectedSceneIndex[1](items()[next]!.index)
+      api.setSelectedSceneIndex(items()[next]!.index)
       reveal(next, true)
     }
   }
@@ -192,8 +192,8 @@ export function DialogueScenes(props: { api: DialogueController; readOnly?: bool
           placeholder="Find a scene…"
           size="sm"
           leading={<Icon name="search" size="sm" />}
-          value={api.sceneQuery[0]()}
-          onValueChange={value => api.sceneQuery[1](value)}
+          value={api.sceneQuery()}
+          onValueChange={value => api.setSceneQuery(value)}
           clearable
         />
       </div>
@@ -240,7 +240,7 @@ export function DialogueScenes(props: { api: DialogueController; readOnly?: bool
                         )}
                         style={{ top: at() * HEIGHT + 'px' }}
                         onKeyDown={e => key(e, at())}
-                        onClick={() => api.selectedSceneIndex[1](entry().index)}
+                        onClick={() => api.setSelectedSceneIndex(entry().index)}
                         onPointerDown={e => drag(e, at())}
                         onBlur={() => {
                           if (grabbed === at()) {
@@ -294,7 +294,7 @@ export function DialogueMap(props: { api: DialogueController }) {
   createEffect(
     () => props.api.file(),
     file => {
-      const map = new DialogueCanvas(file, index => props.api.selectedSceneIndex[1](index))
+      const map = new DialogueCanvas(file, index => props.api.setSelectedSceneIndex(index))
       place.append(map.view.element)
       // Its own observer would only know the size after this frame.
       map.view.measure()

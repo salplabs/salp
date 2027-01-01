@@ -34,7 +34,7 @@ export function createParticleUvController(studio: ParticleStudio) {
   }
 
   const revision = createQuietRevision(() => ctx.context)
-  const imageSize = createSignal<[number, number] | null>(null)
+  const [imageSize, setImageSize] = createSignal<[number, number] | null>(null)
   // Every edit makes a new configuration; only another texture has to be read again.
   const reference = createMemo(() => config()?.texture)
   const texture = createMemo(
@@ -42,7 +42,7 @@ export function createParticleUvController(studio: ParticleStudio) {
       const texture = reference(),
         context = ctx.context,
         path = ctx.path,
-        resolvedPath = texturePath[0]()
+        resolvedPath = texturePath()
       revision()
       if (!texture || !context)
         return {
@@ -79,7 +79,7 @@ export function createParticleUvController(studio: ParticleStudio) {
   const imageUrl = createMemo(() => texture().url)
   const loadError = createMemo(() => texture().error)
   createEffect(imageUrl, () => {
-    imageSize[1](null)
+    setImageSize(null)
   })
   createEffect(
     () => ctx.context,
@@ -88,7 +88,7 @@ export function createParticleUvController(studio: ParticleStudio) {
         if (
           change.kind === 'texture' &&
           untrack(() => {
-            const current = texturePath[0]()
+            const current = texturePath()
             return current && assetPathsMatch(change.path, current)
           })
         )
@@ -98,13 +98,13 @@ export function createParticleUvController(studio: ParticleStudio) {
 
   function onImageLoad(event: Event) {
     const image = event.target as HTMLImageElement
-    imageSize[1]([image.naturalWidth, image.naturalHeight])
+    setImageSize([image.naturalWidth, image.naturalHeight])
   }
 
   const mode = createMemo(() => config()?.textureMode ?? 'full')
   /** Size of the UV coordinate space; Bedrock falls back to the image size. */
   const uvSpace = createMemo<[number, number] | null>(() => {
-    const image = imageSize[0]()
+    const image = imageSize()
     const current = config()
     if (!image || !current) return null
     const authored = particleLiteralPair(current.textureSize)
@@ -148,25 +148,25 @@ export function createParticleUvController(studio: ParticleStudio) {
     }
   }
 
-  const surfaceRef = createSignal<HTMLElement | null>(null)
-  const dragStart = createSignal<[number, number] | null>(null)
-  const dragCurrent = createSignal<[number, number] | null>(null)
+  const [surfaceRef, setSurfaceRef] = createSignal<HTMLElement | null>(null)
+  const [dragStart, setDragStart] = createSignal<[number, number] | null>(null)
+  const [dragCurrent, setDragCurrent] = createSignal<[number, number] | null>(null)
   const draft = createMemo(() => {
-    const start = dragStart[0](),
-      end = dragCurrent[0](),
-      image = imageSize[0](),
+    const start = dragStart(),
+      end = dragCurrent(),
+      image = imageSize(),
       space = uvSpace()
     return start && end && image && space ? particleUvRectFromDrag(start, end, image, space) : null
   })
   const canDrag = createMemo(() =>
     Boolean(
-      imageSize[0]() && uvSpace() && !sourceError() && !(mode() !== 'full' && regions().expression)
+      imageSize() && uvSpace() && !sourceError() && !(mode() !== 'full' && regions().expression)
     )
   )
 
   function imagePoint(event: PointerEvent): [number, number] | null {
-    const surface = surfaceRef[0]()
-    const image = imageSize[0]()
+    const surface = surfaceRef()
+    const image = imageSize()
     if (!surface || !image) return null
     const rect = surface.getBoundingClientRect()
     return [
@@ -180,27 +180,27 @@ export function createParticleUvController(studio: ParticleStudio) {
     const point = imagePoint(event)
     if (!point) return
     ;(event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId)
-    dragStart[1](point)
-    dragCurrent[1](point)
+    setDragStart(point)
+    setDragCurrent(point)
   }
 
   function moveDrag(event: PointerEvent) {
-    if (!dragStart[0]()) return
-    dragCurrent[1](imagePoint(event))
+    if (!dragStart()) return
+    setDragCurrent(imagePoint(event))
   }
 
   async function endDrag() {
-    const start = dragStart[0]()
-    const end = dragCurrent[0]()
+    const start = dragStart()
+    const end = dragCurrent()
     let rect = draft()
-    dragStart[1](null)
-    dragCurrent[1](null)
+    setDragStart(null)
+    setDragCurrent(null)
     if (!start || !end || !rect) return
     // A click (not a drag) moves the current region to the cell under it, so
     // picking another frame of a sprite sheet keeps its exact size.
     const current = regions().frames[0]
     const clicked = Math.hypot(end[0] - start[0], end[1] - start[1]) < 0.5
-    const image = imageSize[0](),
+    const image = imageSize(),
       space = uvSpace()
     if (clicked && current && image && space) {
       rect = particleUvCellAt(end, [current.width, current.height], image, space) ?? rect
@@ -209,8 +209,8 @@ export function createParticleUvController(studio: ParticleStudio) {
   }
 
   function cancelDrag() {
-    dragStart[1](null)
-    dragCurrent[1](null)
+    setDragStart(null)
+    setDragCurrent(null)
   }
 
   /** Write the selected region as one history entry. */
@@ -242,7 +242,7 @@ export function createParticleUvController(studio: ParticleStudio) {
     mode,
     regions,
     rectStyle,
-    surfaceRef,
+    setSurfaceRef,
     draft,
     startDrag,
     moveDrag,

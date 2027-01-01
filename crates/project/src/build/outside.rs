@@ -75,20 +75,20 @@ pub(crate) fn in_packs(host: &BuildHost, path: &Utf8Path) -> bool {
 pub(crate) async fn observed(
     host: &BuildHost,
     discovered: &(dyn Fn(&Utf8Path) -> bool + Sync),
-    read_started_ns: u128,
 ) -> Option<Vec<OutsideInput>> {
+    let read_started_ns = host.record.inputs().read_started_ns?;
     let fs = host.source_fs.as_ref();
     let mut found = BTreeMap::<&Utf8Path, Found<'_>>::new();
     let mut listed = BTreeSet::<&Utf8Path>::new();
     let mut folders = BTreeSet::new();
-    for (entry, observed) in host.capture.script_observations() {
-        let graph = host.capture.script_graph(entry);
+    for (_, reads) in host.record.inputs().script_reads() {
+        let graph = reads.graph.as_deref();
         if let Some(graph) = graph {
             for subfolders in graph.listed_subfolders() {
                 listed.extend(subfolders?.iter().map(|path| path.as_path()));
             }
         }
-        for (path, subtree) in observed {
+        for (path, subtree) in reads.probes.iter() {
             if *subtree {
                 listed.insert(path.as_path());
                 continue;

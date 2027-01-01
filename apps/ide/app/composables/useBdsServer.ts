@@ -73,14 +73,14 @@ export function useBdsServer(options: {
   /** The build profile whose `server` section pins the server's edition and version. */
   profile?: Accessor<string>
 }) {
-  const status = createSignal<BdsStatus | null>(null)
+  const [status, setStatus] = createSignal<BdsStatus | null>(null)
   /** The project `status` describes; another project's status is stale until polled. */
-  const statusPath = createSignal<string | null>(null)
-  const settings = createSignal<BdsSettings | null>(null)
-  const versions = createSignal<BdsVersions | null>(null)
-  const log = createSignal<readonly BdsLogEntry[]>([])
-  const pending = createSignal<string | null>(null)
-  const error = createSignal<string | null>(null)
+  const [statusPath, setStatusPath] = createSignal<string | null>(null)
+  const [settings, setSettings] = createSignal<BdsSettings | null>(null)
+  const [versions, setVersions] = createSignal<BdsVersions | null>(null)
+  const [log, setLog] = createSignal<readonly BdsLogEntry[]>([])
+  const [pending, setPending] = createSignal<string | null>(null)
+  const [error, setError] = createSignal<string | null>(null)
   let cursor = 0
   let generation = 0
   let pollGeneration = 0
@@ -100,17 +100,17 @@ export function useBdsServer(options: {
 
   function appendLines(lines: { seq: number; text: string }[]) {
     if (!lines.length) return
-    const previous = log[0]()
+    const previous = log()
     const next = previous.slice(Math.max(0, previous.length + lines.length - LOG_LIMIT))
     for (const { seq, text } of lines.slice(-LOG_LIMIT))
       next.push(Object.freeze({ seq, text, level: bdsLogLevel(text) }))
-    log[1](next)
+    setLog(next)
   }
 
   async function poll(current: number, polling = pollGeneration) {
     const path = projectPath()
     if (!path || current !== generation || polling !== pollGeneration) return
-    let nextState = untrack(() => status[0]()?.state)
+    let nextState = untrack(() => status()?.state)
     try {
       const server = await client()
       const [nextStatus, logs] = await Promise.all([server.status(path), server.logs(path, cursor)])
@@ -120,11 +120,11 @@ export function useBdsServer(options: {
       appendLines(logs.lines)
       // Unchanged polls keep the published object, so views and tabs do not
       // re-render (and restart spinners) several times a second.
-      if (!sameStatus(status[0](), nextStatus)) status[1](nextStatus)
-      statusPath[1](path)
+      if (!sameStatus(status(), nextStatus)) setStatus(nextStatus)
+      setStatusPath(path)
     } catch (cause) {
       if (current === generation && polling === pollGeneration)
-        error[1](hostErrorFromUnknown(cause).message)
+        setError(hostErrorFromUnknown(cause).message)
     }
     if (current !== generation || polling !== pollGeneration) return
     timer = setTimeout(
@@ -148,8 +148,8 @@ export function useBdsServer(options: {
     const path = projectPath()
     if (!path) return undefined
     const current = generation
-    pending[1](label)
-    error[1](null)
+    setPending(label)
+    setError(null)
     try {
       const invoke = async () => action(await client(), path)
       const result = await (queue ? queue.enqueue(invoke) : invoke())
@@ -159,7 +159,7 @@ export function useBdsServer(options: {
     } catch (cause) {
       const message = hostErrorFromUnknown(cause).message
       if (current === generation) {
-        error[1](message)
+        setError(message)
         options.toast.add({
           title: `Could not ${label.toLowerCase()}`,
           description: message,
@@ -168,7 +168,7 @@ export function useBdsServer(options: {
       }
       return undefined
     } finally {
-      if (current === generation && !queue?.pending) pending[1](null)
+      if (current === generation && !queue?.pending) setPending(null)
     }
   }
 
@@ -181,10 +181,10 @@ export function useBdsServer(options: {
       const server = await client()
       const nextSettings = await server.settings(path)
       if (current !== generation || revision !== settingsRevision) return
-      settings[1](nextSettings)
+      setSettings(nextSettings)
       void loadVersions(nextSettings.edition)
     } catch (cause) {
-      if (current === generation) error[1](hostErrorFromUnknown(cause).message)
+      if (current === generation) setError(hostErrorFromUnknown(cause).message)
     }
   }
 
@@ -193,10 +193,10 @@ export function useBdsServer(options: {
     const request = ++versionsGeneration
     try {
       const result = await (await client()).versions(edition)
-      if (current === generation && request === versionsGeneration) versions[1](result)
+      if (current === generation && request === versionsGeneration) setVersions(result)
     } catch (cause) {
       if (current === generation && request === versionsGeneration)
-        versions[1]({ edition, installed: [], error: hostErrorFromUnknown(cause).message })
+        setVersions({ edition, installed: [], error: hostErrorFromUnknown(cause).message })
     }
   }
 
@@ -219,13 +219,13 @@ export function useBdsServer(options: {
     if (timer) clearTimeout(timer)
     timer = undefined
     cursor = 0
-    status[1](null)
-    statusPath[1](null)
-    settings[1](path ? (pendingEdits.get(path)?.next ?? null) : null)
-    versions[1](null)
-    log[1]([])
-    error[1](null)
-    pending[1](null)
+    setStatus(null)
+    setStatusPath(null)
+    setSettings(path ? (pendingEdits.get(path)?.next ?? null) : null)
+    setVersions(null)
+    setLog([])
+    setError(null)
+    setPending(null)
     if (projectPath() && untrack(isEnabled)) {
       pollingStartedForGeneration = generation
       void poll(generation)
@@ -240,16 +240,16 @@ export function useBdsServer(options: {
 
   return {
     status,
-    statusPath: statusPath[0],
+    statusPath,
     settings,
     versions,
     log,
     pending,
     error,
     available: () => trackedProjectPath() !== null,
-    running: () => status[0]()?.state === 'running',
-    active: () => isBdsActive(status[0]()?.state),
-    eulaAccepted: () => status[0]()?.eulaAccepted ?? false,
+    running: () => status()?.state === 'running',
+    active: () => isBdsActive(status()?.state),
+    eulaAccepted: () => status()?.eulaAccepted ?? false,
     acceptEula: () => run('Accept the Minecraft EULA', (server, path) => server.acceptEula(path)),
     start: () => run('Start the server', (server, path) => server.start(path, options.profile?.())),
     stop: () => run('Stop the server', (server, path) => server.stop(path)),
@@ -257,7 +257,7 @@ export function useBdsServer(options: {
       run('Restart the server', (server, path) => server.restart(path, options.profile?.())),
     command: (text: string) =>
       run('Send the command', (server, path) => server.command(path, text)),
-    clearLog: () => log[1]([]),
+    clearLog: () => setLog([]),
     refreshDetails,
     loadVersions,
     updateSettings: async (next: BdsSettings) => {
@@ -266,7 +266,7 @@ export function useBdsServer(options: {
       const edit = { next }
       pendingEdits.set(path, edit)
       settingsRevision++
-      settings[1](next)
+      setSettings(next)
       const saved = await run(
         'Save server options',
         (server, path) => server.updateSettings(path, next),
@@ -276,8 +276,8 @@ export function useBdsServer(options: {
       pendingEdits.delete(path)
       if (projectPath() === path) {
         if (saved) {
-          settings[1](saved)
-          if (saved.edition !== versions[0]()?.edition) void loadVersions(saved.edition)
+          setSettings(saved)
+          if (saved.edition !== versions()?.edition) void loadVersions(saved.edition)
         }
         void refreshDetails()
       }
@@ -288,7 +288,7 @@ export function useBdsServer(options: {
      * reloads or restarts it; poll soon so the console shows the result.
      */
     afterBuild: () => {
-      if (projectPath() && status[0]()?.state === 'running') restartPolling()
+      if (projectPath() && status()?.state === 'running') restartPolling()
     }
   }
 }

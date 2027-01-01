@@ -1,5 +1,5 @@
 import { mountOwner } from '../../test/owner'
-import { workspaceDefaults } from '../../test/editorWorkspace'
+import { workspaceActions, workspaceDefaults } from '../../test/editorWorkspace'
 
 import { expect, it, vi } from 'vitest'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
@@ -87,7 +87,7 @@ it('retains a dirty Structure resource and history across mode suspension while 
   }
   let editor!: ReturnType<typeof useSalpEditorWorkspace>
   const wrapper = mountOwner(() => {
-    editor = useSalpEditorWorkspace(props, vi.fn())
+    editor = useSalpEditorWorkspace(props, workspaceActions())
   })
   try {
     const tab = documents.openEditorTab(

@@ -47,7 +47,7 @@ describe('feature-owned source editors', () => {
       const path = 'BP/dialogue/example.json'
       const text = f.documents.open({ path, content: '{"scenes":[]}', preview: false })
       const source = f.documents.getResource(path)!
-      await source.commitSource('{"scenes":[{"scene_tag":"unsaved"}]}')
+      await source.commit('{"scenes":[{"scene_tag":"unsaved"}]}', { allowInvalid: true })
       await opener.open!({ path, fileType: 'dialogue', intent: 'explicit' }, f.host)
       const tab = f.documents.tabs().find(tab => tab.kind === kind)!
       const session = f.documents.tabHost.acquire(tab)
@@ -79,7 +79,7 @@ describe('feature-owned source editors', () => {
         f.documents.tabGroups.merge(peer.id, original.id)
         const originalGroup = f.documents.tabGroups.groupForTab(original.id)!
         const source = f.documents.getResource(path)!
-        await source.commitSource('{"draft":true}')
+        await source.commit('{"draft":true}', { allowInvalid: true })
         let target = placement === 'beside' ? '' : f.documents.createGroupBeside(home, 'after')!
         if (placement === 'split') f.documents.focusGroup(home)
         vi.mocked(f.host.placeEditor).mockImplementation(({ beside, split }) => {

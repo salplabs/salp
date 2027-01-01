@@ -54,8 +54,8 @@ export function createJigsawRuntime(options: {
   })
   /** The inspector lists what is wrong instead of the selection. */
   const [problems, showProblems] = createSignal(false)
-  const hoveredPiece = createSignal<number | null>(null)
-  const hoveredConnector = createSignal<number | null>(null)
+  const [hoveredPiece, setHoveredPiece] = createSignal<number | null>(null)
+  const [hoveredConnector, setHoveredConnector] = createSignal<number | null>(null)
   let pickedInViewport = false
   let lastPieceClick: { piece: number; time: number } | null = null
   function pick(pointer: ToolPointer) {
@@ -106,13 +106,13 @@ export function createJigsawRuntime(options: {
     },
     hover(pointer: ToolPointer | null) {
       const hit = pointer ? pick(pointer) : { piece: null, connector: null }
-      hoveredPiece[1](hit.piece)
-      hoveredConnector[1](hit.connector)
+      setHoveredPiece(hit.piece)
+      setHoveredConnector(hit.connector)
     }
   }
   const hoverInfo = createMemo(() => {
-    const connectorIndex = hoveredConnector[0](),
-      pieceIndex = hoveredPiece[0]()
+    const connectorIndex = hoveredConnector(),
+      pieceIndex = hoveredPiece()
     if (connectorIndex !== null) {
       const connector = editor.connectors()[connectorIndex]
       return connector
@@ -140,17 +140,17 @@ export function createJigsawRuntime(options: {
         showPieces: view.pieces,
         showConnectors: view.connectors,
         selectedPiece: piece =>
-          editor.pieceMatches(piece, editor.selection[0]()) ||
-          editor.pieceMatches(piece, editor.hovered[0]()),
-        hoveredPiece: hoveredPiece[0](),
-        selectedConnector: connector => editor.connectorMatches(connector, editor.selection[0]()),
-        hoveredConnector: hoveredConnector[0]()
+          editor.pieceMatches(piece, editor.selection()) ||
+          editor.pieceMatches(piece, editor.hovered()),
+        hoveredPiece: hoveredPiece(),
+        selectedConnector: connector => editor.connectorMatches(connector, editor.selection()),
+        hoveredConnector: hoveredConnector()
       }),
     annotations => studio?.setAnnotations(annotations)
   )
   createEffect(
     () => ({
-      selection: editor.selection[0](),
+      selection: editor.selection(),
       connectors: editor.connectors(),
       pieces: editor.pieces()
     }),

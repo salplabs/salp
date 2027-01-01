@@ -32,11 +32,11 @@ export function createStudioBiomeTint(options: {
     () => textureCreateTargetForPath(options.path(), 'file').mode === 'block'
   )
   const canSimulate = createMemo(() => blockTexture() && isBiomeTintAlbedoPath(options.path()))
-  const exact = createMemo(() => preview.biomeTintUsages[0]().length > 0)
+  const exact = createMemo(() => preview.biomeTintUsages().length > 0)
   /** TGA block textures keep the tint mask in alpha, so they choose which parts take the tint. */
   const layerControls = createMemo(() => isTgaPath(options.path()))
   const available = createMemo(
-    () => blockTexture() && preview.biomeTints[0]().length > 0 && (canSimulate() || exact())
+    () => blockTexture() && preview.biomeTints().length > 0 && (canSimulate() || exact())
   )
 
   const filter = createMemo<DisplayFilter | null>(() => {

@@ -45,14 +45,14 @@ function fixture() {
       workspace: { runtimeKind: () => 'tauri', project: () => null, buildProfile: () => 'dev' }
     },
     shell: {
-      settingsOpen: true,
-      settingsSection: 'worlds',
+      dialogs: { settingsOpen: () => true, settingsSection: () => 'worlds' },
+      hasProject: () => false,
       buildProfiles: () => [],
       packIds: () => [],
       extensions: {
         themeOptions: () => [],
-        globalThemes: [() => ({})],
-        workspaceThemes: [() => ({})]
+        globalThemes: () => ({}),
+        workspaceThemes: () => ({})
       },
       ideActions: { registry: { list: () => [] } },
       minecraftSync

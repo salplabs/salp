@@ -118,7 +118,7 @@ it('keeps the active controller exits and condition results current', () => {
       controllerTransitions: () => [{ target, condition: 'q.is_moving', value: fires() }]
     }
   }
-  const api = { studioFocus: [() => 'behaviour'], currentCube: () => null, currentBone: () => null }
+  const api = { studioFocus: () => 'behaviour', currentCube: () => null, currentBone: () => null }
   const selection = { look: () => null, controller: () => 'controller' }
   const view = render(() => (
     <ModelStudioInspector

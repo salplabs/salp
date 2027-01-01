@@ -5,7 +5,6 @@ import type {
   SessionChange,
   BuildProgress,
   SourceDelta,
-  CommitPermit,
   BuildStats,
   HostError,
   LintReport,
@@ -58,14 +57,14 @@ export type WorkerMessage =
   | { type: 'applied'; requestId: number; delta: SourceDelta }
   | { type: 'modeSet'; requestId: number }
   | { type: 'configured'; requestId: number }
-  | { type: 'prepared'; requestId: number; permit: CommitPermit }
+  | { type: 'prepared'; requestId: number; session: string; revision: number }
   | {
       type: 'dependencyGraph'
       requestId: number
       graph: import('@salplabs/protocol').BuildDependencyGraph
     }
   | { type: 'exported'; requestId: number; result: import('@salplabs/protocol').ExportResult }
-  | { type: 'built'; requestId: number; stats: BuildStats; permit: CommitPermit }
+  | { type: 'built'; requestId: number; stats: BuildStats }
   | { type: 'linted'; requestId: number; report: LintReport }
   | { type: 'cancelled'; requestId: number; session: string }
   | { type: 'closed'; requestId: number; session: string }

@@ -5,11 +5,11 @@ import { createSignal as createCell } from '@solidjs/signals'
 import { useAnimationTransport } from './runtime/useAnimationTransport'
 
 function createTransport(overrides: Partial<Parameters<typeof useAnimationTransport>[0]> = {}) {
-  const selectedAnimation = createCell<string | null>('animation.walk')
-  const playingAnimationIds = createCell(['animation.walk'])
-  const pausedAnimationIds = createCell<string[]>([])
-  const animateTime = createCell(0)
-  const animateLength = createCell(2)
+  const [selectedAnimation] = createCell<string | null>('animation.walk')
+  const [playingAnimationIds, setPlayingAnimationIds] = createCell(['animation.walk'])
+  const [pausedAnimationIds, setPausedAnimationIds] = createCell<string[]>([])
+  const [animateTime, setAnimateTime] = createCell(0)
+  const [animateLength, setAnimateLength] = createCell(2)
   const viewer = {
     playAnimation: vi.fn(() => true),
     pauseAnimation: vi.fn(),
@@ -29,11 +29,14 @@ function createTransport(overrides: Partial<Parameters<typeof useAnimationTransp
   const transport = useAnimationTransport({
     selectedAnimation,
     playingAnimationIds,
+    setPlayingAnimationIds,
     pausedAnimationIds,
+    setPausedAnimationIds,
     animateTime,
-    animateLength,
+    setAnimateTime,
+    setAnimateLength,
     activeClip: () => ({ loop: true }),
-    duration: () => animateLength[0](),
+    duration: () => animateLength(),
     getViewer: () => viewer,
     ...overrides
   })
@@ -41,8 +44,10 @@ function createTransport(overrides: Partial<Parameters<typeof useAnimationTransp
     transport,
     selectedAnimation,
     playingAnimationIds,
+    setPlayingAnimationIds,
     pausedAnimationIds,
     animateTime,
+    setAnimateTime,
     viewer
   }
 }
@@ -54,28 +59,28 @@ describe('useAnimationTransport', () => {
     expect(transport.animatePlaying()).toBe(true)
     transport.pauseSelectedAnimation()
     await whenSettled()
-    expect(pausedAnimationIds[0]()).toEqual(['animation.walk'])
+    expect(pausedAnimationIds()).toEqual(['animation.walk'])
     expect(viewer.pauseAnimation).toHaveBeenCalledWith('animation.walk')
 
     transport.resumeSelectedAnimation()
     await whenSettled()
-    expect(pausedAnimationIds[0]()).toEqual([])
+    expect(pausedAnimationIds()).toEqual([])
     expect(viewer.playAnimation).toHaveBeenCalledWith('animation.walk', { exclusive: false })
 
     transport.stopSelectedAnimation()
     await whenSettled()
-    expect(playingAnimationIds[0]()).toEqual([])
+    expect(playingAnimationIds()).toEqual([])
     expect(viewer.stopAnimation).toHaveBeenCalledWith('animation.walk')
     expect(viewer.resetToBindPose).toHaveBeenCalled()
   })
 
   it('stops several clips at once', async () => {
-    const { transport, playingAnimationIds, viewer } = createTransport()
-    playingAnimationIds[1](['animation.walk', 'animation.look'])
+    const { transport, playingAnimationIds, setPlayingAnimationIds, viewer } = createTransport()
+    setPlayingAnimationIds(['animation.walk', 'animation.look'])
     await whenSettled()
     transport.stopAnimationClip('animation.walk', 'animation.look')
     await whenSettled()
-    expect(playingAnimationIds[0]()).toEqual([])
+    expect(playingAnimationIds()).toEqual([])
     expect(viewer.stopAnimation).toHaveBeenCalledTimes(2)
     expect(viewer.resetToBindPose).toHaveBeenCalledOnce()
   })
@@ -83,8 +88,8 @@ describe('useAnimationTransport', () => {
   it('keeps looped playheads in range and mirrors viewer transport ticks', async () => {
     vi.useFakeTimers()
     try {
-      const { transport, animateTime } = createTransport()
-      animateTime[1](5)
+      const { transport, animateTime, setAnimateTime } = createTransport()
+      setAnimateTime(5)
       await whenSettled()
       expect(transport.timelinePlayhead()).toBe(1)
       expect(transport.clampAnimateTime(4)).toBe(2)
@@ -92,7 +97,7 @@ describe('useAnimationTransport', () => {
       transport.startAnimateTransport()
       vi.advanceTimersByTime(100)
       await whenSettled()
-      expect(animateTime[0]()).toBe(1.25)
+      expect(animateTime()).toBe(1.25)
       transport.stopAnimateTransport()
     } finally {
       vi.useRealTimers()
@@ -145,13 +150,13 @@ it.each(['pause', 'end'])(
     vi.useFakeTimers()
     try {
       const onChange = vi.fn()
-      const { transport, viewer, playingAnimationIds, pausedAnimationIds } = createTransport({
+      const { transport, viewer, setPlayingAnimationIds, pausedAnimationIds } = createTransport({
         onChange,
         activeClip: () => ({ loop: false })
       })
       const walk = 'animation.walk'
       const hold = 'animation.hold'
-      playingAnimationIds[1]([walk, hold])
+      setPlayingAnimationIds([walk, hold])
       await whenSettled()
       const state = {
         id: walk,
@@ -180,7 +185,7 @@ it.each(['pause', 'end'])(
       await whenSettled()
       vi.advanceTimersByTime(300)
       expect(viewer.getAnimationState).toHaveBeenCalledTimes(action === 'pause' ? 1 : 2)
-      expect(pausedAnimationIds[0]()).toContain(hold)
+      expect(pausedAnimationIds()).toContain(hold)
       expect(transport.animatePlaying()).toBe(false)
       expect(onChange).toHaveBeenCalledTimes(2)
     } finally {
@@ -196,13 +201,14 @@ it('keeps the play toggle on across a scrub lasting several ticks', async () => 
     const emitState = () => {
       reported.push(transport.animatePlaying())
     }
-    const { transport, viewer, selectedAnimation, animateTime } = createTransport({
+    const { transport, viewer, selectedAnimation, animateTime, setAnimateTime } = createTransport({
       onChange: emitState
     })
     const timeline = createAnimationTimelineSelection({
       ...transport,
       selectedAnimation,
       animateTime,
+      setAnimateTime,
       emitState,
       previewRef: () => ({ getViewer: () => viewer }),
       refreshAnimateOverlays: vi.fn()
@@ -223,7 +229,7 @@ it('keeps the play toggle on across a scrub lasting several ticks', async () => 
     await whenSettled()
     expect(viewer.playAnimation).toHaveBeenCalledWith('animation.walk', { exclusive: false })
     expect(reported).toEqual([true])
-    expect(animateTime[0]()).toBe(playing.time)
+    expect(animateTime()).toBe(playing.time)
     expect(transport.animatePlaying()).toBe(true)
     transport.stopAnimateTransport()
   } finally {

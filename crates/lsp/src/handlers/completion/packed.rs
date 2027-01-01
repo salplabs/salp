@@ -3,9 +3,11 @@
 //!
 //! [`salp_editor_types::editor_wire`] describes its layout.
 
-use super::{opens_completion_slot, opens_slot, trigger_suggest_command, CompletionReply};
+use super::{
+    inserted_text, opens_completion_slot, property_tail, trigger_suggest_command, CompletionReply,
+};
 use crate::Language;
-use lsp_types::{CompletionItem, CompletionItemKind, CompletionTextEdit, TextEdit};
+use lsp_types::{CompletionItem, CompletionTextEdit, TextEdit};
 use salp_analysis::{CompletionItems, PropertyMenu};
 use salp_editor_types::editor_wire::*;
 use std::borrow::Cow;
@@ -163,24 +165,20 @@ impl CompletionReply {
 
 /// Whether the properties were in order. Their sort texts are left out then.
 fn pack_properties<'a>(properties: &'a PropertyMenu, menu: &mut Menu<'a>) -> bool {
-    let sorted = is_sorted(
-        properties
-            .iter()
-            .map(|property| property.sort_text().unwrap_or(property.name())),
-    );
-    let mut known = Vec::<(&str, bool, Option<&str>, u32)>::new();
+    let sorted = is_sorted(properties.sort_keys());
+    let mut known = Vec::<(&str, Option<bool>, Option<&str>, u32)>::new();
     for property in properties.iter() {
-        let key = properties.key(property);
-        let value = properties.value(property);
-        let sort_text = property.sort_text().filter(|_| !sorted);
+        let key = property.key;
+        let value = property.value;
+        let sort_text = property.sort_text.filter(|_| !sorted);
         let is_plain = matches!(key, Cow::Borrowed(_));
         let same = known.iter().find(|(text, deprecated, sort, _)| {
-            is_plain && *text == value && *deprecated == property.deprecated() && *sort == sort_text
+            is_plain && *text == value && *deprecated == property.deprecated && *sort == sort_text
         });
         let shape = if let Some((.., shape)) = same {
             *shape
         } else {
-            let tail = properties.tail(value);
+            let (tail, opens) = property_tail(properties, value);
             let text = if is_plain {
                 format!("\"{tail}")
             } else {
@@ -188,16 +186,15 @@ fn pack_properties<'a>(properties: &'a PropertyMenu, menu: &mut Menu<'a>) -> boo
             };
             let shape = menu.add_shape(&Shape {
                 item: &CompletionItem {
-                    kind: Some(CompletionItemKind::PROPERTY),
-                    deprecated: property.deprecated().then_some(true),
+                    kind: Some(PropertyMenu::KIND),
+                    deprecated: property.deprecated,
                     sort_text: sort_text.map(str::to_owned),
                     insert_text_format: Some(properties.format()),
                     text_edit: Some(CompletionTextEdit::Edit(TextEdit::new(
                         properties.range(),
                         String::new(),
                     ))),
-                    command: opens_slot(Language::Json, &tail, !tail.is_empty())
-                        .then(trigger_suggest_command),
+                    command: opens.then(trigger_suggest_command),
                     ..Default::default()
                 },
                 text: Some(if is_plain {
@@ -208,11 +205,11 @@ fn pack_properties<'a>(properties: &'a PropertyMenu, menu: &mut Menu<'a>) -> boo
                 filter: None,
             });
             if is_plain && known.len() < KNOWN_SHAPES {
-                known.push((value, property.deprecated(), sort_text, shape));
+                known.push((value, property.deprecated, sort_text, shape));
             }
             shape
         };
-        menu.push(shape, property.name(), PropertyMenu::detail(property));
+        menu.push(shape, property.label, property.detail);
     }
     sorted
 }
@@ -237,7 +234,7 @@ fn pack_items<'a>(items: &'a [CompletionItem], language: Language, menu: &mut Me
         let around = |text| Around::new(text, &item.label);
         let text = inserted_text(item).map(around);
         let filter = item.filter_text.as_deref().map(around);
-        let opens = item.command.is_none() && opens_completion_slot(language, item);
+        let opens = opens_completion_slot(language, item);
         let same = known.iter().find(|known| {
             known.opens == opens
                 && known.text == text
@@ -287,14 +284,6 @@ fn pack_items<'a>(items: &'a [CompletionItem], language: Language, menu: &mut Me
         menu.push(shape, &item.label, item.detail.as_deref());
     }
     sorted
-}
-
-fn inserted_text(item: &CompletionItem) -> Option<&str> {
-    match &item.text_edit {
-        Some(CompletionTextEdit::Edit(edit)) => Some(&edit.new_text),
-        Some(CompletionTextEdit::InsertAndReplace(edit)) => Some(&edit.new_text),
-        None => item.insert_text.as_deref(),
-    }
 }
 
 /// Whether everything is the same that a [`Shape`] has beside its texts.

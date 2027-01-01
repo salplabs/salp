@@ -41,7 +41,7 @@ export function suggestions(
     labels.setLabels([at], [{ text: lines.shift()!, onClick: () => accept() }])
     if (lines.length) {
       const element = document.createElement('div')
-      element.style.cssText = 'white-space:pre;color:var(--salp-code-label);user-select:none'
+      element.style.cssText = 'white-space:pre;color:var(--pegea-label);user-select:none'
       element.textContent = lines.join('\n')
       element.setAttribute('aria-hidden', 'true')
       block = view.addBlocks([

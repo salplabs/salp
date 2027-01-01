@@ -60,7 +60,7 @@ it.each([0, 10])('scans %i native extensions once during a Solid owner mount', a
   for (let index = 0; index < count; index++)
     native.addExtension(GLOBAL_EXTENSION_ROOT, `extension-${index}`)
   const { host } = await setup()
-  await vi.waitFor(() => expect(host.loading[0]()).toBe(false))
+  await vi.waitFor(() => expect(host.loading()).toBe(false))
   await flushPromises()
   expect(native.counts).toEqual({
     protocolInfo: 1,
@@ -72,7 +72,7 @@ it.each([0, 10])('scans %i native extensions once during a Solid owner mount', a
   })
   expect(host.records()).toHaveLength(count)
   expect(host.themes()).toHaveLength(count * 2)
-  expect(host.error[0]()).toBeNull()
+  expect(host.error()).toBeNull()
 })
 
 it.each(['old-first', 'new-first'])(
@@ -103,19 +103,19 @@ it.each(['old-first', 'new-first'])(
     if (order === 'old-first') {
       oldGate.resolve(undefined)
       await flushPromises()
-      expect(host.loading[0]()).toBe(true)
+      expect(host.loading()).toBe(true)
       expect(host.records()).toEqual([])
       newGate.resolve(undefined)
     } else {
       newGate.resolve(undefined)
       await flushPromises()
-      expect(host.loading[0]()).toBe(false)
+      expect(host.loading()).toBe(false)
       expect(host.records().map(record => record.manifest?.name)).toEqual(['New project'])
       oldGate.resolve(undefined)
     }
     await flushPromises()
     expect(host.records().map(record => record.manifest?.name)).toEqual(['New project'])
-    expect(host.loading[0]()).toBe(false)
+    expect(host.loading()).toBe(false)
     expect(native.counts.globalRoot).toBe(1)
   }
 )
@@ -123,7 +123,7 @@ it.each(['old-first', 'new-first'])(
 it('runs a fresh manual scan and ignores an older manifest snapshot', async () => {
   native.addExtension(GLOBAL_EXTENSION_ROOT, 'fixture', 'Original')
   const { host } = await setup()
-  await vi.waitFor(() => expect(host.loading[0]()).toBe(false))
+  await vi.waitFor(() => expect(host.loading()).toBe(false))
   const gate = Promise.withResolvers<undefined>()
   let hold = true
   ports.invoke.mockImplementation(async (command, args) => {
@@ -149,7 +149,7 @@ it('runs a fresh manual scan and ignores an older manifest snapshot', async () =
 it('preserves enable, theme selection, deletion and explicit refresh behavior', async () => {
   native.addExtension(GLOBAL_EXTENSION_ROOT, 'fixture')
   const { host } = await setup()
-  await vi.waitFor(() => expect(host.loading[0]()).toBe(false))
+  await vi.waitFor(() => expect(host.loading()).toBe(false))
   const record = host.records()[0]!
   host.setTheme('global', 'dark', 'global:fixture:dark')
   await settledTick()
@@ -186,11 +186,11 @@ it('shares pending web store initialization and retries it after failure', async
   expect(getDirectory).toHaveBeenCalledOnce()
   first.reject(new Error('Storage temporarily unavailable'))
   await current
-  expect(host.error[0]()).toBe('Storage temporarily unavailable')
-  expect(host.loading[0]()).toBe(false)
+  expect(host.error()).toBe('Storage temporarily unavailable')
+  expect(host.loading()).toBe(false)
   await host.refresh()
   expect(getDirectory).toHaveBeenCalledTimes(2)
-  expect(host.error[0]()).toBeNull()
+  expect(host.error()).toBeNull()
   expect(host.records()).toEqual([])
 })
 
@@ -205,7 +205,7 @@ it('retries a failed native extension-root lookup on explicit refresh', async ()
     return native.invoke(command, args)
   })
   const { host } = await setup()
-  await vi.waitFor(() => expect(host.loading[0]()).toBe(false))
+  await vi.waitFor(() => expect(host.loading()).toBe(false))
   expect(host.records()).toEqual([])
   await host.refresh()
   expect(host.records()).toHaveLength(1)
@@ -232,7 +232,7 @@ it('ignores a disposed scan and initializes a new owner when mounted again', asy
   expect(native.counts.list).toBe(0)
   ports.invoke.mockImplementation(native.invoke)
   const next = await setup()
-  await vi.waitFor(() => expect(next.host.loading[0]()).toBe(false))
+  await vi.waitFor(() => expect(next.host.loading()).toBe(false))
   expect(next.host).not.toBe(host)
   expect(next.host.records()).toHaveLength(1)
 })

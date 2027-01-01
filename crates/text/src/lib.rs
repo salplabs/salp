@@ -492,6 +492,13 @@ impl LineIndex {
         self.current(page.start(row)) + self.info(page, row).byte_len
     }
 
+    /// Where a line is, without its line break. `None` after the last line.
+    pub fn line_range(&self, line: usize) -> Option<Range<usize>> {
+        let (page, row) = self.locate(line);
+        let start = (row < page.ends.len()).then(|| self.current(page.start(row)))?;
+        Some(start..start + self.info(page, row).byte_len)
+    }
+
     pub fn offset(&self, source_len: usize, position: Position) -> usize {
         let (page, row) = self.locate(position.line as usize);
         if row >= page.ends.len() {
@@ -674,6 +681,8 @@ mod line_index_tests {
             } else {
                 line
             };
+            let range = index.line_range(line_number).unwrap();
+            assert_eq!(range, line_start..line_start + content.len());
             for column in 0..=content.encode_utf16().count() + 2 {
                 let mut expected_byte = 0;
                 let mut units = 0;
@@ -710,6 +719,7 @@ mod line_index_tests {
             }
             line_start += line.len() + 1;
         }
+        assert_eq!(index.line_range(source.split('\n').count()), None);
         assert_eq!(
             index.offset(source.len(), Position::new(u32::MAX, 0)),
             source.len()

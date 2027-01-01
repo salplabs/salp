@@ -20,7 +20,7 @@ export function useWorkbenchWorkflows(source: WorkflowSource) {
   const ids = new WeakMap<object, number>()
   const settled = new WeakSet<object>()
   const activeClose = new Set<object>()
-  const pendingClose = createSignal(new Set<object>())
+  const [pendingClose, setPendingClose] = createSignal(new Set<object>())
   let serial = 0
   let disposed = false
   const id = (request: object) => {
@@ -58,7 +58,7 @@ export function useWorkbenchWorkflows(source: WorkflowSource) {
               title: 'Unsaved changes',
               description: `Do you want to save ${close.count} unsaved file${close.count === 1 ? '' : 's'}?`,
               allowSave: true,
-              busy: close.busy || pendingClose[0]().has(close.token),
+              busy: close.busy || pendingClose().has(close.token),
               files: [...close.files],
               count: close.count
             }
@@ -111,11 +111,11 @@ export function useWorkbenchWorkflows(source: WorkflowSource) {
       // Source busy normally changes synchronously, but its plain snapshot reaches Solid later.
       // Keep an admission guard until the promise settles so rapid actions cannot cross that gap.
       activeClose.add(close.token)
-      pendingClose[1](new Set(activeClose))
+      setPendingClose(new Set(activeClose))
       const finish = () => {
         if (disposed) return
         activeClose.delete(close.token)
-        pendingClose[1](new Set(activeClose))
+        setPendingClose(new Set(activeClose))
       }
       try {
         return Promise.resolve(

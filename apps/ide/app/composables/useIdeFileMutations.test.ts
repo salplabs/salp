@@ -24,7 +24,7 @@ function fixture() {
   const readText = vi.fn(async () => 'saved source')
   const applyChanges = vi.fn(async () => ({ revision: 7 }))
   const project = createTestProjectWorkspace({
-    fs: { rename, remove, readText },
+    fs: { rename, remove, readText, copy: vi.fn(), createDirectory: vi.fn(), createFile: vi.fn() },
     session: { applyChanges }
   } as unknown as OpenedProject)
   const remapPath = vi.fn()
@@ -41,7 +41,10 @@ function fixture() {
     controller,
     remapPath,
     close,
-    files: () => [{ path: 'BP/folder/live.json', id: 'live' }],
+    groupStore: { listDocuments: () => [{ path: 'BP/folder/live.json', id: 'live' }] },
+    resources: { forPath: () => [] },
+    hasDirtyResource: () => false,
+    getResource: () => undefined,
     getByPath: vi.fn(() => ({ id: 'live' })),
     readResourceSource: vi.fn(async (path: string) =>
       path.endsWith('live.json') ? 'unsaved source' : undefined
@@ -55,12 +58,13 @@ function fixture() {
   const operations = useIdeFileMutations({
     workspace: project,
     documents,
-    build: { scheduleWatchBuild: vi.fn() },
-    captureFileChangeNotifications: () => (path, source) =>
-      notifyWorkspaceFileChange(path, source?.toString() ?? null),
+    publisher: {
+      scheduleWatchBuild: vi.fn(),
+      captureFileChangeNotifications: () => (path, source) =>
+        notifyWorkspaceFileChange(path, source?.toString() ?? null),
+      markProjectIndexDirty
+    },
     updateFileReferences,
-    markProjectIndexDirty,
-    refreshGitStatusQuietly: vi.fn(),
     toast
   })
   return {
@@ -82,6 +86,61 @@ function fixture() {
 }
 
 describe('shared file mutations', () => {
+  it('deletes a file with unsaved changes only if they may be discarded', async () => {
+    const f = fixture()
+    const document = { snapshot: () => ({ revision: 2 }) }
+    Object.assign(f.documents, { getResource: () => document, hasDirtyResource: () => true })
+    const path = 'live.json'
+    await expect(f.applyExplorerMutation({ kind: 'delete', path, discard: false })).rejects.toThrow(
+      'live.json has unsaved changes. Save or revert them first.'
+    )
+    expect(f.remove).not.toHaveBeenCalled()
+    await f.applyExplorerMutation({ kind: 'delete', path, discard: true })
+    expect(f.remove).toHaveBeenCalledOnce()
+    expect(f.close).toHaveBeenCalledExactlyOnceWith('live')
+  })
+
+  it('keeps edits made after a discard was confirmed', async () => {
+    const f = fixture()
+    let revision = 2
+    const document = { snapshot: () => ({ revision }) }
+    Object.assign(f.documents, { getResource: () => document, hasDirtyResource: () => true })
+    f.remove.mockImplementationOnce(async () => {
+      revision++
+    })
+    await f.applyExplorerMutation({ kind: 'delete', path: 'live.json', discard: true })
+    expect(f.remove).toHaveBeenCalledOnce()
+    expect(f.close).not.toHaveBeenCalled()
+  })
+
+  it('copies the open text without reading back the new file or saving the original', async () => {
+    const f = fixture()
+    const path = 'BP/folder/live.json'
+    const to = 'BP/copy.json'
+    const fs = f.project.currentProject()!.fs
+    const source = { snapshot: () => ({ source: 'unsaved source', revision: 3, dirty: true }) }
+    Object.assign(f.documents, {
+      getResource: (name: string) => (name === path ? source : undefined)
+    })
+    await f.applyExplorerMutation({ kind: 'copy', path, to })
+    expect(fs.createFile).toHaveBeenCalledExactlyOnceWith(to, 'unsaved source')
+    expect(fs.copy).not.toHaveBeenCalled()
+    expect(fs.readText).not.toHaveBeenCalled()
+    expect(f.notifyWorkspaceFileChange).toHaveBeenCalledExactlyOnceWith(to, 'unsaved source')
+  })
+
+  it('copies the file itself while its editor has nothing newer', async () => {
+    const f = fixture()
+    const path = 'BP/folder/live.json'
+    const fs = f.project.currentProject()!.fs
+    // If a tab couldn't read its file, its text is empty.
+    const unread = { snapshot: () => ({ source: '', revision: 0, dirty: false }) }
+    Object.assign(f.documents, { getResource: () => unread })
+    await f.applyExplorerMutation({ kind: 'copy', path, to: 'BP/copy.json' })
+    expect(fs.copy).toHaveBeenCalledExactlyOnceWith(path, 'BP/copy.json')
+    expect(fs.createFile).not.toHaveBeenCalled()
+  })
+
   it('publishes unsaved source when Explorer renames an open file', async () => {
     const f = fixture()
     await f.applyExplorerMutation({
@@ -158,14 +217,18 @@ describe('shared file mutations', () => {
         { path: image, kind: 'file' }
       ]
     })
-    await f.onExplorerMutated({ kind: 'copy', path: 'old', to: world })
-    await f.onExplorerMutated({ kind: 'mkdir', path: world + '/db' })
-    await f.onExplorerMutated({ kind: 'create', path })
-    await f.onExplorerMutated({ kind: 'create', path: image })
+    await f.applyExplorerMutation({ kind: 'copy', path: 'old', to: world })
+    await f.applyExplorerMutation({ kind: 'mkdir', path: world + '/db' })
+    await f.applyExplorerMutation({ kind: 'create', path, content: '[]' })
+    await f.applyExplorerMutation({ kind: 'create', path: image, content: '' })
     expect(f.toast.add).not.toHaveBeenCalled()
     expect(f.applyChanges).not.toHaveBeenCalled()
     expect(f.notifyWorkspaceFileChange).not.toHaveBeenCalled()
-    await f.onExplorerMutated({ kind: 'create', path: 'BP/functions/worlds/start.mcfunction' })
+    await f.applyExplorerMutation({
+      kind: 'create',
+      path: 'BP/functions/worlds/start.mcfunction',
+      content: '[]'
+    })
     expect(f.notifyWorkspaceFileChange).toHaveBeenCalledWith(
       'BP/functions/worlds/start.mcfunction',
       '[]'
@@ -253,7 +316,7 @@ describe('shared file mutations', () => {
     const f = fixture()
     f.applyChanges.mockRejectedValueOnce(new Error('index unavailable'))
     await expect(
-      f.applyExplorerMutation({ kind: 'delete', path: 'BP/folder/live.json' })
+      f.applyExplorerMutation({ kind: 'delete', path: 'BP/folder/live.json', discard: false })
     ).rejects.toThrow(/workspace update failed/)
     expect(f.remove).toHaveBeenCalledOnce()
     expect(f.close).not.toHaveBeenCalled()
@@ -261,19 +324,34 @@ describe('shared file mutations', () => {
   })
 })
 
+it('publishes the text already supplied by a create without reading it back', async () => {
+  const f = fixture()
+  await f.applyExplorerMutation({ kind: 'create', path: 'BP/a.json', content: '{}' })
+  expect(f.readText).not.toHaveBeenCalled()
+  expect(f.notifyWorkspaceFileChange).toHaveBeenCalledExactlyOnceWith('BP/a.json', '{}')
+  expect(f.markProjectIndexDirty).toHaveBeenCalledOnce()
+})
+
+it('rejects a move across activations of the same project while checking references', async () => {
+  const f = fixture()
+  f.updateFileReferences.mockImplementationOnce(async () => {
+    f.documents.controller.reset()
+    return f.updateReferences
+  })
+  await expect(f.applyUserMutation({ kind: 'rename', path: 'a', to: 'b' })).rejects.toThrow(/stale/)
+  expect(f.rename).not.toHaveBeenCalled()
+})
+
 it('drops delayed create IO after switching projects, without invoking the old build or new LSP', async () => {
   const f = fixture()
-  let finish!: (text: string) => void
-  f.readText.mockImplementation(
-    () =>
-      new Promise(resolve => {
-        finish = resolve
-      })
-  )
-  const pending = f.onExplorerMutated({ kind: 'create', path: 'BP/new.json' })
+  const wait = Promise.withResolvers<void>()
+  const create = vi.mocked(f.project.currentProject()!.fs.createFile)
+  create.mockReturnValueOnce(wait.promise)
+  const pending = f.applyExplorerMutation({ kind: 'create', path: 'BP/new.json', content: '{}' })
+  await vi.waitFor(() => expect(create).toHaveBeenCalledOnce())
   f.project.select(() => ({ ...f.project.currentProject()! }))
-  finish('{}')
-  await pending
+  wait.resolve()
+  await expect(pending).rejects.toThrow(/stale/)
   expect(f.applyChanges).not.toHaveBeenCalled()
   expect(f.notifyWorkspaceFileChange).not.toHaveBeenCalled()
   expect(f.markProjectIndexDirty).not.toHaveBeenCalled()
@@ -288,22 +366,20 @@ it('drops late build publication during a project switch', async () => {
         complete = () => resolve({ revision: 7 })
       })
   )
-  const pending = f.onExplorerMutated({ kind: 'create', path: 'BP/new.json' })
+  const pending = f.applyExplorerMutation({ kind: 'create', path: 'BP/new.json', content: '{}' })
   await vi.waitFor(() => expect(complete).toBeTypeOf('function'))
   f.project.select(() => ({ ...f.project.currentProject()! }))
   complete()
-  await pending
+  await expect(pending).rejects.toThrow(/stale/)
   expect(f.notifyWorkspaceFileChange).not.toHaveBeenCalled()
   expect(f.markProjectIndexDirty).not.toHaveBeenCalled()
 })
 
 it('acknowledges restored files only after canonical rescan and analysis publication', async () => {
   const f = fixture()
-  await f.onExplorerMutated({
-    kind: 'copy',
-    path: 'old.json',
-    to: 'restored.json',
-    requirePublication: true
+  await f.applyExplorerMutation({
+    kind: 'rescan',
+    path: 'restored.json'
   })
   expect(f.applyChanges).toHaveBeenCalledOnce()
   expect(f.notifyWorkspaceFileChange).toHaveBeenCalledWith('restored.json', 'saved source')
@@ -316,11 +392,9 @@ it('propagates failed restore publication so the verified Trash copy remains rec
   const f = fixture()
   f.applyChanges.mockRejectedValueOnce(new Error('restore index unavailable'))
   await expect(
-    f.onExplorerMutated({
-      kind: 'copy',
-      path: 'old.json',
-      to: 'restored.json',
-      requirePublication: true
+    f.applyExplorerMutation({
+      kind: 'rescan',
+      path: 'restored.json'
     })
   ).rejects.toThrow('restore index unavailable')
   expect(f.notifyWorkspaceFileChange).not.toHaveBeenCalled()
@@ -335,7 +409,12 @@ it('forwards canonical Delete cancellation to retention before source removal', 
     throw new Error('Project trash operation is stale or cancelled.')
   })
   await expect(
-    f.applyExplorerMutation({ kind: 'delete', path: 'BP/folder/live.json', isCurrent: () => false })
+    f.applyExplorerMutation({
+      kind: 'delete',
+      path: 'BP/folder/live.json',
+      discard: false,
+      isCurrent: () => false
+    })
   ).rejects.toThrow('stale or cancelled')
   expect(f.remove).not.toHaveBeenCalled()
   expect(f.applyChanges).not.toHaveBeenCalled()

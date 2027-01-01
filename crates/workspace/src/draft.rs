@@ -292,9 +292,10 @@ impl DraftWrite<'_> {
         self.draft.read_loaded(path).await
     }
 
+    /// Like [`DraftFs::apply`].
     pub async fn apply(
         mut self,
-        edits: impl IntoIterator<Item = (Utf8PathBuf, Option<Vec<u8>>)>,
+        edits: Vec<(Utf8PathBuf, Option<Vec<u8>>)>,
     ) -> Result<(), FsError> {
         self.stage(edits).await?;
         self.draft.commit(self.state).await
@@ -302,19 +303,19 @@ impl DraftWrite<'_> {
 
     async fn stage(
         &mut self,
-        edits: impl IntoIterator<Item = (Utf8PathBuf, Option<Vec<u8>>)>,
+        mut edits: Vec<(Utf8PathBuf, Option<Vec<u8>>)>,
     ) -> Result<(), FsError> {
-        let edits = edits
-            .into_iter()
-            .map(|(path, bytes)| Ok((draft_key(&path)?, bytes)))
-            .collect::<Result<BTreeMap<_, _>, FsError>>()?;
         // Removals come first: set looks for one under another spelling.
-        let (written, removed): (Vec<_>, Vec<_>) =
-            edits.into_iter().partition(|(_, bytes)| bytes.is_some());
-        for (key, bytes) in removed.into_iter().chain(written) {
-            self.draft
-                .set(&mut self.state, key, bytes.as_deref())
-                .await?;
+        for written in [false, true] {
+            for (path, bytes) in &mut edits {
+                if bytes.is_some() == written {
+                    let key = draft_key(path)?;
+                    let bytes = bytes.take();
+                    self.draft
+                        .set(&mut self.state, key, bytes.as_deref())
+                        .await?;
+                }
+            }
         }
         Ok(())
     }
@@ -457,11 +458,8 @@ impl DraftFs {
     }
 
     /// Write (`Some`) or delete (`None`) files as one change: either all of
-    /// them are stored or none is.
-    pub async fn apply(
-        &self,
-        edits: impl IntoIterator<Item = (Utf8PathBuf, Option<Vec<u8>>)>,
-    ) -> Result<(), FsError> {
+    /// them are stored or none is. `edits` has one entry per file.
+    pub async fn apply(&self, edits: Vec<(Utf8PathBuf, Option<Vec<u8>>)>) -> Result<(), FsError> {
         self.begin_write().await?.apply(edits).await
     }
 
@@ -1934,6 +1932,10 @@ impl ProjectFs for DraftFs {
         self.base.uses_native_names()
     }
 
+    fn has_separate_targets(&self) -> bool {
+        true
+    }
+
     fn resolve_target<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Utf8PathBuf> {
         self.base.resolve_target(path)
     }
@@ -1989,7 +1991,8 @@ impl ProjectFs for DraftFs {
             if is_internal(path.as_str()) {
                 return self.base.write(path, bytes).await;
             }
-            self.apply([(path.to_owned(), Some(bytes.to_vec()))]).await
+            self.apply(vec![(path.to_owned(), Some(bytes.to_vec()))])
+                .await
         })
     }
 
@@ -2012,7 +2015,7 @@ impl ProjectFs for DraftFs {
                 _ => return Err(FsError::Other(format!("{path} changed before writing"))),
             }
             writing
-                .apply([(path.to_owned(), Some(bytes.to_vec()))])
+                .apply(vec![(path.to_owned(), Some(bytes.to_vec()))])
                 .await
         })
     }
@@ -2063,7 +2066,7 @@ impl ProjectFs for DraftFs {
             if is_internal(path.as_str()) {
                 return self.base.remove_file(path).await;
             }
-            self.apply([(path.to_owned(), None)]).await
+            self.apply(vec![(path.to_owned(), None)]).await
         })
     }
 

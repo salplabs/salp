@@ -645,7 +645,7 @@ it('underlines links while the command key is held, and not without the focus', 
   const field = view.content.appendChild(document.createElement('textarea'))
   const shown = () => {
     view.flush()
-    return view.canvas.querySelectorAll('.salp-code-box[style*="link"]').length
+    return view.canvas.querySelectorAll('.pegea-box[style*="link"]').length
   }
   await vi.advanceTimersByTimeAsync(1000)
   const method = 'textDocument/documentLink'
@@ -683,7 +683,7 @@ it('underlines a name with a definition under the pointer while the command key 
   }
   const shown = () => {
     view.flush()
-    const boxes = view.canvas.querySelectorAll('.salp-code-box[style*="link"]').length
+    const boxes = view.canvas.querySelectorAll('.pegea-box[style*="link"]').length
     return [boxes, view.content.style.cursor]
   }
   const at = (from: number, to: number) => ({

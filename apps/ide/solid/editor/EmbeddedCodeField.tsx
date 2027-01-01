@@ -203,7 +203,7 @@ export function EmbeddedCodeField(props: EmbeddedCodeFieldProps) {
             ref={setTarget}
             class={classes(
               'py-[3px] ps-2 [--salp-editor-background:transparent] [--salp-editor-line-height:1.5]',
-              expanded() ? '[&>.salp-code]:min-h-28' : 'min-h-6'
+              expanded() ? '[&>.pegea]:min-h-28' : 'min-h-6'
             )}
             aria-label={props.label}
           />

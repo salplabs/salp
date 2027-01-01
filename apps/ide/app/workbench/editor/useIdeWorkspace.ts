@@ -21,8 +21,10 @@ import { isSourceDocumentTab, type IdeTab, type IdeSourceDocumentTab } from './i
 import type { TabStateStore } from './tabState'
 import { documentPathSuffix, sameDocumentPath } from './documentIdentity'
 import { languageFromPath } from '../codeEditor/editorLanguage'
+import { readTextDocument } from './sourceText'
 import { isJsonDocumentPath } from '../lsp/documentPathKinds'
-import { documentLocation, readJsonDocument } from './editorSessionFactories'
+import { readJsonDocument } from '../resources/parsedValue'
+import { documentLocation } from './editorSessionFactories'
 import { TabHost } from './tabHost'
 import {
   flushResourceWork,
@@ -190,13 +192,13 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
         identity: location.identity,
         readonly: () => input.readonly === true,
         initialSource: input.content,
+        initialDisk: input.baseline,
         initialDirty: input.dirty ?? false,
         load:
           input.content === undefined ? () => controllerPorts.readText(location.path()) : undefined,
-        parse: async source => source,
-        // Asked for each time, as a rename can turn text into JSON and back.
+        // A rename can turn text into JSON and back.
         get readValue() {
-          return location.isJson() ? readJsonDocument : undefined
+          return location.isJson() ? readJsonDocument : readTextDocument
         },
         path: location.path,
         services: ownedServices
@@ -223,10 +225,6 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
 
   function setActiveDocument(id: string): void {
     groups.setActiveDocument(id)
-  }
-
-  function getActiveDocument(): EditorDocument | undefined {
-    return groups.getActiveDocument()
   }
 
   function remapDocuments(from: string, to: string): void {
@@ -277,8 +275,7 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     }
   }
 
-  function releaseReplacedTabs(replacedTabs: IdeTab[], collectOrphans = false): EditorDocument[] {
-    const orphaned: EditorDocument[] = []
+  function releaseReplacedTabs(replacedTabs: IdeTab[]) {
     for (const replaced of replacedTabs) {
       replaced.lifecycle?.release?.(replaced, groups.listTabs())
       if (replaced.kind === 'audio') {
@@ -296,12 +293,9 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
         groups.referencesPath(replaced.path)
       )
         continue
-      const document = getDocument(replaced.documentId)
-      if (document && collectOrphans) orphaned.push(document)
       closeDocument(replaced.documentId)
       writeSaving(finishTabSaving(savingDraft, replaced.documentId))
     }
-    return orphaned
   }
 
   function openAndSync<T extends { replaced: IdeTab[] }>(open: () => T, releaseReplaced = true): T {
@@ -317,7 +311,7 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
       if (existing?.kind === 'file') {
         if (input.preview === false || input.dirty) groups.pinTab(existing.id)
         const document = getDocument(existing.documentId)!
-        return { active: document, tab: existing, replaced: [], replacedTabs: [] }
+        return { active: document, tab: existing }
       }
     }
     const asPreview = input.dirty ? false : (input.preview ?? true)
@@ -328,13 +322,11 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
       readonly: input.readonly
     })
 
-    const orphanedDocs = releaseReplacedTabs(result.replaced, true)
+    releaseReplacedTabs(result.replaced)
 
     return {
       active: getDocument(doc.id) ?? doc,
-      tab: result.tab,
-      replaced: orphanedDocs,
-      replacedTabs: result.replaced
+      tab: result.tab
     }
   }
 
@@ -504,10 +496,6 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
 
   function setActiveTab(groupId: string, tabId: string) {
     groups.setActive(groupId, tabId)
-    const tab = groups.getTab(tabId)
-    if (isSourceDocumentTab(tab) && getDocument(tab.documentId)) {
-      setActiveDocument(tab.documentId)
-    }
   }
 
   function focusGroup(groupId: string) {
@@ -542,10 +530,6 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
 
   function isSaving(id: string) {
     return isTabSaving(savingIds(), id)
-  }
-
-  function getActive() {
-    return getActiveDocument()
   }
 
   function getByPath(path: string) {
@@ -750,7 +734,6 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     unpinTab,
     setSaving,
     isSaving,
-    getActive,
     getByPath,
     getResource,
     hasDirtyResource,

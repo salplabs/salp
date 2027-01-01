@@ -1,4 +1,4 @@
-import { createIdeComposition } from '../app/features/composeIdeContributions'
+import { createIdeComposition } from './features/ideFeatures'
 import { installIdeComposition } from '../app/workbench/editor/ideComposition'
 import { createWorkbenchHost } from './runtime/host'
 import { mountWorkbenchSession } from './runtime/mount'

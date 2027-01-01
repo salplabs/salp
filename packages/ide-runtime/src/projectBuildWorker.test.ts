@@ -42,15 +42,15 @@ class FakeWorker {
     this.reply({
       type: 'prepared',
       requestId: this.latest('build').requestId,
-      permit: { session: 's1', revision }
+      session: 's1',
+      revision
     })
   }
   finish(revision = 1) {
     this.reply({
       type: 'built',
       requestId: this.latest('build').requestId,
-      stats: { inputRevision: revision } as Extract<WorkerMessage, { type: 'built' }>['stats'],
-      permit: { session: 's1', revision }
+      stats: { inputRevision: revision } as Extract<WorkerMessage, { type: 'built' }>['stats']
     })
   }
   fail(revision: number) {

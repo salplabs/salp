@@ -1,34 +1,27 @@
 //! Host-facing project session shared by builds, linting, language services,
 //! and browser frontends.
 //!
-//! [`ProjectBuildHost`] drives an inner [`BuildHost`], whose
-//! [`crate::queries::SourceCapture`] is the build's one source store: saved
-//! and overlay lanes, file states and revision, and the database the build
-//! queries read. Language indexes remain owned by language consumers.
+//! [`ProjectBuildHost`] wraps a [`BuildHost`]. Its
+//! [`crate::queries::SourceCapture`] contains the workspace snapshot and the
+//! file states derived from it. Language services have their own indexes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_cache::ProjectFileState;
-use salp_fs::{PathKey, ProjectFs};
+use salp_fs::{FsMetadata, PathKey, ProjectFs};
 use salp_pipeline::BuildPipeline;
-use salp_workspace::{ProjectChange as SharedProjectChange, SourceContent, WorkspaceSources};
+use salp_workspace::{SourceContent, SourceSnapshot, WorkspaceSources};
 
-use crate::build::fingerprint::source_state_from_bytes;
 use crate::build::{BuildHost, OutputCommitPermit};
 use crate::{BuildError, BuildOptions, BuildStats, RebuildResult};
 use salp_project_config::{BuildMode, ProjectConfig};
 
-/// A pending filesystem-facing mutation for [`ProjectBuildHost::apply_changes`].
+/// A source change for [`ProjectBuildHost::apply_changes`].
 ///
-/// This is intentionally *not* an alias of [`salp_workspace::ProjectChange`]:
-/// `ProjectChange::Upsert` already carries the file's immutable contents (the
-/// cache-backed session only ever describes state that has been read),
-/// while `BuildChange::Upsert` names a path whose bytes the build session
-/// still needs to read from `source_fs` (and may not even be UTF-8). Once a
-/// changed path's bytes are read, [`ProjectBuildHost`] derives the corresponding
-/// workspace `ProjectChange` (disk Upsert/Remove vs editor overlay mutation).
+/// A change on disk only names the path, and an overlay also contains the
+/// unsaved source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BuildChange {
     Upsert(Utf8PathBuf),
@@ -38,16 +31,64 @@ pub enum BuildChange {
         path: Utf8PathBuf,
         source: String,
     },
-    /// An editor overlay whose text another consumer of the root already holds.
+    /// Like `EditorOverlay`, for text or binary contents that are already in
+    /// memory.
     SharedOverlay {
         path: Utf8PathBuf,
-        source: salp_revision::Revision,
-    },
-    BinaryOverlay {
-        path: Utf8PathBuf,
-        bytes: Vec<u8>,
+        source: SourceContent,
     },
     EditorOverlayRemoval(Utf8PathBuf),
+}
+
+/// The result of a batch of changes for one file. A save discards earlier
+/// overlays, so an `overlay` here is always newer than the `disk` change.
+#[derive(Default)]
+pub struct FileChange {
+    pub disk: Option<DiskChange>,
+    pub overlay: Option<SourceContent>,
+}
+
+impl From<DiskChange> for FileChange {
+    fn from(disk: DiskChange) -> Self {
+        Self {
+            disk: Some(disk),
+            overlay: None,
+        }
+    }
+}
+
+/// A batch of changes with one [`FileChange`] per file.
+#[derive(Default)]
+pub struct PlannedChanges {
+    pub files: BTreeMap<PathKey, FileChange>,
+    /// The paths that turned out to be folders. Their files were scanned.
+    pub folders: Vec<PathKey>,
+}
+
+/// Plan a change of the saved file at `path` and keep its unsaved edit.
+fn change_disk(
+    files: &mut BTreeMap<PathKey, FileChange>,
+    sources: &SourceSnapshot,
+    path: &PathKey,
+    disk: DiskChange,
+) {
+    let file = files.entry(path.clone()).or_insert_with(|| FileChange {
+        overlay: sources.overlay(path).cloned(),
+        disk: None,
+    });
+    file.disk = Some(disk);
+}
+
+pub enum DiskChange {
+    Save,
+    /// The contents of a saved file that was already read.
+    Observed(SourceContent, FsMetadata),
+    Remove,
+    /// A folder scan no longer found this file.
+    Gone,
+    /// A folder changed. Scripts that read from it have to be resolved again,
+    /// even if no pack file changed.
+    Directory,
 }
 
 impl BuildChange {
@@ -58,7 +99,6 @@ impl BuildChange {
             | Self::Directory(path)
             | Self::EditorOverlay { path, .. }
             | Self::SharedOverlay { path, .. }
-            | Self::BinaryOverlay { path, .. }
             | Self::EditorOverlayRemoval(path) => path,
         }
     }
@@ -84,9 +124,9 @@ impl TryFrom<salp_protocol::SessionChange> for BuildChange {
                     path: path.into(),
                     source: source.ok_or("Text overlay requires source")?,
                 },
-                ChangeKind::BinaryOverlay => Self::BinaryOverlay {
+                ChangeKind::BinaryOverlay => Self::SharedOverlay {
                     path: path.into(),
-                    bytes: bytes.ok_or("Binary overlay requires bytes")?,
+                    source: bytes.ok_or("Binary overlay requires bytes")?.into(),
                 },
                 ChangeKind::OverlayRemove => Self::EditorOverlayRemoval(path.into()),
             },
@@ -111,28 +151,25 @@ impl From<BuildDelta> for salp_protocol::SourceDelta {
 
 /// Host-facing project session.
 ///
-/// Stages source changes for the next build. The inner [`BuildHost`] keeps
-/// the source store, discovery, loader prep, permits and output commits.
+/// Collects source changes for the next build. The inner [`BuildHost`] stores
+/// the snapshot, runs the builds and commits their output.
 pub struct ProjectBuildHost {
-    inner: BuildHost,
+    pub(crate) inner: BuildHost,
     pending_changes: BTreeSet<PathKey>,
     /// A successful full saved-source read certifies this revision once.
     verified_saved_revision: Option<u64>,
     warning_free: bool,
     /// What [`Self::effective_outputs`] last listed, and for which argument.
     outputs: (bool, salp_source::OutputList),
-    /// When the full build being prepared began reading sources; its commit stamps it.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    stamp_read_started: Option<u128>,
     /// Whether a fresh session's first build may be skipped by metadata. A
     /// skipped build leaves no dependency graph or effective outputs, which
     /// editor sessions serve.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     reuse_unread: bool,
-    /// The partial build being prepared, and when it began reading sources;
-    /// its commit records it.
+    /// The plan of a partial build, whose result still has to be merged into
+    /// the previous graph.
     #[cfg(not(target_arch = "wasm32"))]
-    pending_partial: Option<(crate::build::partial::PartialPlan, Option<u128>)>,
+    pending_partial: Option<crate::build::partial::PartialPlan>,
 }
 
 impl ProjectBuildHost {
@@ -154,7 +191,6 @@ impl ProjectBuildHost {
             verified_saved_revision: None,
             warning_free: false,
             outputs: Default::default(),
-            stamp_read_started: None,
             #[cfg(not(target_arch = "wasm32"))]
             pending_partial: None,
             reuse_unread: true,
@@ -178,7 +214,6 @@ impl ProjectBuildHost {
                 verified_saved_revision: None,
                 warning_free: stats.warnings.is_empty(),
                 outputs: Default::default(),
-                stamp_read_started: None,
                 #[cfg(not(target_arch = "wasm32"))]
                 pending_partial: None,
                 reuse_unread: true,
@@ -192,21 +227,23 @@ impl ProjectBuildHost {
     ///
     /// Operations for the same path are resolved in batch order before the
     /// atomic workspace apply (e.g. `Remove` then `Upsert` restores disk;
-    /// `EditorOverlay` then disk `Upsert` clears the overlay).
+    /// `EditorOverlay` then disk `Upsert` clears the overlay). A changed folder
+    /// only updates the saved contents of its files. Their unsaved edits stay.
     pub async fn apply_changes(
         &mut self,
         changes: &[BuildChange],
     ) -> Result<BuildDelta, BuildError> {
-        self.apply_changes_inner(changes, false).await
+        let planned = self.plan_changes(changes, None, false, |_| false).await?;
+        self.apply_files(planned.files).await
     }
 
-    /// Refresh saved pack contents even when size and modification time match.
-    /// Explicit saved builds cannot rely on filesystem timestamp precision or a
-    /// watcher event. Identical contents retain their source and query identity.
+    /// Read all saved pack files again, even if their size and modification
+    /// time are the same. Builds of saved files can't rely on watcher events or
+    /// precise timestamps. Files with equal contents keep their revision.
     pub async fn refresh_saved_sources(&mut self) -> Result<BuildDelta, BuildError> {
-        let delta = self
-            .apply_changes_inner(&[BuildChange::Directory(Utf8PathBuf::new())], true)
-            .await?;
+        let root = BuildChange::Directory(Utf8PathBuf::new());
+        let planned = self.plan_changes(&[root], None, true, |_| false).await?;
+        let delta = self.apply_files(planned.files).await?;
         if delta.changed.is_empty() && self.pending_changes.is_empty() {
             self.verified_saved_revision = Some(self.revision());
         }
@@ -221,212 +258,178 @@ impl ProjectBuildHost {
         }
     }
 
-    async fn apply_changes_inner(
+    /// Combine `changes` into one [`FileChange`] per file and expand folders.
+    /// With `fresh`, files in folders are read even if their metadata is
+    /// unchanged. Folders for which `staged` returns `true` are left to the
+    /// compiler of that pack. Changed files are also invalidated in
+    /// `workspace`.
+    pub async fn plan_changes(
         &mut self,
         changes: &[BuildChange],
-        reread_sources: bool,
-    ) -> Result<BuildDelta, BuildError> {
+        workspace: Option<&WorkspaceSources>,
+        fresh: bool,
+        staged: impl Fn(&Utf8Path) -> bool,
+    ) -> Result<PlannedChanges, BuildError> {
+        use DiskChange::*;
+        // Reset this first, so that it stays reset if a folder scan fails.
         self.verified_saved_revision = None;
-        enum PathOp {
-            Overlay(SourceContent),
-            OverlayRemoval,
-            Remove,
-            DiskUpsert,
-        }
-
-        let mut changed = BTreeSet::new();
-        let mut ordered: Vec<(Utf8PathBuf, PathOp)> = Vec::new();
-
+        let PlannedChanges {
+            mut files,
+            mut folders,
+        } = PlannedChanges::default();
+        // A new folder is often reported together with the folders in it.
+        let mut scanned = Vec::<&Utf8Path>::new();
         for change in changes {
-            match change {
-                BuildChange::Directory(path) => {
-                    let packs = self.inner.exclusions.ignore().pack_sources();
-                    let expanded = if packs.contains(path) || packs.has_root_under(path) {
-                        if reread_sources {
-                            self.inner.directory_changes_with_fresh_reads(path).await?
-                        } else {
-                            self.inner.directory_changes(path).await?
-                        }
-                    } else {
-                        // Watchers report a vanished file as a directory too.
-                        // Outside the packs only revisit imports we captured.
-                        for (file, _) in self
-                            .inventory()
-                            .range(PathKey::from(path)..)
-                            .take_while(|(file, _)| file.starts_with(path))
-                        {
-                            if self.inner.graph.imported_by(file).next().is_some() {
-                                changed.insert(file.clone().into_path_buf());
-                            }
-                        }
-                        Vec::new()
-                    };
-                    // Keep the directory event even when pack discovery finds no
-                    // changed files: script resolution observes npm directories,
-                    // missing candidates and deleted trees outside pack roots.
-                    if !self
-                        .inner
-                        .capture()
-                        .script_affected_entries(std::slice::from_ref(path))
-                        .is_empty()
-                    {
-                        changed.insert(path.clone());
+            let path = change.path();
+            let inputs = self.inner.record.inputs();
+            let compiled = staged(path);
+            // If there are known files below a saved or removed path, it was a
+            // folder. For compiled packs, only their compiler knows that.
+            let was_folder = !compiled
+                && matches!(change, BuildChange::Upsert(_) | BuildChange::Remove(_))
+                && inputs.any_source_below(&salp_fs::canonical_path_str(path.as_str()));
+            let is_folder = match change {
+                BuildChange::Directory(_) => true,
+                BuildChange::Upsert(_) => was_folder && self.inner.source_fs.is_dir(path).await?,
+                _ => false,
+            };
+            if is_folder {
+                if let Some(root) = workspace {
+                    root.invalidate(path);
+                }
+                folders.push(path.into());
+                // For compiled packs, their compiler finds out what changed.
+                if !compiled && !scanned.iter().any(|folder| path.starts_with(folder)) {
+                    for (file, disk) in self.inner.scan_directory(path, fresh).await? {
+                        change_disk(&mut files, &inputs.view, &file, disk);
                     }
-                    for entry in expanded {
-                        ordered.push((entry.clone(), PathOp::DiskUpsert));
-                        changed.insert(entry);
-                    }
+                    scanned.push(path);
                 }
-                BuildChange::EditorOverlay { path, source } => {
-                    ordered.push((
-                        path.clone(),
-                        PathOp::Overlay(SourceContent::from(source.as_str())),
-                    ));
-                    changed.insert(path.clone());
+                if inputs.path_affects_script(path) {
+                    files.entry(path.into()).or_insert(Directory.into());
                 }
-                BuildChange::SharedOverlay { path, source } => {
-                    ordered.push((
-                        path.clone(),
-                        PathOp::Overlay(SourceContent::Text(source.clone())),
-                    ));
-                    changed.insert(path.clone());
-                }
-                BuildChange::BinaryOverlay { path, bytes } => {
-                    ordered.push((
-                        path.clone(),
-                        PathOp::Overlay(SourceContent::from(bytes.clone())),
-                    ));
-                    changed.insert(path.clone());
-                }
-                BuildChange::EditorOverlayRemoval(path) => {
-                    ordered.push((path.clone(), PathOp::OverlayRemoval));
-                    changed.insert(path.clone());
-                }
-                BuildChange::Remove(path) => {
-                    ordered.push((path.clone(), PathOp::Remove));
-                    changed.insert(path.clone());
-                }
-                BuildChange::Upsert(path) => {
-                    ordered.push((path.clone(), PathOp::DiskUpsert));
-                    changed.insert(path.clone());
-                }
-            }
-        }
-
-        // A save replaces both the disk source and any earlier overlay.
-        // Editor changes after it affect only the overlay.
-        #[derive(Default)]
-        struct Pending {
-            disk: Option<PathOp>,
-            editor: Option<PathOp>,
-        }
-        let mut final_ops = BTreeMap::<PathKey, Pending>::new();
-        for (path, op) in ordered {
-            let pending = final_ops.entry(PathKey::from(path)).or_default();
-            match op {
-                PathOp::DiskUpsert | PathOp::Remove => {
-                    pending.disk = Some(op);
-                    pending.editor = None;
-                }
-                PathOp::OverlayRemoval if pending.disk.is_some() => pending.editor = None,
-                PathOp::Overlay(_) | PathOp::OverlayRemoval => pending.editor = Some(op),
-            }
-        }
-
-        // A case-only rename drops the old saved spelling even if the
-        // editor still has an unsaved buffer under that name.
-        let observed = final_ops
-            .iter()
-            .filter(|(_, pending)| matches!(pending.disk, Some(PathOp::DiskUpsert)))
-            .map(|(path, _)| path);
-        for path in self.inner.respelled_sources(observed).await? {
-            changed.insert(path.clone().into_path_buf());
-            let pending = final_ops.entry(path.clone()).or_default();
-            if pending.editor.is_none()
-                && pending.disk.is_none()
-                && self.inner.capture.has_overlay(&path)
-            {
-                pending.editor = self
-                    .inner
-                    .capture
-                    .effective_source(&path)
-                    .map(PathOp::Overlay);
-            }
-            pending.disk = Some(PathOp::Remove);
-        }
-
-        let mut workspace_changes = Vec::new();
-        let mut disk_states = Vec::new();
-
-        for (path, pending) in final_ops {
-            for op in pending.disk.into_iter().chain(pending.editor) {
-                let path = path.clone();
-                match op {
-                    PathOp::Overlay(source) => {
-                        workspace_changes.push(SharedProjectChange::EditorOverlay {
-                            path: path.into_path_buf(),
-                            source,
-                        });
-                    }
-                    PathOp::OverlayRemoval => {
-                        workspace_changes.push(SharedProjectChange::EditorOverlayRemoval(
-                            path.into_path_buf(),
-                        ));
-                    }
-                    PathOp::Remove => {
-                        workspace_changes.push(SharedProjectChange::Remove(path.into_path_buf()));
-                    }
-                    PathOp::DiskUpsert => {
-                        // Disk observation is authoritative over any earlier overlay
-                        // in this batch or a retained editor buffer.
-                        workspace_changes.push(SharedProjectChange::EditorOverlayRemoval(
-                            path.clone().into_path_buf(),
-                        ));
-                        // The time from before the read: a later save must show.
-                        match self.inner.source_fs.read_with_metadata(&path).await {
-                            Ok((bytes, metadata)) => {
-                                let file_state = source_state_from_bytes(&bytes, Some(&metadata));
-                                workspace_changes.push(SharedProjectChange::Upsert {
-                                    path: path.clone().into_path_buf(),
-                                    source: SourceContent::from(bytes),
-                                });
-                                disk_states.push((path, Some(file_state)));
-                            }
-                            Err(salp_fs::FsError::NotFound { .. }) => {
-                                workspace_changes.push(SharedProjectChange::Remove(
-                                    path.clone().into_path_buf(),
-                                ));
-                                disk_states.push((path, None));
-                            }
-                            Err(error) => return Err(error.into()),
-                        }
-                    }
-                }
-            }
-        }
-        let sources = &mut self.inner.capture;
-        sources.apply_source_changes(workspace_changes);
-        for (path, file_state) in disk_states {
-            if sources.has_overlay(&path) {
                 continue;
             }
-            match file_state {
-                Some(file_state) => sources.set_file_state(path.into_path_buf(), file_state),
-                None => sources.remove_file_state(&path),
+
+            if was_folder {
+                // The files in it are gone.
+                for child in self.inner.sources_within(path) {
+                    change_disk(&mut files, &inputs.view, child, Remove);
+                }
+            }
+
+            let file = files.entry(PathKey::from(path)).or_default();
+            if matches!(file.disk, Some(Directory)) {
+                file.disk = None;
+            }
+            file.overlay = match change {
+                BuildChange::Upsert(_) => {
+                    file.disk = Some(Save);
+                    None
+                }
+                BuildChange::Remove(_) => {
+                    file.disk = Some(Remove);
+                    None
+                }
+                BuildChange::EditorOverlayRemoval(_) => None,
+                BuildChange::EditorOverlay { source, .. } => Some(SourceContent::Text(
+                    workspace
+                        .and_then(|root| root.equal_text(path, source))
+                        .unwrap_or_else(|| source.as_str().into()),
+                )),
+                BuildChange::SharedOverlay { source, .. } => Some(source.clone()),
+                BuildChange::Directory(_) => unreachable!(),
+            };
+        }
+        if let Some(root) = workspace {
+            for (path, file) in &files {
+                match file.disk {
+                    Some(Save) => root.invalidate(path),
+                    Some(Remove) => root.forget(path),
+                    _ => {}
+                }
             }
         }
-        if !changed.is_empty() {
-            self.pending_changes
-                .extend(changed.iter().map(PathKey::from));
+        Ok(PlannedChanges { files, folders })
+    }
+
+    /// Apply planned changes. All saves are read first, so that a failed read
+    /// leaves the session unchanged. Each file is hashed once, even if it has
+    /// both a save and an overlay.
+    pub async fn apply_files(
+        &mut self,
+        mut files: BTreeMap<PathKey, FileChange>,
+    ) -> Result<BuildDelta, BuildError> {
+        use DiskChange::*;
+        if files.is_empty() {
+            return Ok(BuildDelta {
+                changed: Vec::new(),
+                revision: self.revision(),
+            });
         }
+        let observed = files
+            .iter()
+            .filter(|(_, file)| matches!(file.disk, Some(Save | Observed(..))))
+            .map(|(path, _)| path);
+        for path in self.inner.respelled_sources(observed).await? {
+            // `path` is the old spelling of a file that was only renamed in
+            // case. The editor still uses it.
+            let sources = &self.inner.record.inputs().view;
+            change_disk(&mut files, sources, &path, Remove);
+        }
+
+        let fs = self.inner.source_fs.as_ref();
+        for (path, file) in &mut files {
+            if !matches!(file.disk, Some(Save)) {
+                continue;
+            }
+            let read = match fs.read_shared_source(path).await {
+                Ok(Some(shared)) => Ok(shared),
+                Ok(None) => fs
+                    .read_with_metadata(path)
+                    .await
+                    .map(|(bytes, metadata)| (bytes.into(), metadata)),
+                Err(error) => Err(error),
+            };
+            file.disk = Some(match read {
+                Ok((source, meta)) => Observed(source, meta),
+                Err(salp_fs::FsError::NotFound { .. }) => Remove,
+                Err(error) => return Err(error.into()),
+            });
+        }
+
+        let inputs = self.inner.record.change_inputs();
+        let mut changed = Vec::with_capacity(files.len());
+        for (path, file) in files {
+            self.pending_changes.insert(path.clone());
+            if !matches!(file.disk, Some(Directory)) {
+                let metadata = match file.disk {
+                    Some(Observed(source, metadata)) => {
+                        inputs.view.set_saved(&path, Some(source));
+                        file.overlay.is_none().then_some(metadata)
+                    }
+                    Some(Remove | Gone) => {
+                        inputs.view.set_saved(&path, None);
+                        None
+                    }
+                    None => None,
+                    _ => unreachable!("all saves were read"),
+                };
+                inputs.view.set_overlay(&path, file.overlay);
+                inputs.refresh_state(&path, metadata.as_ref());
+            }
+            changed.push(path.into_path_buf());
+        }
+        inputs.view.revision += 1;
+        changed.sort_unstable();
         Ok(BuildDelta {
-            changed: changed.into_iter().collect(),
+            changed,
             revision: self.revision(),
         })
     }
 
     pub fn revision(&self) -> u64 {
-        self.inner.capture.revision()
+        self.inner.record.inputs().revision()
     }
 
     /// Bind the host session id used by output commit permits.
@@ -488,8 +491,10 @@ impl ProjectBuildHost {
         // the workspace owner's, so a consumer compares it by pointer.
         let read = |path: &Utf8Path| {
             self.inner
-                .capture
-                .effective_source(path)?
+                .record
+                .inputs()
+                .view
+                .content(path)?
                 .revision()
                 .cloned()
         };
@@ -561,7 +566,7 @@ impl ProjectBuildHost {
     }
 
     /// Rebind a build after its on-disk configuration changes, restoring the
-    /// overlay lane supplied by the session.
+    /// overlays of the session.
     /// Keep the session identity and advance its revision so permits issued for
     /// the previous configuration cannot authorize the next build's outputs.
     pub async fn reopen_saved_sources(
@@ -587,18 +592,19 @@ impl ProjectBuildHost {
         }
         inner.set_output_session_id(self.output_session_id().to_owned());
         inner.cache = self.inner.cache.reopened(inner.options.mode);
-        inner.capture.continue_revision(self.revision());
-        inner
-            .capture
-            .apply_source_changes(overlays.into_iter().map(|(path, source)| {
-                SharedProjectChange::EditorOverlay {
-                    path: path.into_path_buf(),
-                    source,
-                }
-            }));
+        let inputs = inner.record.change_inputs();
+        inputs.continue_revision(self.revision());
+        for (path, source) in overlays {
+            inputs.view.set_overlay(&path, Some(source));
+            inputs.refresh_state(&path, None);
+        }
         self.pending_changes.clear();
         self.verified_saved_revision = None;
         self.warning_free = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.pending_partial = None;
+        }
         self.inner = inner;
         Ok(())
     }
@@ -609,37 +615,31 @@ impl ProjectBuildHost {
     /// [`Self::apply_changes`] paths for a partial rebuild or runs a full build.
     pub async fn build(&mut self, pipeline: &dyn BuildPipeline) -> Result<BuildStats, BuildError> {
         if self.can_reuse_verified_graph(pipeline) {
-            return self
-                .publish(pipeline, |permit| async move { Ok(permit) })
-                .await;
+            return self.publish(pipeline).await;
         }
         self.verified_saved_revision = None;
         // A partial cold build prepares first, so outputs that collide with
         // ones it didn't rebuild are caught before anything is written.
         #[cfg(not(target_arch = "wasm32"))]
         if self.may_build_partially() {
-            return self
-                .publish(pipeline, |permit| async move { Ok(permit) })
-                .await;
+            return self.publish(pipeline).await;
         }
         let partial = self.inner.is_warmed() && !self.pending_changes.is_empty();
         let previous_warning_free = self.warning_free;
         self.warning_free = false;
-        let stats = if self.inner.is_warmed() && !self.pending_changes.is_empty() {
+        let stats = if partial {
             let changed = self
                 .pending_changes
                 .iter()
                 .map(|path| path.to_path_buf())
                 .collect::<Vec<_>>();
-            self.rebuild(&changed, pipeline).await?.stats
+            self.inner.rebuild(&changed, pipeline).await?.stats
         } else {
             #[cfg(not(target_arch = "wasm32"))]
-            let started = self.begin_stamped_build(pipeline).await;
+            self.clear_stamp(pipeline).await;
             let stats = self.inner.build(pipeline).await?;
             #[cfg(not(target_arch = "wasm32"))]
-            if let Some(started) = started {
-                crate::build::stamp::record_session(&self.inner, pipeline, &stats, started).await;
-            }
+            crate::build::stamp::record_session(&self.inner, pipeline, &stats).await;
             stats
         };
         self.pending_changes.clear();
@@ -647,26 +647,12 @@ impl ProjectBuildHost {
         Ok(stats)
     }
 
-    /// Prepare outputs, run `permit_gate`, then publish.
-    ///
-    /// Only called from [`Self::build`] with an identity-passthrough gate.
-    /// Browser and service hosts use [`Self::prepare_build`] /
-    /// [`Self::commit_build`] for the external permit protocol.
-    async fn publish<G, Fut>(
-        &mut self,
-        pipeline: &dyn BuildPipeline,
-        permit_gate: G,
-    ) -> Result<BuildStats, BuildError>
-    where
-        G: FnOnce(salp_protocol::CommitPermit) -> Fut,
-        Fut: std::future::Future<Output = Result<salp_protocol::CommitPermit, BuildError>>,
-    {
+    async fn publish(&mut self, pipeline: &dyn BuildPipeline) -> Result<BuildStats, BuildError> {
         let (stats, permit) = self.prepare_build_checked(pipeline).await?;
-        let Some(permit) = permit else {
-            return Ok(stats);
-        };
-        let permit = permit_gate(permit).await?;
-        self.commit_build(permit, pipeline).await
+        match permit {
+            Some(permit) => self.commit_build(permit, pipeline).await,
+            None => Ok(stats),
+        }
     }
 
     fn can_reuse_verified_graph(&self, pipeline: &dyn BuildPipeline) -> bool {
@@ -689,7 +675,10 @@ impl ProjectBuildHost {
         // re-check ownership without writing anything.
         let permit = match permit {
             Some(permit) => permit,
-            None => self.pending_permit(&mut stats)?,
+            None => {
+                self.inner.ensure_pending_output(&mut stats);
+                self.pending_permit()?
+            }
         };
         Ok((stats, permit))
     }
@@ -726,15 +715,17 @@ impl ProjectBuildHost {
             };
             self.drop_pending_partial();
             match check {
-                StampCheck::Reused(stats) => return Ok((*stats, None)),
+                StampCheck::Reused(stats) => {
+                    self.inner.discard_pending_output();
+                    self.inner.record.change_inputs();
+                    return Ok((*stats, None));
+                }
                 StampCheck::Changed { recorded, changed } => {
-                    if let Some(mut stats) =
-                        self.prepare_partial(pipeline, recorded, changed).await?
-                    {
+                    if let Some(stats) = self.prepare_partial(pipeline, recorded, changed).await? {
                         self.pending_changes.clear();
                         self.warning_free = false;
                         self.verified_saved_revision = None;
-                        let permit = self.pending_permit(&mut stats)?;
+                        let permit = self.pending_permit()?;
                         return Ok((stats, Some(permit)));
                     }
                 }
@@ -747,10 +738,8 @@ impl ProjectBuildHost {
         let previous_warning_free = self.warning_free;
         self.warning_free = false;
         self.verified_saved_revision = None;
-        let mut stats = if reuse_verified {
-            self.inner
-                .prepare_verified_outputs(self.revision(), pipeline)
-                .await?
+        let stats = if reuse_verified {
+            self.inner.prepare_verified_outputs(pipeline).await?
         } else if self.inner.is_warmed() && !self.pending_changes.is_empty() {
             let changed = self
                 .pending_changes
@@ -760,23 +749,17 @@ impl ProjectBuildHost {
             self.inner.prepare_rebuild(&changed, pipeline).await?.stats
         } else {
             #[cfg(not(target_arch = "wasm32"))]
-            {
-                self.stamp_read_started = self.begin_stamped_build(pipeline).await;
-            }
+            self.clear_stamp(pipeline).await;
             self.inner.prepare(pipeline).await?
         };
         self.pending_changes.clear();
         self.warning_free = (!partial || previous_warning_free) && stats.warnings.is_empty();
-        let permit = self.pending_permit(&mut stats)?;
+        let permit = self.pending_permit()?;
         Ok((stats, Some(permit)))
     }
 
-    fn pending_permit(
-        &mut self,
-        stats: &mut BuildStats,
-    ) -> Result<salp_protocol::CommitPermit, BuildError> {
-        self.inner.ensure_pending_output(stats);
-        self.inner.take_pending_output_identity().ok_or_else(|| {
+    fn pending_permit(&self) -> Result<salp_protocol::CommitPermit, BuildError> {
+        self.inner.record.permit().cloned().ok_or_else(|| {
             BuildError::Other("Prepare finished without a pending output commit".into())
         })
     }
@@ -811,31 +794,28 @@ impl ProjectBuildHost {
         permit: salp_protocol::CommitPermit,
         pipeline: &dyn BuildPipeline,
     ) -> Result<BuildStats, BuildError> {
-        if !self.pending_changes.is_empty() {
-            return Err(BuildError::StaleRevision {
-                session: permit.session,
-                revision: permit.revision,
-            });
-        }
         let gate = OutputCommitPermit::new(permit, || {
             pipeline
                 .registry()
                 .check_cancelled()
                 .map_err(BuildError::from)
         });
+        #[cfg(not(target_arch = "wasm32"))]
+        let uncached = self
+            .inner
+            .pending_output
+            .as_ref()
+            .is_some_and(|p| p.rewrite);
         let mut stats = self.inner.commit_pending_output(&gate).await?;
         self.inner.flush_profiled_cache(&mut stats).await;
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some((plan, started)) = self.pending_partial.take() {
-            if let Some(started) = started {
-                crate::build::partial::record_partial(&self.inner, pipeline, &stats, plan, started)
-                    .await;
-            }
+        if let Some(plan) = self.pending_partial.take() {
+            crate::build::partial::record_partial(&self.inner, pipeline, &stats, plan).await;
             // The graph holds only what this build loaded: the next build starts over.
             self.inner.mark_cold();
             self.warning_free = false;
-        } else if let Some(started) = self.stamp_read_started.take() {
-            crate::build::stamp::record_session(&self.inner, pipeline, &stats, started).await;
+        } else if !uncached {
+            crate::build::stamp::record_session(&self.inner, pipeline, &stats).await;
         }
         Ok(stats)
     }
@@ -864,10 +844,7 @@ impl ProjectBuildHost {
     /// don't hold every output, and while edits or a prepared build haven't
     /// been committed yet.
     pub fn built_files(&self) -> Option<BTreeMap<String, salp_fs::SharedSource>> {
-        if !self.pending_changes.is_empty() {
-            return None;
-        }
-        self.inner.built_files(self.revision()).map(|files| {
+        self.inner.built_files().map(|files| {
             files
                 .iter()
                 .map(|(path, bytes)| (path.as_str().to_owned(), bytes.clone()))
@@ -882,7 +859,7 @@ impl ProjectBuildHost {
         self.reuse_unread
             && !self.inner.is_warmed()
             && self.pending_changes.is_empty()
-            && self.inner.capture.overlays().is_empty()
+            && !self.inner.record.inputs().view.has_overlays()
     }
 
     /// Prepare a fresh session's first build when only some sources changed
@@ -910,7 +887,7 @@ impl ProjectBuildHost {
         else {
             return Ok(None);
         };
-        let started = self.begin_stamped_build(pipeline).await;
+        self.clear_stamp(pipeline).await;
         // Confirm modification times while preparing. Preparation reloads
         // ownership, so only transfer observations for the same records.
         let output_fs = self.inner.output_fs.clone();
@@ -932,83 +909,55 @@ impl ProjectBuildHost {
             return Ok(None);
         }
         self.inner.cache.observe_matching(observed);
-        self.pending_partial = Some((plan, started));
+        self.pending_partial = Some(plan);
         Ok(Some(stats))
     }
 
-    /// The sources the last full build read. Those modified within the
-    /// timestamp margin before `read_started_ns` are recorded as unverified, so
-    /// they count as changed next time. `None` with unsaved edits, or when what
-    /// a loader or a script found outside the packs can't be checked again.
+    /// The sources that the last build read, to check later whether an export
+    /// is still current. `None` unless that build was complete and committed.
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn trusted_sources(
         &self,
         pipeline: &dyn BuildPipeline,
-        read_started_ns: u128,
     ) -> Option<crate::TrustedSources> {
-        crate::build::stamp::trusted_sources(&self.inner, pipeline, read_started_ns).await
-    }
-
-    /// Before a full build: drop the old stamp, which must not describe outputs
-    /// a failed build may have changed, and note when reading began.
-    #[cfg(not(target_arch = "wasm32"))]
-    async fn begin_stamped_build(&self, pipeline: &dyn BuildPipeline) -> Option<u128> {
-        if !crate::build::stamp::applies(&self.inner.options, pipeline) {
+        if !self.inner.is_warmed()
+            || self.inner.pending_output.is_some()
+            || !self.inner.built.complete
+        {
             return None;
         }
-        crate::build::stamp::clear(self.inner.source_fs.as_ref(), &self.inner.options).await;
-        Some(crate::build::stamp::now_ns())
+        let files = self.inner.record.inputs().file_states();
+        let discovered = |path: &Utf8Path| files.get(path).is_some();
+        crate::build::stamp::trusted_sources(&self.inner, pipeline, &discovered).await
     }
 
-    /// Apply build changes and sync the shared workspace owner in one step.
-    ///
-    /// Disk upserts/removes/directories invalidate retained reads; removals forget
-    /// saved entries; overlays are republished under `owner`.
-    pub async fn apply_workspace_changes(
+    /// Delete the stamp before outputs change, because a failed build may leave
+    /// other outputs than the stamp describes.
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn clear_stamp(&self, pipeline: &dyn BuildPipeline) {
+        if crate::build::stamp::applies(&self.inner.options, pipeline) {
+            crate::build::stamp::clear(self.inner.source_fs.as_ref(), &self.inner.options).await;
+        }
+    }
+
+    /// Apply changes and share the overlays of this session with `sources`.
+    #[cfg(test)]
+    async fn apply_workspace_changes(
         &mut self,
         changes: &[BuildChange],
         sources: &WorkspaceSources,
         owner: &str,
     ) -> Result<BuildDelta, BuildError> {
-        if changes.is_empty() {
-            return Ok(BuildDelta {
-                changed: Vec::new(),
-                revision: self.revision(),
-            });
-        }
-        for change in changes {
-            match change {
-                BuildChange::Upsert(path) | BuildChange::Directory(path) => {
-                    sources.invalidate(path)
-                }
-                // Reading a file that is there again brings it back.
-                BuildChange::Remove(path) => sources.forget(path),
-                _ => {}
-            }
-        }
-        // An overlay the editor already published for this root shares its
-        // allocation (and so its parse) instead of a copy of the wire text.
-        let shared = changes
-            .iter()
-            .map(|change| match change {
-                BuildChange::EditorOverlay { path, source } => sources
-                    .equal_text(path, source)
-                    .map(|source| BuildChange::SharedOverlay {
-                        path: path.clone(),
-                        source,
-                    })
-                    .unwrap_or_else(|| change.clone()),
-                change => change.clone(),
-            })
-            .collect::<Vec<_>>();
-        let delta = self.apply_changes(&shared).await?;
-        let edited = delta.changed.iter().map(|path| {
-            let path = PathKey::from(path);
-            let overlay = self.inner.capture.overlay(&path);
-            (path, overlay)
-        });
-        sources.update_overlays(owner, edited);
+        let planned = self
+            .plan_changes(changes, Some(sources), false, |_| false)
+            .await?;
+        let delta = self.apply_files(planned.files).await?;
+        self.share_overlays(sources, owner);
         Ok(delta)
+    }
+
+    pub fn share_overlays(&self, sources: &WorkspaceSources, owner: &str) {
+        sources.share_overlays(owner, &self.inner.record.inputs().view);
     }
 
     pub async fn update_config(
@@ -1021,8 +970,8 @@ impl ProjectBuildHost {
         // Language indexes are owned by language consumers, not build sessions.
         self.verified_saved_revision = None;
         self.warning_free = false;
-        let checkpoint = self.inner.capture.checkpoint_sources();
-        self.inner.capture.reset_saved_sources();
+        let checkpoint = self.inner.record.inputs().checkpoint_sources();
+        self.inner.record.change_inputs().reset_saved_sources();
         match self.inner.update_config(config, pipeline).await {
             Ok(stats) => {
                 self.pending_changes.clear();
@@ -1030,15 +979,18 @@ impl ProjectBuildHost {
                 Ok(stats)
             }
             Err(error) => {
-                self.inner.capture.restore_sources(&checkpoint);
+                self.inner
+                    .record
+                    .change_inputs()
+                    .restore_sources(&checkpoint);
                 Err(error)
             }
         }
     }
 
-    /// Switch development/release without reopening the session. Sources,
-    /// overlays and the build database stay; the next build or prepare runs
-    /// in full against `output_fs`, the new mode's output folder.
+    /// Switch between debug and production builds without reopening the
+    /// session. The captured sources are kept, and the next build is a full one
+    /// that writes to `output_fs`.
     pub async fn set_mode(&mut self, mode: BuildMode, output_fs: Arc<dyn ProjectFs>) {
         if self.inner.options.mode == mode {
             return;
@@ -1096,38 +1048,46 @@ impl ProjectBuildHost {
         self.inner.config()
     }
 
-    /// Expand a directory watch event into concrete pack-relative source paths.
+    /// The saved files in the folder `path` that changed since they were read.
     pub async fn directory_changes(&self, path: &Utf8Path) -> Result<Vec<Utf8PathBuf>, BuildError> {
-        self.inner.directory_changes(path).await
+        let changes = self.inner.scan_directory(path, false).await?;
+        Ok(changes.into_keys().map(PathKey::into_path_buf).collect())
     }
 
     pub fn inventory(&self) -> &BTreeMap<PathKey, ProjectFileState> {
-        self.inner.capture.file_states().as_map()
+        self.inner.record.inputs().file_states().as_map()
     }
 
     /// Editor overlays owned by this build session.
     pub fn overlays(&self) -> BTreeMap<PathKey, SourceContent> {
-        self.inner.capture.overlays()
+        self.inner.record.inputs().overlays()
     }
 
     /// UTF-8 source text for `path`, preferring overlays over disk.
     pub fn source(&self, path: &Utf8Path) -> Option<&str> {
-        self.inner.capture.source_text(path)
+        self.inner.record.inputs().source_text(path)
     }
 
     /// The saved contents the session holds for `path`, whatever its overlay.
     pub fn saved_source(&self, path: &Utf8Path) -> Option<SourceContent> {
-        self.inner.capture.disk_source(path)
+        self.inner.record.inputs().view.saved(path).cloned()
+    }
+
+    /// Whether the last build read all files itself, maybe with other contents
+    /// than the changes before it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn read_all_files(&self) -> bool {
+        self.inner.record.inputs().read_started_ns.is_some()
     }
 
     /// Whether `path` currently has an editor overlay.
     pub fn has_overlay(&self, path: &Utf8Path) -> bool {
-        self.inner.capture.has_overlay(path)
+        self.inner.record.inputs().has_overlay(path)
     }
 
-    /// Capture the authoritative effective sources for language/search hosts.
-    pub fn source_snapshot(&self) -> salp_workspace::SourceSnapshot {
-        self.inner.capture.snapshot()
+    /// The sources of this build, with the unsaved edits of this session.
+    pub fn source_snapshot(&self) -> SourceSnapshot {
+        self.inner.record.inputs().snapshot()
     }
 
     /// Wire dependency nodes for the retained module graph (unordered).
@@ -1159,19 +1119,31 @@ impl ProjectBuildHost {
         self.inner.graph().contains(path)
     }
 
-    /// Incremental rebuild for a concrete dirty set.
-    ///
-    /// Prefer staging via [`Self::apply_changes`] then [`Self::build`]. Kept
-    /// public for incremental fixtures that inject dirty paths without FS events.
+    /// Applies the current contents of `changed`, builds them and returns the
+    /// graph changes. Only for tests and benches. Hosts call
+    /// [`Self::apply_changes`] and then [`Self::build`].
     pub async fn rebuild(
         &mut self,
         changed: &[Utf8PathBuf],
         pipeline: &dyn BuildPipeline,
     ) -> Result<RebuildResult, BuildError> {
-        self.verified_saved_revision = None;
+        let mut changes = Vec::with_capacity(changed.len());
+        for path in changed {
+            if self.has_overlay(path) {
+                self.pending_changes.insert(path.into());
+            } else if self.inner.source_fs.is_dir(path).await? {
+                changes.push(BuildChange::Directory(path.clone()));
+            } else {
+                changes.push(BuildChange::Upsert(path.clone()));
+            }
+        }
+        self.apply_changes(&changes).await?;
+        let changed = self.pending_changes.iter().map(|path| path.to_path_buf());
+        let changed = changed.collect::<Vec<_>>();
         let previous_warning_free = self.warning_free;
         self.warning_free = false;
-        let result = self.inner.rebuild(changed, pipeline).await?;
+        let result = self.inner.rebuild(&changed, pipeline).await?;
+        self.pending_changes.clear();
         // A clean incremental slice cannot erase warnings from untouched modules.
         self.warning_free = previous_warning_free && result.stats.warnings.is_empty();
         Ok(result)
@@ -1185,13 +1157,20 @@ mod startup_tests {
     use salp_fs::{FsFuture, MemFs};
     use std::sync::Mutex;
 
-    struct ReadTrackingFs {
+    pub(super) struct ReadTrackingFs {
         inner: MemFs,
         reads: Mutex<Vec<Utf8PathBuf>>,
     }
 
     impl ReadTrackingFs {
-        fn take_reads(&self) -> Vec<Utf8PathBuf> {
+        pub(super) fn with_files(files: &[(&str, &str)]) -> Arc<Self> {
+            Arc::new(Self {
+                inner: MemFs::with_files(files.iter().copied()),
+                reads: Mutex::default(),
+            })
+        }
+
+        pub(super) fn take_reads(&self) -> Vec<Utf8PathBuf> {
             std::mem::take(&mut *self.reads.lock().unwrap())
         }
     }
@@ -1263,11 +1242,253 @@ mod startup_tests {
     }
 
     #[tokio::test]
-    async fn verified_unchanged_build_reuses_graph_but_repairs_tampered_outputs() {
-        let source = Arc::new(ReadTrackingFs {
-            inner: MemFs::with_files([("BP/a.json", r#"{"value":1}"#)]),
-            reads: Mutex::new(Vec::new()),
+    async fn a_build_reads_no_applied_change_again() {
+        let source = ReadTrackingFs::with_files(&[
+            ("BP/a.json", "{}"),
+            (
+                "BP/b.gen.js",
+                "import { value } from '../shared/value.js'; const files = new Collection(); files.add('BP/b.json', { value }); export default files;",
+            ),
+            ("shared/value.js", "export const value = 1;"),
+        ]);
+        let output = Arc::new(MemFs::new());
+        let config = salp_project_config::parse_project_config(
+            r#"{"name":"applied","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":[{"name":"generator","include":["**/*.gen.js"]},"json"]}}}"#,
+        )
+        .unwrap();
+        let options = BuildOptions {
+            targets: salp_project_config::TargetPlan::folder("out"),
+            ..Default::default()
+        };
+        let pipeline = salp_std::BuiltinPipeline::new();
+        let (_, mut session) =
+            ProjectBuildHost::start(source.clone(), output.clone(), &config, options, &pipeline)
+                .await
+                .unwrap();
+        for (path, text) in [
+            ("BP/a.json", r#"{"saved":1}"#),
+            ("shared/value.js", "export const value = 2;"),
+        ] {
+            source.write(path.into(), text.as_bytes()).await.unwrap();
+        }
+        source.take_reads();
+        let changes = [
+            BuildChange::Upsert("BP/a.json".into()),
+            BuildChange::Directory("shared".into()),
+        ];
+        session.apply_changes(&changes).await.unwrap();
+        let mut reads = source.take_reads();
+        reads.sort();
+        assert_eq!(reads, ["BP/a.json", "shared/value.js"]);
+        session.build(&pipeline).await.unwrap();
+        let mut reads = source.take_reads();
+        reads.retain(|path| path.starts_with("BP") || path.starts_with("shared"));
+        assert!(reads.is_empty(), "{reads:?}");
+        for (path, text) in [
+            ("out/BP/a.json", "\"saved\": 1"),
+            ("out/BP/b.json", "\"value\": 2"),
+        ] {
+            let built = output.read(path.into()).await.unwrap();
+            let built = String::from_utf8(built).unwrap();
+            assert!(
+                built.contains(text) || built.contains(&text.replace(' ', "")),
+                "{built}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_folder_that_is_gone_takes_its_files_along_except_unsaved_ones() {
+        for replaced in [false, true] {
+            let source = Arc::new(MemFs::with_files([
+                ("BP/folder/item.json", "{}"),
+                ("BP/folder/open.json", "{}"),
+                ("BP/folder-2/item.json", "{}"),
+            ]));
+            let output = Arc::new(MemFs::new());
+            let config = salp_project_config::parse_project_config(
+                r#"{"name":"folders","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":["json"]}}}"#,
+            )
+            .unwrap();
+            let options = BuildOptions {
+                targets: salp_project_config::TargetPlan::folder("out"),
+                ..Default::default()
+            };
+            let pipeline = salp_std::BuiltinPipeline::new();
+            let (_, mut session) = ProjectBuildHost::start(
+                source.clone(),
+                output.clone(),
+                &config,
+                options,
+                &pipeline,
+            )
+            .await
+            .unwrap();
+            let folder = Utf8PathBuf::from("BP/folder");
+            source.remove_dir_all(&folder).await.unwrap();
+            let change = if replaced {
+                source.write(&folder, b"text").await.unwrap();
+                BuildChange::Upsert(folder)
+            } else {
+                let open = BuildChange::EditorOverlay {
+                    path: "BP/folder/open.json".into(),
+                    source: r#"{"unsaved":1}"#.into(),
+                };
+                session.apply_changes(&[open]).await.unwrap();
+                BuildChange::Remove(folder)
+            };
+            session.apply_changes(&[change]).await.unwrap();
+            session.build(&pipeline).await.unwrap();
+            let built = output.walk_files(Utf8Path::new("out")).await.unwrap();
+            let expected: &[&str] = if replaced {
+                &["out/BP/folder", "out/BP/folder-2/item.json"]
+            } else {
+                &["out/BP/folder/open.json", "out/BP/folder-2/item.json"]
+            };
+            assert_eq!(built, expected);
+        }
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn scanning_a_folder_outside_the_packs_keeps_unsaved_imports() {
+        check_outside_scan("shared").await;
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn scanning_the_project_covers_imports_outside_the_packs() {
+        check_outside_scan("").await;
+    }
+
+    #[cfg(feature = "native")]
+    async fn check_outside_scan(folder: &str) {
+        let project = tempfile::tempdir().unwrap();
+        let source = Arc::new(salp_fs::NativeFs::new(project.path()));
+        let helper = Utf8Path::new("shared/value.js");
+        let generator = "import { value } from '../shared/value.js'; const files = new Collection(); files.add('BP/b.json', { value }); export default files;";
+        for (path, text) in [
+            (Utf8Path::new("BP/b.gen.js"), generator),
+            (helper, "export const value = 1;"),
+        ] {
+            source.write(path, text.as_bytes()).await.unwrap();
+        }
+        let config = salp_project_config::parse_project_config(
+            r#"{"name":"scanned","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":[{"name":"generator","include":["**/*.gen.js"]},"json"]}}}"#,
+        )
+        .unwrap();
+        let pipeline = salp_std::BuiltinPipeline::new();
+        let (_, mut session) = ProjectBuildHost::start(
+            source.clone(),
+            Arc::new(MemFs::new()),
+            &config,
+            BuildOptions::default(),
+            &pipeline,
+        )
+        .await
+        .unwrap();
+        let scan = [BuildChange::Directory(folder.into())];
+        let delta = session.apply_changes(&scan).await.unwrap();
+        assert!(delta.changed.is_empty(), "{delta:?}");
+        let unsaved = "export const value = 2;";
+        let edit = BuildChange::EditorOverlay {
+            path: helper.into(),
+            source: unsaved.into(),
+        };
+        session.apply_changes(&[edit]).await.unwrap();
+        session.build(&pipeline).await.unwrap();
+        let delta = session.apply_changes(&scan).await.unwrap();
+        assert!(delta.changed.is_empty(), "{delta:?}");
+        let saved = "export const value = 3;";
+        source.write(helper, saved.as_bytes()).await.unwrap();
+        session.apply_changes(&scan).await.unwrap();
+        assert_eq!(session.source(helper), Some(unsaved));
+        // Without the unsaved text, the build uses what the scan found.
+        let close = BuildChange::EditorOverlayRemoval(helper.into());
+        session.apply_changes(&[close]).await.unwrap();
+        assert_eq!(session.source(helper), Some(saved));
+        // A folder can take the name of the file.
+        source.remove_file(helper).await.unwrap();
+        source.write(&helper.join("x"), b"{}").await.unwrap();
+        session.apply_changes(&scan).await.unwrap();
+        assert_eq!(session.source(helper), None);
+    }
+
+    #[tokio::test]
+    async fn scanning_covers_saved_files_that_nothing_imports_yet() {
+        let source = Arc::new(MemFs::with_files([("BP/a.json", "{}")]));
+        let config = salp_project_config::parse_project_config(
+            r#"{"name":"scanned","packs":{"behaviorPack":"BP"}}"#,
+        )
+        .unwrap();
+        let output = Arc::new(MemFs::new());
+        let mut session =
+            ProjectBuildHost::open(source.clone(), output, &config, BuildOptions::default())
+                .await
+                .unwrap();
+        let helper = Utf8Path::new("shared/value.js");
+        for (text, change) in [
+            (
+                "export const value = 1;",
+                BuildChange::Upsert(helper.into()),
+            ),
+            ("export const value = 2;", BuildChange::Directory("".into())),
+        ] {
+            source.write(helper, text.as_bytes()).await.unwrap();
+            session.apply_changes(&[change]).await.unwrap();
+            assert_eq!(session.source(helper), Some(text));
+        }
+    }
+
+    #[tokio::test]
+    async fn scanning_a_pack_reads_saves_behind_unsaved_edits() {
+        let [edited, deleted] = ["BP/sub/a.json", "BP/b.json"].map(Utf8Path::new);
+        let source = ReadTrackingFs::with_files(&[
+            (edited.as_str(), r#"{"value":1}"#),
+            (deleted.as_str(), r#"{"value":1}"#),
+        ]);
+        let config = salp_project_config::parse_project_config(
+            r#"{"name":"scanned","packs":{"behaviorPack":"BP"}}"#,
+        )
+        .unwrap();
+        let pipeline = salp_std::BuiltinPipeline::new();
+        let (_, mut session) = ProjectBuildHost::start(
+            source.clone(),
+            Arc::new(MemFs::new()),
+            &config,
+            BuildOptions::default(),
+            &pipeline,
+        )
+        .await
+        .unwrap();
+        let unsaved = r#"{"value":2}"#;
+        let edits = [edited, deleted].map(|path| BuildChange::EditorOverlay {
+            path: path.into(),
+            source: unsaved.into(),
         });
+        session.apply_changes(&edits).await.unwrap();
+        let scan = ["BP", "BP/sub"].map(|folder| BuildChange::Directory(folder.into()));
+        let delta = session.apply_changes(&scan).await.unwrap();
+        assert!(delta.changed.is_empty(), "{delta:?}");
+
+        let saved = r#"{"value":3}"#;
+        source.write(edited, saved.as_bytes()).await.unwrap();
+        source.remove_file(deleted).await.unwrap();
+        source.take_reads();
+        session.apply_changes(&scan).await.unwrap();
+        assert_eq!(source.take_reads(), [edited]);
+        for path in [edited, deleted] {
+            assert_eq!(session.source(path), Some(unsaved));
+            let close = BuildChange::EditorOverlayRemoval(path.into());
+            session.apply_changes(&[close]).await.unwrap();
+        }
+        assert_eq!(session.source(edited), Some(saved));
+        assert_eq!(session.source(deleted), None);
+    }
+
+    #[tokio::test]
+    async fn verified_unchanged_build_reuses_graph_but_repairs_tampered_outputs() {
+        let source = ReadTrackingFs::with_files(&[("BP/a.json", r#"{"value":1}"#)]);
         let output = Arc::new(MemFs::new());
         let config = salp_project_config::parse_project_config(
             r#"{"name":"verified","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":[{"name":"json","include":["**/*.json"]}]}}}"#,
@@ -1504,6 +1725,13 @@ mod startup_tests {
             .0
             .register_encoder("json", Arc::new(CustomEncoder));
         assert!(!session.can_reuse_verified_graph(&overridden));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            assert!(session.trusted_sources(&pipeline).await.is_some());
+            assert!(session.trusted_sources(&different).await.is_none());
+            assert!(session.trusted_sources(&global).await.is_none());
+            assert!(session.trusted_sources(&overridden).await.is_none());
+        }
         session.warning_free = false;
         assert!(!session.can_reuse_verified_graph(&pipeline));
         session
@@ -1547,13 +1775,10 @@ mod startup_tests {
 
     #[tokio::test]
     async fn cold_open_defers_cache_reads_until_build_and_preserves_output_ownership() {
-        let source = Arc::new(ReadTrackingFs {
-            inner: MemFs::with_files([
-                ("BP/a.json", r#"{"value":1}"#),
-                ("BP/stale.json", r#"{"stale":true}"#),
-            ]),
-            reads: Mutex::new(Vec::new()),
-        });
+        let source = ReadTrackingFs::with_files(&[
+            ("BP/a.json", r#"{"value":1}"#),
+            ("BP/stale.json", r#"{"stale":true}"#),
+        ]);
         let output = Arc::new(MemFs::new());
         let config = salp_project_config::parse_project_config(
             r#"{"name":"startup","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":[{"name":"json","include":["**/*.json"]}]}}}"#,
@@ -1632,6 +1857,7 @@ mod startup_tests {
 
 #[cfg(test)]
 mod mutation_order_tests {
+    use super::startup_tests::ReadTrackingFs;
     use super::*;
     use camino::Utf8Path;
     use salp_fs::MemFs;
@@ -1644,6 +1870,79 @@ mod mutation_order_tests {
         }"#,
         )
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn production_replaces_the_last_good_json_after_a_failed_edit_is_fixed() {
+        let path = Utf8Path::new("BP/a.json");
+        let target = Utf8Path::new("out/BP/a.json");
+        let disk = Arc::new(MemFs::with_files([(path.as_str(), r#"{"value":1}"#)]));
+        let output = Arc::new(MemFs::new());
+        let pipeline = salp_std::BuiltinPipeline::new();
+        let (_, mut session) = ProjectBuildHost::start(
+            disk.clone(),
+            output.clone(),
+            &test_config(),
+            BuildOptions {
+                mode: BuildMode::Production,
+                targets: salp_project_config::TargetPlan::folder("out"),
+                ..Default::default()
+            },
+            &pipeline,
+        )
+        .await
+        .unwrap();
+        let saved = [BuildChange::Upsert(path.into())];
+        disk.write(path, b"{").await.unwrap();
+        session.apply_changes(&saved).await.unwrap();
+        assert!(session.build(&pipeline).await.is_err());
+        assert_eq!(output.read(target).await.unwrap(), br#"{"value":1}"#);
+
+        disk.write(path, br#"{ "$schema": "example", "value": 2 }"#)
+            .await
+            .unwrap();
+        session.apply_changes(&saved).await.unwrap();
+        session.build(&pipeline).await.unwrap();
+        assert_eq!(output.read(target).await.unwrap(), br#"{"value":2}"#);
+        session.refresh_saved_sources().await.unwrap();
+        session.build(&pipeline).await.unwrap();
+        assert_eq!(
+            session.built_files().unwrap()[path.as_str()].bytes(),
+            br#"{"value":2}"#
+        );
+    }
+
+    #[tokio::test]
+    async fn verified_production_json_repairs_the_destination_from_built_bytes() {
+        let output = Arc::new(MemFs::new());
+        let pipeline = salp_std::BuiltinPipeline::new();
+        let (_, mut session) = ProjectBuildHost::start(
+            Arc::new(MemFs::with_files([(
+                "BP/a.json",
+                r#"{ "$schema": "example", "value": 1 }"#,
+            )])),
+            output.clone(),
+            &test_config(),
+            BuildOptions {
+                mode: BuildMode::Production,
+                targets: salp_project_config::TargetPlan::folder("out"),
+                ..Default::default()
+            },
+            &pipeline,
+        )
+        .await
+        .unwrap();
+        let built = session.built_files().unwrap();
+        let original = &built["BP/a.json"];
+        assert_eq!(original.bytes(), br#"{"value":1}"#);
+
+        let target = Utf8Path::new("out/BP/a.json");
+        output.write(target, b"tampered").await.unwrap();
+        session.refresh_saved_sources().await.unwrap();
+        assert!(session.can_reuse_verified_graph(&pipeline));
+        session.build(&pipeline).await.unwrap();
+        assert_eq!(output.read(target).await.unwrap(), original.bytes());
+        assert!(session.built_files().unwrap()["BP/a.json"].same(original));
     }
 
     #[tokio::test]
@@ -1741,6 +2040,174 @@ mod mutation_order_tests {
         let (_, permit) = session.prepare_build(&pipeline).await.unwrap(); // full successor
         session.commit_build(permit, &pipeline).await.unwrap();
         assert!(output.read(&a_path).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_build_sees_only_its_edits_and_reveals_the_last_save_on_close() {
+        let path = Utf8Path::new("BP/a.json");
+        let disk = Arc::new(MemFs::with_files([(path.as_str(), "[1]")]));
+        let root = Arc::new(WorkspaceSources::default());
+        let first = SourceContent::from("[2]");
+        root.set_overlays("editor", [(PathKey::from(path), first.clone())].into());
+        let pipeline = salp_std::BuiltinPipeline::new();
+        let (_, mut session) = ProjectBuildHost::start(
+            root.filesystem(disk.clone()),
+            Arc::new(MemFs::new()),
+            &test_config(),
+            BuildOptions::default(),
+            &pipeline,
+        )
+        .await
+        .unwrap();
+        let id = session.inner.graph().file_id(path).unwrap();
+        let initial = session.source_snapshot();
+        assert_eq!(initial.source(path), Some("[1]"));
+        let edit = BuildChange::EditorOverlay {
+            path: path.into(),
+            source: "[2]".into(),
+        };
+        session
+            .apply_workspace_changes(&[edit], &root, "build")
+            .await
+            .unwrap();
+        session.build(&pipeline).await.unwrap();
+        let edited = session.source_snapshot();
+        assert!(edited.content(path).unwrap().same(&first));
+        let module = session.inner.graph().get(path).unwrap();
+        let loaded = module.source_content.json_text().unwrap();
+        assert!(loaded.same(first.revision().unwrap()));
+        assert_eq!(session.inner.graph().file_id(path), Some(id));
+        assert_eq!(session.inner.graph().path_of(id), path);
+        let published = root.snapshot(Some("build"));
+        assert_eq!(published.source(path), Some("[2]"));
+        assert!(std::ptr::eq(
+            published.overlay(path).unwrap(),
+            edited.overlay(path).unwrap()
+        ));
+        assert_eq!(root.snapshot(None).source(path), Some("[1]"));
+
+        disk.write(path, b"[3]").await.unwrap();
+        let next = BuildChange::EditorOverlay {
+            path: path.into(),
+            source: "[4]".into(),
+        };
+        session
+            .apply_workspace_changes(&[BuildChange::Upsert(path.into()), next], &root, "build")
+            .await
+            .unwrap();
+        assert_eq!(session.source(path), Some("[4]"));
+        assert_eq!(published.source(path), Some("[2]"));
+        assert_eq!(root.snapshot(Some("build")).source(path), Some("[4]"));
+        assert_eq!(root.snapshot(Some("editor")).source(path), Some("[2]"));
+        let saved = root.snapshot(None);
+        assert!(session
+            .saved_source(path)
+            .unwrap()
+            .same(saved.content(path).unwrap()));
+        session
+            .apply_workspace_changes(
+                &[BuildChange::EditorOverlayRemoval(path.into())],
+                &root,
+                "build",
+            )
+            .await
+            .unwrap();
+        assert!(!root.has_overlays("build"));
+        assert_eq!(root.snapshot(Some("build")).source(path), Some("[3]"));
+        assert_eq!(session.source(path), Some("[3]"));
+        assert_eq!(initial.source(path), Some("[1]"));
+        assert_eq!(edited.source(path), Some("[2]"));
+    }
+
+    #[tokio::test]
+    async fn discovery_and_rebuild_share_the_observed_file_with_the_workspace() {
+        let path = Utf8Path::new("BP/a.json");
+        let disk = Arc::new(MemFs::with_files([(path.as_str(), "[1]")]));
+        let root = Arc::new(WorkspaceSources::default());
+        let mut session = ProjectBuildHost::open(
+            root.filesystem(disk.clone()),
+            Arc::new(MemFs::new()),
+            &test_config(),
+            BuildOptions::default(),
+        )
+        .await
+        .unwrap();
+        let pipeline = salp_std::BuiltinPipeline::new();
+        session
+            .apply_changes(&[BuildChange::EditorOverlay {
+                path: path.into(),
+                source: "[2]".into(),
+            }])
+            .await
+            .unwrap();
+        session.build(&pipeline).await.unwrap();
+        let first = root.snapshot(None);
+        assert!(session
+            .saved_source(path)
+            .unwrap()
+            .same(first.content(path).unwrap()));
+        session
+            .apply_changes(&[BuildChange::EditorOverlayRemoval(path.into())])
+            .await
+            .unwrap();
+        disk.write(path, b"[3]").await.unwrap();
+        root.invalidate(path);
+        let rebuilt = session.rebuild(&[path.into()], &pipeline).await.unwrap();
+        assert!(rebuilt.delta.incremental);
+        let saved = root.saved_revision(path).unwrap();
+        let module = session.inner.graph().get(path).unwrap();
+        assert!(module.source_content.json_text().unwrap().same(&saved));
+        assert_eq!(saved.as_ref(), "[3]");
+        assert_eq!(first.source(path), Some("[1]"));
+    }
+
+    #[tokio::test]
+    async fn an_import_outside_the_pack_shares_its_bundled_revision() {
+        let config = salp_project_config::parse_project_config(
+            r#"{"name":"test","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":[
+                {"name":"script","include":["BP/*.ts"],"options":{"entry":true}}
+            ]}}}"#,
+        )
+        .unwrap();
+        let entry = Utf8Path::new("BP/main.ts");
+        let helper = Utf8Path::new("shared/helper.ts");
+        for shared in [false, true] {
+            let disk = ReadTrackingFs::with_files(&[
+                (
+                    entry.as_str(),
+                    "export { value } from '../shared/helper.js';",
+                ),
+                (helper.as_str(), "export const value = 42;"),
+            ]);
+            let root = Arc::new(WorkspaceSources::default());
+            let fs: Arc<dyn ProjectFs> = if shared {
+                root.filesystem(disk.clone())
+            } else {
+                disk.clone()
+            };
+            let (_, session) = ProjectBuildHost::start(
+                fs,
+                Arc::new(MemFs::new()),
+                &config,
+                BuildOptions::default(),
+                &salp_std::BuiltinPipeline::new(),
+            )
+            .await
+            .unwrap();
+            let reads = disk.take_reads();
+            assert_eq!(reads.iter().filter(|p| p.as_path() == helper).count(), 1);
+            let saved = session.saved_source(helper).unwrap();
+            assert!(session.built_files().is_some());
+            let graph = session.inner.record.inputs().script_graph(entry).unwrap();
+            let bundled = graph.found(helper).unwrap().read.unwrap();
+            assert!(std::ptr::eq(bundled, saved.bytes()));
+            let node = session.inner.graph().get(helper).unwrap();
+            assert!(std::ptr::eq(node.content.raw_bytes().as_ref(), bundled));
+            if shared {
+                let held = root.saved_revision(helper).unwrap();
+                assert!(held.same(saved.revision().unwrap()));
+            }
+        }
     }
 
     #[tokio::test]
@@ -1917,6 +2384,119 @@ mod mutation_order_tests {
     }
 
     #[tokio::test]
+    async fn a_folder_refresh_keeps_the_edits_of_its_batch() {
+        let a = Utf8Path::new("BP/a.json");
+        let b = Utf8Path::new("BP/b.json");
+        let disk = Arc::new(MemFs::with_files([
+            (a.as_str(), "[0]"),
+            (b.as_str(), "[0]"),
+        ]));
+        let root = Arc::new(WorkspaceSources::default());
+        let pipeline = salp_std::BuiltinPipeline::new();
+        let (_, mut session) = ProjectBuildHost::start(
+            root.filesystem(disk.clone()),
+            Arc::new(MemFs::new()),
+            &test_config(),
+            BuildOptions::default(),
+            &pipeline,
+        )
+        .await
+        .unwrap();
+        disk.write(a, b"[11]").await.unwrap();
+        disk.write(b, b"[22]").await.unwrap();
+        let edit = |path: &Utf8Path| BuildChange::EditorOverlay {
+            path: path.into(),
+            source: "[3]".into(),
+        };
+        let changes = [
+            edit(a),
+            BuildChange::Directory("BP".into()),
+            edit(b),
+            BuildChange::Upsert(b.into()),
+            edit(b),
+        ];
+        let delta = session
+            .apply_workspace_changes(&changes, &root, "build")
+            .await
+            .unwrap();
+        assert_eq!(delta.changed, [a, b]);
+        for (path, saved) in [(a, "[11]"), (b, "[22]")] {
+            assert_eq!(session.source(path), Some("[3]"));
+            assert_eq!(root.snapshot(None).source(path), Some(saved));
+            assert_eq!(root.snapshot(Some("build")).source(path), Some("[3]"));
+            session
+                .apply_changes(&[BuildChange::EditorOverlayRemoval(path.into())])
+                .await
+                .unwrap();
+            assert_eq!(session.source(path), Some(saved));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_batch_reads_only_the_last_save_and_keeps_a_later_edit() {
+        let disk = ReadTrackingFs::with_files(&[("BP/a.json", "[2]")]);
+        let root = WorkspaceSources::default();
+        let mut session = ProjectBuildHost::open(
+            disk.clone(),
+            Arc::new(MemFs::new()),
+            &test_config(),
+            BuildOptions::default(),
+        )
+        .await
+        .unwrap();
+        let path = Utf8Path::new("BP/a.json");
+        let save = BuildChange::Upsert(path.into());
+        let remove = BuildChange::Remove(path.into());
+        let edit = BuildChange::EditorOverlay {
+            path: path.into(),
+            source: "[3]".into(),
+        };
+        let _ = disk.take_reads();
+        let delta = session
+            .apply_workspace_changes(
+                &[save.clone(), remove.clone(), save.clone(), edit.clone()],
+                &root,
+                "build",
+            )
+            .await
+            .unwrap();
+        assert_eq!(delta.changed, [path]);
+        assert_eq!(disk.take_reads(), [path]);
+        assert_eq!(session.saved_source(path).unwrap().text(), Some("[2]"));
+        assert_eq!(root.snapshot(Some("build")).source(path), Some("[3]"));
+        session
+            .apply_workspace_changes(&[edit, save, remove], &root, "build")
+            .await
+            .unwrap();
+        assert!(disk.take_reads().is_empty());
+        assert_eq!(session.source(path), None);
+        assert_eq!(root.snapshot(Some("build")).source(path), None);
+    }
+
+    #[tokio::test]
+    async fn a_permit_names_one_prepare_even_without_an_edit() {
+        let pipeline = salp_std::BuiltinPipeline::new();
+        let mut session = ProjectBuildHost::open(
+            Arc::new(MemFs::with_files([("BP/a.json", "[1]")])),
+            Arc::new(MemFs::new()),
+            &test_config(),
+            BuildOptions::default(),
+        )
+        .await
+        .unwrap();
+        let (_, first) = session.prepare_build(&pipeline).await.unwrap();
+        let (_, second) = session.prepare_build(&pipeline).await.unwrap();
+        assert_eq!(first.revision, second.revision);
+        assert_ne!(first, second);
+        assert!(matches!(
+            session.commit_build(first, &pipeline).await,
+            Err(BuildError::StaleRevision { .. })
+        ));
+        session.commit_build(second, &pipeline).await.unwrap();
+        assert!(session.built_files().is_some());
+    }
+
+    #[tokio::test]
     async fn a_permit_from_before_an_edit_does_not_commit() {
         let pipeline = salp_std::BuiltinPipeline::new();
         let mut session = ProjectBuildHost::open(
@@ -2008,9 +2588,9 @@ mod transport_tests {
                 bytes: Some(vec![]),
             })
             .unwrap(),
-            BuildChange::BinaryOverlay {
+            BuildChange::SharedOverlay {
                 path: "a".into(),
-                bytes: vec![]
+                source: Vec::<u8>::new().into()
             }
         );
     }

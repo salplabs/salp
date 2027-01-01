@@ -3,11 +3,10 @@
 
 use lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind, Position};
 use salp_bedrock_catalog::format_text_card;
-use salp_syntax::{is_syntax_rule, mentions_ignore};
+use salp_syntax::{is_syntax_rule, IGNORE_KEYWORDS};
 
 use crate::analysis::Analysis;
 use crate::documents::{byte_range_with_index, Document};
-use crate::json_document::{line_end_offset, line_start_offset};
 use crate::rules::needs_file_ignore;
 
 pub(crate) fn ignore_hover(
@@ -16,14 +15,14 @@ pub(crate) fn ignore_hover(
     position: Position,
 ) -> Option<Hover> {
     let snapshot = document.effective_snapshot();
-    let source = document.text.as_ref();
-    let offset = snapshot.position_to_offset(source, position);
-    // The rules stand on the keyword's line, so other lines skip reading the
-    // file's comments.
-    let line = line_start_offset(source, offset)..line_end_offset(source, offset);
-    if !mentions_ignore(&source[line]) {
+    // The rules are on the keyword's line. For other lines, don't join the text
+    // or read the file's comments.
+    let line = snapshot.line_index.line_range(position.line as usize)?;
+    if !document.text.contains_str_in(line, IGNORE_KEYWORDS[0]) {
         return None;
     }
+    let source = document.text.as_ref();
+    let offset = snapshot.position_to_offset(source, position);
     let part = salp_language_analysis::ignores(
         &document.uri,
         source,

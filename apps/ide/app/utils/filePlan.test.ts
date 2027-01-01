@@ -1,0 +1,327 @@
+import { describe, expect, it, vi } from 'vitest'
+import { encode, decode, featureProject } from '../../test/featureFixtures'
+import { createTestProjectWorkspace } from '../../test/projectWorkspace'
+import { createIdeDocuments } from '~/composables/useIdeDocuments'
+import { upsertLangEntries } from '@salplabs/ide-runtime/browser/shell'
+import { createBinaryResource } from '~/workbench/resources/binaryResource'
+import { createFilePlan, prepareDraft } from './filePlan'
+import { captureProjectOperation } from './projectOperation'
+
+const LANG = 'RP/texts/en_US.lang'
+const ENTITY = 'BP/entities/mud_pig.json'
+const ATLAS = 'RP/textures/terrain_texture.json'
+const FLIPBOOK = 'RP/textures/flipbook_textures.json'
+const TEXTURE = 'RP/textures/entity/pig/mud_pig.png'
+
+function harness(existing: Record<string, string> = {}) {
+  const { files, fs, project } = featureProject(existing)
+  return {
+    files,
+    fs,
+    workspace: createTestProjectWorkspace(project),
+    documents: createIdeDocuments(),
+    captureFileChangeNotifications: () => vi.fn(async () => undefined),
+    emitAssetChange: vi.fn(),
+    scheduleWatchBuild: vi.fn(),
+    markProjectIndexDirty: vi.fn()
+  }
+}
+type Harness = ReturnType<typeof harness>
+
+/**
+ * Capture a Create Feature-shaped plan (a new definition and a language
+ * merge, optionally a binary), as the planner does, and return its apply.
+ */
+async function planned(test: Harness, options: { binary?: boolean } = {}) {
+  const operation = captureProjectOperation(test.workspace.currentProject as never, test.documents)!
+  const capture = createFilePlan(operation, test.documents, test)
+  const lang = upsertLangEntries(await capture.readText(LANG), [
+    ['entity.demo:mud_pig.name', 'Mud Pig']
+  ])
+  const writes = [
+    { path: ENTITY, bytes: encode('{"demo": true}'), text: '{"demo": true}' },
+    ...(options.binary ? [{ path: TEXTURE, bytes: new Uint8Array([1, 2, 3]) }] : []),
+    { path: LANG, bytes: encode(lang), text: lang, merge: true }
+  ]
+  for (const write of writes) await capture.capture(write.path)
+  await capture.validate()
+  return {
+    writes,
+    apply: () => capture.apply(writes)
+  }
+}
+const held = (test: Harness) => {
+  const originalWrite = test.fs.writeBytes
+  let finish!: () => void
+  let waiting = false
+  test.fs.writeBytes = async (path, bytes) => {
+    await originalWrite(path, bytes)
+    if (waiting) return
+    waiting = true
+    await new Promise<void>(resolve => {
+      finish = resolve
+    })
+  }
+  return {
+    release: () => finish(),
+    started: () => vi.waitFor(() => expect(finish).toBeTypeOf('function'))
+  }
+}
+
+describe('authored feature plan publication', () => {
+  it('does not apply a plan to a different project activation', async () => {
+    const test = harness({ [LANG]: 'existing=value\n' })
+    const plan = await planned(test)
+    await test.documents.dispose()
+    await expect(plan.apply()).rejects.toThrow()
+    expect(test.files.has(ENTITY)).toBe(false)
+  })
+
+  it.each(['disk', 'buffer', 'revision'] as const)(
+    'rejects a changed %s merge input before writing',
+    async change => {
+      const test = harness({ [LANG]: 'existing=value\n' })
+      if (change !== 'disk')
+        test.documents.open({ path: LANG, content: 'existing=value\n', preview: false })
+      const plan = await planned(test)
+      if (change === 'disk') test.files.set(LANG, encode('saved=user\n'))
+      else {
+        const resource = test.documents.getResource(LANG)!
+        await resource.commit('user=edit\n', { allowInvalid: true })
+        if (change === 'revision') await resource.commit('existing=value\n', { allowInvalid: true })
+      }
+      await expect(plan.apply()).rejects.toThrow('changed since it was read')
+      expect(test.files.has(ENTITY)).toBe(false)
+    }
+  )
+
+  it('rechecks a queued plan and permits unrelated edits', async () => {
+    const test = harness({ [LANG]: 'existing=value\n' })
+    const plan = await planned(test)
+    test.files.set('unrelated.txt', encode('user'))
+    await plan.apply()
+    expect(decode(test.files.get('unrelated.txt'))).toBe('user')
+
+    const queued = harness({ [LANG]: 'existing=value\n' })
+    const queuedPlan = await planned(queued)
+    let release!: () => void
+    const prior = queued.documents.controller.write(
+      ENTITY,
+      () => new Promise<void>(resolve => (release = resolve))
+    )
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'))
+    const applying = queuedPlan.apply()
+    queued.files.set(ENTITY, encode('new user file'))
+    release()
+    await prior
+    await expect(applying).rejects.toThrow()
+    expect(decode(queued.files.get(LANG))).toBe('existing=value\n')
+  })
+
+  it('preserves a newer canonical edit made during a physical write and compensates without publication', async () => {
+    const test = harness({ [LANG]: 'existing=value\n' })
+    test.documents.open({ path: LANG, content: 'existing=value\n', preview: false })
+    const plan = await planned(test)
+    const write = held(test)
+    const applying = plan.apply()
+    await write.started()
+    const resource = test.documents.getResource(LANG)!
+    await resource.commit('user=unsaved\n', { allowInvalid: true })
+    write.release()
+    await expect(applying).rejects.toThrow()
+    expect(resource.source.value).toBe('user=unsaved\n')
+    expect(resource.dirty.value).toBe(true)
+    expect(decode(test.files.get(LANG))).toBe('existing=value\n')
+    expect(test.files.has(ENTITY)).toBe(false)
+    expect(test.emitAssetChange).not.toHaveBeenCalled()
+    expect(test.scheduleWatchBuild).not.toHaveBeenCalled()
+  })
+
+  it('preserves a newer binary overlay admitted while a batch write is pending', async () => {
+    const test = harness()
+    const plan = await planned(test, { binary: true })
+    const write = held(test)
+    const applying = plan.apply()
+    await write.started()
+    const newer = new Uint8Array([9, 8, 7])
+    test.documents.controller.sources.set(TEXTURE, newer)
+    write.release()
+    await expect(applying).rejects.toThrow()
+    expect(test.documents.controller.sources.capture()).toEqual([
+      { path: TEXTURE, kind: 'binary-overlay', bytes: newer }
+    ])
+    expect(test.files.size).toBe(0)
+    expect(test.emitAssetChange).not.toHaveBeenCalled()
+  })
+
+  it('publishes a complete batch once and stages its known canonical revisions as clean', async () => {
+    const test = harness({ [LANG]: 'existing=value\n' })
+    test.documents.open({ path: LANG, content: 'existing=value\n', preview: false })
+    const plan = await planned(test)
+    test.emitAssetChange.mockImplementation(() => {
+      expect(test.files.has(ENTITY)).toBe(true)
+      expect(decode(test.files.get(LANG))).toContain('Mud Pig')
+    })
+    await plan.apply()
+    const resource = test.documents.getResource(LANG)!
+    expect(resource.source.value).toBe('existing=value\nentity.demo:mud_pig.name=Mud Pig\n')
+    expect(resource.dirty.value).toBe(false)
+    expect(resource.history.canUndo).toBe(true)
+    expect(test.scheduleWatchBuild).toHaveBeenCalledOnce()
+    expect(test.markProjectIndexDirty).toHaveBeenCalledOnce()
+  })
+
+  it('creates a directory shared by concurrent writes once and removes it on failure', async () => {
+    const test = harness()
+    const directories: string[] = []
+    const exists = test.fs.exists
+    test.fs.exists = async path => directories.includes(path) || (await exists(path))
+    test.fs.createDirectory = async path => {
+      await new Promise(resolve => setTimeout(resolve))
+      directories.push(path)
+    }
+    test.fs.remove = async path => {
+      const index = directories.indexOf(path)
+      if (index >= 0) directories.splice(index, 1)
+      else test.files.delete(path)
+    }
+    const operation = captureProjectOperation(
+      test.workspace.currentProject as never,
+      test.documents
+    )!
+    const capture = createFilePlan(operation, test.documents, test)
+    const writes = ['BP/items/a.json', 'BP/items/b.json', 'BP/c.json'].map(path => ({
+      path,
+      text: '{}',
+      bytes: encode('{}')
+    }))
+    for (const write of writes) await capture.capture(write.path)
+    const apply = () => capture.apply(writes)
+    const write = test.fs.writeBytes
+    test.fs.writeBytes = async (path, bytes) => {
+      if (path === 'BP/items/b.json') throw new Error('disk full')
+      await write(path, bytes)
+    }
+    await expect(apply()).rejects.toThrow('disk full')
+    expect(directories).toEqual([])
+    expect(test.files.size).toBe(0)
+    test.fs.writeBytes = write
+    await apply()
+    expect(directories).toEqual(['BP', 'BP/items'])
+  })
+
+  it('does not claim or remove a directory when mkdir failed during a concurrent creation', async () => {
+    const test = harness({ [LANG]: 'existing=value\n' })
+    const plan = await planned(test)
+    let unowned = false
+    const exists = test.fs.exists
+    test.fs.exists = async path => (path === 'BP' && unowned ? true : exists(path))
+    test.fs.createDirectory = async () => {
+      unowned = true
+      throw new Error('Directory was concurrently created; mkdir failed')
+    }
+    const remove = vi.spyOn(test.fs, 'remove')
+    await expect(plan.apply()).rejects.toThrow()
+    expect(unowned).toBe(true)
+    expect(remove).not.toHaveBeenCalled()
+    expect(decode(test.files.get(LANG))).toBe('existing=value\n')
+  })
+
+  it('merges an unconflicted recovered working copy and acknowledges only the generated revision', async () => {
+    const test = harness({ [LANG]: 'existing=value\n' })
+    test.documents.open({ path: LANG, content: 'existing=value\n', preview: false })
+    const resource = test.documents.getResource(LANG)!
+    await resource.restoreDraft('recovered=unsaved\n', 'existing=value\n', 'existing=value\n')
+    const plan = await planned(test)
+    await plan.apply()
+    const merged = 'recovered=unsaved\nentity.demo:mud_pig.name=Mud Pig\n'
+    expect(decode(test.files.get(LANG))).toBe(merged)
+    expect(resource.source.value).toBe(merged)
+    expect(resource.dirty.value).toBe(false)
+    await resource.undo()
+    expect(resource.source.value).toBe('recovered=unsaved\n')
+    expect(resource.dirty.value).toBe(true)
+  })
+
+  it('requires a decision for a conflicted recovered text input before planning', async () => {
+    const test = harness({ [LANG]: 'external=saved\n' })
+    test.documents.open({ path: LANG, content: 'external=saved\n', preview: false })
+    const resource = test.documents.getResource(LANG)!
+    await resource.restoreDraft('recovered=unsaved\n', 'existing=value\n', 'external=saved\n')
+    await expect(planned(test)).rejects.toThrow('Resolve the external file conflict')
+    expect(resource.source.value).toBe('recovered=unsaved\n')
+    expect(resource.sourceConflict.value).toBe(true)
+    expect(test.files.has(ENTITY)).toBe(false)
+  })
+
+  it('requires a decision for a conflicted recovered binary output before planning', async () => {
+    const test = harness()
+    const resource = createBinaryResource({
+      identity: `binary:${TEXTURE}`,
+      sourcePaths: [TEXTURE],
+      decode: bytes => bytes,
+      encode: bytes => bytes,
+      clone: bytes => bytes.slice(),
+      onOverlay: ({ bytes, dirty }) =>
+        test.documents.controller.sources.setDocument(TEXTURE, bytes, dirty)
+    })
+    const handle = test.documents.resources.acquire(resource.identity, () => resource)
+    test.files.set(TEXTURE, new Uint8Array([9]))
+    try {
+      await resource.restoreDraft(new Uint8Array([2]), new Uint8Array([1]), new Uint8Array([9]))
+      await expect(planned(test, { binary: true })).rejects.toThrow(
+        'Resolve the external file conflict'
+      )
+      expect(resource.conflict.value).toBe(true)
+      expect(test.files.get(TEXTURE)).toEqual(new Uint8Array([9]))
+    } finally {
+      handle.release()
+    }
+  })
+
+  it('compensates when an external text conflict appears during a pending write', async () => {
+    const test = harness({ [LANG]: 'existing=value\n' })
+    test.documents.open({ path: LANG, content: 'existing=value\n', preview: false })
+    const resource = test.documents.getResource(LANG)!
+    await resource.restoreDraft('recovered=unsaved\n', 'existing=value\n', 'existing=value\n')
+    const plan = await planned(test)
+    const revision = resource.revision.value
+    const write = held(test)
+    const applying = plan.apply()
+    await write.started()
+    expect(await resource.applyExternal('external=changed\n')).toBe('conflict')
+    expect(resource.revision.value).toBe(revision)
+    write.release()
+    await expect(applying).rejects.toThrow()
+    expect(resource.source.value).toBe('recovered=unsaved\n')
+    expect(resource.sourceConflict.value).toBe(true)
+    expect(decode(test.files.get(LANG))).toBe('existing=value\n')
+    expect(test.files.has(ENTITY)).toBe(false)
+    expect(test.emitAssetChange).not.toHaveBeenCalled()
+  })
+
+  it('takes back a companion draft the language server was told about but nobody opened', async () => {
+    const test = harness()
+    const operation = captureProjectOperation(
+      test.workspace.currentProject as never,
+      test.documents
+    )!
+    const notify = vi.fn(async (path: string, source: string | null) => {
+      if (path === FLIPBOOK && source !== null) throw new Error('server stopped')
+    })
+    test.captureFileChangeNotifications = () => notify as never
+    const plan = createFilePlan(operation, test.documents, test)
+    await plan.capture(TEXTURE)
+    const drafts = [
+      await prepareDraft(operation, test.documents, ATLAS, async () => '{"atlas":true}'),
+      await prepareDraft(operation, test.documents, FLIPBOOK, async () => '[]')
+    ]
+    const writes = [{ path: TEXTURE, bytes: new Uint8Array([1]) }]
+    await expect(plan.apply(writes, { drafts })).rejects.toThrow('workspace refresh')
+    expect(notify.mock.calls.filter(([path]) => path === ATLAS)).toEqual([
+      [ATLAS, '{"atlas":true}'],
+      [ATLAS, null]
+    ])
+    expect(test.documents.getResource(ATLAS)).toBeUndefined()
+  })
+})

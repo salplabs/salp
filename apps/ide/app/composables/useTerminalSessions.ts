@@ -114,10 +114,10 @@ export function useTerminalSessions(options: {
     listener: (previous: OpenedProject | null, next: OpenedProject | null) => void
   ) => () => void
 }) {
-  const sessions = createSignal<TerminalSessionTab[]>([])
-  const activeSessionId = createSignal<string | null>(null)
-  const creating = createSignal(false)
-  const error = createSignal<string | null>(null)
+  const [sessions, setSessions] = createSignal<TerminalSessionTab[]>([])
+  const [activeSessionId, setActiveSessionId] = createSignal<string | null>(null)
+  const [creating, setCreating] = createSignal(false)
+  const [error, setError] = createSignal<string | null>(null)
   const nativeSessions = new Map<string, NativeTerminalSession>()
   let currentSessions: TerminalSessionTab[] = [],
     selected: string | null = null
@@ -125,11 +125,11 @@ export function useTerminalSessions(options: {
   const currentProject = options.currentProject ?? options.project
   const publishSessions = (next: TerminalSessionTab[]) => {
     currentSessions = next
-    sessions[1](next)
+    setSessions(next)
   }
   const select = (id: string | null) => {
     selected = id
-    activeSessionId[1](id)
+    setActiveSessionId(id)
   }
   const currentSession = () => currentSessions.find(session => session.id === selected) ?? null
   const updateSession = (
@@ -202,8 +202,8 @@ export function useTerminalSessions(options: {
     if (!terminalControllerAcceptsWork(controller)) return null
     const opened = beginTerminalOpen(controller)
     controller = opened.state
-    creating[1](true)
-    error[1](null)
+    setCreating(true)
+    setError(null)
     const isCurrent = () =>
       controller.gate.isCurrent(opened.token) && sameProjectOwner(project, currentProject())
     try {
@@ -211,7 +211,7 @@ export function useTerminalSessions(options: {
     } finally {
       if (controller.gate.isCurrent(opened.token) && controller.phase === 'opening') {
         controller = finishTerminalOpen(controller, opened.token)
-        creating[1](false)
+        setCreating(false)
       }
     }
   }
@@ -245,7 +245,7 @@ export function useTerminalSessions(options: {
         earlyEvents.delete(session.id)
         return session
       } catch (cause) {
-        if (isCurrent()) error[1](cause instanceof Error ? cause.message : String(cause))
+        if (isCurrent()) setError(cause instanceof Error ? cause.message : String(cause))
         return null
       }
     })
@@ -338,7 +338,7 @@ export function useTerminalSessions(options: {
     earlyEvents.clear()
     publishSessions([])
     select(null)
-    creating[1](false)
+    setCreating(false)
     await Promise.all(open.map(session => session.close().catch(() => undefined)))
   }
   function onProjectChange(previous: OpenedProject | null, next: OpenedProject | null) {

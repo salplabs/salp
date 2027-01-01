@@ -7,12 +7,12 @@ const choose = vi.fn()
 beforeEach(() => vi.clearAllMocks())
 
 function show(setup: string, games = ['Minecraft']) {
-  const page = {
+  const session = {
     buildMethod: { choosing: () => true, choose, cancel: vi.fn() },
     liveReload: { setup: () => setup },
     shell: { minecraftSync: { games: () => games } }
   } as unknown as DeviceDependencies
-  return render(() => <BuildMethodWindow page={page} />)
+  return render(() => <BuildMethodWindow session={session} />)
 }
 
 it('connects Minecraft with the first build unless the user declines', async () => {

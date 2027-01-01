@@ -112,23 +112,22 @@ export function useMinecraftSync(options: {
   configureSession: (configuration: { profile: string; overwrite?: string[] }) => Promise<void>
   runBuild: () => void | Promise<void>
 }) {
-  const installs = createSignal<MinecraftInstall[] | null>(null)
-  const settings = createSignal<MachineSettings | null>(null)
+  const [installs, setInstalls] = createSignal<MinecraftInstall[] | null>(null)
+  const [settings, setSettings] = createSignal<MachineSettings | null>(null)
   /** The edition this project's last build published to. */
-  const built = createSignal<MinecraftEdition | null>(null)
+  const [built, setBuilt] = createSignal<MinecraftEdition | null>(null)
   const edition = createMemo<MinecraftEdition>(
-    () => built[0]() ?? (options.preview?.() ? 'preview' : 'stable')
+    () => built() ?? (options.preview?.() ? 'preview' : 'stable')
   )
   const available = createMemo(() => options.native())
-  const setting = () => settings[0]()?.[SETTING[edition()]]
-  const target = createMemo(() => minecraftSyncTarget(edition(), setting(), installs[0]()))
+  const setting = () => settings()?.[SETTING[edition()]]
+  const target = createMemo(() => minecraftSyncTarget(edition(), setting(), installs()))
   const choice = createMemo<MinecraftSyncChoice>(() => setting()?.kind ?? 'auto')
   /** The editions builds may go to on this computer, by name. */
   const games = createMemo<readonly string[]>(() =>
     (['stable', 'preview'] as const)
       .filter(
-        each =>
-          minecraftSyncTarget(each, settings[0]()?.[SETTING[each]], installs[0]()).kind === 'ready'
+        each => minecraftSyncTarget(each, settings()?.[SETTING[each]], installs()).kind === 'ready'
       )
       .map(each => EDITION_LABEL[each])
   )
@@ -140,7 +139,7 @@ export function useMinecraftSync(options: {
   /** Bumped by every save, so a read that started before one can't undo it. */
   let saves = { stable: 0, preview: 0 }
   function loadInstalls(refresh = false): Promise<MinecraftInstall[]> {
-    const found = untrack(installs[0])
+    const found = untrack(installs)
     if (found && !refresh) return Promise.resolve(found)
     loading ??= native()
       .then(async runtime => {
@@ -150,8 +149,8 @@ export function useMinecraftSync(options: {
           runtime.readMachineSettings()
         ])
         checkedAt = Date.now()
-        installs[1](() => result)
-        if (started === saves) settings[1](() => stored)
+        setInstalls(() => result)
+        if (started === saves) setSettings(() => stored)
         return result
       })
       .finally(() => {
@@ -178,7 +177,7 @@ export function useMinecraftSync(options: {
   createEffect(
     () => options.project()?.locationKey ?? null,
     () => {
-      built[1](null)
+      setBuilt(null)
       noticedMissing.clear()
       shownPrompt = null
       pendingRules.clear()
@@ -213,7 +212,7 @@ export function useMinecraftSync(options: {
   ) {
     if (next === 'folder' && !folder?.trim()) {
       // Choosing Custom Folder again keeps the folder; without one, ask for it.
-      const stored = settings[0]()?.[SETTING[forEdition]]
+      const stored = settings()?.[SETTING[forEdition]]
       if (stored?.kind !== 'folder' || !stored.path.trim()) return chooseFolder(forEdition, project)
       folder = stored.path
     }
@@ -231,7 +230,7 @@ export function useMinecraftSync(options: {
         })
         const revision = saves[forEdition] + 1
         saves = { ...saves, [forEdition]: revision }
-        settings[1](() => updated)
+        setSettings(() => updated)
         return { target: updated[SETTING[forEdition]], revision }
       })
     } catch (cause) {
@@ -244,7 +243,7 @@ export function useMinecraftSync(options: {
     }
     // A search already in flight may have enumerated the folders before this save.
     if (loading) await loading.catch(() => undefined)
-    const found = await loadInstalls(true).catch(() => untrack(installs[0]))
+    const found = await loadInstalls(true).catch(() => untrack(installs))
     // A later choice for this edition may have saved during install detection.
     if (saved.revision !== saves[forEdition]) return
     // Signals settle later; the toast must describe the setting just saved.
@@ -296,8 +295,8 @@ export function useMinecraftSync(options: {
     if (!named) return { where: destination, fellBack: false }
     const target = minecraftSyncTarget(
       named,
-      untrack(settings[0])?.[SETTING[named]],
-      untrack(installs[0])
+      untrack(settings)?.[SETTING[named]],
+      untrack(installs)
     )
     return { where: JSON.stringify(target), fellBack: target.kind !== 'ready' }
   }
@@ -318,8 +317,8 @@ export function useMinecraftSync(options: {
 
   return {
     available,
-    installs: installs[0],
-    settings: settings[0],
+    installs,
+    settings,
     edition,
     target,
     choice,
@@ -347,11 +346,11 @@ export function useMinecraftSync(options: {
         destination => destination.id === 'minecraft' || destination.id === 'minecraftPreview'
       )
       const first = named[0]
-      if (first) built[1](first.id === 'minecraftPreview' ? 'preview' : 'stable')
+      if (first) setBuilt(first.id === 'minecraftPreview' ? 'preview' : 'stable')
       for (const destination of named) {
         const targetEdition = destination.id === 'minecraftPreview' ? 'preview' : 'stable'
         if (destination.fallback) {
-          if (untrack(settings[0])?.[SETTING[targetEdition]]?.kind !== 'off')
+          if (untrack(settings)?.[SETTING[targetEdition]]?.kind !== 'off')
             noticeMissing(targetEdition, destination.root)
         } else noticedMissing.delete(targetEdition)
       }

@@ -323,8 +323,7 @@ impl LightningRule {
             let step = match transform {
                 Transform::WithExtension { extensions, .. }
                 | Transform::ResolveRelativeToFile { extensions } => extension_need(extensions),
-                // Relative imports can name arbitrary files outside scripts/.
-                Transform::ResolveScriptImport => InventoryNeed::All,
+                Transform::ResolveScriptImport => InventoryNeed::Imports,
                 _ => InventoryNeed::None,
             };
             need = need.union(step);
@@ -346,6 +345,9 @@ pub(crate) enum InventoryNeed {
     Images,
     /// Only probes audio paths (`.fsb`, `.ogg`, `.wav`).
     Sounds,
+    /// Any path that a script import tests. The entry of each script lists them
+    /// in `import_probes`.
+    Imports,
     /// May probe arbitrary project paths.
     All,
 }
@@ -373,7 +375,7 @@ impl InventoryNeed {
     pub(crate) fn reads(self, path: &str) -> bool {
         let suffixes = match self {
             Self::None => return false,
-            Self::All => return true,
+            Self::All | Self::Imports => return true,
             Self::Images => IMAGE_SUFFIXES,
             Self::Sounds => SOUND_SUFFIXES,
         };
@@ -998,6 +1000,8 @@ fn extract_place<'doc>(
     let mut command_hits = Vec::new();
     let mut identifier_uses = Vec::new();
     if script && !instructions.script_queries.is_empty() {
+        #[cfg(test)]
+        SCRIPTS_READ.set(SCRIPTS_READ.get() + 1);
         let script_hits = instructions.script_queries.execute_indexed(
             file_path,
             source,
@@ -1260,6 +1264,7 @@ fn emit_rule(
                 rules.roots,
                 rules.known_files,
                 rules.file_path,
+                Some(entry),
             )
             .is_none()
             {
@@ -1312,6 +1317,7 @@ impl CompiledLightningInstructions {
                 pack_roots,
                 known_files,
                 file_path,
+                None,
             )?;
         }
         (!value.is_empty()).then_some(value)
@@ -1435,6 +1441,8 @@ thread_local! {
 
 #[cfg(test)]
 thread_local! {
+    /// Script queries executed on this thread.
+    pub(crate) static SCRIPTS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Values this thread's walks read.
     pub(crate) static VALUES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -1486,6 +1494,7 @@ fn apply_transform(
     roots: &PackRoots,
     files: &BTreeSet<String>,
     file_path: &str,
+    mut entry: Option<&mut EntryBuilder>,
 ) -> Option<()> {
     match transform {
         Transform::Prefix { value: prefix } => value.insert_str(0, prefix),
@@ -1546,7 +1555,12 @@ fn apply_transform(
             extension_need(extensions).reads(path) && files.contains(path)
         }),
         Transform::ResolveScriptImport => {
-            *value = crate::script_query::resolve_script_import(file_path, value, files)?;
+            *value = crate::script_query::resolve_script_import(file_path, value, |candidate| {
+                if let Some(entry) = entry.as_deref_mut() {
+                    entry.probe_import(candidate);
+                }
+                files.contains(candidate)
+            })?;
         }
         Transform::ResolveRelativeToFile { extensions } => {
             *value = resolve_relative_to_file(file_path, value, extensions, files)?;
@@ -1912,7 +1926,7 @@ fn walk_paths<'doc>(
 }
 
 /// Visit the scalar leaves (and object keys) under `value` with their JSON
-/// pointers, borrowing strings from the document.
+/// pointers, without joining an edited document.
 fn visit_values<'doc>(
     value: JsonNode<'doc>,
     path: &mut PointerPath<'doc>,
@@ -1922,8 +1936,12 @@ fn visit_values<'doc>(
         JsonKind::Null | JsonKind::Missing | JsonKind::Key => {}
         JsonKind::True => visit(path, value.id(), "true"),
         JsonKind::False => visit(path, value.id(), "false"),
-        JsonKind::Number => visit(path, value.id(), &number_text(value)),
-        JsonKind::String => visit(path, value.id(), value.as_str().unwrap_or_default()),
+        JsonKind::Number => {
+            value.read_source(|text| visit(path, value.id(), &number_text(value, text)))
+        }
+        JsonKind::String => {
+            value.read_text(|text| visit(path, value.id(), text));
+        }
         JsonKind::Array => {
             for (index, item) in value.as_array().into_iter().flatten().enumerate() {
                 path.push(PointerSegment::Index(index));
@@ -1979,11 +1997,10 @@ fn is_canonical_decimal_float(text: &str) -> bool {
     }
 }
 
-/// A number as `serde_json::Number` displays it, so cache values do not
-/// depend on how the author wrote it. Plain integers and canonical decimal
-/// floats display verbatim.
-fn number_text(value: JsonNode<'_>) -> std::borrow::Cow<'_, str> {
-    let text = value.source_text();
+/// A number with this source text as `serde_json::Number` displays it, so cache
+/// values do not depend on how the author wrote it. Plain integers and
+/// canonical decimal floats display verbatim.
+fn number_text<'a>(value: JsonNode<'_>, text: &'a str) -> std::borrow::Cow<'a, str> {
     if value.is_integer_literal()
         && !text.starts_with("-0")
         && (value.as_u64().is_some() || value.as_i64().is_some())
@@ -2707,7 +2724,7 @@ mod tests {
             transforms
                 .iter()
                 .try_for_each(|transform| {
-                    apply_transform(transform, &mut value, &mut spare, &roots, &known, "")
+                    apply_transform(transform, &mut value, &mut spare, &roots, &known, "", None)
                 })
                 .map(|()| value)
         };
@@ -3616,7 +3633,7 @@ mod tests {
         for raw in cases {
             let doc = salp_json::JsonDocument::parse(raw);
             let node = doc.root().unwrap();
-            let actual = number_text(node);
+            let actual = number_text(node, node.source_text());
             let expected = raw
                 .parse::<serde_json::Number>()
                 .map_or_else(|_| raw.to_owned(), |n| n.to_string());
@@ -3647,7 +3664,7 @@ mod tests {
                             let doc = salp_json::JsonDocument::parse(raw);
                             let expected = raw.parse::<serde_json::Number>().unwrap().to_string();
                             assert_eq!(
-                                number_text(doc.root().unwrap()).as_ref(),
+                                number_text(doc.root().unwrap(), raw).as_ref(),
                                 expected,
                                 "mismatch for {raw}"
                             );

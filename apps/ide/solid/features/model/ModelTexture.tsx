@@ -75,7 +75,7 @@ export function ModelTexture(props: {
   const perFace = () => !!api().currentCube() && isFaceUv(api().currentCube()!.uv)
   const faceCount = () => api().selectedFaces().length
   const drawn = () => !!api().selectedRect()
-  const settings = () => api().viewport[0]()
+  const settings = () => api().viewport()
   const materialOptions = () => {
     const current = api().selectedRect()?.material ?? null
     const names = props.materials?.() ?? []
@@ -94,7 +94,7 @@ export function ModelTexture(props: {
   const [menuOpen, setMenuOpen] = createSignal(false)
   const [paintMode, setPaintMode] = createSignal<'move' | 'template' | 'leave'>('move')
   const [textureError, setTextureError] = createSignal<string | null>(null)
-  const texturePath = () => api().texturePath[0]()
+  const texturePath = () => api().texturePath()
   const canEditTexture = () => !!props.editTexture && !!texturePath()
   const isBlock = () => !!props.materials?.()
   const editTexture = (change: Parameters<TextureEditor>[1], texelWidth?: number) => {
@@ -128,7 +128,7 @@ export function ModelTexture(props: {
       texelWidth
     )
   }
-  const hasTextures = () => api().texturePaths[0]().length > 0
+  const hasTextures = () => api().texturePaths().length > 0
   /** A block's faces share its one texture by default, so its template keeps them; a model's are laid out. */
   const openNewTexture = () => {
     setArrange(!isBlock())
@@ -146,8 +146,8 @@ export function ModelTexture(props: {
       const result = await create(template.bytes)
       if ('error' in result) return setTextureError(result.error)
       template.apply()
-      api().texturePaths[1]([...new Set([...api().texturePaths[0](), result.path])])
-      api().texturePath[1](result.path)
+      api().setTexturePaths([...new Set([...api().texturePaths(), result.path])])
+      api().setTexturePath(result.path)
       setNewOpen(false)
     } catch (cause) {
       setTextureError(cause instanceof Error ? cause.message : String(cause))
@@ -158,7 +158,7 @@ export function ModelTexture(props: {
   /** The texture size the UVs measure, and an HD image's scale. */
   const size = () => {
     const width = api().textureWidth()
-    const image = api().uvTextureSize[0]()
+    const image = api().uvTextureSize()
     const scale =
       image && image.width !== width ? ` · ${Math.round((image.width / width) * 100) / 100}×` : ''
     return `${width}×${api().textureHeight()}${scale}`
@@ -210,7 +210,7 @@ export function ModelTexture(props: {
         'Paste face',
         'clipboard-paste',
         () => api().pasteFaces(),
-        noCube() || !api().copiedUv[0]()
+        noCube() || !api().copiedUv()
       ),
       action('layout', 'Auto layout…', 'layout-template', () => setTemplateOpen(true), locked()),
       ...(props.createTexture
@@ -218,9 +218,7 @@ export function ModelTexture(props: {
         : [])
     ],
     [
-      option('all', 'Show all cubes', 'layers', api().showAllUvs[0](), on =>
-        api().showAllUvs[1](on)
-      ),
+      option('all', 'Show all cubes', 'layers', api().showAllUvs(), on => api().setShowAllUvs(on)),
       option('fitted', 'Resize with cube', 'scaling', settings().keepUvFitted, on =>
         api().updateViewport({ keepUvFitted: on })
       ),
@@ -228,8 +226,8 @@ export function ModelTexture(props: {
         'paint',
         'Move paint',
         'paintbrush',
-        api().moveTextureWithUv[0](),
-        on => api().moveTextureWithUv[1](on),
+        api().moveTextureWithUv(),
+        on => api().setMoveTextureWithUv(on),
         !canEditTexture()
       ),
       {
@@ -240,8 +238,8 @@ export function ModelTexture(props: {
           api().UV_SNAP_STEPS.map(step => ({
             id: `step-${step}`,
             label: `${step} px`,
-            checked: api().uvSnap[0]() === step,
-            onCheckedChange: (on: boolean) => on && api().uvSnap[1](step)
+            checked: api().uvSnap() === step,
+            onCheckedChange: (on: boolean) => on && api().setUvSnap(step)
           }))
         ]
       }
@@ -250,13 +248,13 @@ export function ModelTexture(props: {
 
   // A new texture, or a new texture size, fills the map so its faces are easy to grab.
   createEffect(
-    () => [api().uvTextureUrl[0](), api().textureWidth(), api().textureHeight()] as const,
+    () => [api().uvTextureUrl(), api().textureWidth(), api().textureHeight()] as const,
     () => api().fitUvZoom()
   )
   onSettled(() => {
-    api().modelTexturePanelRef[1]({ viewportRef: viewport ?? null })
+    api().setModelTexturePanelRef({ viewportRef: viewport ?? null })
     return () => {
-      api().modelTexturePanelRef[1](null)
+      api().setModelTexturePanelRef(null)
     }
   })
   return (
@@ -279,16 +277,16 @@ export function ModelTexture(props: {
             <Select
               ariaLabel="Texture reference"
               class="w-full"
-              value={api().texturePath[0]()}
+              value={api().texturePath()}
               options={api()
-                .texturePaths[0]()
+                .texturePaths()
                 .map(path => ({ value: path, label: path.split('/').pop() ?? path }))}
               placeholder="None"
               size="xs"
               clearable
               clearLabel="Show no texture"
               onValueChange={value => {
-                api().texturePath[1](value)
+                api().setTexturePath(value)
               }}
             />
           </Show>
@@ -348,7 +346,7 @@ export function ModelTexture(props: {
               tooltip="Zoom out"
               icon="zoom-out"
               size="xs"
-              disabled={api().uvPxPerTexel[0]() <= api().UV_PX_PER_TEXEL_MIN}
+              disabled={api().uvPxPerTexel() <= api().UV_PX_PER_TEXEL_MIN}
               onClick={() => api().zoomUv(-1)}
             />
             <ToolbarButton
@@ -356,7 +354,7 @@ export function ModelTexture(props: {
               tooltip="Zoom in"
               icon="zoom-in"
               size="xs"
-              disabled={api().uvPxPerTexel[0]() >= api().UV_PX_PER_TEXEL_MAX}
+              disabled={api().uvPxPerTexel() >= api().UV_PX_PER_TEXEL_MAX}
               onClick={() => api().zoomUv(1)}
             />
             <ToolbarButton
@@ -442,9 +440,9 @@ export function ModelTexture(props: {
             onPointerUp={event => api().onUvPointerUp(event)}
             onPointerCancel={event => api().onUvPointerUp(event)}
           >
-            <Show when={api().uvTextureUrl[0]()}>
+            <Show when={api().uvTextureUrl()}>
               <img
-                src={api().uvTextureUrl[0]() ?? undefined}
+                src={api().uvTextureUrl() ?? undefined}
                 alt="Selected texture UV reference"
                 draggable="false"
                 class="pointer-events-none absolute inset-0 size-full select-none [image-rendering:pixelated]"
@@ -485,12 +483,12 @@ export function ModelTexture(props: {
               )}
             </For>
           </div>
-          <Show when={api().uvTextureError[0]()}>
+          <Show when={api().uvTextureError()}>
             <p
               role="status"
               class="pointer-events-none sticky inset-x-2 bottom-2 mx-2 rounded bg-[var(--salp-surface)]/90 px-2 py-1 text-center text-3xs text-[var(--salp-text-muted)]"
             >
-              {api().uvTextureError[0]()}
+              {api().uvTextureError()}
             </p>
           </Show>
         </div>
@@ -526,7 +524,7 @@ export function ModelTexture(props: {
         >
           <SegmentedControl
             label="Face"
-            value={api().selectedFace[0]()}
+            value={api().selectedFace()}
             options={FACE_NAMES.map(value => ({ value, label: FACE_LABELS[value] }))}
             onValueChange={value => api().selectFace(value)}
             class="w-full"

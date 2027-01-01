@@ -56,7 +56,7 @@ export function JigsawProblems(props: { editor: JigsawEditor; onInspect(): void 
           },
           actionLabel: issue.fix?.label,
           actionIcon: issue.fix ? 'wand-sparkles' : undefined,
-          actionDisabled: e.busy[0](),
+          actionDisabled: e.busy(),
           onAction: issue.fix
             ? () => {
                 void e.applyFix(issue.fix!)
@@ -96,7 +96,7 @@ export function JigsawOutline(props: {
     e.model()?.graph.pools.filter(pool => !usedPools().includes(pool.identifier)) ?? []
   /** A selected pool is listed even while nothing uses it, as a new one is. */
   const selectedOther = createMemo(() => {
-    const selection = e.selection[0]()
+    const selection = e.selection()
     const identifier =
       selection?.kind === 'pool'
         ? selection.identifier
@@ -175,7 +175,7 @@ export function JigsawOutline(props: {
       props.onInspect()
     }
   })
-  const locked = () => props.readonly || e.busy[0]()
+  const locked = () => props.readonly || e.busy()
   const place = async () => {
     const preset = RARITY_PRESETS.find(entry => entry.id === rarity())
     if (preset && (await e.placeInWorld(preset))) props.onInspect()
@@ -298,7 +298,7 @@ export function JigsawOutline(props: {
                 class="min-w-0 flex-1"
                 placeholder={`${e.namespace()}:halls`}
               />
-              <Button size="xs" type="submit" disabled={!draft().trim() || e.busy[0]()}>
+              <Button size="xs" type="submit" disabled={!draft().trim() || e.busy()}>
                 Create
               </Button>
             </form>

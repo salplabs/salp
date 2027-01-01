@@ -34,7 +34,7 @@ export function createParticlePicking(bindings: {
   picked(): number | null
   path(): ParticlePath | null
 }) {
-  const marker = createSignal<ParticleMarker | null>(null)
+  const [marker, setMarker] = createSignal<ParticleMarker | null>(null)
   let shown: ParticleMarker | null = null
   let line: Line | null = null
   let drawn: ParticlePath | null = null
@@ -135,7 +135,7 @@ export function createParticlePicking(bindings: {
     )
       return
     shown = next
-    marker[1](next)
+    setMarker(next)
   }
 
   /** Runs after every simulated frame. */
@@ -168,5 +168,5 @@ export function createParticlePicking(bindings: {
     drawn = null
   }
 
-  return { marker: marker[0], pickAt, follow, reset }
+  return { marker, pickAt, follow, reset }
 }

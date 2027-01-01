@@ -48,7 +48,7 @@ function draftOver(
     sidebarHost: {
       readText: async (path: string) => (files.has(path) ? await fs.readText(path) : null)
     },
-    languageService: { connection: createSignal({} as LanguageServerConnection) }
+    languageService: { connection: createSignal({} as LanguageServerConnection)[0] }
   } as unknown as Parameters<typeof createIdeAgentWorkspace>[0])
   live.listFiles = async () => [...files.keys()]
   const lint = vi.fn(() => [])

@@ -17,7 +17,7 @@ mod sources;
 pub use sources::WorkspaceSources;
 
 mod snapshot;
-pub use snapshot::{ProjectChange, SourceContent, SourceSnapshot};
+pub use snapshot::{SourceContent, SourceSnapshot};
 
 pub mod discover;
 pub use discover::*;

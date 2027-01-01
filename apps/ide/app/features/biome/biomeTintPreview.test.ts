@@ -62,7 +62,7 @@ describe('biome preview palette discovery', () => {
       revision: { value: 7 }
     })
     expect(vi.mocked(resolveBiomeTints).mock.calls[0]?.[0]).toMatchObject({ cacheKey: context })
-    expect(preview.inferredBiomeTintCategory[0]()).toBe('grass')
+    expect(preview.inferredBiomeTintCategory()).toBe('grass')
     expect(preferences.selectedBiomeTintId[0]()).toBe(grass.id)
     expect(preferences.enabled[0]()).toBe(true)
     expect(calls).toEqual(['loaded', 'settled'])
@@ -126,13 +126,13 @@ describe('biome preview palette discovery', () => {
     const newer = preview.refreshBiomeTints(null, 'new.png', () => current)
     first.resolve(catalog)
     expect(await older).toBe(false)
-    expect(preview.biomeTintLoading[0]()).toBe(true)
+    expect(preview.biomeTintLoading()).toBe(true)
     expect(calls).toEqual([])
     current = false
     second.resolve(catalog)
     expect(await newer).toBe(false)
     expect(calls).toEqual([])
-    expect(preview.biomeTintUsages[0]()).toEqual([])
+    expect(preview.biomeTintUsages()).toEqual([])
   })
 
   it('restores the built-in palette on failure and applies fallback before settling', async () => {
@@ -144,12 +144,12 @@ describe('biome preview palette discovery', () => {
     expect(await preview.refreshBiomeTints(null, 'textures/blocks/grass_top.png', () => true)).toBe(
       true
     )
-    expect(preview.biomeTints[0]()).toEqual(tints)
+    expect(preview.biomeTints()).toEqual(tints)
     expect(preferences.selectedBiomeTintId[0]()).toBeNull()
     expect(preferences.enabled[0]()).toBe(false)
     expect(preferences.categoryOverride[0]()).toBeNull()
-    expect(preview.biomeTintError[0]()).toBe('Unavailable catalog')
-    expect(preview.biomeTintLoading[0]()).toBe(false)
+    expect(preview.biomeTintError()).toBe('Unavailable catalog')
+    expect(preview.biomeTintLoading()).toBe(false)
     expect(calls).toEqual(['fallback', 'settled'])
   })
 })

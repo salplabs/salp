@@ -55,13 +55,13 @@ describe('texture palette store', () => {
 
     const secondMemory = memoryStore(serializeTexturePaletteDocument([first]), () => 'generated-2')
     const second = await secondMemory.store.create('Cool tones', ['#0000FF'])
-    expect(secondMemory.store.palettes[0]()).toEqual([
+    expect(secondMemory.store.palettes()).toEqual([
       first,
       { id: 'generated-2', name: 'Cool tones', colors: ['#0000ff'] }
     ])
     await secondMemory.store.rename(second.id, 'Cooler tones')
     await secondMemory.store.remove(first.id)
-    expect(secondMemory.store.palettes[0]()).toEqual([
+    expect(secondMemory.store.palettes()).toEqual([
       { id: 'generated-2', name: 'Cooler tones', colors: ['#0000ff'] }
     ])
     expect(secondMemory.writes.length).toBe(3)
@@ -77,7 +77,7 @@ describe('texture palette store', () => {
     await memory.store.reorder('one', 0, 1)
     expect((await memory.store.addColor('one', '#ABCDEF80')).added).toBe(true)
     expect((await memory.store.addColor('one', '#abcdef80')).added).toBe(false)
-    expect(memory.store.palettes[0]()[0]?.colors).toEqual(['#222222', '#111111', '#abcdef80'])
+    expect(memory.store.palettes()[0]?.colors).toEqual(['#222222', '#111111', '#abcdef80'])
   })
 
   it('removes a color but keeps at least one', async () => {
@@ -88,7 +88,7 @@ describe('texture palette store', () => {
     )
     await memory.store.load()
     await memory.store.removeColor('one', 0)
-    expect(memory.store.palettes[0]()[0]?.colors).toEqual(['#222222'])
+    expect(memory.store.palettes()[0]?.colors).toEqual(['#222222'])
     await expect(memory.store.removeColor('one', 0)).rejects.toThrow('at least one color')
   })
 
@@ -105,7 +105,7 @@ describe('texture palette store', () => {
       updated: true,
       palette: { id: 'one', name: 'Palette', colors: ['#abcdef80', '#222222'] }
     })
-    expect(memory.store.palettes[0]()[0]?.colors).toEqual(['#abcdef80', '#222222'])
+    expect(memory.store.palettes()[0]?.colors).toEqual(['#abcdef80', '#222222'])
     await expect(memory.store.updateColor('one', 0, '#222222')).rejects.toThrow('already contains')
 
     const writesBeforeNoOp = memory.writes.length
@@ -128,13 +128,13 @@ describe('texture palette store', () => {
       memory.store.create('Second', ['#222222'])
     ])
     expect(created.map(palette => palette.name)).toEqual(['First', 'Second'])
-    expect(memory.store.palettes[0]().map(palette => palette.name)).toEqual(['First', 'Second'])
+    expect(memory.store.palettes().map(palette => palette.name)).toEqual(['First', 'Second'])
   })
 
   it('treats a missing project file as an empty store and enforces the color limit', async () => {
     const memory = memoryStore()
     await memory.store.load()
-    expect(memory.store.palettes[0]()).toEqual([])
+    expect(memory.store.palettes()).toEqual([])
     const colors = Array.from(
       { length: MAX_TEXTURE_PALETTE_COLORS },
       (_, index) => `#${index.toString(16).padStart(6, '0')}`
@@ -194,7 +194,7 @@ describe('texture palette store', () => {
       () => 'new'
     )
     await store.load()
-    expect(store.palettes[0]()).toEqual([])
+    expect(store.palettes()).toEqual([])
     await store.create('New palette', ['#ff0000'])
     expect(write).toHaveBeenCalledOnce()
   })
@@ -212,7 +212,7 @@ describe('texture palette store', () => {
     async (_, source, message) => {
       const memory = memoryStore(source)
       await expect(memory.store.load()).rejects.toThrow(message)
-      expect(memory.store.palettes[0]()).toEqual([])
+      expect(memory.store.palettes()).toEqual([])
       await expect(memory.store.create('New palette', ['#ff0000'])).rejects.toThrow(message)
       expect(memory.writes).toEqual([])
       expect(memory.source()).toBe(source)

@@ -51,7 +51,7 @@ describe('EditorGroupStore', () => {
       owner.run(() => createEffect(active, changed))
       await settledTick()
       changed.mockClear()
-      const activated = vi.spyOn(groups.tabGroups, 'didActivate')
+      const activated = vi.spyOn(groups.tabGroups, 'recordActivation')
       const open = (path: string, preview = true, activate = false) =>
         kind === 'file'
           ? groups.openFileInFocused(path, path, { preview, activate })
@@ -117,7 +117,7 @@ describe('EditorGroupStore', () => {
     owner.run(() => createEffect(active, changed))
     await settledTick()
     changed.mockClear()
-    const activated = vi.spyOn(groups.tabGroups, 'didActivate')
+    const activated = vi.spyOn(groups.tabGroups, 'recordActivation')
     try {
       const reused = groups.openSourceEditorInFocused(
         createFileTab({ path: 'two', documentId: 'two' }),

@@ -71,27 +71,27 @@ export function ConnectorSetup(props: { scope: InspectorScope; template: JigsawG
             : 'Nothing: this piece is an end. Choose a pool to grow further.'
         }
         clearable
-        disabled={e.busy[0]()}
+        disabled={e.busy()}
         onPick={setPool}
       />
       <JigsawCombobox
         label="Connector name"
         value={values().name}
         options={[...new Set([...(e.model()?.wantedNames() ?? []), values().name])]}
-        disabled={e.busy[0]()}
+        disabled={e.busy()}
         onCommit={value => setName(connectorName(e, value) || null)}
       />
       <TurnsIntoField
         scope={scope}
         value={values().finalState}
-        disabled={e.busy[0]()}
+        disabled={e.busy()}
         onCommit={setFinalState}
       />
       <Button
         size="sm"
         tone={unset() ? 'primary' : undefined}
         class="w-full"
-        disabled={e.busy[0]()}
+        disabled={e.busy()}
         onClick={apply}
       >
         {count() === 1 ? 'Apply' : `Apply to all ${count()}`}

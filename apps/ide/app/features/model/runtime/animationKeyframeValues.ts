@@ -1,4 +1,4 @@
-import type { Accessor, Signal } from '@solidjs/signals'
+import type { Accessor, Setter } from '@solidjs/signals'
 import {
   type BoneKeyframeChannelDetail,
   type BoneKeyframeSideDetail,
@@ -29,47 +29,51 @@ type Context = {
     time: number | null
     channel: AnimationTransformChannel
   }
-  animationDocument: Signal<AnimationDocument | null>
-  selectedAnimation: Signal<string | null>
-  selectedBoneName: Signal<string | null>
-  selectedKeyframeTime: Signal<number | null>
+  animationDocument: Accessor<AnimationDocument | null>
+  selectedAnimation: Accessor<string | null>
+  setSelectedAnimation: Setter<string | null>
+  selectedBoneName: Accessor<string | null>
+  setSelectedKeyframeTime: Setter<number | null>
   isElementLocked: (bone: string, cube?: number | null, locator?: string | null) => boolean
-  selectedKeyframeChannel: Signal<'position' | 'rotation' | 'scale'>
-  animateStatus: Signal<string | null>
+  selectedKeyframeChannel: Accessor<'position' | 'rotation' | 'scale'>
+  setSelectedKeyframeChannel: Setter<'position' | 'rotation' | 'scale'>
+  setAnimateStatus: Setter<string | null>
   applyAnimationDocument: (next: AnimationDocument) => void
-  selectedAnimationMarker: Signal<{
+  setSelectedAnimationMarker: Setter<{
     channel: AnimationTransformChannel
     time: number
     bones: string[]
   } | null>
   emitState: () => void
-  keyframeFormatWarning: Signal<string | null>
-  selectedKeyframeFormat: Signal<AnimationKeyframeFormat>
+  setKeyframeFormatWarning: Setter<string | null>
+  setSelectedKeyframeFormat: Setter<AnimationKeyframeFormat>
   onAnimateSeek: (time: number, options?: { select?: boolean; emit?: boolean }) => void
-  pendingKeyframeFormatConversion: Signal<PendingKeyframeFormatConversion | null>
-  keyframeFormatConfirmOpen: Signal<boolean>
+  pendingKeyframeFormatConversion: Accessor<PendingKeyframeFormatConversion | null>
+  setPendingKeyframeFormatConversion: Setter<PendingKeyframeFormatConversion | null>
+  setKeyframeFormatConfirmOpen: Setter<boolean>
   selectedKeyframeChannelDetail: Accessor<BoneKeyframeChannelDetail | null>
   selectedKeyframeSideDetail: Accessor<BoneKeyframeSideDetail | null>
-  selectedKeyframeSide: Signal<AnimationKeyframeSide>
-  selectedAnimateEvent: Signal<{ track: AnimationEventTrackName; time: number } | null>
-  eventDraftValue: Signal<string>
-  posedBoneNames: Signal<string[]>
-  animateLength: Signal<number>
+  setSelectedKeyframeSide: Setter<AnimationKeyframeSide>
+  setSelectedAnimateEvent: Setter<{ track: AnimationEventTrackName; time: number } | null>
+  writeEventDraftValue: Setter<string>
+  setPosedBoneNames: Setter<string[]>
+  setAnimateLength: Setter<number>
   previewRef: Accessor<{
     getViewer?: () => ModelAnimationPreviewViewer | null
     isReady?: () => boolean
   } | null>
 
   resolvedAnimateDuration: Accessor<number>
-  animateTime: Signal<number>
+  animateTime: Accessor<number>
+  setAnimateTime: Setter<number>
   animatePlaying: Accessor<boolean>
   startAnimateTransport: () => void
   refreshAnimateOverlays: () => void
 }
 export function createAnimationKeyframeValues(bindings: Context) {
   function onAnimateDeleteSelectedChannel() {
-    const doc = bindings.animationDocument[0]()
-    const id = bindings.selectedAnimation[0]()
+    const doc = bindings.animationDocument()
+    const id = bindings.selectedAnimation()
     const bone = bindings.snapshotEditTarget().bone
     const time = bindings.snapshotEditTarget().time
     if (!doc || !id || !bone || time == null || bindings.isElementLocked(bone)) return
@@ -79,23 +83,23 @@ export function createAnimationKeyframeValues(bindings: Context) {
       clip,
       bone,
       time,
-      bindings.selectedKeyframeChannel[0]()
+      bindings.selectedKeyframeChannel()
     )
     if (nextClip === clip) {
-      bindings.animateStatus[1]('The selected channel is locked, malformed, or opaque.')
+      bindings.setAnimateStatus('The selected channel is locked, malformed, or opaque.')
       return
     }
     bindings.applyAnimationDocument({
       ...doc,
       animations: { ...doc.animations, [id]: nextClip }
     })
-    bindings.selectedAnimationMarker[1](null)
-    bindings.selectedKeyframeTime[1](null)
+    bindings.setSelectedAnimationMarker(null)
+    bindings.setSelectedKeyframeTime(null)
     bindings.emitState()
   }
 
   function applyAnimateKeyframeFormatConversion(pending: PendingKeyframeFormatConversion) {
-    const doc = bindings.animationDocument[0]()
+    const doc = bindings.animationDocument()
     const clip = doc?.animations[pending.animationId]
     if (!doc || !clip) return
     const result = convertBoneKeyframeChannelFormat(
@@ -105,16 +109,16 @@ export function createAnimationKeyframeValues(bindings: Context) {
       pending.channel,
       pending.format
     )
-    const selectedAnimationValue1 = bindings.selectedAnimation[0]()
+    const selectedAnimationValue1 = bindings.selectedAnimation()
     if (result.blockedReason) {
       if (selectedAnimationValue1 === pending.animationId)
-        bindings.keyframeFormatWarning[1](result.blockedReason)
+        bindings.setKeyframeFormatWarning(result.blockedReason)
       return
     }
     if (!result.changed) {
       if (selectedAnimationValue1 === pending.animationId) {
-        bindings.selectedKeyframeFormat[1](pending.format)
-        bindings.keyframeFormatWarning[1](null)
+        bindings.setSelectedKeyframeFormat(pending.format)
+        bindings.setKeyframeFormatWarning(null)
       }
       return
     }
@@ -123,42 +127,42 @@ export function createAnimationKeyframeValues(bindings: Context) {
       animations: { ...doc.animations, [pending.animationId]: result.clip }
     })
     if (selectedAnimationValue1 === pending.animationId) {
-      bindings.selectedKeyframeFormat[1](pending.format)
-      bindings.keyframeFormatWarning[1](null)
+      bindings.setSelectedKeyframeFormat(pending.format)
+      bindings.setKeyframeFormatWarning(null)
       bindings.onAnimateSeek(pending.time)
     }
     bindings.emitState()
   }
 
   function onAnimateKeyframeFormatConfirm() {
-    const pending = bindings.pendingKeyframeFormatConversion[0]()
+    const pending = bindings.pendingKeyframeFormatConversion()
     if (!pending) return
-    bindings.pendingKeyframeFormatConversion[1](null)
-    bindings.keyframeFormatConfirmOpen[1](false)
+    bindings.setPendingKeyframeFormatConversion(null)
+    bindings.setKeyframeFormatConfirmOpen(false)
     applyAnimateKeyframeFormatConversion(pending)
   }
 
   function onAnimateKeyframeFormatDialogOpenChange(open: boolean) {
-    bindings.keyframeFormatConfirmOpen[1](open)
-    if (!open) bindings.pendingKeyframeFormatConversion[1](null)
+    bindings.setKeyframeFormatConfirmOpen(open)
+    if (!open) bindings.setPendingKeyframeFormatConversion(null)
   }
 
   function onAnimateSelectKeyframeFormat(format: AnimationKeyframeFormat) {
     const detail = bindings.selectedKeyframeChannelDetail()
     if (!detail || detail.kind === 'missing') {
-      bindings.selectedKeyframeFormat[1](format)
-      bindings.keyframeFormatWarning[1](null)
+      bindings.setSelectedKeyframeFormat(format)
+      bindings.setKeyframeFormatWarning(null)
       return
     }
     if (detail.format === format) return
-    const doc = bindings.animationDocument[0]()
-    const id = bindings.selectedAnimation[0]()
+    const doc = bindings.animationDocument()
+    const id = bindings.selectedAnimation()
     const bone = bindings.snapshotEditTarget().bone
     const time = bindings.snapshotEditTarget().time
     if (!doc || !id || !bone || time == null) return
     const clip = doc.animations[id]
     if (!clip) return
-    const selectedKeyframeChannelValue2 = bindings.selectedKeyframeChannel[0]()
+    const selectedKeyframeChannelValue2 = bindings.selectedKeyframeChannel()
     const result = convertBoneKeyframeChannelFormat(
       clip,
       bone,
@@ -167,7 +171,7 @@ export function createAnimationKeyframeValues(bindings: Context) {
       format
     )
     if (result.blockedReason) {
-      bindings.keyframeFormatWarning[1](result.blockedReason)
+      bindings.setKeyframeFormatWarning(result.blockedReason)
       return
     }
     const pending: PendingKeyframeFormatConversion = {
@@ -178,8 +182,8 @@ export function createAnimationKeyframeValues(bindings: Context) {
       format
     }
     if (result.destructive) {
-      bindings.pendingKeyframeFormatConversion[1](pending)
-      bindings.keyframeFormatConfirmOpen[1](true)
+      bindings.setPendingKeyframeFormatConversion(pending)
+      bindings.setKeyframeFormatConfirmOpen(true)
       return
     }
     applyAnimateKeyframeFormatConversion(pending)
@@ -189,8 +193,8 @@ export function createAnimationKeyframeValues(bindings: Context) {
     channel: AnimationTransformChannel,
     value: AnimationSimpleValue
   ) {
-    const doc = bindings.animationDocument[0]()
-    const id = bindings.selectedAnimation[0]()
+    const doc = bindings.animationDocument()
+    const id = bindings.selectedAnimation()
     const bone = bindings.snapshotEditTarget().bone
     const time = bindings.snapshotEditTarget().time
     if (!doc || !id || !bone || time == null || bindings.isElementLocked(bone)) return
@@ -238,8 +242,8 @@ export function createAnimationKeyframeValues(bindings: Context) {
     axis: 0 | 1 | 2,
     raw: string
   ) {
-    const doc = bindings.animationDocument[0]()
-    const id = bindings.selectedAnimation[0]()
+    const doc = bindings.animationDocument()
+    const id = bindings.selectedAnimation()
     const bone = bindings.snapshotEditTarget().bone
     const time = bindings.snapshotEditTarget().time
     if (!doc || !id || !bone || time == null || bindings.isElementLocked(bone)) return
@@ -272,8 +276,8 @@ export function createAnimationKeyframeValues(bindings: Context) {
     side: AnimationKeyframeSide,
     raw: string
   ) {
-    const doc = bindings.animationDocument[0]()
-    const id = bindings.selectedAnimation[0]()
+    const doc = bindings.animationDocument()
+    const id = bindings.selectedAnimation()
     const bone = bindings.snapshotEditTarget().bone
     const time = bindings.snapshotEditTarget().time
     if (!doc || !id || !bone || time == null || bindings.isElementLocked(bone)) return
@@ -297,8 +301,8 @@ export function createAnimationKeyframeValues(bindings: Context) {
     field: 'lerp_mode' | 'pre' | 'post',
     raw: string
   ) {
-    const doc = bindings.animationDocument[0]()
-    const id = bindings.selectedAnimation[0]()
+    const doc = bindings.animationDocument()
+    const id = bindings.selectedAnimation()
     const bone = bindings.snapshotEditTarget().bone
     const time = bindings.snapshotEditTarget().time
     if (!doc || !id || !bone || time == null || bindings.isElementLocked(bone)) return
@@ -342,9 +346,9 @@ export function createAnimationKeyframeValues(bindings: Context) {
   }
 
   function updateSelectedBoneRelativeTo(raw: string) {
-    const doc = bindings.animationDocument[0]()
-    const id = bindings.selectedAnimation[0]()
-    const boneName = bindings.selectedBoneName[0]()
+    const doc = bindings.animationDocument()
+    const id = bindings.selectedAnimation()
+    const boneName = bindings.selectedBoneName()
     if (!doc || !id || !boneName || bindings.isElementLocked(boneName)) return
     const clip = doc.animations[id]
     const channel = clip?.bones[boneName]
@@ -357,14 +361,14 @@ export function createAnimationKeyframeValues(bindings: Context) {
       try {
         const parsed = JSON.parse(trimmed) as unknown
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          bindings.animateStatus[1](
+          bindings.setAnimateStatus(
             'relative_to must be a JSON object, for example {"rotation":"entity"}.'
           )
           return
         }
         extras.relative_to = parsed
       } catch {
-        bindings.animateStatus[1]('relative_to must be valid JSON.')
+        bindings.setAnimateStatus('relative_to must be valid JSON.')
         return
       }
     }
@@ -380,22 +384,22 @@ export function createAnimationKeyframeValues(bindings: Context) {
   }
 
   function onAnimateClipChange(id: string) {
-    bindings.selectedAnimation[1](id)
-    bindings.selectedKeyframeTime[1](null)
-    bindings.selectedKeyframeChannel[1]('rotation')
-    bindings.selectedKeyframeSide[1]('post')
-    bindings.selectedKeyframeFormat[1]('simple')
-    bindings.selectedAnimationMarker[1](null)
-    bindings.keyframeFormatWarning[1](null)
-    bindings.selectedAnimateEvent[1](null)
-    bindings.eventDraftValue[1]('')
-    bindings.posedBoneNames[1]([])
-    const doc = bindings.animationDocument[0]()
+    bindings.setSelectedAnimation(id)
+    bindings.setSelectedKeyframeTime(null)
+    bindings.setSelectedKeyframeChannel('rotation')
+    bindings.setSelectedKeyframeSide('post')
+    bindings.setSelectedKeyframeFormat('simple')
+    bindings.setSelectedAnimationMarker(null)
+    bindings.setKeyframeFormatWarning(null)
+    bindings.setSelectedAnimateEvent(null)
+    bindings.writeEventDraftValue('')
+    bindings.setPosedBoneNames([])
+    const doc = bindings.animationDocument()
     const clip = doc?.animations[id]
     if (clip) {
       const inferred = inferredAnimationLength(clip)
       const length = clip.animation_length ?? inferred
-      if (length > 0) bindings.animateLength[1](length)
+      if (length > 0) bindings.setAnimateLength(length)
     }
     const viewer = bindings.previewRef()?.getViewer?.() as ModelAnimationPreviewViewer | null
     viewer?.selectAnimation?.(id)
@@ -405,10 +409,10 @@ export function createAnimationKeyframeValues(bindings: Context) {
       let time = Math.max(0, state.time)
       if (clip?.loop === true && length > 0) time = time % length
       else if (length > 0) time = Math.min(time, length)
-      bindings.animateTime[1](time)
+      bindings.setAnimateTime(time)
       if (bindings.animatePlaying()) bindings.startAnimateTransport()
     } else if (viewer && id) {
-      viewer.seekAnimation?.(id, bindings.animateTime[0]())
+      viewer.seekAnimation?.(id, bindings.animateTime())
     }
     bindings.refreshAnimateOverlays()
     bindings.emitState()

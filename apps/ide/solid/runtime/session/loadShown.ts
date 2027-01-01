@@ -1,8 +1,6 @@
-import { createEffect } from '@solidjs/signals'
 import type { LatePart } from '~/runtime/latePart'
 import type { IdeFeatureCatalog } from '~/workbench/editor/ideFeatureCatalog'
-import { preloadPanel } from '../../panels/NativePanels'
-import { afterFirstPaint } from '../../utils/afterFirstPaint'
+import { preloadPanel } from '../../panels/SidebarPanel'
 import type { AgentView } from '../agent/agentView'
 import type { AgentThreads } from '../panels/agentThreads'
 import type { WorkbenchRestorePlan } from './restorePlan'
@@ -11,14 +9,14 @@ import type { WorkbenchRestorePlan } from './restorePlan'
 const fetch = (part: Promise<unknown> | undefined) => void part?.catch(() => {})
 
 /**
- * Fetches what the saved layout has open while the project still opens, so that each part is there
- * when its place shows. Only what is closed waits.
+ * Loads the code for everything the saved layout shows while the project is still opening. Hidden
+ * parts load when they are opened.
  */
 export function loadShown(options: {
   /** What was open in the project that opens by itself; null when the library shows. */
   plan: WorkbenchRestorePlan | null
   panes: readonly (string | null)[]
-  contributions: Pick<IdeFeatureCatalog, 'ensure' | 'nativeEditors'>
+  contributions: Pick<IdeFeatureCatalog, 'ensure' | 'paneRegistrations'>
   agent: Pick<LatePart<AgentView>, 'load'>
   threads: Pick<LatePart<AgentThreads>, 'load'>
 }) {
@@ -28,15 +26,8 @@ export function loadShown(options: {
   for (const { editor } of plan.groups) {
     if (!editor) continue
     fetch(options.contributions.ensure(editor as Parameters<IdeFeatureCatalog['ensure']>[0]))
-    fetch(options.contributions.nativeEditors.renderer(editor)?.preload?.())
+    fetch(options.contributions.paneRegistrations.renderer(editor)?.preload?.())
     if (editor === 'agent' || editor === 'agent-review') fetch(options.agent.load())
   }
   if (options.panes.includes('agent')) fetch(options.threads.load())
-}
-
-/** Loads what nobody needs yet once the project shows, so that its first use doesn't wait for it. */
-export function loadRest(shown: () => boolean, parts: readonly Pick<LatePart<object>, 'load'>[]) {
-  createEffect(afterFirstPaint(shown), ready => {
-    if (ready) for (const part of parts) fetch(part.load())
-  })
 }

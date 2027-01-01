@@ -23,7 +23,7 @@ export function useExportStatus(options: {
   scope: Accessor<string | null>
   resources: { list(): ExportedResource[]; forPath(path: string): ExportedResource[] }
 }) {
-  const last = createSignal<(ExportStatus & { scope: string }) | null>(null)
+  const [last, setLast] = createSignal<(ExportStatus & { scope: string }) | null>(null)
   /** The open editors' revisions the last export contains. */
   let contained = new Map<ExportedResource, number>()
   /** Exports being made, which a save meanwhile makes outdated on delivery. */
@@ -39,7 +39,7 @@ export function useExportStatus(options: {
 
   return {
     status: (): ExportStatus | null => {
-      const current = last[0]()
+      const current = last()
       return current && current.scope === options.scope() ? current : null
     },
     /**
@@ -64,7 +64,7 @@ export function useExportStatus(options: {
         delivered() {
           if (!scope) return
           contained = export_.contained
-          last[1]({ scope, at: Date.now(), outdated: export_.outdated })
+          setLast({ scope, at: Date.now(), outdated: export_.outdated })
         },
         end: () => void running.delete(export_)
       }
@@ -73,14 +73,14 @@ export function useExportStatus(options: {
     changed(path?: string) {
       for (const export_ of running) if (!holds(export_.contained, path)) export_.outdated = true
       if (!holds(contained, path))
-        last[1](current =>
+        setLast(current =>
           current && !current.outdated ? { ...current, outdated: true } : current
         )
     },
     /** Another project opened; changes made while this one is closed go unseen. */
     forget() {
       contained = new Map()
-      last[1](null)
+      setLast(null)
     }
   }
 }

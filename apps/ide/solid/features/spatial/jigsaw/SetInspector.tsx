@@ -37,7 +37,7 @@ export function SetInspector(props: { scope: InspectorScope }) {
           <RaritySelect
             value={matchRarity(field('spacing', 32), field('separation', 8))?.id ?? 'custom'}
             extra={{ value: 'custom', label: 'Custom' }}
-            disabled={e.busy[0]()}
+            disabled={e.busy()}
             onValueChange={id => {
               const preset = RARITY_PRESETS.find(entry => entry.id === id)
               if (preset)
@@ -59,7 +59,7 @@ export function SetInspector(props: { scope: InspectorScope }) {
           unit="chunks"
           value={field('spacing', 32)}
           min={1}
-          disabled={e.busy[0]()}
+          disabled={e.busy()}
           onCommit={value => {
             if (value !== null) update(['placement', 'spacing'], Math.max(1, value), 'spacing')
           }}
@@ -69,7 +69,7 @@ export function SetInspector(props: { scope: InspectorScope }) {
           unit="chunks"
           value={field('separation', 8)}
           min={0}
-          disabled={e.busy[0]()}
+          disabled={e.busy()}
           onCommit={value => {
             if (value !== null)
               update(['placement', 'separation'], Math.max(0, value), 'separation')
@@ -83,7 +83,7 @@ export function SetInspector(props: { scope: InspectorScope }) {
             hideLabel
             label="Salt"
             value={field('salt', 0)}
-            disabled={e.busy[0]()}
+            disabled={e.busy()}
             onCommit={value => {
               if (value !== null) update(['placement', 'salt'], value, 'salt')
             }}
@@ -92,7 +92,7 @@ export function SetInspector(props: { scope: InspectorScope }) {
             size="xs"
             icon="dices"
             label="Random salt"
-            disabled={e.busy[0]()}
+            disabled={e.busy()}
             onClick={() => update(['placement', 'salt'], randomSalt(), 'salt')}
           />
         </JigsawRow>
@@ -103,7 +103,7 @@ export function SetInspector(props: { scope: InspectorScope }) {
             { label: 'Linear (anywhere in the cell)', value: 'linear' },
             { label: 'Triangle (towards the center)', value: 'triangle' }
           ]}
-          disabled={e.busy[0]()}
+          disabled={e.busy()}
           onValueChange={value => update(['placement', 'spread_type'], value, 'spread type')}
         />
       </JigsawSection>
@@ -128,7 +128,7 @@ export function SetInspector(props: { scope: InspectorScope }) {
                 value={entry().weight}
                 share={share(entry().weight, set().structures)}
                 min={1}
-                disabled={e.busy[0]()}
+                disabled={e.busy()}
                 onCommit={value => scope.write(() => e.setEntryWeight(set().path, index, value))}
               />
               <ToolbarButton
@@ -136,7 +136,7 @@ export function SetInspector(props: { scope: InspectorScope }) {
                 icon="trash-2"
                 label={`Remove ${entry().identifier}`}
                 tooltip="Remove"
-                disabled={e.busy[0]()}
+                disabled={e.busy()}
                 onClick={() => scope.write(() => e.removeSetEntry(set().path, index))}
               />
             </div>
@@ -152,7 +152,7 @@ export function SetInspector(props: { scope: InspectorScope }) {
               entry => !set().structures.some(current => current.identifier === entry.identifier)
             )
             .map(entry => ({ label: entry.identifier, value: entry.identifier }))}
-          disabled={e.busy[0]()}
+          disabled={e.busy()}
           onValueChange={value => {
             if (value) scope.write(() => e.addSetEntry(set().path, value))
           }}

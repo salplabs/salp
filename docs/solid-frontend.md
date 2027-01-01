@@ -7,19 +7,25 @@ Rules with a name in parentheses are enforced by a lint rule.
 ## State
 
 - `app/` contains state and logic, `solid/` contains components. `app/` must not import `solid/` (`salp/no-solid-in-app`).
-- Each file has one document that owns its text, undo history and saves. Components read it with `resource.read()`, commands with `resource.snapshot()`. Change it with `edit`. Use `commit` only to replace the whole text.
+- `app/session/createSession.ts` creates the modules of `app/session/`. Each owns its signals and returns getters and commands. Memos may only read modules created before them. Components use them through `SessionContext`.
+- Each file has one document that owns its text, undo history and saves. Components read it with `resource.read()`, which keeps the last valid value while the JSON is invalid. Commands use `resource.snapshot()`, whose `parsed` is null in that case.
+- Change a document with `resource.edit`. Its callback gets the current document and returns changes, a new text, or null to cancel. Use `commit` only to replace the whole text, with `{ allowInvalid: true }` for an incomplete draft.
 - Destructure signals where you create them: `const [busy, setBusy] = createSignal(false)` (`salp/no-signal-tuple`). Return the getter and commands such as `close()`. Return the setter only if another module has to write the value.
 - Pass components the model that owns the signals, such as `SourceControl`, and call `scm.busy()`. Use one signal per value, and `createStore` for forms. For state that resets with the project, use `createSignal(() => (revision(), null))`.
 - Solid applies writes later. If a command has to read a value right after it was written, keep it in a `Cell`, or in the `EditorGroupStore` for tabs.
 - If an object reads better than functions, such as for a row, use getters: `get title() { return thread().title }`. Don't spread or destructure it in setup code, because the copy doesn't update (`salp/no-state-copy`).
-- Models expose the service they show, such as `ui.agent.stop(id)`. Don't wrap its methods or add command types to dispatch.
+- Models expose the service they show, such as `ui.agent.stop(id)`. Don't wrap its methods or add command types to dispatch. Editor groups are called directly with typed actions (`salp/direct-editor-commands`).
+- Write project files with the commands below, which also notify all listeners once:
+  - `writeEntries` for imports, moves and deletions, `editProjectJson` for settings (`app/utils/projectFiles.ts`)
+  - `createFilePlan` for several related files, with a rollback if a write fails, `prepareDraft` for edits that the user reviews first, `writeStudioFile` and `writeWorld` (`app/utils/filePlan.ts`)
+- Read the props of a studio through their accessor and look up callbacks when an event occurs, so that new props don't create the studio again.
 - For lookups by ID from many rows, create one `createMemo(() => new Map(…))` next to the list instead of calling `list().find(…)` in each row.
 - Create list items with `mapArray`, a key and getters, so that a change updates one row and keeps focus.
 - In `createEffect(compute, apply)`, read all values in `compute`. Fields read in `apply` aren't tracked.
 - Return a cleanup function from `onSettled` for listeners, timers and observers.
 - Use `children(() => props.children)` if you read a slot more than once. Each read can create its content again.
 - Load data with `createMemo(() => promise)` inside `Loading` and `Errored`, and retry with `refresh`. Set a `loadingValue` if setup code reads the memo immediately.
-- After an `await`, check that the project and file are still the same, or use `captureProjectOperation`.
+- Before the first `await` of a command, save its path and pack roots and call `captureProjectOperation`. Afterwards, check that the project and file are still the same. `createCreationDialog` does this for dialogs that create files. Render them in a `CreationWindow`.
 - Use `createOptimistic` only for state that can be rolled back. Don't show a file as saved before it is.
 - Publish long lists and class instances with `markRaw`. Stores create a signal for each field that is read and freeze their contents. Keep unchanged items identical.
 - Test which values a change updates with `followChanges` in `solid/testState.ts`.

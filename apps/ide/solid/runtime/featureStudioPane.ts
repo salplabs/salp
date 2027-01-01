@@ -1,17 +1,8 @@
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  getContext,
-  getOwner,
-  onCleanup,
-  untrack
-} from '@solidjs/signals'
+import { getContext } from '@solidjs/signals'
 import type { EditorPaneHandle } from '../../app/workbench/editor/editorRegistry'
-import type { NativeFeaturePane } from '../editor/nativePane'
+import type { PaneAdapterInput } from '~/workbench/editor/paneInput'
+import { useStudioPane } from './editor/studioPane'
 import { FeatureStudioKey, type FeatureStudioModel } from './featureStudio'
-import type { NativePaneAdapterInput } from './editor/nativePaneInput'
-import { createNativePaneOwner } from './editor/nativePaneOwner'
 
 export type FeatureStudioPaneModel = {
   studio: FeatureStudioModel
@@ -19,40 +10,13 @@ export type FeatureStudioPaneModel = {
   connect(handle: EditorPaneHandle): () => void
 }
 
-/**
- * The Create Feature tab's pane: the session's model, admitted for one tab
- * session. The presentation connects its handle (focus, the unsaved draft)
- * through the pane owner like any editor.
- */
-export function useNativeFeatureStudioPane(input: NativePaneAdapterInput) {
-  const model = getContext(FeatureStudioKey)
-  const [pane, setPane] = createSignal<NativeFeaturePane | null>(null)
-  const [handle, setHandle] = createSignal<EditorPaneHandle | null>(null)
-  const parent = getOwner()
-  const admission = createMemo(
-    () => ({ key: input.key(), session: input.session(), ready: !!input.context() }),
-    { equals: (a, b) => a.key === b.key && a.session === b.session && a.ready === b.ready }
+/** The pane of the Create Feature tab. It uses the shared model of the session. */
+export function useFeatureStudioPane(input: PaneAdapterInput) {
+  const studio = getContext(FeatureStudioKey)
+  return useStudioPane(
+    input,
+    'create-feature',
+    session => !!studio && !!input.context() && session.tab.kind === 'create-feature',
+    (_, { commands }): FeatureStudioPaneModel => ({ studio: studio!, connect: commands.connect })
   )
-  createEffect(admission, ({ key, session, ready }) =>
-    untrack(() => {
-      setPane(null)
-      setHandle(null)
-      if (!model || !ready || session?.tab.kind !== 'create-feature') return
-      const owner = createNativePaneOwner(input, session, key, setHandle, parent)
-      if (!owner.current()) return owner.dispose
-      setPane({
-        type: 'feature',
-        renderer: 'create-feature',
-        key,
-        connectionId: Symbol('create-feature-pane'),
-        model: { studio: model, connect: owner.connect } satisfies FeatureStudioPaneModel
-      })
-      return owner.dispose
-    })
-  )
-  onCleanup(() => {
-    setPane(null)
-    setHandle(null)
-  })
-  return { pane, handle }
 }

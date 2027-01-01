@@ -71,7 +71,7 @@ describe('useTerminalSessions', () => {
       else opened.select(previous => ({ ...previous!, id: 'replacement' }))
       expect(await pending).toBeNull()
       expect(openTerminal).not.toHaveBeenCalled()
-      expect(state.sessions[0]()).toEqual([])
+      expect(state.sessions()).toEqual([])
     }
   )
 
@@ -114,9 +114,9 @@ describe('useTerminalSessions', () => {
       await state.sendCommand('pwd')
 
       expect(native.close).not.toHaveBeenCalled()
-      expect(state.sessions[0]()).toHaveLength(1)
-      expect(state.activeSessionId[0]()).toBe(native.sessionId)
-      expect(state.sessions[0]()[0]?.output).toContain('before rename\nafter rename\n')
+      expect(state.sessions()).toHaveLength(1)
+      expect(state.activeSessionId()).toBe(native.sessionId)
+      expect(state.sessions()[0]?.output).toContain('before rename\nafter rename\n')
       expect(native.write).toHaveBeenCalledWith('pwd\nprintf CWD\n')
 
       // A new authored owner still retires terminals even if its catalog ID matches.
@@ -127,7 +127,7 @@ describe('useTerminalSessions', () => {
       }))
       await whenSettled()
       expect(native.close).toHaveBeenCalledOnce()
-      expect(state.sessions[0]()).toEqual([])
+      expect(state.sessions()).toEqual([])
     }
   )
 
@@ -143,8 +143,8 @@ describe('useTerminalSessions', () => {
 
       expect(await pending).toMatchObject({ id: native.sessionId })
       expect(native.close).not.toHaveBeenCalled()
-      expect(state.activeSessionId[0]()).toBe(native.sessionId)
-      expect(state.creating[0]()).toBe(false)
+      expect(state.activeSessionId()).toBe(native.sessionId)
+      expect(state.creating()).toBe(false)
     }
   )
 
@@ -161,8 +161,8 @@ describe('useTerminalSessions', () => {
 
       expect(await pending).toBeNull()
       expect(native.close).toHaveBeenCalledOnce()
-      expect(state.sessions[0]()).toEqual([])
-      expect(state.creating[0]()).toBe(false)
+      expect(state.sessions()).toEqual([])
+      expect(state.creating()).toBe(false)
     }
   )
 
@@ -179,8 +179,8 @@ describe('useTerminalSessions', () => {
     await state.createSession()
     await state.createSession()
 
-    expect(state.sessions[0]().map(session => session.label)).toEqual(['Terminal 1', 'Terminal 2'])
-    expect(state.activeSessionId[0]()).toBe('session-2')
+    expect(state.sessions().map(session => session.label)).toEqual(['Terminal 1', 'Terminal 2'])
+    expect(state.activeSessionId()).toBe('session-2')
 
     callbacks.get('session-1')?.({
       sessionId: 'session-1',
@@ -198,9 +198,9 @@ describe('useTerminalSessions', () => {
     })
 
     await whenSettled()
-    expect(state.sessions[0]()[0]?.output).toBe('first\n')
-    expect(state.sessions[0]()[1]?.output).toBe('second\n')
-    expect(state.sessions[0]()[1]?.cwd).toBe('/tmp/other')
+    expect(state.sessions()[0]?.output).toBe('first\n')
+    expect(state.sessions()[1]?.output).toBe('second\n')
+    expect(state.sessions()[1]?.cwd).toBe('/tmp/other')
   })
 
   it('never exposes a cwd marker split across chunks and replays events that beat registration', async () => {
@@ -229,11 +229,11 @@ describe('useTerminalSessions', () => {
     send('out\n__SALP_')
     send('CWD__/tmp/el')
     await whenSettled()
-    expect(state.sessions[0]()[0]?.output).toBe('hello\nout\n')
+    expect(state.sessions()[0]?.output).toBe('hello\nout\n')
     send('se__SALP_CWD_END__\nnext\n')
     await whenSettled()
-    expect(state.sessions[0]()[0]?.output).toBe('hello\nout\nnext\n')
-    expect(state.sessions[0]()[0]?.cwd).toBe('/tmp/else')
+    expect(state.sessions()[0]?.output).toBe('hello\nout\nnext\n')
+    expect(state.sessions()[0]?.cwd).toBe('/tmp/else')
   })
 
   it('sends commands, renames sessions, and selects a replacement after close', async () => {
@@ -267,14 +267,14 @@ describe('useTerminalSessions', () => {
     state.renameSession('session-2', 'Build shell')
     await state.sendCommand('pwd')
 
-    expect(state.sessions[0]()[1]?.label).toBe('Build shell')
+    expect(state.sessions()[1]?.label).toBe('Build shell')
     expect(writes[1]).toHaveBeenCalledWith('pwd\nprintf CWD\n')
-    expect(state.sessions[0]()[1]?.output).toContain('$ pwd\n')
+    expect(state.sessions()[1]?.output).toContain('$ pwd\n')
 
     state.selectSession('session-1')
     await state.writeRaw('printf hi\n')
     expect(writes[0]).toHaveBeenCalledWith('printf hi\n')
-    expect(state.sessions[0]()[0]?.output).not.toContain('$ printf hi')
+    expect(state.sessions()[0]?.output).not.toContain('$ printf hi')
 
     await state.interruptSession()
     expect(interrupts[0]).toHaveBeenCalledOnce()
@@ -289,15 +289,15 @@ describe('useTerminalSessions', () => {
       exitCode: null
     })
     await whenSettled()
-    const [row] = state.sessions[0]()
+    const [row] = state.sessions()
     expect(row?.output).toBe('native-chunk\n')
     expect(row?.outputStart).toBe(0)
     state.clearSession('session-1')
     await whenSettled()
-    expect(state.sessions[0]()[0]).toMatchObject({ output: '', outputStart: 13 })
+    expect(state.sessions()[0]).toMatchObject({ output: '', outputStart: 13 })
 
     await state.closeSession('session-2')
     expect(closes[1]).toHaveBeenCalledOnce()
-    expect(state.activeSessionId[0]()).toBe('session-1')
+    expect(state.activeSessionId()).toBe('session-1')
   })
 })

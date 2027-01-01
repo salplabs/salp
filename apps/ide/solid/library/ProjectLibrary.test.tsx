@@ -83,15 +83,11 @@ function fixture(
     create: vi.fn(async (): Promise<CreateProjectResult> => ({ kind: 'created' })),
     ...overrides
   }
-  const page = {
+  const session = {
     library: {
-      get visible() {
-        return state().visible
-      },
-      get createRequest() {
-        return state().createRequest
-      },
-      icons: {},
+      visible: () => state().visible,
+      createRequest: () => state().createRequest,
+      icons: () => ({}),
       openRecent: commands.openRecent,
       remove: commands.remove,
       create: commands.create,
@@ -114,7 +110,7 @@ function fixture(
       }
     }
   } as unknown as LibraryDependencies
-  const view = render(() => <ProjectLibrary page={page} />)
+  const view = render(() => <ProjectLibrary session={session} />)
   cleanup.push(view.unmount)
   flush()
   return {

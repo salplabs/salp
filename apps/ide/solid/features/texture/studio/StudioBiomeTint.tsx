@@ -37,8 +37,8 @@ export function StudioBiomeTint(props: { studio: TextureStudio }) {
           description: tint.approximate ? 'Approximate vanilla color' : tint.sourcePath
         }))}
         size="xs"
-        loading={biome.biomeTintLoading[0]()}
-        disabled={biome.biomeTintLoading[0]() || !tints().length}
+        loading={biome.biomeTintLoading()}
+        disabled={biome.biomeTintLoading() || !tints().length}
         placeholder="No biome tint found"
         onValueChange={value => {
           biome.selectedBiomeTintId[1](value)
@@ -54,8 +54,8 @@ export function StudioBiomeTint(props: { studio: TextureStudio }) {
             ...CATEGORIES.map(category => ({ value: category, label: tintCategoryLabel(category) }))
           ]}
           description={
-            biome.inferredBiomeTintCategory[0]()
-              ? `Detected: ${tintCategoryLabel(biome.inferredBiomeTintCategory[0]()!)}`
+            biome.inferredBiomeTintCategory()
+              ? `Detected: ${tintCategoryLabel(biome.inferredBiomeTintCategory()!)}`
               : undefined
           }
           size="xs"
@@ -94,8 +94,8 @@ export function StudioBiomeTint(props: { studio: TextureStudio }) {
           </p>
         </div>
       </Show>
-      <Show when={biome.biomeTintError[0]()}>
-        <Alert tone="warning" title={biome.biomeTintError[0]() ?? ''} />
+      <Show when={biome.biomeTintError()}>
+        <Alert tone="warning" title={biome.biomeTintError() ?? ''} />
       </Show>
       <Show when={selected()}>
         {tint => (
@@ -120,9 +120,9 @@ export function StudioBiomeTint(props: { studio: TextureStudio }) {
           </div>
         )}
       </Show>
-      <Show when={biome.biomeTintUsages[0]().length}>
+      <Show when={biome.biomeTintUsages().length}>
         <p class="text-3xs text-[var(--salp-text-muted)]">
-          {`Used by ${biome.biomeTintUsages[0]().length} tinted material references.`}
+          {`Used by ${biome.biomeTintUsages().length} tinted material references.`}
         </p>
       </Show>
     </div>

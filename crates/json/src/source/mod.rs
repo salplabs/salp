@@ -81,27 +81,36 @@ pub struct JsonSourceToken {
 }
 
 impl JsonSourceToken {
+    /// Whether this is a string with a closing quote. Doesn't join an edited
+    /// `source`.
+    pub fn is_closed_string(&self, source: &salp_revision::Revision) -> bool {
+        self.kind == JsonSourceTokenKind::String
+            && self.range.len() >= 2
+            && source.with_chunks_in(self.range.clone(), |chunks| {
+                ends_string(chunks.flat_map(str::bytes).rev())
+            }) == Some(true)
+    }
+
     /// For a string token of `source`: the range between its quotes, and
     /// whether a closing quote ends it. A string still being typed (a lone
     /// `"`, or one the line ends) has no closing quote; its contents run to
     /// the token's end.
     pub fn string_contents(&self, source: &str) -> (Range<usize>, bool) {
         let Range { start, end } = self.range.clone();
-        let bytes = source.as_bytes();
-        // The opening quote is never the closing one, and an odd run of
-        // backslashes before a final quote escapes it.
         let closed = end >= start + 2
-            && bytes.get(end - 1) == Some(&b'"')
-            && bytes[start + 1..end - 1]
-                .iter()
-                .rev()
-                .take_while(|byte| **byte == b'\\')
-                .count()
-                % 2
-                == 0;
+            && source
+                .as_bytes()
+                .get(start..end)
+                .is_some_and(|bytes| ends_string(bytes.iter().rev().copied()));
         let contents_end = if closed { end - 1 } else { end };
         ((start + 1).min(contents_end)..contents_end, closed)
     }
+}
+
+/// Whether a string token ends with a closing quote, given its bytes in
+/// reverse. A quote after an odd number of backslashes is escaped.
+fn ends_string(mut backwards: impl Iterator<Item = u8>) -> bool {
+    backwards.next() == Some(b'"') && backwards.take_while(|&b| b == b'\\').count() % 2 == 0
 }
 
 /// Every token of `source`. The parser's lexer defines the token stream for

@@ -303,16 +303,8 @@ impl<'s, 't> Parser<'s, 't> {
     /// The tokens of `source` that start before `limit`, as a parse with
     /// tokens records them, without building a document.
     pub(crate) fn lex_tokens(source: &str, limit: usize) -> Vec<JsonSourceToken> {
-        let mut tokens = Vec::new();
-        if u32::try_from(source.len()).is_err() {
-            return tokens;
-        }
-        // Bedrock JSON averages about one token per 6 source bytes.
-        tokens.reserve((limit.min(source.len()) / 6).min(1 << 18));
-        let _ = for_each_token_before(source, limit, true, |token| {
-            tokens.push(token);
-            ControlFlow::Continue(())
-        });
+        let mut tokens = token_buffer(limit.min(source.len()));
+        push_tokens(&mut tokens, source, limit, true);
         tokens
     }
 
@@ -1502,6 +1494,19 @@ fn dangling_escape(text: &str) -> bool {
     text.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 1
 }
 
+/// An empty buffer for the tokens of `len` bytes. Bedrock JSON averages about
+/// one token per 6 bytes.
+fn token_buffer(len: usize) -> Vec<JsonSourceToken> {
+    Vec::with_capacity((len / 6).min(1 << 18))
+}
+
+fn push_tokens(tokens: &mut Vec<JsonSourceToken>, source: &str, limit: usize, skip_bom: bool) {
+    let _ = for_each_token_before(source, limit, skip_bom, |token| {
+        tokens.push(token);
+        ControlFlow::Continue(())
+    });
+}
+
 /// Scan the same tokens as a contiguous parse. Commit only complete runs:
 /// a number needs up to three bytes of lookahead (`e+1`), and a word or
 /// a comment ending at the boundary can still grow. Retry such a token
@@ -1519,53 +1524,69 @@ pub(crate) fn lex_revision(
     if u32::try_from(len).is_err() {
         return Some(Vec::new());
     }
-    let mut tokens = Vec::new();
-    let mut sink = TokenSink {
-        limit,
-        invalid: None,
-        visit: |t| {
-            tokens.push(t);
-            ControlFlow::Continue(())
-        },
-    };
+    let limit = limit.min(len);
+    let mut tokens = token_buffer(limit);
     let mut at = 0;
-    while at < limit.min(len) {
-        let step = source.read_from(start + at, |part, eof| {
-            let mut consumed = part.len();
-            let _ = for_each_token_before(part, limit - at, at == 0, |mut token| {
-                let range = token.range.clone();
-                let end = range.end;
-                if !eof && part.len() - end < 3 {
+    while at < limit {
+        at += source.read_from(start + at, |part, eof| {
+            let first = tokens.len();
+            push_tokens(&mut tokens, part, limit - at, at == 0);
+            let mut read = part.len();
+            if !eof {
+                let near_end = tokens[first..]
+                    .iter()
+                    .rev()
+                    .take_while(|token| read - token.range.end < 3)
+                    .count();
+                for index in tokens.len() - near_end..tokens.len() {
+                    let token = &mut tokens[index];
                     match token.kind {
                         JsonSourceTokenKind::String
-                            if end == part.len() && !token.string_contents(part).1 =>
+                            if token.range.end == read && !token.string_contents(part).1 =>
                         {
-                            consumed =
-                                string_end(source, start + at + end, dangling_escape(&part[range]))
-                                    - start
-                                    - at;
-                            token.range.end = consumed;
+                            let escaped = dangling_escape(&part[token.range.clone()]);
+                            read = string_end(source, start + at + read, escaped) - start - at;
+                            token.range.end = read;
                         }
                         JsonSourceTokenKind::Invalid
                         | JsonSourceTokenKind::Keyword
                         | JsonSourceTokenKind::Number
                         | JsonSourceTokenKind::Comment => {
-                            consumed = range.start;
-                            return ControlFlow::Break(());
+                            read = token.range.start;
+                            tokens.truncate(index);
+                            break;
                         }
                         _ => {}
                     }
                 }
-                token.range.start += at;
-                token.range.end += at;
-                sink.push(token)
-            });
-            (consumed != 0).then_some(consumed)
+            }
+            if at > 0 {
+                // Doing this while lexing would slow the lexer down.
+                for token in &mut tokens[first..] {
+                    token.range.start += at;
+                    token.range.end += at;
+                }
+                join_invalid(&mut tokens, first);
+            }
+            (read > 0).then_some(read)
         })?;
-        at += step;
     }
-    let _ = sink.finish();
     Some(tokens)
+}
+
+/// Join invalid content that continues at `index`, where another piece starts.
+fn join_invalid(tokens: &mut Vec<JsonSourceToken>, index: usize) {
+    let Some([left, right]) = index
+        .checked_sub(1)
+        .and_then(|before| tokens.get_mut(before..=index))
+    else {
+        return;
+    };
+    let invalid = JsonSourceTokenKind::Invalid;
+    if left.kind == invalid && right.kind == invalid && left.range.end == right.range.start {
+        left.range.end = right.range.end;
+        tokens.remove(index);
+    }
 }
 
 /// Feed the parser's token stream for `source` to `visit`, the tokens

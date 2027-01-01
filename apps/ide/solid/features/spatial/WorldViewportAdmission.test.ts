@@ -94,9 +94,9 @@ async function restoreStudio(owner: Lifetime, update: NonNullable<VoxelStudioSou
       clipboard: createVoxelClipboardBinding(null)
     })
   )
-  studio.viewport[1](document.createElement('div'))
-  studio.canvas[1](document.createElement('canvas'))
-  await vi.waitFor(() => expect(studio.ready[0]()).toBe(true))
+  studio.setViewport(document.createElement('div'))
+  studio.setCanvas(document.createElement('canvas'))
+  await vi.waitFor(() => expect(studio.ready()).toBe(true))
   await whenSettled()
 }
 

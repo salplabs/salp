@@ -18,15 +18,15 @@ import {
   createDialogueStudio,
   type DialogueStudioProps
 } from '../../../app/features/dialogue/runtime/createDialogueStudio'
-import type { CanonicalFeatureModel } from '../studio/canonicalFeature'
-import { useCanonicalFeature } from '../studio/useCanonicalFeature'
+import type { DocumentStudioModel } from '../studio/documentStudio'
+import { useDocumentStudio } from '../studio/useDocumentStudio'
 import { DialogueChoices, type DialogueController } from './DialogueChoices'
 import { DialoguePreview } from './DialoguePreview'
 import { DialogueMap, DialogueScenes } from './DialogueScenes'
 import { RichTextField } from './RichTextField'
 import { RawSceneText } from './RawSceneText'
 
-export function DialogueEditor(props: { model: CanonicalFeatureModel<DialogueStudioProps> }) {
+export function DialogueEditor(props: { model: DocumentStudioModel<DialogueStudioProps> }) {
   return (
     <Errored
       fallback={error => (
@@ -39,10 +39,9 @@ export function DialogueEditor(props: { model: CanonicalFeatureModel<DialogueStu
     </Errored>
   )
 }
-function DialogueContent(props: { model: CanonicalFeatureModel<DialogueStudioProps> }) {
-  const model = createMemo(() => props.model),
-    feature = untrack(() => useCanonicalFeature(model()))
-  const api = untrack(() => createDialogueStudio(feature.props, feature.runtime)),
+function DialogueContent(props: { model: DocumentStudioModel<DialogueStudioProps> }) {
+  const feature = useDocumentStudio(untrack(() => props.model))
+  const api = untrack(() => createDialogueStudio(feature)),
     layout = api.layout
   feature.connect(
     {
@@ -63,14 +62,10 @@ function DialogueContent(props: { model: CanonicalFeatureModel<DialogueStudioPro
   return (
     <div
       class="flex h-full min-h-0 flex-col outline-none"
-      onKeyDown={api.preserveNativeClipboardShortcut}
+      onKeyDown={api.keepBrowserClipboardShortcut}
     >
-      <Show when={api.sourceError[0]()}>
-        <Alert
-          tone="danger"
-          title="Dialogue source error"
-          description={api.sourceError[0]() ?? ''}
-        />
+      <Show when={api.sourceError()}>
+        <Alert tone="danger" title="Dialogue source error" description={api.sourceError() ?? ''} />
       </Show>
       <EditorPanelHost
         layout={{ descriptors: layout.descriptors(), state: layout.state }}
@@ -146,9 +141,9 @@ function DialogueContent(props: { model: CanonicalFeatureModel<DialogueStudioPro
         }}
       />
       <Dialog
-        open={api.plainTextRequest[0]() !== null}
+        open={api.plainTextRequest() !== null}
         onOpenChange={open => {
-          if (!open) api.plainTextRequest[1](null)
+          if (!open) api.setPlainTextRequest(null)
         }}
         closesWithView
         title="Convert rich text to plain text?"
@@ -159,7 +154,7 @@ function DialogueContent(props: { model: CanonicalFeatureModel<DialogueStudioPro
               label="Cancel"
               variant="ghost"
               onClick={() => {
-                api.plainTextRequest[1](null)
+                api.setPlainTextRequest(null)
               }}
             />
             <Button
@@ -193,8 +188,8 @@ function DialogueInspector(props: {
       message: diagnostic.message,
       location: api.diagnosticLocation(diagnostic),
       selected:
-        diagnostic.sceneIndex === api.selectedSceneIndex[0]() &&
-        diagnostic.buttonIndex === api.selectedDiagnosticButton[0](),
+        diagnostic.sceneIndex === api.selectedSceneIndex() &&
+        diagnostic.buttonIndex === api.selectedDiagnosticButton(),
       onSelect: () => api.selectDiagnostic(diagnostic)
     }))
   return (
@@ -207,7 +202,7 @@ function DialogueInspector(props: {
           <>
             <PanelHeading
               icon="message-square"
-              eyebrow={`Scene ${api.selectedSceneIndex[0]() + 1} of ${api.scenes().length}`}
+              eyebrow={`Scene ${api.selectedSceneIndex() + 1} of ${api.scenes().length}`}
               title={scene().scene_tag || 'Untitled scene'}
               description={`${scene().buttons?.length ?? 0} choice${scene().buttons?.length === 1 ? '' : 's'}${props.links ? ` · ${props.links} linked to other scenes` : ''}`}
             />
@@ -222,9 +217,9 @@ function DialogueInspector(props: {
                   <IssueList ariaLabel="Dialogue problems" items={issues()} />
                 </InspectorSection>
               </Show>
-              <Show when={api.referenceStatus[0]()}>
+              <Show when={api.referenceStatus()}>
                 <div class="px-3 pt-3">
-                  <Alert title={api.referenceStatus[0]() ?? ''} />
+                  <Alert title={api.referenceStatus() ?? ''} />
                 </div>
               </Show>
               <InspectorSection label="Scene" icon="pencil-line">
@@ -272,7 +267,7 @@ function DialogueInspector(props: {
                 <Show when={scene().text && typeof scene().text !== 'string'}>
                   <RawSceneText
                     value={scene().text!}
-                    sceneKey={`${props.documentKey}:${api.selectedSceneIndex[0]()}`}
+                    sceneKey={`${props.documentKey}:${api.selectedSceneIndex()}`}
                     readOnly={props.readOnly}
                     onChange={api.updateRawSceneText}
                   />

@@ -985,7 +985,7 @@ export function acquireTextureResource(
             (issue.source !== undefined && source !== issue.source)
           )
             throw new Error('Could not verify the saved layers.')
-          await services.deleteFile(issue.path)
+          await services.deleteFile(issue.path, { discard: false })
           layers.set(null)
           setRejectedLayers(previous => (previous === moving ? null : previous))
         } catch {

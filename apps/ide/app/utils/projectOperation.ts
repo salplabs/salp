@@ -3,7 +3,7 @@ import { OperationRetiredError, type OperationRetirement } from '@salplabs/ide-c
 import type { OpenedProject, ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
 import type { IdeDocuments } from '~/composables/useIdeDocuments'
 
-/** One admitted operation may use only the project activation that admitted it. */
+/** The project was closed, reopened or replaced while an operation was using it. */
 export class StaleProjectOperation extends OperationRetiredError {
   constructor(retirement: OperationRetirement = 'superseded') {
     super(retirement, 'Project operation is stale.')
@@ -22,8 +22,7 @@ export function captureProjectOperation(
   if (controller.authoredProject && !controller.ownsAuthoredProject(opened)) return null
   const authoredRevision = controller.revision,
     authoredSources = controller.sources
-  // Authored storage can be temporarily unbound during a build-mode/session
-  // reopen. This is an identity query, not a retired asynchronous read.
+  // Stays true while the project is reopened for another build mode.
   const isAuthoredCurrent = () => {
     const current = project()
     return (
@@ -41,8 +40,7 @@ export function captureProjectOperation(
     retirement => new StaleProjectOperation(retirement)
   )
   const { sources, isCurrent, assertCurrent, run, runWrite } = operation
-  // Composite runtime operations (world creation, parent-directory creation) also
-  // check between their individual filesystem effects, never just at publication.
+  // Operations with several steps, such as creating a world, check before each file access.
   const fs: ProjectFileSystem = {
     list: path => run(() => opened.fs.list(path)),
     readText: path => run(() => opened.fs.readText(path)),
@@ -90,7 +88,9 @@ export function captureProjectOperation(
 }
 
 export type ProjectOperation = NonNullable<ReturnType<typeof captureProjectOperation>>
-export type CaptureFileChangeNotifications = () => FileChangeNotifications
+export type CaptureFileChangeNotifications = (
+  operation: ProjectOperation
+) => FileChangeNotifications
 export type FileChangeNotifications = {
   (
     path: string,

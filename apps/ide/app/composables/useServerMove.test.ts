@@ -7,20 +7,18 @@ import { useServerMove } from './useServerMove'
 const newLifetime = trackLifetimes()
 
 function setup(started: { moving: boolean } | undefined) {
-  const pin = createSignal<string | null>(null)
+  const [pin, setPin] = createSignal<string | null>(null)
   const calls: string[] = []
   const start = vi.fn(async () => {
     calls.push('start')
     return started
   })
   const owner = newLifetime()
-  owner.run(() =>
-    useServerMove({ pin: pin[0], start, build: async () => void calls.push('build') })
-  )
+  owner.run(() => useServerMove({ pin, start, build: async () => void calls.push('build') }))
   return {
     calls,
     async pin(value: string | null) {
-      pin[1](value)
+      setPin(value)
       await whenSettled()
       await new Promise(resolve => setTimeout(resolve, 0))
     }

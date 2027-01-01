@@ -46,6 +46,8 @@ export type EditorDocumentInput = EditorTabOpenOptions & {
   language?: EditorLanguage
   /** Absent while the file cannot be read. The document then reads it itself, and can try again. */
   content?: string
+  /** The text on disk if `content` is an unsaved draft. Null if the file doesn't exist yet. */
+  baseline?: string | null
   dirty?: boolean
   preview?: boolean
   /** Explicit placement opts out of activating an existing grouped view. */
@@ -87,7 +89,6 @@ export type CloseTabResult = {
   tab: IdeTab
   /** True when no remaining tab references this document. */
   documentOrphaned: boolean
-  removedGroupId: string | null
 }
 
 function createGroupId(): string {
@@ -160,8 +161,8 @@ export class EditorGroupStore {
 
   /** Immutable native publication; command queries below use canonical metadata. */
   private published = this.snapshot()
-  private readonly nativeState = createSignal(this.published)
-  readonly read = this.nativeState[0]
+  private readonly publishedState = createSignal(this.published)
+  readonly read = this.publishedState[0]
 
   private hiddenPresentationTabs(): Set<string> {
     const hidden = new Set<string>()
@@ -233,7 +234,7 @@ export class EditorGroupStore {
     next.tabGroups = keepUnchanged(before.tabGroups, next.tabGroups, 'tabIds', 'recentTabIds')
     if (sameContents(before, next)) return
     this.published = next
-    runWithOwner(null, () => this.nativeState[1](next))
+    runWithOwner(null, () => this.publishedState[1](next))
   }
 
   private get focusedGroupId(): string {
@@ -377,20 +378,14 @@ export class EditorGroupStore {
   }
 
   setActive(groupId: string, tabId: string): void {
-    try {
-      const group = this.requireGroup(groupId)
-      if (!group.tabIds.includes(tabId)) {
-        throw new Error(`Tab ${tabId} is not in group ${groupId}`)
-      }
-      group.activeTabId = tabId
-      this.tabGroups.didActivate(tabId)
-      const tab = this.tabs.get(tabId)
-      if (isSourceDocumentTab(tab) && this.documents.has(tab.documentId))
-        this.activeDocumentIdValue = tab.documentId
-      this.focusedGroupId = groupId
-    } finally {
-      this.publish()
-    }
+    const group = this.requireGroup(groupId)
+    if (!group.tabIds.includes(tabId)) throw new Error(`Tab ${tabId} is not in group ${groupId}`)
+    group.activeTabId = tabId
+    const tab = this.tabs.get(tabId)
+    if (isSourceDocumentTab(tab) && this.documents.has(tab.documentId))
+      this.activeDocumentIdValue = tab.documentId
+    this.focusedGroupId = groupId
+    if (!this.tabGroups.recordActivation(tabId)) this.publish()
   }
 
   pinTab(tabId: string): boolean {
@@ -549,7 +544,7 @@ export class EditorGroupStore {
       if (existingInGroup) {
         if (options?.activate !== false) {
           group.activeTabId = existingInGroup.id
-          this.tabGroups.didActivate(existingInGroup.id)
+          this.tabGroups.recordActivation(existingInGroup.id)
         }
         if (options?.preview === false) {
           existingInGroup.preview = false
@@ -608,7 +603,7 @@ export class EditorGroupStore {
         existingInGroup.texture = options.texture ?? null
         existingInGroup.title = options.title ?? `Diff · ${titleFromPath(path)}`
         group.activeTabId = existingInGroup.id
-        this.tabGroups.didActivate(existingInGroup.id)
+        this.tabGroups.recordActivation(existingInGroup.id)
         return { tab: existingInGroup, replaced: [], groupId: group.id }
       }
 
@@ -657,7 +652,7 @@ export class EditorGroupStore {
         if (!candidate.preview) existing.preview = false
         if (options?.activate !== false) {
           group.activeTabId = existing.id
-          this.tabGroups.didActivate(existing.id)
+          this.tabGroups.recordActivation(existing.id)
         }
         return { tab: existing, replaced: [], groupId: group.id }
       }
@@ -696,7 +691,7 @@ export class EditorGroupStore {
       if (existingInGroup) {
         if (options?.activate !== false) {
           group.activeTabId = existingInGroup.id
-          this.tabGroups.didActivate(existingInGroup.id)
+          this.tabGroups.recordActivation(existingInGroup.id)
         }
         if (options?.preview === false) {
           existingInGroup.preview = false
@@ -791,7 +786,7 @@ export class EditorGroupStore {
           tab.title = agentReviewTitle(file)
           this.focusedGroupId = group.id
           group.activeTabId = tab.id
-          this.tabGroups.didActivate(tab.id)
+          this.tabGroups.recordActivation(tab.id)
           return { tab, replaced: [], groupId: group.id }
         }
       }
@@ -834,8 +829,7 @@ export class EditorGroupStore {
           tab,
           documentOrphaned: isSourceDocumentTab(tab)
             ? !this.referencesDocument(tab.documentId)
-            : true,
-          removedGroupId: null
+            : true
         }
       }
 
@@ -847,12 +841,8 @@ export class EditorGroupStore {
         ? !this.referencesDocument(tab.documentId)
         : true
 
-      let removedGroupId: string | null = null
-      if (group.tabIds.length === 0 && this.groups.length > 1) {
-        removedGroupId = this.removeGroup(group.id)
-      }
-
-      return { tab, documentOrphaned, removedGroupId }
+      if (group.tabIds.length === 0 && this.groups.length > 1) this.removeGroup(group.id)
+      return { tab, documentOrphaned }
     } finally {
       this.publish()
     }
@@ -1122,7 +1112,7 @@ export class EditorGroupStore {
       target.tabIds.splice(Math.max(0, insertion - removedBefore), 0, ...tabIds)
       if (source !== target && source.activeTabId && moving.has(source.activeTabId)) {
         source.activeTabId = remaining[0] ?? null
-        if (source.activeTabId) this.tabGroups.didActivate(source.activeTabId)
+        if (source.activeTabId) this.tabGroups.recordActivation(source.activeTabId)
       }
       if (activeId && source !== target) {
         target.activeTabId = activeId
@@ -1204,25 +1194,22 @@ export class EditorGroupStore {
       }
       if (group.activeTabId === tabId) {
         group.activeTabId = group.tabIds[Math.min(index, group.tabIds.length - 1)] ?? null
-        if (group.activeTabId) this.tabGroups.didActivate(group.activeTabId)
+        if (group.activeTabId) this.tabGroups.recordActivation(group.activeTabId)
       }
     } finally {
       this.publish()
     }
   }
 
-  private removeGroup(groupId: string): string {
+  private removeGroup(groupId: string) {
     try {
       const index = this.groups.findIndex(group => group.id === groupId)
-      if (index < 0 || this.groups.length <= 1) {
-        return groupId
-      }
+      if (index < 0 || this.groups.length <= 1) return
       this.groups.splice(index, 1)
       if (this.focusedGroupId === groupId) {
         const next = this.groups[Math.min(index, this.groups.length - 1)]!
         this.focusedGroupId = next.id
       }
-      return groupId
     } finally {
       this.publish()
     }
