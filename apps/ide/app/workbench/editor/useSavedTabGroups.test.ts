@@ -69,7 +69,7 @@ function setup(
   })
   const project = {
     locationKey: '/project',
-    fs: { readText, readBytes: async () => new Uint8Array() }
+    fs: { readText, exists: async () => true }
   } as unknown as OpenedProject
   const write = vi.fn(async (source: string) => {
     disk.set(SAVED_TAB_GROUPS_FILE, source)
@@ -140,7 +140,7 @@ function setup(
 }
 
 function retainedView(id: string, current = () => true): PreparedSavedTabView {
-  return { id, current, commit: () => (current() ? id : null), dispose: vi.fn() }
+  return { id, current, commit: () => (current() ? id : null) }
 }
 
 async function saveFixture(test: ReturnType<typeof setup>) {
@@ -156,17 +156,20 @@ async function saveFixture(test: ReturnType<typeof setup>) {
   return { a, b, record }
 }
 
-function delayMetadata(test: ReturnType<typeof setup>) {
+/** Holds back the next read of a file. `started` waits until something asks for it. */
+function delayNextRead(test: ReturnType<typeof setup>) {
   const { promise: gate, resolve: finish } = Promise.withResolvers<void>()
-  const serialize = test.documents.tabHost.serializeTabMetadata.bind(test.documents.tabHost)
-  const metadata = vi
-    .spyOn(test.documents.tabHost, 'serializeTabMetadata')
-    .mockImplementation(async tab => {
-      await gate
-      return serialize(tab)
-    })
-  return { finish, serialize, metadata }
+  const read = test.readText.getMockImplementation()!
+  const before = test.readText.mock.calls.length
+  test.readText.mockImplementationOnce(async path => {
+    await gate
+    return read(path)
+  })
+  const started = () =>
+    vi.waitFor(() => expect(test.readText.mock.calls.length).toBeGreaterThan(before))
+  return { finish, started }
 }
+
 describe('saved tab group workflow', () => {
   it('prepares delayed cold members without rendering standalone tabs or selecting them before collapsed admission', async () => {
     const original = setup()
@@ -222,14 +225,13 @@ describe('saved tab group workflow', () => {
   })
 
   it.each(['project', 'dispose'] as const)(
-    'releases cold reservations after %s invalidation while a later member is delayed',
+    'opens nothing after %s invalidation while a later member is delayed',
     async reason => {
       const original = setup()
       const { record } = await saveFixture(original)
       const test = setup(new Map(original.disk))
       await test.provider.reload()
       const prepare = test.prepareView.getMockImplementation()!
-      const release = vi.spyOn(test.documents.tabHost, 'releaseRecoveryTab')
       let first: PreparedSavedTabView | null = null
       let finish!: () => void
       const gate = new Promise<void>(resolve => {
@@ -247,40 +249,23 @@ describe('saved tab group workflow', () => {
       const pending = test.provider.open(record.id)
       await vi.waitFor(() => expect(test.prepareView).toHaveBeenCalledTimes(2))
       expect(first).not.toBeNull()
-      expect(release).not.toHaveBeenCalled()
       if (reason === 'project') test.setOwner({})
       else test.provider.dispose()
       finish()
       expect(await pending).toBeNull()
-      expect(release).toHaveBeenCalledOnce()
       expect(test.documents.tabs()).toHaveLength(0)
       expect(test.documents.tabGroups.list()).toEqual([])
     }
   )
 
-  it('disposes unadmitted cold views when a later member fails, without publishing partial tabs', async () => {
+  it('opens no tab of a group when a later member fails', async () => {
     const original = setup()
     const { record } = await saveFixture(original)
     const test = setup(new Map(original.disk))
     await test.provider.reload()
     const prepare = test.prepareView.getMockImplementation()!
-    const dispose = vi.fn()
-    test.prepareView
-      .mockImplementationOnce(async (...args) => {
-        const view = await prepare(...args)
-        return view
-          ? {
-              ...view,
-              dispose: () => {
-                dispose()
-                view.dispose()
-              }
-            }
-          : null
-      })
-      .mockResolvedValueOnce(null)
+    test.prepareView.mockImplementationOnce(prepare).mockResolvedValueOnce(null)
     expect(await test.provider.open(record.id)).toBeNull()
-    expect(dispose).toHaveBeenCalledOnce()
     expect(test.documents.tabs()).toHaveLength(0)
     expect(test.documents.tabGroups.list()).toEqual([])
     expect(test.provider.error()).toContain('preserved')
@@ -568,28 +553,17 @@ describe('saved tab group workflow', () => {
     const { a, record } = await saveFixture(test)
     test.disk.set('c.ts', 'saved c')
     const c = test.open('c.ts')
-    const { finish, serialize } = delayMetadata(test)
     test.write.mockClear()
     test.documents.tabGroups.merge(c.id, a.id)
     test.documents.tabGroups.detach(c.id)
-    finish()
     await test.provider.flushSync()
     expect(test.write).not.toHaveBeenCalled()
     expect(test.provider.list()[0]?.members.map(member => member.memberPath)).toEqual([
       'b.ts',
       'a.ts'
     ])
-    let release!: () => void
-    const pending = new Promise<void>(resolve => {
-      release = resolve
-    })
-    vi.mocked(test.documents.tabHost.serializeTabMetadata).mockImplementation(async tab => {
-      await pending
-      return serialize(tab)
-    })
     test.documents.tabGroups.merge(c.id, a.id)
     expect(await test.provider.remove(record.id)).toBe(true)
-    release()
     await test.provider.flushSync()
     expect(test.provider.list()).toEqual([])
     expect(JSON.parse(test.disk.get(SAVED_TAB_GROUPS_FILE)!).groups).toEqual([])
@@ -631,9 +605,10 @@ describe('saved tab group workflow', () => {
     const { a, record } = await saveFixture(test)
     test.disk.set('c.ts', 'saved c')
     const c = test.open('c.ts')
-    const { finish } = delayMetadata(test)
+    const { finish, started } = delayNextRead(test)
     test.write.mockClear()
     test.documents.tabGroups.merge(c.id, a.id)
+    await started()
     test.setMode('manual')
     finish()
     await test.provider.flushSync()
@@ -648,10 +623,12 @@ describe('saved tab group workflow', () => {
     const { a, record } = await saveFixture(test)
     test.disk.set('c.ts', 'saved c')
     const c = test.open('c.ts')
-    const { finish } = delayMetadata(test)
+    const { finish, started } = delayNextRead(test)
     test.documents.tabGroups.merge(c.id, a.id)
-    expect(await test.provider.rename(record.id, 'Renamed Bookmark')).toBe(true)
+    await started()
+    const renamed = test.provider.rename(record.id, 'Renamed Bookmark')
     finish()
+    expect(await renamed).toBe(true)
     await test.provider.flushSync()
     expect(test.provider.list()[0]).toMatchObject({
       name: 'Renamed Bookmark',
@@ -679,15 +656,16 @@ describe('saved tab group workflow', () => {
   })
 
   it.each(['project', 'recovery'] as const)(
-    'abandons delayed membership serialization after %s replacement',
+    'writes no membership after %s replacement',
     async replacement => {
       const test = setup()
       const { a } = await saveFixture(test)
       test.disk.set('c.ts', 'saved c')
       const c = test.open('c.ts')
-      const { finish } = delayMetadata(test)
+      const { finish, started } = delayNextRead(test)
       test.write.mockClear()
       test.documents.tabGroups.merge(c.id, a.id)
+      await started()
       if (replacement === 'project') {
         test.setOwner({})
         test.setKey('native:/other')
@@ -711,8 +689,9 @@ describe('saved tab group workflow', () => {
     const { a, b, record } = await saveFixture(test)
     test.disk.set('c.ts', 'saved c')
     const c = test.open('c.ts')
-    const { finish } = delayMetadata(test)
+    const { finish, started } = delayNextRead(test)
     test.documents.tabGroups.merge(c.id, a.id)
+    await started()
     test.setOwner({})
     test.setKey('native:/other')
     test.prepareView
@@ -839,15 +818,14 @@ describe('saved tab group workflow', () => {
     }
   )
 
-  it('does not adopt a candidate whose bookmark membership changes while its metadata loads', async () => {
+  it('does not adopt a candidate whose bookmark membership changes before it opens', async () => {
     const test = setup()
     const a = test.open('a.ts')
     const b = test.open('b.ts')
     test.documents.tabGroups.merge(a.id, b.id)
     const custom = test.documents.tabGroups.groupForTab(a.id)!
     test.documents.tabGroups.linkSaved(custom.id, 'saved-target')
-    const { finish, metadata } = delayMetadata(test)
-    const pending = openSavedTabView(
+    const prepared = await prepareSavedTabView(
       {
         documents: test.documents,
         project: test.project,
@@ -859,48 +837,50 @@ describe('saved tab group workflow', () => {
         descriptor: { kind: 'file', path: a.path, sourceDocument: true }
       }
     )
-    await vi.waitFor(() => expect(metadata).toHaveBeenCalledWith(a))
+    expect(prepared?.id).toBe(a.id)
     test.documents.tabGroups.linkSaved(custom.id, 'different-bookmark')
     const members = [...custom.tabIds]
-    finish()
-    const openedId = await pending
-    expect(openedId).toBeTruthy()
-    expect(openedId).not.toBe(a.id)
+    expect(prepared?.commit()).toBeNull()
     expect(test.documents.tabGroups.get(custom.id)?.tabIds).toEqual(members)
-    expect(test.documents.tabGroups.groupForTab(openedId!)).toBeNull()
-    expect(test.documents.resources.documents()).toHaveLength(2)
-    expect(test.documents.tabs()).toHaveLength(3)
+    expect(test.documents.tabs()).toHaveLength(2)
   })
 
-  it('does not reuse a view renamed after its portable metadata was captured', async () => {
+  it('opens another view when the one it found is renamed before it opens', async () => {
     const test = setup()
     const a = test.open('a.ts')
-    let finish!: () => void
-    const gate = new Promise<void>(resolve => {
-      finish = resolve
-    })
-    const serialize = test.documents.tabHost.serializeTabMetadata.bind(test.documents.tabHost)
-    const metadata = vi
-      .spyOn(test.documents.tabHost, 'serializeTabMetadata')
-      .mockImplementation(async tab => {
-        const value = await serialize(tab)
-        await gate
-        return value
-      })
     const pending = openSavedTabView(
       { documents: test.documents, project: test.project, isCurrent: () => true },
-      {
-        memberPath: a.path,
-        descriptor: { kind: 'file', path: a.path, sourceDocument: true }
-      }
+      { memberPath: a.path, descriptor: { kind: 'file', path: a.path, sourceDocument: true } }
     )
-    await vi.waitFor(() => expect(metadata).toHaveBeenCalledWith(a))
     test.documents.remapPath('a.ts', 'renamed.ts')
-    finish()
     const opened = await pending
     expect(opened).not.toBe(a.id)
-    expect(test.documents.tabs().find(tab => tab.id === opened)?.path).toBe('a.ts')
+    expect(test.documents.groupStore.getTab(opened!)?.path).toBe('a.ts')
     expect(a.path).toBe('renamed.ts')
+  })
+
+  it('opens a saved group when one of its views is renamed while another one loads', async () => {
+    const test = setup()
+    const { b, record } = await saveFixture(test)
+    const { promise: gate, resolve: finish } = Promise.withResolvers<void>()
+    const prepare = test.prepareView.getMockImplementation()!
+    test.prepareView.mockImplementation(async (...args) => {
+      const view = await prepare(...args)
+      if (args[0].memberPath === 'a.ts') await gate
+      return view
+    })
+    const pending = test.provider.open(record.id)
+    await vi.waitFor(() => expect(test.prepareView).toHaveBeenCalledTimes(2))
+    test.documents.remapPath('b.ts', 'renamed.ts')
+    finish()
+    expect(await pending).toBe(record.id)
+    expect(test.provider.error()).toBeNull()
+    const group = test.documents.tabGroups.get(record.id)!
+    expect(group.tabIds.map(id => test.documents.groupStore.getTab(id)?.path).sort()).toEqual([
+      'a.ts',
+      'b.ts'
+    ])
+    expect(b.path).toBe('renamed.ts')
   })
 
   it('preserves a manually created group when an earlier view joins it while another saved member loads', async () => {
@@ -1118,8 +1098,9 @@ describe('saved tab group workflow', () => {
     const a = test.open('a.ts')
     const b = test.open('b.ts')
     test.documents.tabGroups.merge(a.id, b.id)
-    const { finish } = delayMetadata(test)
+    const { finish, started } = delayNextRead(test)
     const pending = test.provider.save(test.documents.tabGroups.groupForTab(a.id)!.id)
+    await started()
     test.setOwner({})
     test.setKey('native:/replacement')
     finish()
@@ -1476,7 +1457,7 @@ describe('saved group file-open routing', () => {
     }
   )
 
-  it('releases prepared views when the setting is disabled during a delayed member restore', async () => {
+  it('opens nothing when the setting is disabled during a delayed member restore', async () => {
     const original = setup()
     await saveFixture(original)
     const test = setup(new Map(original.disk))
@@ -1488,13 +1469,11 @@ describe('saved group file-open routing', () => {
     })
     const read = test.readText.getMockImplementation()!
     test.readText.mockImplementation(path => (path === 'a.ts' ? gate : read(path)))
-    const release = vi.spyOn(test.documents.tabHost, 'releaseRecoveryTab')
     const pending = test.provider.openForFile('b.ts', () => enabled)
     await vi.waitFor(() => expect(test.readText).toHaveBeenCalledWith('a.ts'))
     enabled = false
     finish('saved a')
     expect(await pending).toBeNull()
-    expect(release).toHaveBeenCalled()
     expect(test.documents.tabs()).toHaveLength(0)
     expect(test.documents.tabGroups.list()).toEqual([])
     expect(test.provider.loading()).toBe(false)

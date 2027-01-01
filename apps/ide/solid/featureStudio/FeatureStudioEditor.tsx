@@ -8,6 +8,7 @@ import { ConfirmationDialog } from '@salplabs/ui'
 import { BrowseView } from './BrowseView'
 import { ConfigureView } from './ConfigureView'
 import { createFeatureStudio } from './createFeatureStudio'
+import { enteredIn } from './featureDraft'
 import type { FeatureStudioPaneModel } from '../runtime/featureStudioPane'
 import { KindRail } from './KindRail'
 import { SuccessView } from './SuccessView'
@@ -45,6 +46,7 @@ export function FeatureStudioEditor(props: { model: FeatureStudioPaneModel }) {
   onSettled(() =>
     untrack(() => props.model).connect({
       hasPendingEdits: () => untrack(studio.dirty),
+      inputNow: () => JSON.stringify(enteredIn(untrack(studio.draft))),
       focusEditor: () => {
         const main = root?.querySelector('main')
         if (!main) return

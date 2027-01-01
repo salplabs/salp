@@ -1,17 +1,18 @@
-import { savesBytes, savesText } from '../../../test/savedFiles'
+import { editorServices } from '../../../test/editorServices'
+import { savesText } from '../../../test/savedFiles'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
 import { whenSettled } from '~/runtime/settled'
 import { createLifetime } from '~/runtime/owner'
-import { createMemo, createSignal } from '@solidjs/signals'
+import { createSignal } from '@solidjs/signals'
 import '../../../test/installEditors'
 import { fireEvent, render, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import { useIdePrefs } from '~/composables/useIdePrefs'
-import { useEditorPrefs } from '~/composables/useEditorPrefs'
-import { createIdeDocuments } from '~/composables/useIdeDocuments'
-import { installIdeEditors } from '../../features/editors'
-import { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
+import { useIdePrefs } from '~/shell/useIdePrefs'
+import { useEditorPrefs } from '~/shell/useEditorPrefs'
+import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { installIdeEditors } from '../../editors'
+import { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
 import { installFeatureTabProject } from '../../../test/featureTabProject'
 import { rangeGeometry } from '../../../test/rangeGeometry'
 import { createWorkbenchWorkspace } from './workspace'
@@ -54,13 +55,17 @@ it.each([false, true])(
         fs: { readText: vi.fn(async () => '{}'), readBytes: vi.fn(async () => new Uint8Array()) }
       })
       installFeatureTabProject(documents, project.project)
+      const { readText } = project.projectNow().fs
+      documents.provideServices(() =>
+        editorServices({ readText, saveText: savesText(async () => true) })
+      )
       const openers = useIdeFileOpeners({
         workspace: project as never,
         documents,
         panels: { showPanel: vi.fn() } as never,
         languageService: { connection: () => null } as never,
-        modelPreviewContext: createMemo(() => null),
-        textureContext: createMemo(() => null),
+        modelPreviewContext: () => null,
+        textureContext: () => null,
         requestFeatureGroup: async () => ({}),
         editor
       })
@@ -78,17 +83,6 @@ it.each([false, true])(
             workspace: () => null
           },
           toFileUri: null,
-          contexts: {},
-          resourceServices: {
-            readText: project.projectNow().fs.readText,
-            parseJsonc: JSON.parse
-          },
-          saveText: savesText(async () => true),
-          saveBytes: savesBytes(async () => true),
-          listFiles: () => documents.resources.documents().map(file => file.path),
-          webRoot: () => null,
-          onOverlay: vi.fn(),
-          onImageOverlay: vi.fn(),
           requestClose: vi.fn(),
           openPath: vi.fn(),
           openSource: vi.fn(),
@@ -97,8 +91,7 @@ it.each([false, true])(
             openers.openWith(request.openerId, request.path, { split: request.split })
         },
         command: { resolveProjectFileIcon: null },
-        status: { cursor: null, setHints: vi.fn() },
-        runtime: {}
+        status: { cursor: null, setHints: vi.fn() }
       } as unknown as EditorWorkspaceDependencies
       const workspace = createWorkbenchWorkspace(session)
       const source = documents.open({

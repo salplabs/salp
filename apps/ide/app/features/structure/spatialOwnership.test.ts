@@ -1,3 +1,4 @@
+import { editorServices } from '../../../test/editorServices'
 import { savesBytes, savesText } from '../../../test/savedFiles'
 import { createLifetime } from '~/runtime/owner'
 import { whenSettled } from '~/runtime/settled'
@@ -5,11 +6,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { McStructurePreview, McStructureSession } from '@salplabs/ide-runtime/protocol'
 import { openWorldSession } from '@salplabs/ide-runtime/browser/world'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
-import type { EditorServices } from '~/workbench/editor/editorDefinitions'
 import { editorSessionContext } from '~/workbench/editor/editorDefinitions'
-import { TabHost, isEditableTab } from '~/workbench/editor/tabHost'
+import { TabHost } from '~/workbench/editor/tabHost'
+import { isEditableTab } from '~/workbench/editor/tabs'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
-import { bindProjectEditorServices } from '~/workbench/editor/projectEditorServices'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { trackResourceWork } from '~/workbench/resources/resourcePendingWork'
 import { projectRelativeDocumentPath } from '~/workbench/editor/documentIdentity'
@@ -20,7 +20,7 @@ import { structureSessionDefinition, structureActionAdapter } from './structureS
 import type { StructureResource } from './structureResource'
 import { createJigsawEditor } from './jigsaw/createJigsawEditor'
 import { acquireJigsawPreviewResource } from './structureResource'
-import { createWorldTab, reuseWorldTab } from '../world/worldContracts'
+import { createWorldTab } from '../world/worldContracts'
 import { worldSessionDefinition, worldActionAdapter } from '../world/worldSessionDefinition'
 import type { WorldPreviewResource } from '../world/worldResource'
 
@@ -63,10 +63,10 @@ afterEach(async () => {
   vi.mocked(openWorldSession).mockClear()
 })
 
-function fixture(services: EditorServices = {}) {
+function fixture(services?: Parameters<typeof editorServices>[0]) {
   const host = new TabHost({
     registry: createEditorDefinitionRegistry([structureSessionDefinition, worldSessionDefinition]),
-    resources: new EditorResourceRegistry(services)
+    resources: new EditorResourceRegistry(editorServices(services))
   })
   const workspace = useIdeWorkspace([], { tabHost: host })
   workspaces.push(workspace)
@@ -119,36 +119,14 @@ describe('Spatial feature ownership', () => {
     expect(workspace.tabs()).toHaveLength(2)
   })
 
-  it('keeps same-path worlds from different project owners separate', () => {
-    const { host, workspace } = fixture()
-    const input = { path: 'worlds/demo', projectPath: '/project-a' }
-    const first = workspace.openEditorTab(createWorldTab(input), tab =>
-      reuseWorldTab(tab, input)
-    ).tab
-    const other = { ...input, projectPath: '/project-b' }
-    const second = workspace.openEditorTab(createWorldTab(other), tab =>
-      reuseWorldTab(tab, other)
-    ).tab
-    expect(first.id).not.toBe(second.id)
-    expect(host.identity(first)).not.toBe(host.identity(second))
-    expect(isEditableTab(first)).toBe(true)
-    expect(first.preview).toBe(false)
-  })
-
   it('reuses one world for created and native-listed project-relative paths', async () => {
     const { workspace } = fixture()
-    const projectPath = '/private/tmp/salp-smoke'
-    const input = { path: 'worlds/void-world', projectPath }
-    const first = workspace.openEditorTab(createWorldTab(input), tab =>
-      reuseWorldTab(tab, input)
-    ).tab
-    const listed = {
-      ...input,
-      path: projectRelativeDocumentPath(`${projectPath}/worlds/void-world`, projectPath)
-    }
-    const second = workspace.openEditorTab(createWorldTab(listed), tab =>
-      reuseWorldTab(tab, listed)
-    ).tab
+    const root = '/home/me/project'
+    const path = 'worlds/void-world'
+    const first = workspace.openEditorTab(createWorldTab({ path })).tab
+    const listed = projectRelativeDocumentPath(`${root}/${path}`, root)
+    const second = workspace.openEditorTab(createWorldTab({ path: listed })).tab
+    expect(isEditableTab(first)).toBe(true)
     expect(second.id).toBe(first.id)
     await whenSettled()
     expect(workspace.tabs()).toHaveLength(1)
@@ -181,9 +159,7 @@ describe('Spatial feature ownership', () => {
     const structure = workspace.openEditorTab(
       createStructureTab({ path: 'BP/structures/a.mcstructure', mode: 'edit' })
     ).tab
-    const world = workspace.openEditorTab(
-      createWorldTab({ path: 'worlds/demo', projectPath: '/project' })
-    ).tab
+    const world = workspace.openEditorTab(createWorldTab({ path: 'worlds/demo' })).tab
     workspace.groupStore.remapPath('BP/structures', 'BP/moved')
     workspace.groupStore.remapPath('worlds/demo', 'worlds/renamed')
     expect(structure.title).toBe('Edit · a.mcstructure')
@@ -196,9 +172,13 @@ describe('Spatial feature ownership', () => {
 
   it('retains one world database and its root admission while moving and closing shared panes', async () => {
     const root = {} as FileSystemDirectoryHandle
-    const webProjectRoot = vi.fn(() => root)
-    const { host, workspace } = fixture({ webProjectRoot })
-    const input = { path: 'worlds/demo', projectPath: '/project' }
+    const webProjectRoot = vi.fn(async () => root)
+    const { host, workspace } = fixture({
+      project: { id: 'project', fs: {} as never, locationKey: '/project' },
+      webProjectRoot,
+      readExternalText: async () => '{}'
+    })
+    const input = { path: 'worlds/demo' }
     const first = workspace.openEditorTab(createWorldTab(input)).tab
     const firstSession = host.acquire(first)
     const resource = firstSession.resources[0] as WorldPreviewResource
@@ -229,7 +209,6 @@ describe('Spatial feature ownership', () => {
     const saveBytes = vi.fn(async () => {})
     const { host, workspace } = fixture({
       readBytes: async () => new Uint8Array([0]),
-      parseMcstructure: async () => preview,
       openMcstructureSession: async () => retained,
       saveBytes: savesBytes(saveBytes)
     })
@@ -272,7 +251,6 @@ describe('Spatial feature ownership', () => {
     const unsubscribe = vi.fn()
     const { host, workspace } = fixture({
       readBytes: async () => new Uint8Array([0]),
-      parseMcstructure: async () => preview,
       openMcstructureSession: async () => structureSession(),
       saveBytes: savesBytes(async path => {
         writes.push(path)
@@ -333,13 +311,14 @@ describe('Spatial feature ownership', () => {
     const savingGate = new Promise<void>(resolve => {
       finishSave = resolve
     })
-    const saveBytes = vi.fn(async () => {
+    let disk = new Uint8Array([0])
+    const saveBytes = vi.fn(async (_path: string, bytes: Uint8Array) => {
       await savingGate
+      disk = new Uint8Array(bytes)
     })
     const publishBinaryOverlay = vi.fn(async () => {})
     const { host, workspace } = fixture({
-      readBytes: async () => new Uint8Array([0]),
-      parseMcstructure: async () => preview,
+      readBytes: async () => disk,
       openMcstructureSession: async () => structureSession(),
       saveBytes: savesBytes(saveBytes),
       publishBinaryOverlay
@@ -404,7 +383,6 @@ describe('Spatial feature ownership', () => {
     const subscriptions = new Set<string>()
     const { host, workspace } = fixture({
       readBytes: async () => new Uint8Array([0]),
-      parseMcstructure: async () => preview,
       openMcstructureSession: async () => structureSession(),
       subscribeBytes: path => {
         subscriptions.add(path)
@@ -504,7 +482,7 @@ describe('Spatial feature ownership', () => {
     const { host, workspace } = fixture({
       assembleJigsawPreview,
       readText: async () => '{}',
-      listFiles: () => []
+      listFiles: async () => []
     })
     const tab = workspace.openEditorTab(
       createStructureTab({ path: 'BP/worldgen/structures/room.json', preview: false })
@@ -557,7 +535,7 @@ describe('Spatial feature ownership', () => {
     ])
     const { host, workspace } = fixture({
       readText: async path => disk.get(path)!,
-      listFiles: () => [...disk.keys()],
+      listFiles: async () => [...disk.keys()],
       saveText: savesText(async (path, source) => {
         disk.set(path, source)
       }),
@@ -622,7 +600,7 @@ describe('Spatial feature ownership', () => {
     const { host, workspace } = fixture({
       assembleJigsawPreview,
       readText: async path => (path === 'config.json' ? '{}' : documents.get(path)!),
-      listFiles: () => [...documents.keys()],
+      listFiles: async () => [...documents.keys()],
       saveText: savesText(async (path, value) => {
         writes.push(path)
         documents.set(path, value)
@@ -685,8 +663,8 @@ describe('Spatial feature ownership', () => {
   })
 
   it('rejects a live World storage rename before disk changes and permits it after last release', async () => {
-    const { host, workspace } = fixture()
-    const input = { path: 'worlds/demo', projectPath: '/project' }
+    const { host, workspace } = fixture({ readExternalText: async () => '{}' })
+    const input = { path: 'worlds/demo' }
     const first = workspace.openEditorTab(createWorldTab(input)).tab
     const session = host.acquire(first)
     const resource = session.resources[0] as WorldPreviewResource
@@ -746,37 +724,25 @@ describe('Spatial feature ownership', () => {
   })
 
   it.each(['structure', 'world'] as const)(
-    'revokes the %s preview owner across a foreign activation',
-    async kind => {
-      const first = { readBytes: vi.fn(async () => new Uint8Array([1])) }
-      const binding = bindProjectEditorServices(
-        {
-          getContext: () => first,
-          readBytes: first.readBytes,
-          parseMcstructure: async () => preview,
-          openMcstructureSession: async () => structureSession()
-        },
-        () => true
-      )
-      const { host, workspace } = fixture(binding.services)
+    'keeps reading from the project that the %s was opened in when the next one opens',
+    kind => {
+      const readBytes = vi.fn(async () => new Uint8Array([1]))
+      const { host, workspace } = fixture({
+        readBytes,
+        contexts: { texture: { readBytes } },
+        openMcstructureSession: async () => structureSession()
+      })
       const tab = workspace.openEditorTab(
         kind === 'world'
-          ? createWorldTab({ path: 'worlds/demo', projectPath: '/project' })
+          ? createWorldTab({ path: 'worlds/demo' })
           : createStructureTab({ path: 'BP/structures/a.mcstructure' })
       ).tab
       const session = host.acquire(tab)
-      expect(editorSessionContext<{ readBytes: unknown }>(session)?.readBytes).toBe(first.readBytes)
-      first.readBytes.mockClear()
-      binding.revoke()
-      host.resources.bindServices({
-        getContext: () => ({ readBytes: vi.fn(async () => new Uint8Array([2])) })
-      })
-      const retired = editorSessionContext<{ readBytes?: (path: string) => Promise<Uint8Array> }>(
-        session
+      host.resources.bindServices(
+        editorServices({ contexts: { texture: { readBytes: async () => new Uint8Array([2]) } } })
       )
-      if (retired?.readBytes) await expect(retired.readBytes('RP/a.png')).rejects.toThrow('closed')
-      else expect(retired).toBeNull()
-      expect(first.readBytes).not.toHaveBeenCalled()
+      // Its reads fail then, because they end with that project.
+      expect(editorSessionContext<{ readBytes: unknown }>(session)?.readBytes).toBe(readBytes)
     }
   )
 

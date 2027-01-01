@@ -134,7 +134,7 @@ const looseWorkspaces = new WeakMap<object, string>()
 /** Loose-file grants have no durable workspace ID;
 isolate them for their owner lifetime. */
 export function editorPanelWorkspaceKey(
-  project: { id: string; fs: object } | undefined
+  project: { id: string; fs: object } | null
 ): string | undefined {
   if (!project) return undefined
   if (project.id !== 'opened-files') return `project:${project.id}`

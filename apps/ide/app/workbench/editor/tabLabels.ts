@@ -4,17 +4,9 @@ import type { SerializedTabGroup, TabGroupSection } from './tabGroups'
 import { keepUnchanged } from '~/utils/publication'
 import type { IdeTab } from './ideTabs'
 import { normalizeDocumentPath } from './documentIdentity'
-import { isEditableTab } from './tabHost'
+import { isEditableTab, tabIcon as definedIcon, tabTitlePrefix } from './tabs'
 import { useFeatureTabNavigation } from './useFeatureTabNavigation'
 import type { EditorGroupInput } from './groupInput'
-
-/** Tab icons for editors that aren't text editors and don't set their own icon. */
-const EDITOR_TAB_KIND_ICONS: Partial<Record<IdeTab['kind'], string>> = {
-  audio: 'i-lucide-audio-lines',
-  diff: 'i-lucide-git-compare'
-}
-/** Kind labels for tabs that are titled `Kind · name` and don't set a `titlePrefix`. */
-const EDITOR_TAB_KIND_TAGS: Partial<Record<IdeTab['kind'], string>> = { diff: 'Diff' }
 
 export function createTabLabels(props: EditorGroupInput) {
   const featureNavigation = useFeatureTabNavigation({
@@ -70,9 +62,7 @@ export function createTabLabels(props: EditorGroupInput) {
         featureNavigation.appearance(tab) ?? fileIcon(featureNavigation.path(tab))
       return { name: icon, color }
     }
-    return {
-      name: tab.presentation?.icon ?? EDITOR_TAB_KIND_ICONS[tab.kind] ?? 'i-lucide-file'
-    }
+    return { name: definedIcon(tab) }
   }
 
   function tabLabel(tab: IdeTab) {
@@ -85,7 +75,7 @@ export function createTabLabels(props: EditorGroupInput) {
 
   function tabKind(tab: IdeTab): string | undefined {
     const group = tabGroup(tab)
-    const prefix = tab.presentation?.titlePrefix ?? EDITOR_TAB_KIND_TAGS[tab.kind]
+    const prefix = tabTitlePrefix(tab)
     return (!group || group.expanded) && prefix && tab.title.startsWith(`${prefix} · `)
       ? prefix
       : undefined

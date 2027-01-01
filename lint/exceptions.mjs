@@ -4,11 +4,10 @@
  */
 export default {
   'salp/no-signal-tuple': [
-    'apps/ide/app/composables/useDirtyWorkspaceGuard.test.ts',
-    'apps/ide/app/composables/useIdeFileOpeners.test.ts',
-    'apps/ide/app/composables/useIdePreviewServices.test.ts',
-    'apps/ide/app/composables/useProjectDiagnostics.test.ts',
-    'apps/ide/app/composables/useTexturePreviews.test.ts',
+    'apps/ide/app/files/useIdeFileOpeners.test.ts',
+    'apps/ide/app/files/useIdePreviewServices.test.ts',
+    'apps/ide/app/language/useProjectDiagnostics.test.ts',
+    'apps/ide/app/files/useTexturePreviews.test.ts',
     'apps/ide/app/features/model/animationSoundBinding.test.ts',
     'apps/ide/app/features/model/useModelOutlinerDnd.test.ts',
     'apps/ide/app/features/model/useModelResourceCapture.test.ts',

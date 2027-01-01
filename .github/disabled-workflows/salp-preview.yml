@@ -7,9 +7,9 @@ on:
   workflow_run:
     workflows: [Salp Build]
     types: [requested, in_progress, completed]
-  pull_request_target:
+  pull_request:
     types: [closed]
-  # Once a day, marks downloads that GitHub deleted. Remove it to save the run.
+  # Once a day, for downloads that GitHub deleted and closed pull requests from forks.
   schedule:
     - cron: '23 4 * * *'
 
@@ -21,9 +21,11 @@ permissions:
 jobs:
   preview:
     name: Publish preview
-    # The first attempt was announced by `requested`, so only reruns need `in_progress`.
+    # Pull requests from forks can't write comments themselves. The first attempt was
+    # announced by `requested`, so only reruns need `in_progress`.
     if: >-
-      github.event_name != 'workflow_run' ||
+      github.event_name == 'schedule' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
       (github.event.workflow_run.event == 'pull_request' &&
       (github.event.action != 'in_progress' || github.event.workflow_run.run_attempt > 1))
     concurrency:

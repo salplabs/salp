@@ -9,8 +9,8 @@ import { vanillaPacks } from '~/shared/vanillaPacks'
 import { readVanillaFile, vanillaFeatureGroup } from '~/shared/vanillaSource'
 import type { ProjectFilePublisher } from '~/utils/projectFiles'
 import { Cell } from '~/utils/cell'
-import type { IdeDocuments } from '~/composables/useIdeDocuments'
-import type { useProjectWorkspace } from '~/composables/useProjectWorkspace'
+import type { IdeDocuments } from '~/files/useIdeDocuments'
+import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
 import type {
   CreatedFeature,
   FeatureBase,

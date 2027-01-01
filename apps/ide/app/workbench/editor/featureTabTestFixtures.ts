@@ -1,7 +1,7 @@
+import { installEditor } from '../../../test/editors'
 import type { SessionDefinition } from './editorDefinitions'
-import { recoveryTabInput, isRecoveryPath } from './editorTabRecovery'
-import { createTabId, type EditorTabLifecycle, type IdeTabBase } from './ideTabs'
-import { documentPathSuffix } from './documentIdentity'
+import { isRecoveryPath } from './editorTabRecovery'
+import { createTabId, type IdeTabBase } from './ideTabs'
 
 /** Cold composite editor used to verify shell ownership without feature dependencies. */
 export interface FeatureCompositeProbeTab extends IdeTabBase {
@@ -16,18 +16,16 @@ declare module './ideTabs' {
   }
 }
 
-const lifecycle: EditorTabLifecycle = {
+installEditor('feature-composite-probe', {
+  icon: 'i-probe',
   editable: true,
-  identity: tab =>
-    tab.kind === 'feature-composite-probe' ? `${tab.path}:${tab.memberSource}` : tab.id,
-  viewPath: tab => (tab.kind === 'feature-composite-probe' ? tab.memberSource : tab.path),
-  sourcePaths: tab => (tab.kind === 'feature-composite-probe' ? [tab.path, tab.memberSource] : []),
-  remapPath: (tab, from, to) => {
-    if (tab.kind !== 'feature-composite-probe') return
-    const suffix = documentPathSuffix(tab.memberSource, from)
-    if (suffix !== null) tab.memberSource = `${to}${suffix}`
-  }
-}
+  paths: ['memberSource'],
+  memberPath: 'memberSource',
+  restore: (input, { memberSource }) =>
+    isRecoveryPath(memberSource)
+      ? { ...createFeatureCompositeProbe({ ...input, memberSource }), id: input.id }
+      : null
+})
 
 export function createFeatureCompositeProbe(input: {
   path: string
@@ -38,7 +36,6 @@ export function createFeatureCompositeProbe(input: {
     ...input,
     id: createTabId(),
     kind: 'feature-composite-probe',
-    lifecycle,
     title: input.path,
     preview: input.preview ?? false
   }
@@ -56,18 +53,5 @@ export const featureCompositeProbeDefinition: SessionDefinition = {
   kind: 'feature-composite-probe',
   createViewState: () => ({}),
   createSession: () => ({ resources: [] }),
-  actionAdapter: { getState: () => ({}), writeState: () => {}, createGroups: () => [] },
-  recovery: {
-    serializeTab: tab =>
-      tab.kind === 'feature-composite-probe' ? { memberSource: tab.memberSource } : {},
-    restoreTab: stored => {
-      const input = recoveryTabInput(stored)
-      return input && isRecoveryPath(stored.memberSource)
-        ? {
-            ...createFeatureCompositeProbe({ ...input, memberSource: stored.memberSource }),
-            id: input.id
-          }
-        : null
-    }
-  }
+  actionAdapter: { getState: () => ({}), writeState: () => {}, createGroups: () => [] }
 }

@@ -28,13 +28,11 @@ export const workbenchSessionDefinitions: readonly SessionDefinition[] = [
 /** Mutable definitions are a test fixture; the application catalog has no registration API. */
 export function createEditorDefinitionRegistry(
   initial: readonly SessionDefinition[] = editorCatalog().list(),
-  ensure?: EditorDefinitionRegistry['ensure'],
-  ensureRecovery?: EditorDefinitionRegistry['ensureRecovery']
+  ensure?: EditorDefinitionRegistry['ensure']
 ) {
   const definitions = new Map(initial.map(definition => [definition.kind, definition]))
   return {
     ensure,
-    ensureRecovery,
     register(definition: SessionDefinition) {
       definitions.set(definition.kind, definition)
     },

@@ -57,7 +57,7 @@ Run from the repository root.
 - Schemas, commands and other data live in [`salplabs/data`](https://github.com/salplabs/data). Rust reads them from the compiled bundle in `salp_bedrock_data`. The app imports only the settings of Particle Studio and Create Feature from `@salplabs/data`, which the bundle leaves out, and gets everything else from Rust. A PR may pin an unmerged data change, but merge that first and pin its commit on `main`.
 - Async code reachable from `salp_service` must be `Send`. Only the desktop check catches violations. Tauri dependencies stay in `apps/desktop`.
 - `packages/protocol/src/generated/protocol.ts` is generated from `crates/protocol`. Import wire types from `@salplabs/protocol`. App code can use `@salplabs/ide-runtime/protocol`, which adds presentation helpers.
-- Register IDE features in `apps/ide/solid/features` and keep their logic in `apps/ide/app/features`. Editor packages contain no registration code.
+- A feature of the IDE is a folder in `apps/ide/app/features`, with its components in `ui/`. Register editors in `apps/ide/solid/editors.ts`. Editor packages contain no registration code.
 - Before your first edit in `apps/ide` or `packages/ui`, read `docs/solid-frontend.md` and the `solid-2.0` skill. Use `reactivity-diagnostics` for `[CODE]` warnings and `ui-sdk` for ui-sdk components, without its per-task tests and agent-ready step. Our doc takes precedence. The first two skills link into `solid-js`, so run `pnpm install` first.
 - Keep this file under 80 lines. Put area-specific rules into that area's doc and procedures into a skill.
 

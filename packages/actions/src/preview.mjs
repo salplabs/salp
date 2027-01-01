@@ -380,11 +380,21 @@ async function publish({ api, repo, event, env, release }) {
     appendFileSync(env.GITHUB_STEP_SUMMARY, `[Preview of #${pr.number}](${pr.html_url})\n`)
 }
 
+/** Pull requests closed in the last week. Those from forks get no event that may
+ * write, and a few days more make up for checks that GitHub skipped. */
+async function recentlyClosed(api, repo) {
+  const closed = await api.get(
+    `/repos/${repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100`
+  )
+  return closed.filter(pr => Date.parse(pr.closed_at) > Date.now() - 7 * DAY)
+}
+
 /** Once a day: comments whose files expired, or whose last event got lost. */
 export async function sweep({ api, repo, event, release }) {
   const login = await viewer(api)
   let failed = 0
-  for (const listed of await api.paginate(`/repos/${repo}/pulls?state=open&sort=updated`)) {
+  const open = await api.paginate(`/repos/${repo}/pulls?state=open&sort=updated`)
+  for (const listed of [...open, ...(await recentlyClosed(api, repo))]) {
     try {
       const existing = await findComment(api, repo, listed.number, login)
       const meta = readMeta(existing?.body)

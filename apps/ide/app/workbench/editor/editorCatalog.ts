@@ -3,8 +3,8 @@ import type { FileOpenerDefinition } from '~/shared/fileOpeners'
 import type { IdeActionGroup } from '~/utils/actions'
 import type { EditorDefinition, EditorParts } from './defineEditor'
 import type { EditorDefinitionRegistry, SessionDefinition } from './editorDefinitions'
-import type { EditorRecoveryDraft } from './editorTabRecovery'
 import type { IdeTab } from './ideTabs'
+import type { TabDefinition } from './tabDefinition'
 
 /** An opener with the kind of the tabs that it opens. */
 export type CatalogOpener = FileOpenerDefinition & { editorKind: IdeTab['kind'] }
@@ -12,9 +12,11 @@ export type CatalogOpener = FileOpenerDefinition & { editorKind: IdeTab['kind'] 
 /** All editors of the app. Those with `load` have their sessions and panes once they are loaded. */
 export class EditorCatalog implements EditorDefinitionRegistry {
   readonly openers: readonly CatalogOpener[]
+  private readonly byKind: ReadonlyMap<string, EditorDefinition>
   private readonly loaded = new Map<string, EditorParts>()
 
   constructor(readonly definitions: readonly EditorDefinition[]) {
+    this.byKind = new Map(definitions.map(editor => [editor.kind, editor]))
     for (const { kind, parts } of definitions) if (parts) this.loaded.set(kind, parts)
     this.openers = definitions.flatMap(editor =>
       (editor.openers ?? []).map(opener => ({
@@ -25,6 +27,11 @@ export class EditorCatalog implements EditorDefinitionRegistry {
     )
   }
 
+  /** What is known about the tabs of a kind. */
+  tab(kind: string): TabDefinition | undefined {
+    return this.byKind.get(kind)?.tab
+  }
+
   /** The parts of an editor that has loaded. */
   parts(kind: string): EditorParts | undefined {
     return this.loaded.get(kind)
@@ -32,21 +39,9 @@ export class EditorCatalog implements EditorDefinitionRegistry {
 
   /** Loads an editor. A failed load can be tried again. */
   async ensure(kind: string): Promise<void> {
-    const editor = this.definitions.find(editor => editor.kind === kind)
+    const editor = this.byKind.get(kind)
     if (!editor?.load || this.loaded.has(kind)) return
     this.loaded.set(kind, await editor.load())
-  }
-
-  /** Loads the editors that can open a draft whose tab is gone. */
-  async ensureRecovery(draft: EditorRecoveryDraft): Promise<void> {
-    if (draft.kind === 'session' && draft.editorKind) {
-      if (!this.definitions.some(editor => editor.kind === draft.editorKind))
-        throw new Error('There is no editor of the kind ' + draft.editorKind)
-      await this.ensure(draft.editorKind)
-    } else if (draft.kind === 'binary') {
-      const openers = this.openers.filter(opener => opener.supports({ path: draft.path }))
-      await Promise.all(openers.map(opener => this.ensure(opener.editorKind)))
-    }
   }
 
   get(kind: IdeTab['kind']): SessionDefinition {
@@ -62,7 +57,7 @@ export class EditorCatalog implements EditorDefinitionRegistry {
 
   /** Whether the code of an editor loads on first use. Such an editor takes long to build. */
   isStudio(kind: string): boolean {
-    return this.definitions.some(editor => editor.kind === kind && !!editor.load)
+    return !!this.byKind.get(kind)?.load
   }
 
   findFileOpener(id: string): CatalogOpener | undefined {

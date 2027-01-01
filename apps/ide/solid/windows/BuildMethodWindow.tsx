@@ -1,6 +1,6 @@
 import { createSignal, Show } from 'solid-js'
 import { Button, Checkbox, ChoiceCards, Window } from '@salplabs/ui'
-import { BUILD_METHODS, type BuildMethod } from '~/composables/useBuildMethod'
+import { BUILD_METHODS, type BuildMethod } from '~/builds/useBuildMethod'
 import { AboutMinecraftConnection } from '../minecraft/AboutMinecraftConnection'
 import type { DeviceDependencies } from '../runtime/serviceContracts'
 

@@ -16,7 +16,7 @@ Shows a behavior entity as a graph. Components, component groups and events are 
 | `flowMarks.ts`, `flowCards.ts`                                                                                  | Finding a row or wire again after an edit, and the names of cards                   |
 | `flowPalettes.ts`, `flowMenu.ts`                                                                                | Entries of lists and menus                                                          |
 | `flowCatalogs.ts`                                                                                               | Data from the language server                                                       |
-| `solid/features/flow/`                                                                                          | UI on top of the canvas: lists, values and forms                                    |
+| `app/features/flow/ui/`                                                                                         | UI on top of the canvas: lists, values and forms                                    |
 
 Moving, zooming and typing don't run Solid code. The pane and its parts have a `Cell` for each UI element on top of the canvas.
 
@@ -54,7 +54,7 @@ See the [user docs](../../../../site/content/docs/2.app/3.studios/4.flow-studio.
 ```sh
 pnpm -C packages/catena test
 pnpm -C packages/editor-flow test
-pnpm -C apps/ide test app/features/flow solid/features/flow
+pnpm -C apps/ide test app/features/flow app/features/flow/ui
 ```
 
 The tests of `editor-flow` apply random edits and compare the graph with one built from scratch. They also limit the time for opening and typing.

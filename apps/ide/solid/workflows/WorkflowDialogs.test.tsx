@@ -13,13 +13,13 @@ afterEach(() => {
 function request(overrides: Partial<WorkflowRequest> = {}): WorkflowRequest {
   return {
     id: 1,
-    kind: 'dirty',
+    kind: 'unsaved',
     title: 'Switch project',
     description: 'Save changes before switching projects?',
     busy: false,
     allowSave: true,
     files: [],
-    count: 0,
+    staysOpen: false,
     ...overrides
   }
 }
@@ -133,7 +133,7 @@ describe('native workflow dialogs', () => {
     const test = fixture(
       request({
         id: 2,
-        kind: 'dirty',
+        kind: 'unsaved',
         title: 'Discard edits',
         description: 'Revert all edits?',
         allowSave: false
@@ -175,10 +175,9 @@ describe('native workflow dialogs', () => {
   it('keeps a failed close-save available for retry, blocks racing cancel, and defers explicit cancellation', async () => {
     const initial = request({
       id: 3,
-      kind: 'close',
       title: 'Unsaved changes',
       files: ['one.json', 'two.json'],
-      count: 2
+      staysOpen: true
     })
     const test = fixture(initial)
     await settled()
@@ -198,7 +197,7 @@ describe('native workflow dialogs', () => {
     await settled()
     expect(test.calls.map(call => call.choice)).toEqual(['save'])
     expect(dialog('Unsaved changes')).toBe(original)
-    test.publish([{ ...initial, busy: false, files: ['two.json'], count: 1 }])
+    test.publish([{ ...initial, busy: false, files: ['two.json'] }])
     flush()
     expect(original.textContent).not.toContain('one.json')
     expect(original.textContent).toContain('two.json')

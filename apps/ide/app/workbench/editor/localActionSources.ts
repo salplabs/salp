@@ -135,10 +135,10 @@ function isExternalFilePath(path: string): boolean {
 /** One shared "import a copy into the project" tab action for every external file editor. */
 export function externalImportGroups(
   path: string,
-  importFile: ((path: string) => Promise<void>) | undefined,
+  importFile: (path: string) => Promise<void>,
   onError: (cause: unknown) => void
 ): EditorActionGroup[] {
-  if (!importFile || !isExternalFilePath(path)) return []
+  if (!isExternalFilePath(path)) return []
   return [
     {
       id: 'external-import',

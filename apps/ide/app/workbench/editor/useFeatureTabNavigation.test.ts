@@ -9,6 +9,7 @@ import { buildFeatureGroups, featuresAt, indexFeatures } from '~/shared/featureG
 import { createAgentTab } from '~/workbench/agent/agentContracts'
 import { FeatureTabProjectKey, type FeatureTabProject } from './featureTabProject'
 import { TabGroupsKey, type TabGroupRecord, type TabGroups } from './tabGroups'
+import { createFeatureCompositeProbe } from './featureTabTestFixtures'
 import { createDiffTab, createFileTab, type IdeTab } from './ideTabs'
 import { useFeatureTabNavigation } from './useFeatureTabNavigation'
 
@@ -480,16 +481,10 @@ describe('feature-tab navigation', () => {
 
   it('uses a composite editor’s selected animation as its member path and group context', async () => {
     const { navigation, tabs, setTabs, project } = setup()
-    const composite = createFileTab({
-      id: 'composite',
+    const composite = createFeatureCompositeProbe({
       path: 'RP/models/entity/shared.geo.json',
-      preview: false
+      memberSource: 'RP/animations/idle.json'
     })
-    composite.lifecycle = {
-      editable: true,
-      identity: () => 'composite',
-      viewPath: () => 'RP/animations/idle.json'
-    }
     setTabs(() => [composite])
     await whenSettled()
     await navigation.open(tabs()[0]!)

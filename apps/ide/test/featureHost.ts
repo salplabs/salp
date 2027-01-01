@@ -4,7 +4,7 @@ import type {
   OpenedProject,
   ProjectFileSystem
 } from '@salplabs/ide-runtime/protocol'
-import { createIdeDocuments } from '../app/composables/useIdeDocuments'
+import { createIdeDocuments } from '../app/files/useIdeDocuments'
 import { createLateFeaturePlanner } from '../app/features/featureStudio/lateFeaturePlanner'
 import type { FeatureGenerator } from '../app/shared/featurePlanning'
 import { createAgentFeatureHost } from '../app/workbench/agent/featureAgentHost'

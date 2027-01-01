@@ -20,7 +20,6 @@ export type EditorGroupInput = {
   preservesFocus(): boolean
   readonly lspClient: IdeLanguageClient | null
   readonly lspConnection: LanguageServerConnection | null
-  parseJsonc?: (source: string) => Promise<unknown> | unknown
   readonly toFileUri: ((path: string) => string) | null
   readonly canSplit: boolean
   canSplitTab(tabId: string): boolean

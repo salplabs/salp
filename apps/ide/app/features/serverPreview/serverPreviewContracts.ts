@@ -1,10 +1,4 @@
-import {
-  createTabId,
-  titleFromPath,
-  type IdeTabBase,
-  type EditorTabLifecycle
-} from '~/workbench/editor/ideTabs'
-import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
+import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/editor/ideTabs'
 
 export interface IdeServerEntityPreviewTab extends IdeTabBase {
   kind: 'server-entity-preview'
@@ -16,11 +10,6 @@ export interface IdeServerBlockPreviewTab extends IdeTabBase {
 }
 export type IdeServerPreviewTab = IdeServerEntityPreviewTab | IdeServerBlockPreviewTab
 type ServerPreviewTabInput = { id?: string; path: string; title?: string; preview?: boolean }
-const lifecycle: EditorTabLifecycle = {
-  editable: false,
-  reloadable: true,
-  identity: tab => `${tab.kind}:${normalizeDocumentPath(tab.path)}`
-}
 export function createServerEntityPreviewTab(
   input: ServerPreviewTabInput
 ): IdeServerEntityPreviewTab {
@@ -29,9 +18,7 @@ export function createServerEntityPreviewTab(
     kind: 'server-entity-preview',
     path: input.path,
     title: input.title ?? titleFromPath(input.path),
-    preview: input.preview ?? true,
-    lifecycle,
-    presentation: { icon: 'i-lucide-box', primary: true }
+    preview: input.preview ?? true
   }
 }
 export function createServerBlockPreviewTab(
@@ -42,9 +29,7 @@ export function createServerBlockPreviewTab(
     kind: 'server-block-preview',
     path: input.path,
     title: input.title ?? titleFromPath(input.path),
-    preview: input.preview ?? true,
-    lifecycle,
-    presentation: { icon: 'i-lucide-box', primary: true }
+    preview: input.preview ?? true
   }
 }
 declare module '~/workbench/editor/ideTabs' {

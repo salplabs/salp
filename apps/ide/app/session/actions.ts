@@ -1,14 +1,16 @@
 import { untrack } from '@solidjs/signals'
 import { scriptDebugging } from '#host/debugger'
-import { useIdeAppActions, type IdeAppActionsOptions } from '~/composables/useIdeAppActions'
-import type { useIdeProjectCommands } from '~/composables/useIdeProjectCommands'
-import type { ProjectConfig } from '~/composables/useProjectConfig'
-import type { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
+import { useIdeAppActions, type IdeAppActionsOptions } from '~/shell/useIdeAppActions'
+import type { useCommandBarSearch } from '~/shell/useCommandBarSearch'
+import type { useProjectSearch } from '~/project/useProjectSearch'
+import type { useProjectExport } from '~/builds/useProjectExport'
+import type { ProjectConfig } from '~/project/useProjectConfig'
+import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
 import type { createFeatureTabs } from './documents'
-import type { useIdeFileIntake } from '~/composables/useIdeFileIntake'
-import type { ProjectFiles } from '~/composables/useProjectFiles'
-import type { SidebarRequests } from '~/composables/useSidebarRequests'
-import type { useLanguageService } from '~/composables/useLanguageService'
+import type { useIdeFileIntake } from '~/files/useIdeFileIntake'
+import type { ProjectFiles } from '~/files/useProjectFiles'
+import type { SidebarRequests } from '~/shell/useSidebarRequests'
+import type { useLanguageService } from '~/language/useLanguageService'
 import type { SidebarHost } from '~/shared/sidebarHost'
 import { agentToolkits } from '~/features/featureComposition'
 import { useIdeAgent } from '~/workbench/agent/useIdeAgent'
@@ -28,7 +30,7 @@ import type { trackFiles } from './files'
 
 export function commandSources(
   dialogs: ReturnType<typeof createLayoutDialogs>,
-  projectCommands: ReturnType<typeof useIdeProjectCommands>,
+  commandBar: ReturnType<typeof useCommandBarSearch>,
   config: ProjectConfig,
   { featureTabProject, explorerFeatureGroups }: ReturnType<typeof createFeatureTabs>,
   openFile: ReturnType<typeof useIdeFileOpeners>['openExplorerFile']
@@ -46,14 +48,14 @@ export function commandSources(
     refreshFeatureGroups: featureTabProject.refresh,
     openFeatureGroup: (key: string, path: string) => explorerFeatureGroups.open(path, key),
     resolveProjectFileIcon: config.resolveProjectFileIcon,
-    commandFiles: projectCommands.commandFiles,
-    commandFilesLoading: projectCommands.commandFilesLoading,
-    commandSymbols: projectCommands.commandSymbols,
-    commandSymbolsLoading: projectCommands.commandSymbolsLoading,
-    workspaceSymbols: projectCommands.workspaceSymbols,
-    workspaceSymbolsLoading: projectCommands.workspaceSymbolsLoading,
-    searchWorkspaceSymbols: projectCommands.searchWorkspaceSymbols,
-    openCommandSymbol: projectCommands.openCommandSymbol,
+    commandFiles: commandBar.commandFiles,
+    commandFilesLoading: commandBar.commandFilesLoading,
+    commandSymbols: commandBar.commandSymbols,
+    commandSymbolsLoading: commandBar.commandSymbolsLoading,
+    workspaceSymbols: commandBar.workspaceSymbols,
+    workspaceSymbolsLoading: commandBar.workspaceSymbolsLoading,
+    searchWorkspaceSymbols: commandBar.searchWorkspaceSymbols,
+    openCommandSymbol: commandBar.openCommandSymbol,
     openFile
   }
 }
@@ -61,7 +63,6 @@ export function commandSources(
 type ActionSources = {
   project: Project
   layout: ReturnType<typeof createLayout>
-  projectCommands: ReturnType<typeof useIdeProjectCommands>
   config: ProjectConfig
   targets: BuildTargets
   featureStudio: ReturnType<typeof createFeatures>['featureStudio']
@@ -75,11 +76,13 @@ export function createActions(
       | 'editor'
       | 'toast'
       | 'withDirtyGuard'
+      | 'revertActive'
       | 'restartLanguageServer'
       | 'lint'
       | 'agentActions'
     > & {
       builds: Builds
+      projectExport: ReturnType<typeof useProjectExport>
       panelLayout: ReturnType<typeof createPanelLayout>
       sidebarLayout: ReturnType<typeof createSidebarLayout>
       dialogs: ReturnType<typeof createLayoutDialogs>
@@ -94,7 +97,7 @@ export function createActions(
   const {
     project: { workspace, documents },
     layout: { panels },
-    projectCommands,
+    projectExport,
     config,
     panelLayout,
     sidebarLayout,
@@ -119,8 +122,7 @@ export function createActions(
   const { selectProfile } = options.builds.profile
   const { minecraftSync, deviceLink, liveReload, buildMethod, userBuild, launchDedicatedServer } =
     targets
-  const { exportPackAction, exportTemplateAction, exportWorldAction, importPackAction } =
-    projectCommands
+  const { exportPackAction, exportTemplateAction, exportWorldAction } = projectExport
   /** The selected text that "Find in Files" starts with, if it is short and on a single line. */
   function selectionSearchSeed(): string | null {
     const text = typeof document === 'undefined' ? '' : (document.getSelection()?.toString() ?? '')
@@ -145,6 +147,7 @@ export function createActions(
     discoveredWorlds: worlds.installed,
     toast,
     withDirtyGuard,
+    revertActive: options.revertActive,
     openProjectCreation: library.openProjectCreation,
     toggleSidebarPane: focusOrToggleSidebarPane,
     sidebarContent: panels.sidebarContent,
@@ -192,8 +195,8 @@ export function createActions(
     newFile: () => options.sidebarRequests.requestCreate('file'),
     findInFiles: () => options.sidebarRequests.focusSearch({ seed: selectionSearchSeed() }),
     exportPackAction,
-    developmentExportAction: projectCommands.developmentExportAction,
-    openExportDialog: projectCommands.openExportDialog,
+    developmentExportAction: projectExport.developmentExportAction,
+    openExportDialog: projectExport.openExportDialog,
     sendToDeviceAction:
       untrack(workspace.runtimeKind) === 'tauri' ? () => void deviceLink.show() : undefined,
     sendToDeviceAvailable: () => deviceLink.available() && workspace.project() !== null,
@@ -205,14 +208,13 @@ export function createActions(
     leaveMinecraftWorldAction:
       untrack(workspace.runtimeKind) === 'tauri' ? () => void liveReload.leaveWorld() : undefined,
     leaveMinecraftWorldAvailable: () => liveReload.canLeaveWorld(),
-    exportProfileAction: projectCommands.exportProfileAction,
+    exportProfileAction: projectExport.exportProfileAction,
     buildProfiles: config.buildProfiles,
     buildDownloads: buildMethod.exports,
     templateWorlds: worlds.targets,
     worldDiscovery: worlds.status,
     exportTemplateAction,
     exportWorldAction,
-    importPackAction,
     refreshProjectContext: config.refreshProjectContext,
     openFeatureStudio: kind => featureStudio.open({ kind }),
     openSettings: dialogs.openSettings,
@@ -226,6 +228,7 @@ export function createActions(
 export function connectAgent(
   options: ActionSources & {
     ready(): boolean
+    projectSearch: ReturnType<typeof useProjectSearch>
     sidebarHost: SidebarHost
     languageService: ReturnType<typeof useLanguageService>
     projectFiles: ProjectFiles
@@ -234,7 +237,7 @@ export function connectAgent(
   const {
     project: { workspace, documents, lifetime },
     layout: { panels },
-    projectCommands,
+    projectSearch,
     targets: { draftTests },
     featureStudio,
     sidebarHost,
@@ -251,7 +254,7 @@ export function connectAgent(
       sidebarHost,
       languageService,
       listProjectFiles: projectFiles.list,
-      findProjectMatches: projectCommands.findProjectMatches,
+      findProjectMatches: projectSearch.findProjectMatches,
       featurePlanner: featureStudio.planner,
       toolkits: agentToolkits
     },

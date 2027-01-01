@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '~/composables/useIdeDocuments'
+import { createIdeDocuments } from '~/files/useIdeDocuments'
 import { flowFileOpeners } from './flow/flowFileOpeners'
 import { dialogueFileOpeners } from './dialogue/dialogueFileOpeners'
 import { jsonFormFileOpeners } from './json-form/jsonFormFileOpeners'

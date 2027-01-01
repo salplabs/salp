@@ -46,9 +46,17 @@ beforeEach(() => {
   })
   restore = replaceEditors([
     ...editorCatalog().definitions.filter(({ kind }) => kind !== 'file' && kind !== 'json-form'),
-    { kind: 'file', parts: probe('file') } as unknown as EditorDefinition,
+    {
+      kind: 'file',
+      tab: { icon: 'file', editable: true },
+      parts: probe('file')
+    } as unknown as EditorDefinition,
     // Its code loads late, so its pane can stay while another tab shows.
-    { kind: 'json-form', load: async () => probe('json-form') } as unknown as EditorDefinition
+    {
+      kind: 'json-form',
+      tab: { icon: 'form', editable: true, reloadable: true },
+      load: async () => probe('json-form')
+    } as unknown as EditorDefinition
   ])
 })
 afterEach(async () => {
@@ -74,11 +82,7 @@ async function openGroup() {
     },
     async openStudio(path: string) {
       documents.open({ path, content: '{}', preview: false })
-      const form = createJsonFormTab({ path })
-      const tab = documents.openEditorTab({
-        ...form,
-        lifecycle: { ...form.lifecycle!, reloadable: true }
-      }).tab
+      const { tab } = documents.openEditorTab(createJsonFormTab({ path }))
       await vi.waitFor(() => expect(paneOf(path)?.session.tab.kind).toBe('json-form'))
       await whenSettled()
       return tab
@@ -126,10 +130,10 @@ it('saves what a hidden studio has not handed over, and asks it before it closes
   expect(documents.getResource('form.json')!.snapshot().source).toBe('{"on":"hide"}')
 
   typed = '{"on":"save"}'
-  expect(commands.hasPendingEdits()).toBe(true)
+  expect(commands.hasUnfinishedEditsNow()).toBe(true)
   await commands.saveAll()
   expect(saveText).toHaveBeenCalledWith('form.json', '{"on":"save"}')
-  expect(commands.hasPendingEdits()).toBe(false)
+  expect(commands.hasUnfinishedEditsNow()).toBe(false)
   await commands.closeFile(tab.id)
   expect(beforeClose).toHaveBeenCalledOnce()
 })
@@ -146,7 +150,7 @@ it('flushes the editor that shows before its file is saved', async () => {
     }
   })
   await whenSettled()
-  expect(commands.hasPendingEdits()).toBe(true)
+  expect(commands.hasUnfinishedEditsNow()).toBe(true)
   await commands.saveActive()
   expect(saveText).toHaveBeenCalledWith(second.path, 'typed')
 })
@@ -210,7 +214,7 @@ it('changes nothing in a file that is read-only', async () => {
   void commands.copySelection()
   await commands.getHistoryController()!.undo()
   await commands.getHistoryController()!.redo()
-  await commands.captureRevert()!()
+  await commands.captureRevert()!.revert()
   const { copySelection, ...changes } = editor
   expect(copySelection).toHaveBeenCalledOnce()
   for (const change of Object.values(changes))

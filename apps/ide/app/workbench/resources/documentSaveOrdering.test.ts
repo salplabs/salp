@@ -1,3 +1,4 @@
+import { editorServices } from '../../../test/editorServices'
 import { savesText } from '../../../test/savedFiles'
 import { expect, it } from 'vitest'
 import { createProjectDocumentResource } from './documentResource'
@@ -6,13 +7,13 @@ it('keeps the draft and disk baseline through conflicts, undo and recovery', asy
   let saved = 'original'
   const file = createProjectDocumentResource({
     identity: 'document:text:notes.txt',
-    path: 'notes.txt',
-    services: {
+    file: { path: 'notes.txt' },
+    services: editorServices({
       saveText: savesText((_, source) => {
         saved = source
         return true
       })
-    }
+    })
   })
   const steps = [
     ['open', () => file.load(saved), 'original', false, 'original', null],
@@ -50,16 +51,16 @@ async function pendingSave() {
   const finish = Promise.withResolvers<void>()
   const resource = createProjectDocumentResource({
     identity: 'document:text:a',
-    path: 'a',
+    file: { path: 'a' },
     initialSource: disk.text,
-    services: {
+    services: editorServices({
       saveText: savesText(async (_path, source) => {
         started.resolve()
         await finish.promise
         disk.text = source
       }),
       readExternalText: async () => disk.text
-    }
+    })
   })
   await resource.commit('saved', { allowInvalid: true })
   const save = resource.save()
@@ -71,13 +72,13 @@ it('checks the requested revision after flushing queued edits, even if the text 
   const writes: string[] = []
   const resource = createProjectDocumentResource({
     identity: 'document:text:config.json',
-    path: 'config.json',
+    file: { path: 'config.json' },
     initialSource: '{}',
-    services: {
+    services: editorServices({
       saveText: savesText(async (_path, source) => {
         writes.push(source)
       })
-    }
+    })
   })
   try {
     await resource.commit('{"a":1}')
@@ -146,16 +147,16 @@ it('settles accepted edits without waiting for an in-flight save', async () => {
   })
   const resource = createProjectDocumentResource({
     identity: 'document:text:a',
-    path: 'a',
+    file: { path: 'a' },
     initialSource: 'initial',
-    services: {
+    services: editorServices({
       saveText: savesText(async () => {
         started()
         await new Promise<void>(resolve => {
           finishSave = resolve
         })
       })
-    }
+    })
   })
   await resource.commit('saved', { allowInvalid: true })
   const save = resource.save()
@@ -183,16 +184,16 @@ it.each(['undo', 'accept', 'superseded', 'already cleared'] as const)(
     const finish = Promise.withResolvers<void>()
     const resource = createProjectDocumentResource({
       identity: 'document:text:a',
-      path: 'a',
+      file: { path: 'a' },
       initialSource: disk,
-      services: {
+      services: editorServices({
         saveText: savesText(async (_path, source) => {
           started.resolve()
           await finish.promise
           disk = source
         }),
         readExternalText: async () => disk
-      }
+      })
     })
     await resource.commit('saved', { allowInvalid: true })
     if (action === 'undo') {
@@ -234,9 +235,9 @@ it.each(['undo', 'accept', 'superseded', 'already cleared'] as const)(
 it('keeps Undo dirty after Keep Mine moves the disk baseline', async () => {
   const resource = createProjectDocumentResource({
     identity: 'document:text:a',
-    path: 'a',
+    file: { path: 'a' },
     initialSource: 'original',
-    services: {}
+    services: editorServices({})
   })
   await resource.commit('edited', { allowInvalid: true })
   expect(await resource.applyExternal('outside')).toBe('conflict')
@@ -251,9 +252,9 @@ it('keeps Undo dirty after Keep Mine moves the disk baseline', async () => {
 it('starts a clean history on invalid external JSON', async () => {
   const resource = createProjectDocumentResource({
     identity: 'document:text:example.json',
-    path: 'example.json',
+    file: { path: 'example.json' },
     initialSource: '{}',
-    services: { saveText: savesText(async () => true) }
+    services: editorServices({ saveText: savesText(async () => true) })
   })
   resource.readJson()
   await resource.flush()
@@ -281,16 +282,16 @@ it.each([false, true])(
     const finish = Promise.withResolvers<void>()
     const resource = createProjectDocumentResource({
       identity: 'document:text:a',
-      path: 'a',
+      file: { path: 'a' },
       initialSource: disk,
-      services: {
+      services: editorServices({
         saveText: savesText(async (_path, source) => {
           started.resolve()
           await finish.promise
           disk = source
         }),
         readExternalText: async () => disk
-      }
+      })
     })
     await resource.commit('saved', { allowInvalid: true })
     const save = saving && resource.save()
@@ -331,13 +332,13 @@ it('has no changes once another window has saved the same text', async () => {
   const overlays: { source: string; dirty: boolean }[] = []
   const resource = createProjectDocumentResource({
     identity: 'document:text:a',
-    path: 'a',
+    file: { path: 'a' },
     initialSource: 'initial',
-    services: {
+    services: editorServices({
       publishOverlay: async (_path, source, dirty) => {
         overlays.push({ source: source.toString(), dirty })
       }
-    }
+    })
   })
   await resource.restoreDraft('draft', 'initial', 'initial')
   expect(resource.snapshot()).toMatchObject({ dirty: true, recovered: true })
@@ -350,9 +351,9 @@ it('has no changes once another window has saved the same text', async () => {
 it('has no conflict left once the file is known to hold the draft', async () => {
   const file = createProjectDocumentResource({
     identity: 'document:text:a.ts',
-    path: 'a.ts',
+    file: { path: 'a.ts' },
     initialSource: 'original',
-    services: { saveText: savesText(async () => true) }
+    services: editorServices({ saveText: savesText(async () => true) })
   })
   await file.commit('edited')
   expect(await file.applyExternal('outside')).toBe('conflict')

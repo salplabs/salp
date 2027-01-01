@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
-import { useToast } from '~/composables/useToast'
+import { useToast } from '~/shell/useToast'
 import type { DraftStore } from '../../../test/agentDrafts'
 import { closeAgents, resetAgent, writableSetup, writes } from '../../../test/agentSession'
 import { flushPromises } from '../../../test/owner'

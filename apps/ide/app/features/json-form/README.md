@@ -12,7 +12,7 @@ Connects [`@salplabs/editor-json-form`](../../../../../packages/editor-json-form
 | `buildSettings.ts`   | Conversion between these transformers and the build settings    |
 | `localText.ts`       | A document for values that aren't a file                        |
 
-`solid/features/json-form` contains the toolbars, `JsonFormSurface` mounts a form, and `JsonValueForm` is a form for a single value.
+`app/features/json-form/ui` contains the toolbars, `JsonFormSurface` mounts a form, and `JsonValueForm` is a form for a single value.
 
 ## Schemas and problems
 
@@ -33,5 +33,5 @@ The language server resolves schemas and validates. To show more information in 
 
 ```sh
 pnpm --dir packages/editor-json-form test
-pnpm -C apps/ide test app/features/json-form solid/features/json-form solid/runtime/editor/json-form
+pnpm -C apps/ide test app/features/json-form app/features/json-form/ui solid/runtime/editor/json-form
 ```

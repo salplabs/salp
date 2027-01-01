@@ -312,13 +312,7 @@ describe('first-class workspace tab groups', () => {
     const { workspace, open, groups } = setup()
     const file = open('shared.json')
     const other = open('other.json')
-    const audio = createMediaTab({
-      path: file.path,
-      kind: 'audio',
-      objectUrl: 'blob:shared',
-      mime: 'audio/ogg',
-      preview: false
-    })
+    const audio = createMediaTab({ path: file.path, preview: false })
     const paneId = workspace.snapshot().focusedGroupId
     workspace.groupStore.restoreLayout(
       [{ id: paneId, tabIds: [file.id, other.id, audio.id], activeTabId: audio.id }],

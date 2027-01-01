@@ -5,9 +5,8 @@ import {
   type AnyEditorResource
 } from '../resources/editorResources'
 import type { EditorSessionFactoryContext, EditorSessionSetup } from './editorDefinitions'
-import { documentPathSuffix, normalizeDocumentPath } from './documentIdentity'
-
-let previewResourceSequence = 0
+import { normalizeDocumentPath } from './documentIdentity'
+import { extensionOf, mimeForPath } from './mediaKinds'
 
 /** Shared helpers for feature-owned session factories registered at composition root. */
 export function createSessionTools({ resources }: Pick<EditorSessionFactoryContext, 'resources'>) {
@@ -15,12 +14,6 @@ export function createSessionTools({ resources }: Pick<EditorSessionFactoryConte
   const acquire = <T extends AnyEditorResource>(key: string, factory: () => T) =>
     resources.acquire(key, factory)
 
-  const readExternalText = async (path: string) =>
-    services.readExternalText
-      ? await services.readExternalText(path)
-      : services.readText
-        ? await services.readText(path)
-        : undefined
   /**
    * Shows a file as text, which is where every editor starts. `readsJson` is for one that shows
    * `parsed`. Most of them read the text themselves.
@@ -37,48 +30,16 @@ export function createSessionTools({ resources }: Pick<EditorSessionFactoryConte
       }
     }
   }
-  const previewResource = (kind: string, path: string, variant = 'runtime') => {
-    const family = `preview:${kind}:${variant}:`
-    const moved = resources
-      .forPath(path)
-      .find(resource => resource.kind === 'preview' && resource.identity.startsWith(family))
-    let identity = moved?.identity ?? `${family}${normalizeDocumentPath(path)}`
-    // A retained viewer follows its renamed source. Recreating the old source
-    // must not attach to that viewer's generations or dispose its runtime.
-    if (!moved && resources.list().some(resource => resource.identity === identity))
-      identity = `${identity}:instance:${++previewResourceSequence}`
-    return acquire(identity, () => {
-      let currentPath = path
-      return {
-        ...createPreviewResource<unknown>(identity, value =>
-          (value as { dispose?: () => void }).dispose?.()
-        ),
-        get sourcePaths() {
-          return [currentPath]
-        },
-        remapPath(from: string, to: string) {
-          const suffix = documentPathSuffix(currentPath, from)
-          if (suffix !== null) currentPath = `${to}${suffix}`
-        }
+  const previewResource = (kind: string, path: string, variant = 'runtime') =>
+    resources.acquireAt(`preview:${kind}:${variant}`, path, (identity, file) => ({
+      ...createPreviewResource<unknown>(identity, value =>
+        (value as { dispose?: () => void }).dispose?.()
+      ),
+      get sourcePaths() {
+        return [file.path]
       }
-    })
-  }
-  return { acquire, sourceResource, previewResource, readExternalText, services }
-}
-
-export function createSession(
-  resources: EditorSessionSetup['resources'],
-  context: EditorSessionFactoryContext,
-  contextKey?: string
-): EditorSessionSetup {
-  // Preview contexts already read buffer, project, then vanilla, and answer
-  // a `__vanilla__/` tab path over that path's own release.
-  const { services } = context.resources
-  const readContext = () => services.getContext?.(contextKey!)
-  return {
-    resources,
-    ...(contextKey ? { context: readContext } : {})
-  }
+    }))
+  return { acquire, sourceResource, previewResource, services }
 }
 
 export function createFileSession(
@@ -88,21 +49,40 @@ export function createFileSession(
   return { resources: [sourceResource(context.tab.path)] }
 }
 
+/** A sound that the browser can play, or a bank whose sounds have to be decoded first. */
+export type Sound = { url: string } | { bank: Uint8Array }
+
 export function createAudioSession(
   context: EditorSessionFactoryContext<IdeMediaTab>
 ): EditorSessionSetup {
   const { acquire, services } = createSessionTools(context)
-  return {
-    resources: [
-      acquire(`readonly:${normalizeDocumentPath(context.tab.path)}`, () =>
-        createReadonlyResource({
-          identity: `readonly:${normalizeDocumentPath(context.tab.path)}`,
-          loader: async () =>
-            services.readBytes ? services.readBytes(context.tab.path) : new Uint8Array()
-        })
-      )
-    ]
+  const { path } = context.tab
+  const identity = `readonly:${normalizeDocumentPath(path)}`
+  function soundOf(bytes: Uint8Array<ArrayBuffer>): Sound {
+    if (extensionOf(path) === 'fsb') return { bank: bytes }
+    return { url: URL.createObjectURL(new Blob([bytes], { type: mimeForPath(path) })) }
   }
+  function createSound() {
+    const sound = createReadonlyResource<Sound>({
+      identity,
+      loader: async () => soundOf(new Uint8Array(await services.readBytes(path))),
+      disposeValue(sound) {
+        if ('url' in sound) URL.revokeObjectURL(sound.url)
+      }
+    })
+    const stop = services.subscribeBytes(
+      path,
+      bytes => void sound.load(async () => soundOf(new Uint8Array(bytes)))
+    )
+    return {
+      ...sound,
+      dispose() {
+        stop()
+        sound.dispose()
+      }
+    }
+  }
+  return { resources: [acquire(identity, createSound)] }
 }
 
 export function createDiffSession(
@@ -110,7 +90,7 @@ export function createDiffSession(
 ): EditorSessionSetup {
   const { acquire, services } = createSessionTools(context)
   return {
-    context: () => services.getContext?.('git'),
+    context: services.contexts.git,
     resources: [
       acquire(`readonly:diff:${context.tab.id}`, () =>
         createReadonlyResource({

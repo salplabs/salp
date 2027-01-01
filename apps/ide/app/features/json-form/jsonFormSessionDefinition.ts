@@ -12,8 +12,7 @@ import {
   writeJsonFormViewState,
   type JsonFormViewState
 } from './jsonFormViewState'
-import { createJsonFormTab, type IdeJsonFormTab } from './jsonFormContracts'
-import { recoveryTabInput } from '~/workbench/editor/editorTabRecovery'
+import type { IdeJsonFormTab } from './jsonFormContracts'
 
 function createJsonFormSession(
   context: EditorSessionFactoryContext<IdeJsonFormTab>
@@ -37,12 +36,6 @@ export const jsonFormActionAdapter: EditorActionAdapter<JsonFormViewState> = {
 /** The Visual Editor: a schema-driven form over any JSON document. */
 export const jsonFormSessionDefinition: SessionDefinition<IdeJsonFormTab> = {
   kind: 'json-form',
-  recovery: {
-    restoreTab: stored => {
-      const input = recoveryTabInput(stored)
-      return input && createJsonFormTab(input)
-    }
-  },
   createViewState: () => ({}),
   createSession: createJsonFormSession,
   actionAdapter: jsonFormActionAdapter

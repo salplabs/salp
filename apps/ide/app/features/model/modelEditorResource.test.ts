@@ -48,7 +48,7 @@ function documentFactory(
       createDocumentResource({
         identity: `document:text:${path}`,
         initialSource: initial[path] ?? '',
-        path,
+        file: { path },
         onOverlay: ({ source, dirty }) => overlay?.(path, source.toString(), dirty),
         revert: async () => initial[path] ?? ''
       })

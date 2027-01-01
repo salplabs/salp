@@ -1,3 +1,4 @@
+import { editorServices } from '../../../test/editorServices'
 import { savesBytes, savesText } from '../../../test/savedFiles'
 import { expect, it, vi } from 'vitest'
 import { createProjectBinaryResource } from './binaryResource'
@@ -7,13 +8,13 @@ import { vanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 const version = { edition: 'stable' as const, version: '1.26.60.5', revision: 'a'.repeat(40) }
 
 it('refuses text edits, transformations, transaction staging and saves until adoption', async () => {
-  const path = vanillaResourcePath(version, 'behavior_pack/entities/bee.json')
+  const file = { path: vanillaResourcePath(version, 'behavior_pack/entities/bee.json') }
   const saveText = vi.fn(async () => true)
   const resource = createProjectDocumentResource({
-    identity: path,
-    path,
+    identity: file.path,
+    file,
     initialSource: '{}',
-    services: { saveText: savesText(saveText) }
+    services: editorServices({ saveText: savesText(saveText) })
   })
   try {
     await resource.flush()
@@ -27,7 +28,7 @@ it('refuses text edits, transformations, transaction staging and saves until ado
     expect(resource.snapshot().source).toBe('{}')
     expect(resource.snapshot().dirty).toBe(false)
     expect(saveText).not.toHaveBeenCalled()
-    resource.remapPath(path, 'BP/entities/bee.json')
+    file.path = 'BP/entities/bee.json'
     expect(await resource.commit('{"changed":true}')).toBe(true)
     expect(await resource.save()).toBe(true)
     expect(saveText).toHaveBeenCalledWith('BP/entities/bee.json', '{"changed":true}')
@@ -44,8 +45,8 @@ it('reads a read-only file again that could not be read', async () => {
     .mockRejectedValueOnce(new Error('Offline'))
   const resource = createProjectDocumentResource({
     identity: path,
-    path,
-    services: { readExternalText, publishOverlay }
+    file: { path },
+    services: editorServices({ readExternalText, publishOverlay })
   })
   try {
     await resource.flush()
@@ -60,15 +61,18 @@ it('reads a read-only file again that could not be read', async () => {
 })
 
 it('refuses binary edits and staging while allowing preview decode and later adoption', async () => {
-  let path = vanillaResourcePath(version, 'resource_pack/textures/entity/bee.png')
+  const file = { path: vanillaResourcePath(version, 'resource_pack/textures/entity/bee.png') }
   const saveBytes = vi.fn(async () => true)
   const resource = createProjectBinaryResource({
-    identity: path,
-    path: () => path,
+    identity: file.path,
+    file,
     decode: bytes => bytes[0]!,
     encode: value => new Uint8Array([value]),
     clone: value => value,
-    services: { saveBytes: savesBytes(saveBytes) }
+    services: editorServices({
+      readBytes: async () => new Uint8Array([1]),
+      saveBytes: savesBytes(saveBytes)
+    })
   })
   try {
     await resource.load(new Uint8Array([1]))
@@ -77,7 +81,7 @@ it('refuses binary edits and staging while allowing preview decode and later ado
     expect(resource.canStageValue(resource.snapshot().revision)).toBe(false)
     expect(await resource.save()).toBe(false)
     expect(saveBytes).not.toHaveBeenCalled()
-    path = 'RP/textures/entity/bee.png'
+    file.path = 'RP/textures/entity/bee.png'
     expect(await resource.commit(2)).toBe(true)
     expect(await resource.save()).toBe(true)
   } finally {

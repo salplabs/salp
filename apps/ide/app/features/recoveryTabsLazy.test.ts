@@ -1,54 +1,70 @@
-import { expect, it, vi } from 'vitest'
-import { editors } from '../../solid/features/editors'
-import { EditorCatalog } from '~/workbench/editor/editorCatalog'
-import { TabHost } from '~/workbench/editor/tabHost'
+import { afterEach, expect, it, vi } from 'vitest'
+import { editors } from '../../solid/editors'
+import { replaceEditors } from '../../test/editors'
+import { recoveryFixture } from '../../test/recoveryFixture'
+import type { EditorDefinition } from '~/workbench/editor/defineEditor'
+import type { WorkspaceRecoveryStore } from '~/workbench/editor/workspaceRecovery'
+import { createStructureTab } from './structure/structureContracts'
+import { createTextureTab } from './texture/textureContracts'
 
-it('loads only the features needed by saved tabs and orphaned recovery drafts', async () => {
-  const host = new TabHost({ registry: new EditorCatalog(editors) })
-  const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:recovery')
-  const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
-  const context = {
-    projectPath: '/project',
-    readBytes: async () => new Uint8Array([1]),
-    isCurrent: () => true
-  }
-  try {
-    expect(host.hasDefinition('structure')).toBe(false)
-    expect(host.hasDefinition('image')).toBe(false)
-    expect(host.hasDefinition('world')).toBe(false)
-    const structure = await host.restoreTab(
-      { kind: 'structure', id: 'saved', path: 'BP/a.mcstructure', mode: 'edit' },
-      context
-    )
-    expect(structure).toMatchObject({ kind: 'structure', id: 'saved' })
-    expect(host.hasDefinition('structure')).toBe(true)
-    expect(host.hasDefinition('image')).toBe(false)
-    expect(host.hasDefinition('world')).toBe(false)
-    const texture = await host.openDraft(
-      { kind: 'binary', path: 'RP/a.png', bytes: new Uint8Array([1]), baseline: null },
-      context
-    )
-    expect(texture).toMatchObject({ kind: 'image' })
-    expect(host.hasDefinition('image')).toBe(true)
-    expect(host.hasDefinition('world')).toBe(false)
-    const world = await host.openDraft(
-      {
-        kind: 'session',
-        path: 'worlds/demo',
-        type: 'salp-world-cells-v1',
-        editorKind: 'world',
-        value: {}
-      },
-      context
-    )
-    expect(world).toMatchObject({ kind: 'world', projectPath: '/project' })
-    expect(host.hasDefinition('world')).toBe(true)
-    expect(host.hasDefinition('model-edit')).toBe(false)
-    expect(host.resources.list()).toEqual([])
-    for (const tab of [structure, texture, world]) if (tab) host.releaseRecoveryTab(tab)
-  } finally {
-    await host.clear()
-    createUrl.mockRestore()
-    revokeUrl.mockRestore()
-  }
+const PATH = 'BP/room.mcstructure'
+const draft = { kind: 'binary', path: PATH, bytes: new Uint8Array([1]), baseline: null } as const
+
+let cleanups: (() => unknown)[] = []
+afterEach(async () => {
+  for (const cleanup of cleanups.toReversed()) await cleanup()
+  cleanups = []
+})
+
+/** Starts with a stored structure and picture, and with unsaved work of the structure. */
+async function restart(loadStructures: () => Promise<void>) {
+  const load = (editor: EditorDefinition): EditorDefinition =>
+    editor.kind === 'structure' && editor.load
+      ? { ...editor, load: async () => (await loadStructures(), editor.load()) }
+      : editor
+  cleanups.push(replaceEditors(editors.map(load)))
+  const before = recoveryFixture()
+  cleanups.push(before.close)
+  await before.recovery.open(before.project.projectNow()!)
+  before.documents.openEditorTab(createStructureTab({ path: PATH, mode: 'edit', preview: false }))
+  before.documents.openEditorTab(createTextureTab({ path: 'RP/a.png', preview: false }))
+  await before.recovery.checkpoint()
+  const stored = { ...structuredClone(before.snapshot()!), drafts: [draft] }
+  const save = vi.fn<WorkspaceRecoveryStore['save']>(async () => true)
+  const test = recoveryFixture({ load: async () => stored, save })
+  cleanups.push(test.close)
+  test.disk.set('RP/a.png', new Uint8Array([1]))
+  const acquire = vi.spyOn(test.documents.tabHost, 'acquire').mockImplementation(() => {
+    throw new Error('Opened')
+  })
+  const layout = Promise.withResolvers<void>()
+  const opening = test.recovery.open(test.project.projectNow()!, { layoutRestored: layout.resolve })
+  return { ...test, acquire, save, opening, layoutRestored: layout.promise }
+}
+
+it('shows the stored tabs before their editors have loaded, and then gives them their unsaved work', async () => {
+  const gate = Promise.withResolvers<void>()
+  const test = await restart(() => gate.promise)
+  await test.layoutRestored
+  expect(test.documents.groupStore.listTabs()).toMatchObject([
+    { kind: 'structure', path: PATH },
+    { kind: 'image', path: 'RP/a.png' }
+  ])
+  expect(test.documents.tabHost.hasDefinition('structure')).toBe(false)
+  expect(test.acquire).not.toHaveBeenCalled()
+  gate.resolve()
+  await test.opening
+  expect(test.acquire).toHaveBeenCalledWith(test.documents.groupStore.listTabs()[0])
+  expect(test.documents.groupStore.listTabs()).toHaveLength(2)
+})
+
+it('keeps unsaved work whose editor fails to load', async () => {
+  const test = await restart(() => Promise.reject(new Error('Offline')))
+  await test.opening
+  expect(test.recovery.error()).toBe('Offline')
+  expect(test.acquire).not.toHaveBeenCalled()
+  expect(test.documents.groupStore.listTabs()).toHaveLength(2)
+  await test.recovery.checkpoint()
+  const drafts = test.save.mock.calls.flatMap(([, change]) => [...change.drafts.values()])
+  expect(drafts).not.toContain(null)
 })

@@ -1,7 +1,6 @@
 import type { FileOpenerDefinition, FileOpenerHost, FileOpenRequest } from '~/shared/fileOpeners'
-import { imageBytesToPreviewUrl } from '~/shared/image/imageCodec'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
-import { mediaKindForPath, mimeForPath } from '~/workbench/editor/mediaKinds'
+import { mediaKindForPath } from '~/workbench/editor/mediaKinds'
 
 import { createTextureTab, reuseTextureTab } from './textureContracts'
 
@@ -61,22 +60,8 @@ async function openTextureImage(host: FileOpenerHost, request: FileOpenRequest):
     )
     if (!isCurrent()) return
     sourceOwner.setDocument(path, bytes)
-    const objectUrl = await imageBytesToPreviewUrl(path, bytes)
-    if (!isCurrent()) {
-      URL.revokeObjectURL(objectUrl)
-      return
-    }
-    const input = {
-      path,
-      objectUrl,
-      mime: mimeForPath(path),
-      textureSetPath,
-      preview: request.preview ?? false
-    }
-    const result = host.documents.openEditorTab(createTextureTab(input), tab =>
-      reuseTextureTab(tab, input)
-    )
-    if (result.tab.objectUrl !== objectUrl) URL.revokeObjectURL(objectUrl)
+    const input = { path, textureSetPath, preview: request.preview ?? false }
+    host.documents.openEditorTab(createTextureTab(input), tab => reuseTextureTab(tab, input))
   } catch (error) {
     if (isCurrent()) host.fail('Could not open Texture Studio', error)
   }

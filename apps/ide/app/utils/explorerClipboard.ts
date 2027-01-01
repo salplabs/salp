@@ -26,7 +26,6 @@ export type ExplorerClipboardStore = {
   }
 }
 
-/** Activation-owned clipboard store (no module singleton). */
 export function createExplorerClipboardStore(): ExplorerClipboardStore {
   const [clipboard, setClipboard] = createSignal<ExplorerClipboardPayload | null>(null)
   return {
@@ -52,13 +51,6 @@ export function createExplorerClipboardStore(): ExplorerClipboardStore {
       }
     }
   }
-}
-
-const defaultExplorerClipboard = createExplorerClipboardStore()
-
-/** Prefer activation-owned {@link createExplorerClipboardStore} when available. */
-export function useExplorerClipboard(projectKey: () => string, store?: ExplorerClipboardStore) {
-  return (store ?? defaultExplorerClipboard).forProject(projectKey)
 }
 
 export function copyName(path: string, kind: FsEntryKind, index: number): string {

@@ -9,7 +9,7 @@ import type {
 } from '@salplabs/ide-runtime/protocol'
 import { captureProjectOperation } from '~/utils/projectOperation'
 import type { SidebarHost } from '~/shared/sidebarHost'
-import { createProjectSearchRead } from '~/composables/createProjectSearchRead'
+import { createProjectSearchRead } from '~/project/createProjectSearchRead'
 import { createScmHistory } from '~/components/sidebar/views/scm/historyRead'
 import { captureSolidAttribution } from '../../test/solidAttribution'
 

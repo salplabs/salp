@@ -13,11 +13,9 @@ export function createFeatureStudioTab(id?: string): IdeFeatureStudioTab {
   return {
     id: id ?? createTabId(),
     kind: 'create-feature',
-    presentation: { icon: 'i-lucide-file-plus', primary: true },
     path: '',
     title: 'Create Feature',
-    preview: false,
-    lifecycle: { editable: false, identity: () => 'create-feature' }
+    preview: false
   }
 }
 

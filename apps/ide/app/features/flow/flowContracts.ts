@@ -18,7 +18,6 @@ export function createFlowTab(input: IdeFlowTabInput): IdeFlowTab {
   return {
     id: input.id ?? createTabId(),
     kind: 'flow',
-    presentation: { icon: 'i-lucide-git-branch', primary: true, titlePrefix: 'Flow' },
     path: input.path,
     sourceDocument: true,
     title: input.title ?? `Flow · ${titleFromPath(input.path)}`,

@@ -32,7 +32,7 @@ describe('DocumentResource', () => {
   })
 
   it('rejects invalid commits without changing the parsed document', async () => {
-    const session = createTestDocumentResource({ path: 'BP/value.json' })
+    const session = createTestDocumentResource({ file: { path: 'BP/value.json' } })
     session.readJson()
     await session.load('1')
     expect(await session.commit('x')).toBe(false)

@@ -11,7 +11,7 @@ import type {
   ProjectSearchQuery,
   VanillaVersion
 } from '@salplabs/ide-runtime/protocol'
-import type { ExtensionHost } from '~/composables/useIdeExtensions'
+import type { ExtensionHost } from '~/extensions/useIdeExtensions'
 import type { EntryChange } from '~/utils/projectFiles'
 import type { LatePart } from '~/runtime/latePart'
 import type { TextureCreateDraft } from '~/shared/assets/textureCreateTarget'

@@ -3,7 +3,7 @@ import type {
   EditorSessionFactoryContext,
   EditorSessionSetup
 } from '~/workbench/editor/editorDefinitions'
-import { createSession, createSessionTools } from '~/workbench/editor/editorSessionFactories'
+import { createSessionTools } from '~/workbench/editor/editorSessionFactories'
 import { acquireLinkedFiles } from '~/workbench/editor/linkedFiles'
 import { acquireModelResource } from './modelEditorResource'
 import { supportsModelEdit } from './modelKinds'
@@ -21,25 +21,26 @@ export function createModelEditSetup(
     services.publishOverlay
   )
   const geometrySource = supportsModelEdit(tab.path) ? [sourceResource(tab.path)] : []
-  return createSession(
-    [
+  return {
+    resources: [
       handle,
       ...geometrySource,
       previewResource(context.tab.kind, context.tab.path),
       acquireLinkedFiles(context)
     ],
-    context,
-    'model'
-  )
+    context: services.contexts.model
+  }
 }
 
 export function createModelPreviewSession(
   context: EditorSessionFactoryContext<IdeModelPreviewTab>
 ): EditorSessionSetup {
-  const { sourceResource, previewResource } = createSessionTools(context)
-  return createSession(
-    [sourceResource(context.tab.path), previewResource(context.tab.kind, context.tab.path)],
-    context,
-    'model'
-  )
+  const { sourceResource, previewResource, services } = createSessionTools(context)
+  return {
+    resources: [
+      sourceResource(context.tab.path),
+      previewResource(context.tab.kind, context.tab.path)
+    ],
+    context: services.contexts.model
+  }
 }

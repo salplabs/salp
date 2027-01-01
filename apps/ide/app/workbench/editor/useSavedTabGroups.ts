@@ -10,13 +10,16 @@ import {
   untrack
 } from '@solidjs/signals'
 
+import type { IdeTab } from './ideTabs'
 import type { useIdeWorkspace } from './useIdeWorkspace'
 import {
   createSavedTabGroupStore,
   type SavedTabGroup,
   type SavedTabGroupIo
 } from './savedTabGroups'
-import { tabGroupMemberPath, type TabGroupMembershipChange, type TabGroupRecord } from './tabGroups'
+import type { TabGroupMembershipChange, TabGroupRecord } from './tabGroups'
+import { portableTab } from './editorTabRecovery'
+import { tabGroupMemberPath } from './tabs'
 import { sameDocumentPath } from './documentIdentity'
 import { preferredSavedGroupsForFile, savedTabGroupForFile } from './savedTabGroupFileOpen'
 import type { PreparedSavedTabView, SavedTabView } from './savedTabViews'
@@ -113,6 +116,11 @@ type SavedTabGroupsOptions = {
   ): Promise<PreparedSavedTabView | null>
 }
 
+const savedView = (tab: IdeTab): SavedTabView => ({
+  memberPath: tabGroupMemberPath(tab),
+  descriptor: portableTab(tab)
+})
+
 /** Per-project saved groups are metadata bookmarks, separate from automatic working-copy recovery. */
 export function useSavedTabGroups(options: SavedTabGroupsOptions) {
   let store: ReturnType<typeof createSavedTabGroupStore> | null = null
@@ -132,7 +140,7 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
   type PendingSync = {
     change: TabGroupMembershipChange
     current(): boolean
-    ready: Promise<void>
+    /** Missing if a tab cannot be saved. */
     layout?: Layout
     writing?: Promise<boolean>
   }
@@ -295,17 +303,10 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
       JSON.stringify(saved.members) === JSON.stringify(layout.members)
     )
   }
-  async function prepare(entry: PendingSync): Promise<void> {
+  function prepare(entry: PendingSync): void {
     const { group, tabs } = entry.change
     try {
-      const members: SavedTabView[] = []
-      for (const tab of tabs) {
-        if (!entry.current()) return
-        const descriptor = await options.documents.tabHost.serializeTabMetadata(tab)
-        if (!entry.current()) return
-        members.push({ memberPath: tabGroupMemberPath(tab), descriptor })
-      }
-      if (!entry.current() || !members.length) return
+      if (!tabs.length) return
       const active =
         entry.change.activeTabId && group.tabIds.includes(entry.change.activeTabId)
           ? entry.change.activeTabId
@@ -314,7 +315,7 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
         label: group.label,
         featureKey: group.featureKey,
         expanded: group.expanded,
-        members,
+        members: tabs.map(savedView),
         activeMember: group.tabIds.indexOf(active),
         recentMembers: group.recentTabIds
           .map(tabId => group.tabIds.indexOf(tabId))
@@ -331,7 +332,7 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
         writeError(() => null)
       }
     } catch (cause) {
-      if (entry.current()) fail(cause)
+      fail(cause)
     }
   }
   function queueChange(change: TabGroupMembershipChange): PendingSync | null {
@@ -342,13 +343,13 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
     if (live) observedOpen.set(live.id, { record: live, signature: membershipSignature(live) })
     const entry: PendingSync = {
       change,
-      current: () => admitted.current() && change.isCurrent() && pendingChanges.get(id) === entry,
-      ready: Promise.resolve()
+      current: () => admitted.current() && change.isCurrent() && pendingChanges.get(id) === entry
     }
     publishPending(new Map(pendingChanges).set(id, entry))
-    entry.ready = prepare(entry)
+    if (entry.current()) prepare(entry)
+    // Several changes can follow each other. Only the last one is written.
     track(
-      entry.ready.then(async () => {
+      Promise.resolve().then(async () => {
         if (entry.current() && syncModeNow() === 'live') await syncSaved(id, true)
       })
     )
@@ -358,65 +359,53 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
   async function syncSaved(id: string, automatic = false): Promise<boolean> {
     return (
       (await runScoped(async admitted => {
-        let entry = pendingChanges.get(id)
-        while (entry?.current()) {
-          await entry.ready
-          if (!admitted.current()) return false
-          const latest = pendingChanges.get(id)
-          if (latest !== entry) {
-            entry = latest
-            continue
-          }
-          if (!entry.current() || (automatic && syncModeNow() !== 'live')) return false
-          if (!entry.layout) {
-            entry.ready = prepare(entry)
-            await entry.ready
-            if (!entry.current() || !entry.layout) return false
-          }
-          if (entry.writing) {
-            const changed = await entry.writing
-            return !automatic && !changed && entry.current() ? syncSaved(id) : changed
-          }
-          const selected = entry
-          const current = () => selected.current() && (!automatic || syncModeNow() === 'live')
-          writingCounts.set(id, (writingCounts.get(id) ?? 0) + 1)
-          setSyncingIds(new Set(writingCounts.keys()))
-          if (machine.phase !== 'syncing') machine = beginSavedGroupsSync(machine)
-          const writing = (async () => {
-            try {
-              const changed = await admitted.store.sync(id, selected.layout!, current)
-              if (!admitted.current()) return false
-              if (changed) forgetPending(id, selected)
-              await reload()
-              return admitted.current() && changed
-            } catch (cause) {
-              if (admitted.current() && selected.current()) fail(cause)
-              return false
-            } finally {
-              if (admitted.current()) {
-                const remaining = (writingCounts.get(id) ?? 1) - 1
-                if (remaining) writingCounts.set(id, remaining)
-                else {
-                  writingCounts.delete(id)
-                  const next = new Set(writingCounts.keys())
-                  next.delete(id)
-                  setSyncingIds(() => next)
-                }
-                if (!writingCounts.size) machine = finishSavedGroupsSync(machine)
-              }
-              selected.writing = undefined
-            }
-          })()
-          selected.writing = writing
-          const changed = await track(writing)
-          return !automatic &&
-            admitted.current() &&
-            pendingChanges.get(id) !== selected &&
-            hasPendingChange(id)
-            ? syncSaved(id)
-            : changed
+        const entry = pendingChanges.get(id)
+        if (!entry?.current()) return savedGroups.some(saved => saved.id === id)
+        if (automatic && syncModeNow() !== 'live') return false
+        if (!entry.layout) prepare(entry)
+        if (!entry.layout) return false
+        if (entry.writing) {
+          const changed = await entry.writing
+          return !automatic && !changed && entry.current() ? syncSaved(id) : changed
         }
-        return admitted.current() && savedGroups.some(saved => saved.id === id)
+        const selected = entry
+        const current = () => selected.current() && (!automatic || syncModeNow() === 'live')
+        writingCounts.set(id, (writingCounts.get(id) ?? 0) + 1)
+        setSyncingIds(new Set(writingCounts.keys()))
+        if (machine.phase !== 'syncing') machine = beginSavedGroupsSync(machine)
+        const writing = (async () => {
+          try {
+            const changed = await admitted.store.sync(id, selected.layout!, current)
+            if (!admitted.current()) return false
+            if (changed) forgetPending(id, selected)
+            await reload()
+            return admitted.current() && changed
+          } catch (cause) {
+            if (admitted.current() && selected.current()) fail(cause)
+            return false
+          } finally {
+            if (admitted.current()) {
+              const remaining = (writingCounts.get(id) ?? 1) - 1
+              if (remaining) writingCounts.set(id, remaining)
+              else {
+                writingCounts.delete(id)
+                const next = new Set(writingCounts.keys())
+                next.delete(id)
+                setSyncingIds(() => next)
+              }
+              if (!writingCounts.size) machine = finishSavedGroupsSync(machine)
+            }
+            selected.writing = undefined
+          }
+        })()
+        selected.writing = writing
+        const changed = await track(writing)
+        return !automatic &&
+          admitted.current() &&
+          pendingChanges.get(id) !== selected &&
+          hasPendingChange(id)
+          ? syncSaved(id)
+          : changed
       })) ?? false
     )
   }
@@ -497,12 +486,9 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
         const members: SavedTabView[] = []
         for (const id of tabIds) {
           const tab = options.documents.groupStore.getTab(id)
-          if (!tab || !current()) return null
-          const descriptor = await options.documents.tabHost.serializeTabMetadata(tab)
-          if (!current()) return null
-          members.push({ memberPath: tabGroupMemberPath(tab), descriptor })
+          if (!tab) return null
+          members.push(savedView(tab))
         }
-        if (!current()) return null
         const now = Date.now()
         const existing = (await admitted.store.list()).find(group => group.id === savedId)
         if (!current()) return null
@@ -640,22 +626,30 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
         options.documents.setActiveTab(existing.paneId, active)
         return existing.id
       }
-      const ids: string[] = []
-      for (const member of saved.members) {
-        if (!current()) return null
+      const prepareMember = async (index: number) => {
+        const member = saved.members[index]!
+        const others = prepared.filter((_, other) => other !== index)
         const view = await options.prepareView(
           member,
           current,
-          new Set(ids),
+          new Set(others.map(other => other.id)),
           saved.members.length > 1 ? saved.id : undefined
         )
-        if (view) prepared.push(view)
-        if (!current()) return null
-        if (!view)
+        if (!view && current())
           throw new Error(`Could not open ${member.memberPath}. The saved group was preserved.`)
-        ids.push(view.id)
+        if (view) prepared[index] = view
       }
-      if (!current()) return null
+      for (const index of saved.members.keys()) {
+        await prepareMember(index)
+        if (!current()) return null
+      }
+      // A tab can be renamed while the other members load. Its member then needs another one.
+      for (const [index, view] of prepared.entries()) {
+        if (view.current()) continue
+        await prepareMember(index)
+        if (!current()) return null
+      }
+      const ids = prepared.map(view => view.id)
       if (
         ids.some(tabId => {
           const group = options.documents.tabGroups.groupForTab(tabId)
@@ -699,7 +693,6 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
       if (current()) fail(cause)
       return null
     } finally {
-      for (const view of prepared) view.dispose()
       if (request === machine.opening) setLoading(() => false)
     }
   }

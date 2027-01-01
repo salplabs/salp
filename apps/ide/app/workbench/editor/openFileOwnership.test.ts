@@ -1,3 +1,4 @@
+import { editorServices } from '../../../test/editorServices'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { savesText } from '../../../test/savedFiles'
 import { createEditorDefinitionRegistry, fileEditorStub } from '../../../test/editorRegistry'
@@ -34,11 +35,13 @@ function setup() {
   const saveText = vi.fn(async (path: string, source: string) => {
     files[path] = source
   })
-  workspace.resources.bindServices({
-    readText: async path => files[path]!,
-    readExternalText: async path => files[path]!,
-    saveText: savesText(saveText)
-  })
+  workspace.resources.bindServices(
+    editorServices({
+      readText: async path => files[path]!,
+      readExternalText: async path => files[path]!,
+      saveText: savesText(saveText)
+    })
+  )
   cleanups.push(() => workspace.disposeActivation())
   const openStudio = () =>
     workspace.openEditorTab(
@@ -66,12 +69,12 @@ describe('closing a tab', () => {
     await walk.flush()
     await walk.commit('{"walk":1}')
 
-    expect(host.dirtyCloseFiles([shown.id])).toEqual([])
+    expect(host.unsavedWork.lostPathsNow([shown.id])).toEqual([])
     await close(shown.id)
     expect(workspace.getResource('walk.json')).toBe(walk)
     expect(walk.snapshot()).toMatchObject({ source: '{"walk":1}', dirty: true })
 
-    expect(host.dirtyCloseFiles([waiting.id])).toEqual(['walk.json'])
+    expect(host.unsavedWork.lostPathsNow([waiting.id])).toEqual(['walk.json'])
     await close(waiting.id)
     expect(workspace.resources.list()).toEqual([])
   })
@@ -86,8 +89,11 @@ describe('closing a tab', () => {
       await document.flush()
       await document.commit('{"edited":1}')
     }
-    expect(host.dirtyCloseFiles([shown.id])).toEqual([])
-    expect(host.dirtyCloseFiles([shown.id, waiting.id])).toEqual(['scene.json', 'walk.json'])
+    expect(host.unsavedWork.lostPathsNow([shown.id])).toEqual([])
+    expect(host.unsavedWork.lostPathsNow([shown.id, waiting.id])).toEqual([
+      'scene.json',
+      'walk.json'
+    ])
   })
 
   it('asks about edits in the file of a studio that only reads it', async () => {
@@ -113,7 +119,7 @@ describe('closing a tab', () => {
     const text = workspace.open({ path: 'scene.json', content: '{}', preview: false }).tab
     await workspace.getResource('scene.json')!.commit('{"edited":1}')
     await workspace.getResource('walk.json')!.commit('{"walk":1}')
-    expect(host.dirtyCloseFiles([text.id])).toEqual(['scene.json'])
+    expect(host.unsavedWork.lostPathsNow([text.id])).toEqual(['scene.json'])
   })
 
   it('keeps a file that was opened without a tab until its first tab closes', async () => {
@@ -209,7 +215,7 @@ describe('renaming', () => {
         preview: false
       })
     ).tab
-    workspace.resources.bindServices({ readText: async () => '{}' })
+    workspace.resources.bindServices(editorServices({ readText: async () => '{}' }))
     host.acquire(studio)
     const walk = workspace.getResource('old/walk.json')!
     await walk.flush()

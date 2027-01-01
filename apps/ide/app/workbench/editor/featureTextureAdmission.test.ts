@@ -3,16 +3,14 @@ import { createLifetime } from '~/runtime/owner'
 import { createEffect, createMemo, createRoot, setContext } from '@solidjs/signals'
 
 import { afterEach, expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '~/composables/useIdeDocuments'
-import { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
+import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
 import { textureFileOpeners } from '~/features/texture/textureFileOpener'
-import { imageBytesToPreviewUrl } from '~/shared/image/imageCodec'
 import { openingEditor, replaceEditors } from '../../../test/editors'
 import { FeatureTabProjectKey, useFeatureTabProject } from './featureTabProject'
 import { TabGroupsKey } from './tabGroups'
 import { useFeatureTabNavigation } from './useFeatureTabNavigation'
 
-vi.mock('~/shared/image/imageCodec', () => ({ imageBytesToPreviewUrl: vi.fn() }))
 vi.mock('~/utils/bedrockFileTypes', () => ({
   bedrockFileType: () => null,
   resolveBedrockFileType: async () => null
@@ -20,7 +18,6 @@ vi.mock('~/utils/bedrockFileTypes', () => ({
 afterEach(() => {
   vi.clearAllMocks()
   vi.restoreAllMocks()
-  vi.unstubAllGlobals()
 })
 
 it.each([
@@ -28,14 +25,8 @@ it.each([
   { expanded: true, select: true },
   { expanded: false, select: false }
 ])(
-  'adopts a decoded texture with expanded=$expanded and foreground=$select',
+  'adopts a texture once it is read with expanded=$expanded and foreground=$select',
   async ({ expanded, select }) => {
-    vi.stubGlobal(
-      'URL',
-      class extends URL {
-        static revokeObjectURL = vi.fn()
-      }
-    )
     const restoreEditors = replaceEditors([
       { ...openingEditor('image', { label: 'Image' }), openers: textureFileOpeners }
     ])
@@ -60,21 +51,16 @@ it.each([
       await earlierRead
       return 'Earlier navigation'
     })
+    const { promise: bytes, resolve: completeRead } = Promise.withResolvers<Uint8Array>()
+    const readBytes = vi.fn(() => bytes)
     const project = createTestProjectWorkspace({
       id: 'project',
       fs: {
         exists: vi.fn(async () => false),
-        readBytes: vi.fn(async () => new Uint8Array([1, 2, 3])),
+        readBytes,
         readText
       }
     })
-    let completeDecode!: (url: string) => void
-    vi.mocked(imageBytesToPreviewUrl).mockImplementationOnce(
-      () =>
-        new Promise(resolve => {
-          completeDecode = resolve
-        })
-    )
     const openers = useIdeFileOpeners({
       workspace: project as never,
       documents,
@@ -168,12 +154,12 @@ it.each([
       const opening = select
         ? navigation.selectFile('RP/textures/entity/cow.png')
         : navigation.addFile('RP/textures/entity/cow.png')
-      await vi.waitFor(() => expect(imageBytesToPreviewUrl).toHaveBeenCalledOnce())
+      await vi.waitFor(() => expect(readBytes).toHaveBeenCalledOnce())
       expect(documents.groupStore.getGroup(paneId)?.activeTabId).toBe(anchor.id)
       expect(navigation.openTabId()).toBe(anchor.id)
       documents.focusGroup(otherPane)
       expect(documents.groupStore.getGroup(otherPane)?.activeTabId).toBe(note.id)
-      completeDecode('blob:cow-texture')
+      completeRead(new Uint8Array([1, 2, 3]))
       await opening
       const texture = documents.tabs().find(tab => tab.kind === 'image')!
       expect(texture).toBeDefined()

@@ -7,7 +7,7 @@ import {
   UPDATES_SETTINGS_SECTION
 } from '../../app/utils/idePreferences'
 import { editorPanelLayoutCache } from '../../app/workbench/panels/editorPanelLayoutCache'
-import type { NativeUpdater } from '../../app/composables/useNativeUpdate'
+import type { NativeUpdater } from '../../app/shell/useNativeUpdate'
 import type { SettingsField } from './contracts'
 import { testSettings } from './testSettings'
 import { SettingFieldRow } from './SettingsFields'

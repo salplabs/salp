@@ -9,7 +9,6 @@ import {
   assetJsonPathCandidates,
   assetPathCandidates,
   getAssetDocument,
-  getAssetDocumentBytes,
   resolvePreviewTexturePath,
   resolvePreviewTextureSource,
   subscribeAssetDocumentCandidates
@@ -71,7 +70,7 @@ describe('preview asset store', () => {
 
   it('notifies subscribers when a concrete candidate changes', () => {
     sources.setDocument(texturePath, new Uint8Array([1]))
-    expect([...getAssetDocumentBytes(sources, texturePath)!]).toEqual([1])
+    expect([...getAssetDocument(sources, texturePath)!.source]).toEqual([1])
     const listener = vi.fn()
     const unsubscribe = subscribeAssetDocumentCandidates(
       sources,
@@ -85,12 +84,12 @@ describe('preview asset store', () => {
 
   it('clears live bytes at a project/session boundary', () => {
     sources.setDocument(texturePath, new Uint8Array([1, 2, 3]))
-    expect(getAssetDocumentBytes(sources, texturePath)).toEqual(new Uint8Array([1, 2, 3]))
+    expect(getAssetDocument(sources, texturePath)?.source).toEqual(new Uint8Array([1, 2, 3]))
 
     sources.clear()
 
     expect(getAssetDocument(sources, texturePath)).toBeUndefined()
-    expect(getAssetDocumentBytes(sources, texturePath)).toBeNull()
+    expect(getAssetDocument(sources, texturePath)).toBeUndefined()
   })
 
   it('prefers live JSON, deduplicates texture reads, and releases shared URLs', async () => {

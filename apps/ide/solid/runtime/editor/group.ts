@@ -6,7 +6,7 @@ import {
   setContext,
   untrack
 } from '@solidjs/signals'
-import { useToast } from '~/composables/useToast'
+import { useToast } from '~/shell/useToast'
 import { whenSettled } from '~/runtime/settled'
 import { actionContextKey, type ActionContext } from '~/utils/actions'
 import type { EditorActionGroup } from '~/workbench/editor/editorActions'
@@ -24,6 +24,7 @@ import type {
 } from '~/workbench/editor/groupInput'
 import { createHistoryController } from '~/workbench/editor/history'
 import { isSourceDocumentTab, type IdeTab } from '~/workbench/editor/ideTabs'
+import { isReloadableTab, usesLanguageServer } from '~/workbench/editor/tabs'
 import { externalImportGroups } from '~/workbench/editor/localActionSources'
 import { claimFocus } from '~/workbench/editor/openingFocus'
 import type { EditorGroupElements } from '~/workbench/editor/paneInput'
@@ -167,12 +168,11 @@ export function createEditorGroup(
   })
   const paneServices = createMemo<EditorPaneServices>(() => {
     const tab = activeTab()
-    const hasSource = isSourceDocumentTab(tab) || tab?.lifecycle?.languageSource
+    const hasSource = isSourceDocumentTab(tab) || (!!tab && usesLanguageServer(tab))
     return {
       readonly: !!tab && isReadonlyTab(tab),
       lspClient: props.lspClient,
       lspConnection: props.lspConnection,
-      parseJsonc: props.parseJsonc,
       // Embedded inputs need the URI of the source that their tab edits.
       lspUri: tab && hasSource && props.toFileUri ? props.toFileUri(tab.path) : null,
       fontSize: props.fontSize,
@@ -262,7 +262,7 @@ export function createEditorGroup(
     else wait({ reveal: { line, column, isCurrent } })
   }
   function reload(tab: IdeTab, session = tabHost.get(tab.id, tab)) {
-    if (!tab.lifecycle?.reloadable || activeTabNow() !== tab) return
+    if (!isReloadableTab(tab) || activeTabNow() !== tab) return
     if (session && session !== sessionNow()) return
     const current = handleNow()
     if (current) void current.reload?.()

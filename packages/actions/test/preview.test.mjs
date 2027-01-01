@@ -76,6 +76,8 @@ function fakeGitHub({ pulls = [makePull()], runs = [], artifacts = {}, comments 
     const last = pathname.split('/').pop()
     let found
     if (pathname === '/user') found = user && { login: user }
+    else if (pathname.endsWith('/pulls'))
+      found = state.pulls.filter(pr => ['all', pr.state].includes(searchParams.get('state')))
     else if (pathname.includes('/pulls/')) found = state.pulls.find(pr => pr.number === +last)
     else if (pathname.includes('/workflows/'))
       found = {
@@ -90,7 +92,7 @@ function fakeGitHub({ pulls = [makePull()], runs = [], artifacts = {}, comments 
     state,
     get,
     paginate: async path => {
-      if (path.includes('/pulls?')) return structuredClone(state.pulls)
+      if (path.includes('/pulls?')) return get(path)
       if (path.includes('/artifacts')) return state.artifacts[path.split('/').at(-2)] ?? []
       return structuredClone(state.comments)
     },
@@ -463,6 +465,30 @@ describe('the daily check', () => {
       expect(bodyOf(api)).not.toContain('/runs/77/artifacts')
     }
     expect(api.state.writes).toHaveLength(writes + 1)
+  })
+
+  it('cleans up after pull requests that were closed without an event', async () => {
+    const run = makeRun()
+    const api = fakeGitHub({ runs: [run], artifacts: { 77: [makeArtifact()] } })
+    const download = dir => writeFileSync(join(dir, makeArtifact().name), 'file')
+    await action(api, { workflow_run: run }, { release: true, download })
+    expect(api.state.release).toBeDefined()
+    const close = days => {
+      const closed_at = new Date(Date.now() - days * 86_400_000).toISOString()
+      api.state.pulls = [makePull({ state: 'closed', merged: true, closed_at })]
+    }
+    const writes = api.state.writes.length
+    close(8)
+    await action(api, {}, { release: true })
+    expect(api.state.writes).toHaveLength(writes)
+    close(1)
+    await action(api, {}, { release: true })
+    expect(api.state.release).toBeUndefined()
+    expect(bodyOf(api)).toContain('Minecraft preview: Merged')
+    expect(bodyOf(api)).not.toContain('blocks-pr-5')
+    const settled = api.state.writes.length
+    await action(api, {}, { release: true })
+    expect(api.state.writes).toHaveLength(settled)
   })
 })
 

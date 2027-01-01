@@ -6,22 +6,10 @@ import {
 } from '~/workbench/editor/localActionSources'
 import { particlePreviewActions, particlePreviewSettingsActions } from './particlePreviewActions'
 import { particleActionAdapter } from './particleActionAdapter'
-import {
-  createParticleEditTab,
-  createParticlePreviewTab,
-  type IdeParticlePreviewTab,
-  type IdeParticleEditTab
-} from './particleContracts'
-import { recoveryTabInput } from '~/workbench/editor/editorTabRecovery'
+import type { IdeParticlePreviewTab, IdeParticleEditTab } from './particleContracts'
 
 export const particlePreviewSessionDefinition: SessionDefinition<IdeParticlePreviewTab> = {
   kind: 'particle-preview',
-  recovery: {
-    restoreTab: stored => {
-      const input = recoveryTabInput(stored)
-      return input ? createParticlePreviewTab(input) : null
-    }
-  },
   createViewState: () => ({ cameraView: 'perspective' }),
   createSession: createParticlePreviewSession,
   actionAdapter: {
@@ -37,12 +25,6 @@ export const particlePreviewSessionDefinition: SessionDefinition<IdeParticlePrev
 
 export const particleEditSessionDefinition: SessionDefinition<IdeParticleEditTab> = {
   kind: 'particle-edit',
-  recovery: {
-    restoreTab: stored => {
-      const input = recoveryTabInput(stored)
-      return input ? createParticleEditTab(input) : null
-    }
-  },
   createViewState: () => ({ cameraView: 'perspective', panels: null }),
   createSession: createParticleEditSession,
   actionAdapter: particleActionAdapter

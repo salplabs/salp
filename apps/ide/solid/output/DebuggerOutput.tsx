@@ -49,7 +49,7 @@ export function DebuggerOutput() {
                 label="Dismiss debugger error"
                 size="xs"
                 variant="ghost"
-                onClick={() => debug.applyState({ error: '' })}
+                onClick={() => debug.dismissError()}
               />
             }
           >

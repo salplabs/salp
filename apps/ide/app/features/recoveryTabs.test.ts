@@ -1,22 +1,13 @@
-import { describe, expect, it, vi } from 'vitest'
-import { editorCatalog } from '~/workbench/editor/editorCatalog'
-import { TabHost } from '~/workbench/editor/tabHost'
-import type {
-  EditorTabRecoveryContext,
-  SerializedEditorTab
+import { describe, expect, it } from 'vitest'
+import { moveTabPaths } from '~/workbench/editor/tabs'
+import {
+  restoredTab,
+  tabForDraft,
+  type SerializedEditorTab
 } from '~/workbench/editor/editorTabRecovery'
 
 describe('feature-owned recovery tabs', () => {
-  it('recreates every editor lifecycle from JSON metadata and preserves source associations', async () => {
-    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:restored')
-    const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
-    const host = new TabHost()
-    host.configureRegistry(editorCatalog())
-    const context: EditorTabRecoveryContext = {
-      projectPath: '/current-project',
-      readBytes: async () => new Uint8Array([1]),
-      isCurrent: () => true
-    }
+  it('recreates the tabs of every editor from JSON metadata and preserves source associations', () => {
     const records: SerializedEditorTab[] = [
       { kind: 'file', path: 'BP/source.json', sourceDocument: true },
       { kind: 'flow', path: 'BP/source.json', sourceDocument: true },
@@ -40,99 +31,53 @@ describe('feature-owned recovery tabs', () => {
       { kind: 'server-entity-preview', path: 'BP/entity.json' },
       { kind: 'server-block-preview', path: 'BP/block.json' }
     ]
-    try {
-      for (const [index, record] of records.entries()) {
-        const stored = JSON.parse(
-          JSON.stringify({
-            ...record,
-            id: `saved-${index}`,
-            title: `Saved ${index}`,
-            preview: false,
-            lifecycle: { identity: 'invalid serialized callback' },
-            presentation: { icon: 'invalid serialized presentation' },
-            objectUrl: 'blob:expired',
-            mime: 'invalid/persisted-mime'
-          })
-        ) as SerializedEditorTab
-        const tab = await host.restoreTab(stored, context)
-        expect(tab, String(record.kind)).not.toBeNull()
-        if (!tab) continue
-        expect(tab.id).toBe(stored.id)
-        expect(tab.title).toBe(stored.title)
-        expect(tab.path).toBe(stored.path)
-        expect(() => host.identity(tab)).not.toThrow()
-        expect(tab.presentation?.icon).not.toBe('invalid serialized presentation')
-        if (tab.kind === 'image') {
-          expect(tab.objectUrl).toBe('blob:restored')
-          expect(tab.textureSetPath).toBe('RP/a.texture_set.json')
-          expect(tab.mime).toBe('image/png')
-        }
-        if (tab.kind === 'world') expect(tab.projectPath).toBe('/current-project')
-        if (tab.kind === 'model-edit') {
-          expect(tab.animateLaunchId).toBe(4)
-          tab.lifecycle?.remapPath?.(tab, 'RP/a.animation.json', 'RP/renamed.animation.json')
-          expect(host.identity(tab)).toContain('RP/renamed.animation.json')
-        }
-        host.releaseRecoveryTab(tab)
+    for (const [index, record] of records.entries()) {
+      const stored = JSON.parse(
+        JSON.stringify({
+          ...record,
+          id: `saved-${index}`,
+          title: `Saved ${index}`,
+          preview: false,
+          lifecycle: { identity: 'invalid serialized callback' },
+          presentation: { icon: 'invalid serialized presentation' },
+          objectUrl: 'blob:expired',
+          mime: 'invalid/persisted-mime'
+        })
+      ) as SerializedEditorTab
+      const tab = restoredTab(stored)
+      expect(tab, String(record.kind)).not.toBeNull()
+      if (!tab) continue
+      expect(tab.id).toBe(stored.id)
+      expect(tab.title).toBe(stored.title)
+      expect(tab.path).toBe(stored.path)
+      expect(tab).not.toHaveProperty('lifecycle')
+      expect(tab).not.toHaveProperty('presentation')
+      expect(tab).not.toHaveProperty('objectUrl')
+      expect(tab).not.toHaveProperty('mime')
+      if (tab.kind === 'image') expect(tab.textureSetPath).toBe('RP/a.texture_set.json')
+      expect(tab).not.toHaveProperty('projectPath')
+      if (tab.kind === 'model-edit') {
+        expect(tab.animateLaunchId).toBe(4)
+        moveTabPaths(tab, 'RP/a.animation.json', 'RP/renamed.animation.json')
+        expect(tab.animationPath).toBe('RP/renamed.animation.json')
       }
-      expect(createUrl).toHaveBeenCalledTimes(2)
-      expect(revokeUrl).toHaveBeenCalledTimes(2)
-    } finally {
-      await host.clear()
-      createUrl.mockRestore()
-      revokeUrl.mockRestore()
     }
   })
 
-  it('lets features open orphaned asset drafts and cancels stale preview allocations', async () => {
-    const host = new TabHost()
-    host.configureRegistry(editorCatalog())
-    const context: EditorTabRecoveryContext = {
-      projectPath: '/current-project',
-      readBytes: async () => null,
-      isCurrent: () => true
-    }
-    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:draft')
-    const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
-    try {
-      const structure = await host.openDraft(
-        { kind: 'binary', path: 'BP/a.mcstructure', bytes: new Uint8Array([1]), baseline: null },
-        context
-      )
-      expect(structure).toMatchObject({ kind: 'structure', mode: 'edit', preview: false })
-      const world = await host.openDraft(
-        {
-          kind: 'session',
-          path: 'worlds/demo',
-          type: 'salp-world-cells-v1',
-          value: {},
-          editorKind: 'world'
-        },
-        context
-      )
-      expect(world).toMatchObject({ kind: 'world', projectPath: '/current-project' })
-      const texture = await host.openDraft(
-        { kind: 'binary', path: 'RP/a.png', bytes: new Uint8Array([1]), baseline: null },
-        context
-      )
-      expect(texture).toMatchObject({ kind: 'image', objectUrl: 'blob:draft', preview: false })
-      if (texture) host.releaseRecoveryTab(texture)
-      let current = true
-      createUrl.mockImplementation(() => {
-        current = false
-        return 'blob:cancelled'
-      })
-      expect(
-        await host.openDraft(
-          { kind: 'binary', path: 'RP/a.png', bytes: new Uint8Array([1]), baseline: null },
-          { ...context, isCurrent: () => current }
-        )
-      ).toBeNull()
-      expect(revokeUrl).toHaveBeenCalledWith('blob:cancelled')
-    } finally {
-      await host.clear()
-      createUrl.mockRestore()
-      revokeUrl.mockRestore()
-    }
+  it('lets features open the drafts of files without a tab', () => {
+    const bytes = new Uint8Array([1])
+    expect(tabForDraft({ kind: 'binary', path: 'BP/a.mcstructure', bytes })).toMatchObject({
+      kind: 'structure',
+      mode: 'edit',
+      preview: false
+    })
+    expect(
+      tabForDraft({ kind: 'session', path: 'worlds/demo', type: 'salp-world-cells-v1', value: {} })
+    ).toMatchObject({ kind: 'world', path: 'worlds/demo' })
+    expect(tabForDraft({ kind: 'binary', path: 'RP/a.png', bytes })).toMatchObject({
+      kind: 'image',
+      path: 'RP/a.png',
+      preview: false
+    })
   })
 })

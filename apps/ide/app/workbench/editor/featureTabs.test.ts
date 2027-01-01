@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { tabGroupMemberPath, recoveryFeatureSlot } from './tabGroups'
+import { recoveryFeatureSlot } from './editorTabRecovery'
+import { tabGroupMemberPath } from './tabs'
 import { useIdeWorkspace } from './useIdeWorkspace'
 import { EditorGroupStore } from './ideGroups'
 import { createFileTab } from './ideTabs'
@@ -121,22 +122,13 @@ describe('feature tab slots', () => {
     })
   })
 
-  it('adopts an already open media view without duplicating its lease', async () => {
+  it('adopts an already open media view without a second tab', async () => {
     const { workspace, slots, first } = setup()
-    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
-    const original = workspace.openMedia({
-      path: 'RP/sounds/cow.ogg',
-      kind: 'audio',
-      objectUrl: 'blob:shared-audio',
-      mime: 'audio/ogg',
-      preview: false
-    }).tab
+    const original = workspace.openMedia({ path: 'RP/sounds/cow.ogg', preview: false }).tab
     await slots.switchMember(first.id, () => original.id)
     const child = (workspace.groupStore.getActiveTab() ?? null)!
     expect(child.id).toBe(original.id)
     expect(workspace.snapshot().tabs).toHaveLength(2)
-    workspace.closeTab(child.id)
-    expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:shared-audio')
   })
 
   it('activates a shared member in its existing group without duplicating or retargeting it', async () => {

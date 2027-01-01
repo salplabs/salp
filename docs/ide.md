@@ -13,7 +13,7 @@ Paths are relative to `apps/ide/app`, except `solid/`, which is in `apps/ide`.
 | A setting | `utils/idePreferences.ts`. Settings creates the control from the definition |
 | A sidebar pane | `utils/sidebarPanes.ts`, and a panel in `solid/panels/` |
 | A panel in an editor | `defineEditorPanels`. Change size and visibility through its layout controller |
-| An editor | `solid/features/editors.ts`, and a folder for it in `solid/features/` |
+| An editor | `solid/editors.ts`, and a folder for it in `app/features/` |
 
 ## Add an editor
 
@@ -54,6 +54,7 @@ Each window has its own copy of the unsaved work of a project and writes only th
 | View state per tab | It differs from the stored one |
 
 - **Closed windows:** a window takes over the copies of closed windows when it loads a project. They are locked first and deleted together with the first save, which stores everything.
+- **Order:** the layout waits for the editors that are visible in it, so that none of them appears late. One that fails to load doesn't stop it. Then the files with a draft get it, and the hidden editors load in the background.
 - **Drafts that can't be opened** stay stored until the user discards them.
 - **Browser:** the parts are separate records in IndexedDB. Large texts are split, so an edit writes only the pieces it touches.
 - **Desktop:** the shell keeps one journal per project, which is written as a whole if a part changed.

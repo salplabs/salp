@@ -1,19 +1,16 @@
 import { createEffect, createSignal, setContext, untrack } from '@solidjs/signals'
 import { parseIdeProjectConfig, parseJsonc } from '@salplabs/ide-runtime/browser'
-import {
-  useDirtyWorkspaceGuard,
-  type DirtyGuardRequest
-} from '~/composables/useDirtyWorkspaceGuard'
-import { useFolderSetupPrompt } from '~/composables/useFolderSetupPrompt'
-import { createIdeDocuments, type IdeDocuments } from '~/composables/useIdeDocuments'
-import type { useIdeGitStatus } from '~/composables/useIdeGitStatus'
-import type { useIdePanels } from '~/composables/useIdePanels'
-import type { ProjectFiles } from '~/composables/useProjectFiles'
-import type { ProjectConfig } from '~/composables/useProjectConfig'
-import { useOpenedFileAccess } from '~/composables/useOpenedFileAccess'
-import { useProjectDocumentServices } from '~/composables/useProjectDocumentServices'
-import { useProjectPackIcons } from '~/composables/useProjectPackIcons'
-import { useProjectWorkspace } from '~/composables/useProjectWorkspace'
+import { useFolderSetupPrompt } from '~/project/useFolderSetupPrompt'
+import type { Closing } from '~/files/closing'
+import { createIdeDocuments, type IdeDocuments } from '~/files/useIdeDocuments'
+import type { useIdeGitStatus } from '~/project/useIdeGitStatus'
+import type { useIdePanels } from '~/shell/useIdePanels'
+import type { ProjectFiles } from '~/files/useProjectFiles'
+import type { ProjectConfig } from '~/project/useProjectConfig'
+import { useOpenedFileConflicts } from '~/files/useOpenedFileConflicts'
+import { useProjectDocumentServices } from '~/files/useProjectDocumentServices'
+import { useProjectPackIcons } from '~/project/useProjectPackIcons'
+import { useProjectWorkspace } from '~/project/useProjectWorkspace'
 import { VoxelClipboardKey } from '~/shared/voxelClipboardModel'
 import type { CreateProjectResult, LibraryCreateRequest } from '~/utils/libraryTypes'
 import type { NotificationSink } from '~/utils/notifications'
@@ -22,25 +19,18 @@ import { readStored, writeStored, type PersistentStorage } from '~/utils/persist
 import { createOpenProject } from '~/utils/openProject'
 import { editProjectJson } from '~/utils/projectFiles'
 import { createProjectLifetime, type ProjectLifetime } from '~/utils/projectOperation'
-import { reportSave } from '~/utils/reportSave'
-import { IdeDocumentsKey, IdeActivationKey } from '~/workbench/editor/ideInjectionKeys'
-import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
-import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
-import type { AnyEditorResource } from '~/workbench/resources/editorResources'
+import { IdeDocumentsKey } from '~/workbench/editor/ideInjectionKeys'
 import type { trackFiles } from './files'
 import { isMobileViewport } from './layout'
 
 export type Project = ReturnType<typeof createProject>
-type Guard = ReturnType<typeof createProjectGuard>['withDirtyGuard']
 type Workspace = ReturnType<typeof useProjectWorkspace>
 type Panels = ReturnType<typeof useIdePanels>
 
 export function createProject(persistentStorage: PersistentStorage | null) {
   const documents = createIdeDocuments()
   const openedFiles = createOpenedFileStore()
-  const openedFileAccess = useOpenedFileAccess(openedFiles, documents)
   setContext(IdeDocumentsKey, documents)
-  setContext(IdeActivationKey, documents.activation)
   setContext(VoxelClipboardKey, documents.voxelClipboard)
   const initialProjectId = readStored(persistentStorage, 'salp-last-workspace-id')
   const folderSetup = useFolderSetupPrompt()
@@ -53,7 +43,7 @@ export function createProject(persistentStorage: PersistentStorage | null) {
   return {
     documents,
     openedFiles,
-    openedFileAccess,
+    fileConflicts: useOpenedFileConflicts(openedFiles, documents),
     initialProjectId,
     folderSetup,
     workspace,
@@ -61,199 +51,11 @@ export function createProject(persistentStorage: PersistentStorage | null) {
   }
 }
 
-export function createProjectGuard(options: {
-  workspace: Pick<Workspace, 'projectNow' | 'onFolderMissing' | 'onReplace'>
-  documents: IdeDocuments
-  editor(): Pick<
-    EditorCommands,
-    'hasPendingEdits' | 'flushTab' | 'formatForSave' | 'saveAll'
-  > | null
-  recovery: Pick<
-    ReturnType<typeof useProjectDocumentServices>['recovery'],
-    'discard' | 'resumeDiscarded' | 'storeNow'
-  >
-  toast: NotificationSink
-}) {
-  const { workspace, documents, editor, recovery, toast } = options
-  const [request, setRequest] = createSignal<DirtyGuardRequest | null>(null)
-  const dirtyGuard = useDirtyWorkspaceGuard({
-    dirtyCount: documents.dirtyCount,
-    writeRequest: setRequest,
-    hasPendingEdits: () => editor()?.hasPendingEdits() ?? false,
-    hasUnsavedChangesNow: documents.hasUnsavedChangesNow,
-    onDiscard: discard
-  })
-  /** What the user chose to discard. Edits made since then aren't in it. */
-  let discarded: DiscardedEdits | null = null
-  const undecidedFilesNow = () =>
-    documents.unsavedWithinNow().filter(resource => !discarded?.includes(resource))
-  const hasUndecidedNow = () =>
-    undecidedFilesNow().length > 0 || Boolean(editor()?.hasPendingEdits())
-  async function discard(): Promise<boolean> {
-    discarded = new DiscardedEdits(documents.unsavedWithinNow())
-    await recovery.discard(discarded)
-    return undecidedFilesNow().length === 0
-  }
-  /** Returns whether everything was saved. Failures are shown to the user. */
-  const saveAll = () => reportSave(toast, () => editor()?.saveAll())
-  /** Returns whether these files were saved. Failures are shown to the user. */
-  const saveFiles = (files: () => readonly AnyEditorResource[]) =>
-    reportSave(toast, async () => {
-      for (const path of files().flatMap(resource => resource.sourcePaths ?? []))
-        await editor()?.formatForSave(path)
-      await documents.resources.save(files())
-    })
-  /** Saves everything except what the user chose to discard. */
-  async function saveAllDirty(): Promise<void> {
-    if (!dirtyGuard.hasDirty()) return
-    if (discarded) await saveFiles(undecidedFilesNow)
-    else await saveAll()
-  }
-  /** Finishes the edits that editors still hold. Returns false if one fails, and says so. */
-  async function settleEdits(): Promise<boolean> {
-    try {
-      await Promise.all(documents.tabs().map(tab => editor()?.flushTab(tab.id)))
-      await documents.controller.flush()
-      return true
-    } catch (cause) {
-      toast.add({
-        title: 'Could not finish pending edits',
-        description: cause instanceof Error ? cause.message : String(cause),
-        color: 'error'
-      })
-      return false
-    }
-  }
-  function resumeDiscarded() {
-    discarded = null
-    return recovery.resumeDiscarded()
-  }
-  /** Asks about all unsaved files. */
-  const confirmLeave = async (
-    title?: string,
-    description?: string,
-    onSaveAll?: () => Promise<void>,
-    allowSave?: boolean
-  ): Promise<boolean> => {
-    if (dirtyGuard.isConfirmingNow()) return false
-    discarded = null
-    let canLeave = false
-    try {
-      canLeave = await dirtyGuard.confirmLeave(
-        title,
-        description,
-        onSaveAll,
-        allowSave,
-        hasUndecidedNow
-      )
-      // Otherwise the copy from before the save comes back when the project opens again.
-      if (canLeave && !discarded) await recovery.storeNow()
-      return canLeave
-    } finally {
-      // The user can discard and then cancel, if there were newer edits. Discarding can also fail.
-      if (!canLeave && discarded) await resumeDiscarded()
-    }
-  }
-  /** `action` gets the edits that the user chose to discard. */
-  async function withDirtyGuard(
-    action: (discarded?: DiscardedEdits) => void | Promise<void>,
-    title = 'Unsaved changes',
-    description = 'You have unsaved changes. Save them before continuing?',
-    allowSave = true
-  ): Promise<boolean> {
-    // Browser file pickers only open shortly after a click, so wait only if edits are pending.
-    if (editor()?.hasPendingEdits() && !(await settleEdits())) return false
-    if (!dirtyGuard.hasDirty()) {
-      await action()
-      return true
-    }
-    const ok = await confirmLeave(title, description, saveAllDirty, allowSave)
-    if (!ok) {
-      return false
-    }
-    const project = documents.controller.captureOperation(() => workspace.projectNow() !== null)
-    try {
-      await action(discarded ?? undefined)
-    } finally {
-      discarded = null
-      if (project.isCurrent() && dirtyGuard.hasDirty()) await resumeDiscarded()
-    }
-    return true
-  }
-  /**
-   * Asks again once the next project is ready, because the current one can be edited while the next
-   * one loads. Changes that the user chose to discard before don't count.
-   */
-  async function confirmReplace(): Promise<boolean> {
-    if (editor()?.hasPendingEdits() && !(await settleEdits())) return false
-    if (!hasUndecidedNow()) return true
-    return dirtyGuard.confirmLeave(
-      'Unsaved changes',
-      'You changed files while the other project was loading. Save them before continuing?',
-      saveAllDirty,
-      true,
-      hasUndecidedNow
-    )
-  }
-  /**
-   * Asks about the unsaved files at `paths`, which can be folders, and saves only those. `action`
-   * gets the edits that the user chose to discard.
-   */
-  async function withFileGuard(
-    paths: readonly string[],
-    action: (discarded?: DiscardedEdits) => void | Promise<void>,
-    title: string,
-    description: string
-  ): Promise<boolean> {
-    if (editor()?.hasPendingEdits() && !(await settleEdits())) return false
-    const unsaved = () => [...new Set(paths.flatMap(path => documents.unsavedWithinNow(path)))]
-    let choice: 'save' | 'discard' | 'cancel' = 'save'
-    if (unsaved().length) choice = await dirtyGuard.prompt(title, description)
-    if (choice === 'cancel') return false
-    if (choice === 'discard') await action(new DiscardedEdits(unsaved()))
-    else {
-      if (!(await saveFiles(unsaved)) || unsaved().length) return false
-      await action()
-    }
-    return true
-  }
-  // Saving would recreate the deleted folder, so offer only discard or keep editing.
-  workspace.onFolderMissing(close =>
-    withDirtyGuard(
-      close,
-      'Project folder missing',
-      'The project folder was moved or deleted. Close the project and discard unsaved changes?',
-      false
-    )
-  )
-  workspace.onReplace(async () => {
-    // Storing takes a moment, and the user can type meanwhile.
-    do {
-      if (!(await confirmReplace())) return false
-      await recovery.storeNow()
-    } while (editor()?.hasPendingEdits() || hasUndecidedNow())
-    return true
-  })
-  function resolveDirty(action: 'save' | 'discard' | 'cancel') {
-    dirtyGuard.requestNow()?.resolve(action)
-  }
-  return {
-    withDirtyGuard,
-    withFileGuard,
-    saveAll,
-    saveAllDirty,
-    request,
-    requestNow: dirtyGuard.requestNow,
-    confirmLeave,
-    resolveDirty
-  }
-}
-
 export function createLibrary(options: {
   workspace: Workspace
   panels: Panels
   openSidebarPane(id: 'explorer'): void
-  withDirtyGuard: Guard
+  withDirtyGuard: Closing['withDirtyGuard']
   assetChanges: Parameters<typeof useProjectPackIcons>[0]['assetChanges']
 }) {
   const { workspace, panels, openSidebarPane, withDirtyGuard } = options
@@ -326,8 +128,8 @@ export function createConfigEditor(lifetime: ProjectLifetime, documents: IdeDocu
 }
 
 export function restoreProject({
-  project: { workspace, documents, openedFiles, openedFileAccess, lifetime },
-  config: { packRoots, refreshProjectContext },
+  project: { workspace, documents, lifetime },
+  config: { refreshProjectContext },
   publisher,
   editor,
   toast,
@@ -343,10 +145,7 @@ export function restoreProject({
     workspace,
     lifetime,
     documents,
-    openedFiles,
-    external: openedFileAccess,
     editor,
-    behaviorPackRoot: () => packRoots().behaviorPack ?? 'BP',
     ...publisher,
     refreshProjectContext,
     toast,

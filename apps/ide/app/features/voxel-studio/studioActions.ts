@@ -3,7 +3,7 @@ import { STUDIO_KEYBINDS } from './studioKeybinds'
 import type { EditorAction, EditorActionGroup } from '~/workbench/editor/editorActions'
 import type { EditorPanelActionState } from '~/workbench/panels/editorPanels'
 import { VOXEL_STUDIO_PANELS } from './studioPanels'
-import { STUDIO_TOOLS } from './ui/studioToolList'
+import { STUDIO_TOOLS } from './studioToolList'
 import type { CameraView, StudioToolId } from './engine/studioTypes'
 
 export type VoxelStudioActionState = {

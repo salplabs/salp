@@ -1,4 +1,4 @@
-import { useToast } from '~/composables/useToast'
+import { useToast } from '~/shell/useToast'
 
 type Editor = 'code' | 'flow' | 'json-form' | 'model' | 'voxel'
 type Color = 'info' | 'warning' | 'error'

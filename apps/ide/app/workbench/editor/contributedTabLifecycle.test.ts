@@ -1,7 +1,8 @@
-import { afterEach, expect, it, vi } from 'vitest'
-import type { IdeTabBase, EditorTabLifecycle } from './ideTabs'
+import { expect, it } from 'vitest'
+import type { IdeTabBase } from './ideTabs'
 import { documentPathSuffix } from './documentIdentity'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
+import { installEditor } from '../../../test/editors'
 import { TabHost } from './tabHost'
 import { useIdeWorkspace } from './useIdeWorkspace'
 import { createBinaryResource } from '../resources/binaryResource'
@@ -11,7 +12,6 @@ interface ProbeTab extends IdeTabBase {
   kind: 'binary-probe'
   path: string
   indexPath: string
-  lease: symbol
 }
 declare module './ideTabs' {
   interface ContributedEditorTabs {
@@ -19,35 +19,16 @@ declare module './ideTabs' {
   }
 }
 
-afterEach(() => vi.restoreAllMocks())
+installEditor('binary-probe', { icon: 'i-probe', editable: true, paths: ['indexPath'] })
 
-it('hosts a second resource editor through cold lifecycle contracts and shared binary ownership', async () => {
-  const releaseLease = vi.fn()
-  const lifecycle: EditorTabLifecycle = {
-    editable: true,
-    identity: tab => (tab.kind === 'binary-probe' ? `${tab.path}:${tab.indexPath}` : ''),
-    remapPath: (tab, from, to) => {
-      if (tab.kind !== 'binary-probe') return
-      const suffix = documentPathSuffix(tab.indexPath, from)
-      if (suffix !== null) tab.indexPath = `${to}${suffix}`
-    },
-    release: (tab, remaining) => {
-      if (
-        tab.kind === 'binary-probe' &&
-        !remaining.some(other => other.kind === 'binary-probe' && other.lease === tab.lease)
-      )
-        releaseLease(tab.lease)
-    }
-  }
-  const makeTab = (id: string, lease = Symbol('preview lease')): ProbeTab => ({
+it('hosts a second resource editor through its tab definition and shared binary ownership', async () => {
+  const makeTab = (id: string): ProbeTab => ({
     kind: 'binary-probe',
     id,
     path: 'assets/scene.bin',
     indexPath: 'indexes/scene.json',
     title: 'Scene',
-    preview: true,
-    lifecycle,
-    lease
+    preview: true
   })
   const registry = createEditorDefinitionRegistry([])
   registry.register({
@@ -101,22 +82,15 @@ it('hosts a second resource editor through cold lifecycle contracts and shared b
   expect(siblingSession.resources[0]).toBe(refreshed.resources[0])
   await host.close(first.id)
   workspace.closeTab(first.id)
-  expect(releaseLease).not.toHaveBeenCalled()
   expect(host.resources.list()).toHaveLength(1)
   await host.close(sibling.id)
   workspace.closeTab(sibling.id)
-  expect(releaseLease).toHaveBeenCalledExactlyOnceWith(first.lease)
   expect(host.resources.list()).toHaveLength(0)
 
   const preview = workspace.openEditorTab(makeTab('preview')).tab
   workspace.open({ path: 'plain.txt', content: 'text', preview: true })
   expect(workspace.groupStore.listTabs().map(tab => tab.id)).not.toContain(preview.id)
-  expect(releaseLease).toHaveBeenCalledWith(preview.lease)
-  const clearFirst = workspace.openEditorTab(makeTab('clear-one')).tab
-  workspace.createGroupBeside(workspace.snapshot().focusedGroupId, 'after')
-  workspace.openEditorTab({ ...clearFirst, id: 'clear-two', preview: false })
   await workspace.disposeActivation()
-  expect(releaseLease.mock.calls.filter(([lease]) => lease === clearFirst.lease)).toHaveLength(1)
 })
 
 it('reveals and retains dynamic secondary sources for an independent contributed editor', async () => {
@@ -138,7 +112,7 @@ it('reveals and retains dynamic secondary sources for an independent contributed
           get sourcePaths() {
             return paths
           },
-          remapPath: (from: string, to: string) => {
+          filesMoved: (from: string, to: string) => {
             paths = paths.map(path => {
               const suffix = documentPathSuffix(path, from)
               return suffix === null ? path : `${to}${suffix}`
@@ -156,9 +130,7 @@ it('reveals and retains dynamic secondary sources for an independent contributed
     title: 'Probe',
     path: paths[0]!,
     indexPath: '',
-    lease: Symbol(),
-    preview: false,
-    lifecycle: { editable: true, identity: tab => tab.path, sourcePaths: tab => [tab.path] }
+    preview: false
   } satisfies ProbeTab).tab
   host.acquire(first)
   for (const path of paths.slice(1))

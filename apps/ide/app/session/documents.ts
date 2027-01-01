@@ -1,14 +1,14 @@
 import { createMemo, setContext } from '@solidjs/signals'
 import { requestFeatureView } from '@salplabs/ide-runtime/browser/shell'
-import type { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
-import type { PreviewServices } from '~/composables/useIdePreviewServices'
-import type { ProjectFiles } from '~/composables/useProjectFiles'
-import { useIdeProjectCommands } from '~/composables/useIdeProjectCommands'
-import type { ProjectConfig } from '~/composables/useProjectConfig'
-import type { useLanguageService } from '~/composables/useLanguageService'
+import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
+import type { PreviewServices } from '~/files/useIdePreviewServices'
+import type { ProjectFiles } from '~/files/useProjectFiles'
+import type { useCommandBarSearch } from '~/shell/useCommandBarSearch'
+import type { ProjectConfig } from '~/project/useProjectConfig'
+import type { useLanguageService } from '~/language/useLanguageService'
 import { preferenceSnapshot } from '~/utils/idePreferences'
 import type { NotificationSink } from '~/utils/notifications'
-import { StaleProjectOperation, type ProjectOperation } from '~/utils/projectOperation'
+import type { ProjectOperation } from '~/utils/projectOperation'
 import { FeatureTabProjectKey, useFeatureTabProject } from '~/workbench/editor/featureTabProject'
 import { useExplorerFeatureGroups } from '~/workbench/editor/useExplorerFeatureGroups'
 import { SavedTabGroupsKey, useSavedTabGroups } from '~/workbench/editor/useSavedTabGroups'
@@ -25,7 +25,7 @@ export function createFeatureTabs(options: {
   previewServices: PreviewServices
   projectFiles: ProjectFiles
   build: Build['build']
-  projectCommands: ReturnType<typeof useIdeProjectCommands>
+  commandBar: ReturnType<typeof useCommandBarSearch>
   config: ProjectConfig
   fileOpeners: ReturnType<typeof useIdeFileOpeners>
   showEditor(): void
@@ -37,7 +37,7 @@ export function createFeatureTabs(options: {
     previewServices,
     projectFiles,
     build,
-    projectCommands,
+    commandBar,
     config,
     fileOpeners,
     toast
@@ -87,10 +87,10 @@ export function createFeatureTabs(options: {
     packRoots: config.packRoots,
     listGroups: () => previewServices.requestFeatureGroups(),
     loadFeatureView: requestFeatureView,
-    files: projectCommands.commandFiles,
-    filesLoading: projectCommands.commandFilesLoading,
-    filesError: projectCommands.commandFilesError,
-    refreshFiles: projectCommands.collectCommandFiles,
+    files: commandBar.commandFiles,
+    filesLoading: commandBar.commandFilesLoading,
+    filesError: commandBar.commandFilesError,
+    refreshFiles: commandBar.collectCommandFiles,
     isDirty: path => !!documents.resources.unsavedPaths[normalizeDocumentPath(path)],
     tabs: () => documents.tabs(),
     representedPaths: tab => documents.tabHost.representedPaths(tab),
@@ -231,39 +231,4 @@ export function createSavedGroups(options: {
   })
   setContext(SavedTabGroupsKey, savedTabGroups)
   return savedTabGroups
-}
-
-export function createProjectCommands(
-  project: Project,
-  options: Pick<
-    Parameters<typeof useIdeProjectCommands>[0],
-    | 'languageService'
-    | 'buildProfiles'
-    | 'editor'
-    | 'toast'
-    | 'commandBarOpen'
-    | 'activeFilePath'
-    | 'openExplorerFile'
-  >,
-  { build, exportStatus }: Build,
-  projectFiles: ProjectFiles
-) {
-  const { workspace, documents, lifetime } = project
-  return useIdeProjectCommands({
-    ...options,
-    workspace,
-    documents,
-    lifetime,
-    markProjectIndexDirty: projectFiles.publisher.markProjectIndexDirty,
-    beforeExport: async () => {
-      const operation = lifetime.capture()
-      if (!operation) throw new StaleProjectOperation()
-      if (build.isBuilding())
-        throw new Error('Wait for the current build to finish before exporting.')
-      await operation.run(() => operation.controller.waitForWrites())
-    },
-    exportSourceRevision: () => documents.controller.storageRevision,
-    exportStatus,
-    listProjectFiles: projectFiles.list
-  })
 }

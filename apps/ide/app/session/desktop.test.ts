@@ -1,45 +1,73 @@
-import { createSignal } from '@solidjs/signals'
-import { expect, it, vi } from 'vitest'
-import {
-  useDirtyWorkspaceGuard,
-  type DirtyGuardRequest
-} from '~/composables/useDirtyWorkspaceGuard'
+import { afterEach, expect, it, vi } from 'vitest'
+import { createClosing } from '~/files/closing'
+import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { createLifetime } from '~/runtime/owner'
 import { createDesktopClose } from './desktop'
 
+const disposers: Array<() => Promise<void>> = []
+afterEach(async () => {
+  for (const dispose of disposers.splice(0)) await dispose()
+})
+
+/** Two open tabs. The pane of the first one still has the text that `typing` resolves with. */
 function fixture(pending = false) {
+  const scope = createLifetime()
+  const documents = scope.run(createIdeDocuments)
+  disposers.push(async () => {
+    scope.dispose()
+    await documents.dispose()
+  })
+  const [one, two] = ['one', 'two'].map(
+    path => documents.open({ path, content: '', preview: false }).tab
+  )
   const events: string[] = []
   const typing = Promise.withResolvers<string>()
-  const [, setRequest] = createSignal<DirtyGuardRequest | null>(null)
-  let buffer = ''
-  let document = ''
+  const document = documents.getResource('one')!
   let saved = ''
-  const guard = useDirtyWorkspaceGuard({
-    writeRequest: setRequest,
-    hasPendingEdits: () => pending,
-    dirtyCount: () => Number(document !== saved)
+  const flush = documents.controller.flush.bind(documents.controller)
+  vi.spyOn(documents.controller, 'flush').mockImplementation(async () => {
+    events.push('controller')
+    await flush()
   })
+  const closing = scope.run(() =>
+    createClosing({
+      lifetime: { onEnd: documents.subscribeActivation },
+      workspace: { projectNow: () => null, onFolderMissing() {}, onReplace() {} },
+      documents,
+      editor: () => ({
+        async flushTab(id) {
+          events.push(id === one!.id ? 'one' : 'two')
+          if (id === one!.id) await document.commit(await typing.promise)
+        },
+        hasUnfinishedEditsNow: () => pending,
+        inputsNow: () => new Map(pending ? [[two!.id, '']] : []),
+        formatForSave: async () => false,
+        closeFile: async () => {},
+        captureRevert: () => null,
+        async saveAll() {
+          events.push('save')
+          saved = document.snapshot().source
+          document.markClean()
+        }
+      }),
+      recovery: {
+        checkpoint: async () => {},
+        discard: async () => {},
+        resumeDiscarded: async () => {},
+        storeNow: async () => {}
+      },
+      flushOverlays: async () => {},
+      toast: { add: () => events.push('error') }
+    })
+  )
   const close = createDesktopClose(
     {
-      documents: {
-        tabs: () => [{ id: 'one' }, { id: 'two' }],
-        controller: {
-          async flush() {
-            events.push('controller')
-            document = buffer
-          }
+      closing: {
+        flushEdits: closing.flushEdits,
+        confirmLeave(...args) {
+          events.push('ask')
+          return closing.confirmLeave(...args)
         }
-      },
-      async flushTab(id) {
-        events.push(id)
-        if (id === 'one') buffer = await typing.promise
-      },
-      confirmLeave(...args) {
-        events.push('ask')
-        return guard.confirmLeave(...args)
-      },
-      async saveAllDirty() {
-        events.push('save')
-        saved = document
       },
       async clear() {
         events.push('clear')
@@ -58,7 +86,7 @@ function fixture(pending = false) {
       }
     }
   )
-  return { ...close, events, typing, guard, saved: () => saved }
+  return { ...close, events, typing, closing, saved: () => saved }
 }
 
 it('waits for pending typing in every tab before deciding whether quitting needs a save', async () => {
@@ -67,9 +95,9 @@ it('waits for pending typing in every tab before deciding whether quitting needs
   await Promise.resolve()
   expect(f.events).toEqual(['one', 'two'])
   f.typing.resolve('last character')
-  await vi.waitFor(() => expect(f.guard.requestNow()?.title).toBe('Quit Salp IDE'))
+  await vi.waitFor(() => expect(f.closing.questionNow()?.title).toBe('Quit Salp IDE'))
   expect(f.events).toEqual(['one', 'two', 'controller', 'ask'])
-  f.guard.requestNow()!.resolve('save')
+  void f.closing.answer('save')
   await quitting
   expect(f.saved()).toBe('last character')
   expect(f.events).toEqual([
@@ -96,8 +124,8 @@ it('refuses to quit if a pane cannot finish typing', async () => {
 it('leaves the panes alone when an update is cancelled', async () => {
   const f = fixture(true)
   const restart = f.prepareRestart()
-  expect(f.guard.requestNow()?.title).toBe('Update Salp IDE')
-  f.guard.requestNow()!.resolve('cancel')
+  expect(f.closing.questionNow()?.title).toBe('Update Salp IDE')
+  void f.closing.answer('cancel')
   await expect(restart).resolves.toBe(false)
   expect(f.events).toEqual(['ask'])
 })
@@ -109,4 +137,14 @@ it('asks before flushing for an update and waits for all edits before restarting
   f.typing.resolve('')
   await expect(restart).resolves.toBe(true)
   expect(f.events).toEqual(['ask', 'one', 'two', 'controller'])
+})
+
+it('asks again about edits that the panes hand over before an update', async () => {
+  const f = fixture()
+  const restart = f.prepareRestart()
+  f.typing.resolve('typed')
+  await vi.waitFor(() => expect(f.closing.questionNow()?.title).toBe('Update Salp IDE'))
+  void f.closing.answer('save')
+  await expect(restart).resolves.toBe(true)
+  expect(f.saved()).toBe('typed')
 })

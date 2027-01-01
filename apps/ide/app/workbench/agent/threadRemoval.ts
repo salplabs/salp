@@ -1,5 +1,5 @@
 import { errorMessage } from '@salplabs/agent-host/protocol'
-import { useToast } from '~/composables/useToast'
+import { useToast } from '~/shell/useToast'
 import type { Changes } from './changes'
 import { draftIdOf, type AgentDraftHost } from './drafts'
 import type { ProjectThreads } from './projectThreads'

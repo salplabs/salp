@@ -4,11 +4,11 @@ import { createAgentSemanticHost } from './ideAgentSemantics'
 
 import { captureProjectCapabilities } from './projectCapabilities'
 
-import type { IdeDocuments } from '~/composables/useIdeDocuments'
+import type { IdeDocuments } from '~/files/useIdeDocuments'
 import type { FeaturePlanner } from '~/shared/featurePlanning'
 import { createAgentFeatureHost } from './featureAgentHost'
-import type { useIdeProjectCommands } from '~/composables/useIdeProjectCommands'
-import type { useLanguageService } from '~/composables/useLanguageService'
+import type { useProjectSearch } from '~/project/useProjectSearch'
+import type { useLanguageService } from '~/language/useLanguageService'
 import type { SidebarHost } from '~/shared/sidebarHost'
 import type { LanguageServerConnection, OpenedProject } from '@salplabs/ide-runtime/protocol'
 import type { ProjectOperation } from '~/utils/projectOperation'
@@ -38,7 +38,7 @@ export type IdeAgentWorkspaceOptions = {
   documents: IdeDocuments
   sidebarHost: Pick<SidebarHost, 'readText'>
   listProjectFiles: (project: OpenedProject) => Promise<string[]>
-  findProjectMatches: ReturnType<typeof useIdeProjectCommands>['findProjectMatches']
+  findProjectMatches: ReturnType<typeof useProjectSearch>['findProjectMatches']
   languageService: Pick<ReturnType<typeof useLanguageService>, 'connection'> &
     Partial<Pick<ReturnType<typeof useLanguageService>, 'indexReady' | 'indexError'>>
   /** Create Feature's planner, for ListFeatures and CreateFeature. */

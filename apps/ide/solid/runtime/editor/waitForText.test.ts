@@ -1,9 +1,12 @@
+import { editorServices } from '../../../test/editorServices'
 import { expect, it } from 'vitest'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { waitForText } from './waitForText'
 
 it('reports a file that does not exist until it has a draft', async () => {
-  const store = new EditorResourceRegistry({ readExternalText: async () => null as never })
+  const store = new EditorResourceRegistry(
+    editorServices({ readExternalText: async () => null as never })
+  )
   const { resource } = store.acquireDocument('BP/entities/new.json')
   const waiting = () => waitForText(resource, 'tab')
   try {

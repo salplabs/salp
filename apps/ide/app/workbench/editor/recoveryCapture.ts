@@ -1,5 +1,5 @@
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
-import type { IdeDocuments } from '~/composables/useIdeDocuments'
+import type { IdeDocuments } from '~/files/useIdeDocuments'
 import { hasUnsavedResourceChangesNow, revisionNow } from '@salplabs/ide-core/workspace'
 import { onDisk } from '~/utils/notFound'
 import type {
@@ -8,7 +8,7 @@ import type {
   DocumentResource
 } from '../resources/editorResources'
 import type { DiscardedEdits } from '../resources/discardedEdits'
-import { isRecoveryPath, type SerializedEditorTab } from './editorTabRecovery'
+import { isRecoveryPath, isRestorable, type SerializedEditorTab } from './editorTabRecovery'
 import { isSourceDocumentTab } from './ideTabs'
 import { storableSource } from './sourceText'
 import type { SerializedTabState } from './tabState'
@@ -66,7 +66,6 @@ export function filterLayout<T extends RecoveryLayout>(
   }
 }
 
-/** The open tabs without what belongs to this window, such as object URLs. */
 function captureLayout({ groupStore, tabGroups, tabHost }: IdeDocuments): RecoveryLayout {
   const texts = groupStore.listTabs().filter(isSourceDocumentTab)
   const layout: RecoveryLayout = {
@@ -75,13 +74,8 @@ function captureLayout({ groupStore, tabGroups, tabHost }: IdeDocuments): Recove
     focusedGroupId: groupStore.getFocusedGroupId(),
     tabs: groupStore
       .listTabs()
-      .filter(tab => tab.kind !== 'diff' && tabHost.sourcePaths(tab).every(isProjectPath))
-      .map(tab => {
-        const copy: SerializedEditorTab = { ...tab }
-        for (const field of ['lifecycle', 'presentation', 'objectUrl', 'projectPath'])
-          delete copy[field]
-        return copy
-      }),
+      .filter(tab => isRestorable(tab) && tabHost.sourcePaths(tab).every(isProjectPath))
+      .map(tab => ({ ...tab })),
     documents: [...new Set(texts.map(tab => tab.path))]
   }
   return filterLayout(layout, () => true)

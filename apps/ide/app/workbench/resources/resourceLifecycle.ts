@@ -1,5 +1,5 @@
 import { assertPhase, SerialQueue } from '@salplabs/task-queue'
-import { flushResourceWork, hasPendingResourceWork, trackResourceWork } from './resourcePendingWork'
+import { flushResourceWork, hasRunningWorkNow, trackResourceWork } from './resourcePendingWork'
 
 /** Lifetime phase; reservation stays a flag because it can overlap closing. */
 type ResourcePhase = 'open' | 'closing' | 'disposed'
@@ -209,10 +209,7 @@ export function createResourceLifecycle(options: {
     },
     hasPendingWork: () =>
       Boolean(
-        mutations.pending ||
-        saves.pending ||
-        options.pending?.() ||
-        hasPendingResourceWork(preparations)
+        mutations.pending || saves.pending || options.pending?.() || hasRunningWorkNow(preparations)
       ),
     isOpen: () => phase === 'open',
     isDisposed: () => phase === 'disposed',

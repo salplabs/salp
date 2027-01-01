@@ -1,4 +1,4 @@
-import type { IdeDocuments } from '~/composables/useIdeDocuments'
+import type { IdeDocuments } from '~/files/useIdeDocuments'
 import type { FeatureBase, FeatureKind, FeatureSource } from '~/shared/featurePlanning'
 import type {
   CreatedFeature,

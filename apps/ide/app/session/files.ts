@@ -1,7 +1,7 @@
-import { useExtensionProjectFiles } from '~/composables/useExtensionProjectFiles'
-import { useIdeFileIntake } from '~/composables/useIdeFileIntake'
-import type { ProjectConfig } from '~/composables/useProjectConfig'
-import type { ProjectFiles } from '~/composables/useProjectFiles'
+import { useExtensionProjectFiles } from '~/files/useExtensionProjectFiles'
+import { useIdeFileIntake } from '~/files/useIdeFileIntake'
+import type { ProjectConfig } from '~/project/useProjectConfig'
+import type { ProjectFiles } from '~/files/useProjectFiles'
 import {
   createEffect,
   createMemo,
@@ -14,12 +14,14 @@ import type { SourcePosition } from '~/workbench/editor/editorRegistry'
 import type { ContributedFileOpenOptions } from '@salplabs/ide-core'
 import type { GitDiff } from '@salplabs/ide-runtime/browser/shell'
 import { resolveWebProjectDirectoryHandle } from '@salplabs/ide-runtime/browser/hub'
-import type { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
-import type { useIdePanels } from '~/composables/useIdePanels'
+import { useIdeFileOpeners, type IdeFileOpenersOptions } from '~/files/useIdeFileOpeners'
+import type { useIdePanels } from '~/shell/useIdePanels'
 import type { NotificationSink } from '~/utils/notifications'
 import { formatBundledNotices, loadBundledNotices } from '~/utils/bundledNotices'
 import { retainReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
 import type { FooterHint } from '~/workbench/panels/footerHints'
+import { preferenceSnapshot } from '~/utils/idePreferences'
+import type { createSavedGroups } from './documents'
 import type { Project } from './project'
 
 type ExtensionFileOptions = Parameters<typeof useExtensionProjectFiles>[0]
@@ -117,6 +119,34 @@ export function createExtensionFiles({
       else await fileOpeners.openExplorerFile(path, { preview: false })
     },
     imported
+  })
+}
+
+export function createFileOpeners({
+  project: { workspace, documents, openedFiles },
+  config,
+  savedTabGroups,
+  ...options
+}: Pick<IdeFileOpenersOptions, 'panels' | 'languageService' | 'requestFeatureGroup' | 'editor'> & {
+  project: Project
+  config: ProjectConfig
+  savedTabGroups: ReturnType<typeof createSavedGroups>
+}) {
+  /** What the studios read, if there is a file to open. */
+  const contextsNow = () =>
+    workspace.hasProject() || openedFiles.count() ? documents.resources.services.contexts : null
+  return useIdeFileOpeners({
+    ...options,
+    workspace,
+    documents,
+    openedFiles,
+    modelPreviewContext: () => contextsNow()?.model ?? null,
+    textureContext: () => contextsNow()?.texture ?? null,
+    structureRoot: () => config.packRoots().behaviorPack ?? 'BP',
+    savedGroups: {
+      enabled: () => preferenceSnapshot().openSavedGroupForFile,
+      openForFile: savedTabGroups.openForFile
+    }
   })
 }
 

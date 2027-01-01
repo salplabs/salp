@@ -1,3 +1,4 @@
+import { editorServices } from '../../../test/editorServices'
 import { describe, expect, it, vi } from 'vitest'
 import {
   createSignal,
@@ -27,8 +28,7 @@ describe('TabHost', () => {
     const host = new TabHost()
     const first = createAgentTab({ threadId: 'first', title: 'First conversation' })
     const second = createAgentTab({ threadId: 'second', title: 'Second conversation' })
-    expect(host.identity(first)).toBe('agent:first')
-    expect(host.identity(second)).toBe('agent:second')
+    expect(host.identity(first)).not.toBe(host.identity(second))
     expect(host.identity({ ...first, title: 'Renamed conversation' })).toBe(host.identity(first))
   })
 
@@ -266,7 +266,7 @@ describe('TabHost', () => {
             createDocumentResource({
               identity: 'document:json:BP/shared.json',
               initialSource: '{"ok":true}',
-              path: 'BP/shared.json',
+              file: { path: 'BP/shared.json' },
               ...(revert && { revert })
             })
           )
@@ -348,10 +348,10 @@ describe('TabHost', () => {
     await document.flush()
     await document.commit('{"edited":true}')
     expect(document.dirty.value).toBe(true)
-    expect(host.dirtyCloseFiles([first.id])).toEqual([])
-    expect(host.dirtyCloseFiles([second.id])).toEqual([])
+    expect(host.unsavedWork.lostPathsNow([first.id])).toEqual([])
+    expect(host.unsavedWork.lostPathsNow([second.id])).toEqual([])
 
-    expect(await host.discardTabs([first.id])).toBe(true)
+    expect(await host.unsavedWork.discardTabs([first.id])).toBe(true)
     expect(document.dirty.value).toBe(true)
     expect(document.source.value).toBe('{"edited":true}')
 
@@ -363,8 +363,8 @@ describe('TabHost', () => {
     await document.commit('{"edited":"again"}')
 
     await close(first)
-    expect(host.dirtyCloseFiles([second.id])).not.toEqual([])
-    expect(await host.discardTabs([second.id])).toBe(true)
+    expect(host.unsavedWork.lostPathsNow([second.id])).not.toEqual([])
+    expect(await host.unsavedWork.discardTabs([second.id])).toBe(true)
     expect(document.dirty.value).toBe(false)
   })
 
@@ -376,7 +376,9 @@ describe('TabHost', () => {
     })
     const host = new TabHost({
       registry,
-      resources: new EditorResourceRegistry({ readExternalText: async () => '{"ok":true}' })
+      resources: new EditorResourceRegistry(
+        editorServices({ readExternalText: async () => '{"ok":true}' })
+      )
     })
     const opened = host.resources.acquireDocument('BP/retained.json')
     const document = opened.resource
@@ -389,8 +391,8 @@ describe('TabHost', () => {
     host.acquire(tab)
     await document.flush()
     await document.commit('{"edited":true}')
-    expect(host.dirtyCloseFiles([tab.id])).not.toEqual([])
-    expect(await host.discardTabs([tab.id])).toBe(true)
+    expect(host.unsavedWork.lostPathsNow([tab.id])).not.toEqual([])
+    expect(await host.unsavedWork.discardTabs([tab.id])).toBe(true)
     expect(document.dirty.value).toBe(false)
     await host.clear()
   })
@@ -423,7 +425,7 @@ describe('TabHost', () => {
     const host = new TabHost({ registry, resources: new EditorResourceRegistry() })
     const tab = createFileTab({ id: 'both', path: 'both.json' })
     host.acquire(tab)
-    expect(await host.discardTabs([tab.id])).toBe(false)
+    expect(await host.unsavedWork.discardTabs([tab.id])).toBe(false)
     expect(first.dirty.value).toBe(false)
     expect(second.source.value).toBe('3')
     await host.clear()
@@ -457,10 +459,10 @@ describe('TabHost', () => {
       const host = new TabHost({ registry, resources })
       const tab = createFileTab({ id: 'mixed', path: 'mixed.json' })
       host.acquire(tab)
-      expect(await host.discardTabs([tab.id])).toBe(false)
+      expect(await host.unsavedWork.discardTabs([tab.id])).toBe(false)
       expect(missing.dirty.value).toBe(true)
       expect(missing.source.value).toBe('2')
-      expect(host.dirtyCloseFiles([tab.id])).not.toEqual([])
+      expect(host.unsavedWork.lostPathsNow([tab.id])).not.toEqual([])
       await host.clear()
     }
   )
@@ -476,7 +478,7 @@ describe('TabHost', () => {
             createDocumentResource({
               identity: `document:json:${tab.path}`,
               initialSource: '{}',
-              path: tab.path
+              file: { path: tab.path }
             })
           )
         ]
@@ -511,7 +513,7 @@ describe('TabHost', () => {
             createDocumentResource({
               identity: 'document:json:BP/alone.json',
               initialSource: '{}',
-              path: 'BP/alone.json'
+              file: { path: 'BP/alone.json' }
             })
           )
         ]
@@ -539,7 +541,7 @@ describe('TabHost', () => {
               createDocumentResource({
                 identity: `document:${tab.id}`,
                 initialSource: '{}',
-                path: tab.path
+                file: { path: tab.path }
               })
             )
           ]
@@ -584,7 +586,7 @@ describe('TabHost', () => {
       createDocumentResource({
         identity: 'document:json:BP/demo.json',
         initialSource: 'before',
-        path: 'BP/demo.json'
+        file: { path: 'BP/demo.json' }
       })
     )
     await handle.resource.flush()
@@ -629,12 +631,14 @@ it('captures authored workspace scope on the canonical session independently of 
   registry.register({ ...registry.get('file'), createSession: () => ({ resources: [] }) })
   const host = new TabHost({
     registry,
-    resources: new EditorResourceRegistry({ authoredProject: { id: 'panel-project', fs: {} } })
+    resources: new EditorResourceRegistry(
+      editorServices({ project: { id: 'panel-project', fs: {} } })
+    )
   })
   const tab = createFileTab({ id: 'panel-view', path: 'BP/one.json' })
   const instance = host.acquire(tab)
   expect(instance.workspaceKey).toBe('project:panel-project')
-  host.resources.services.authoredProject = { id: 'replacement', fs: {} }
+  host.resources.bindServices(editorServices({ project: { id: 'replacement', fs: {} } }))
   expect(instance.workspaceKey).toBe('project:panel-project')
 })
 

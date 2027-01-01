@@ -23,7 +23,7 @@ import { followChanges } from '../../testState'
 import { rangeGeometry } from '../../../test/rangeGeometry'
 import { dragOnto } from '~/workbench/editor/dndTesting'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
-import { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
+import { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
 
 // Catalog classification and layout geometry are separate boundaries from this
 // resource/session test. JSDOM supplies neither Workers nor Range rectangles.
@@ -631,7 +631,7 @@ describe('the editor workspace', () => {
     )
     fixture.editor()!.getHistoryController()!.redo()
     await vi.waitFor(() => expect(text()).toBe('{ "two":2}'))
-    await fixture.editor()!.saveTabs([second.id])
+    await documents.unsavedWork.saveTabs([second.id])
     expect(fixture.saveText).toHaveBeenCalledWith(second.path, '{ "two":2}')
     expect(documents.getResource(second.path)!.dirty.value).toBe(false)
   })

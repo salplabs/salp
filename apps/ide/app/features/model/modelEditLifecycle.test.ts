@@ -30,9 +30,10 @@ import {
   snapshotModelResourceState,
   type ModelResource
 } from './modelEditorResource'
-import { useModelEditSession, type ModelEditSessionProps } from './runtime/useModelEditSession'
-import { useModelAnimationBinding } from './runtime/useModelAnimationBinding'
-import { resolvePreviewAssetsFromCache } from './previewAssets'
+import type { ModelEditSessionProps } from './runtime/session/types'
+import { useModelEditSession } from './runtime/session/useModelEditSession'
+import { useModelAnimationBinding } from './runtime/animation/useModelAnimationBinding'
+import { resolveGroupedPreviewAssets, resolvePreviewAssetsFromCache } from './previewAssets'
 import type { ModelAnimationBindingOptions } from './modelAnimationBindingTypes'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 
@@ -93,7 +94,7 @@ async function setup(
     store.acquire(`document:${path}`, () =>
       createDocumentResource({
         identity: `document:${path}`,
-        path,
+        file: store.file(path),
         initialSource: texts[path] ?? '',
         readonly: options.readonly,
         onOverlay: ({ source, dirty }) => publish(path, source, dirty),
@@ -187,7 +188,7 @@ async function setup(
       preloadAnimationData: vi.fn(async () => {}),
       applyPreviewChange,
       persistViewState,
-      invalidateAnimationRequests: () => binding?.invalidateAnimationRequests(),
+      invalidateAnimationRequests: () => binding?.invalidateRequests(),
       getAnimatePlaying: () => false,
       getActiveGeometryIdentifier: () => document()?.geometries[0]?.description.identifier
     })
@@ -449,6 +450,68 @@ it('keeps the latest local geometry and combined history while an older publicat
   expect(h.size()).toBe(2)
 })
 
+it('keeps an unsaved edit while another geometry of the entity is shown', async () => {
+  const otherPath = 'RP/models/other.geo.json'
+  const other = structuredClone(geometryJson)
+  other['minecraft:geometry'][0]!.description.identifier = 'geometry.other'
+  vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({
+    geometries: [
+      { geometryId: 'geometry.test', geometryPath, texturePaths: [] },
+      { geometryId: 'geometry.other', geometryPath: otherPath, texturePaths: [] }
+    ]
+  } as never)
+  // The project reads a file as the editors have it, saved or not.
+  const live = new Map([
+    [geometryPath, authored],
+    [otherPath, JSON.stringify(other)]
+  ])
+  const h = await setup({
+    texts: Object.fromEntries(live),
+    overlay: async (path, text) => void live.set(path, text)
+  })
+  h.setProps(draft => {
+    draft.path = 'RP/entity/test.json'
+    draft.context = { ...draft.context!, readText: async path => live.get(path)! }
+  })
+  await settledTick()
+  await h.session.loadDocument()
+  const source = h.acquireDocument(geometryPath)
+  h.session.beginGesture('Resize cube')
+  h.setSize(2)
+  await h.session.switchSeedGeometry('geometry.other')
+  await settledTick()
+  expect(h.document()?.geometries[0]?.description.identifier).toBe('geometry.other')
+  expect(h.size()).toBe(1)
+  expect(source.resource.dirty.value).toBe(true)
+  expect(source.resource.snapshot().source).toBe(authored.replace(/("size": \[\s*)1/, '$12'))
+  await h.session.switchSeedGeometry('geometry.test')
+  await settledTick()
+  expect(h.size()).toBe(2)
+  source.release()
+})
+
+it('keeps an animation edit made while the file of the animation is opened again', async () => {
+  const h = await setup()
+  const open = async () =>
+    h.session.bindAnimationSource(
+      await parseAnimationDocument(animationSource),
+      animationPath,
+      animationSource
+    )
+  await open()
+  await settledTick()
+  const edited = cloneAnimationDocument(h.animationDocument()!)
+  edited.animations['animation.test']!.loop = true
+  const again = open()
+  await Promise.resolve()
+  h.session.applyAnimationEdit(edited)
+  await again
+  await h.session.flush()
+  await settledTick()
+  expect(h.animationDocument()?.animations['animation.test']?.loop).toBe(true)
+  expect(h.resource.snapshot().value?.animation?.animations['animation.test']?.loop).toBe(true)
+})
+
 it('keeps geometry and animation edits on one chronological resource history', async () => {
   const h = await setup()
   const animation = await parseAnimationDocument(animationSource)
@@ -475,7 +538,7 @@ it('binds the unsaved canonical animation source instead of rereading stale stor
   await source.resource.commit(edited, { allowInvalid: true })
   h.setConnectedAnimationPaths([animationPath])
   const binding = h.createBinding()
-  await binding.preloadAnimationData([animationPath])
+  await binding.preload([animationPath])
   await h.session.flush()
   expect(h.animationDocument()?.animations['animation.test']?.loop).toBe(true)
   expect(h.resource.value.value?.animationSourceSnapshot).toBe(edited)
@@ -641,7 +704,7 @@ it('drops late animation-path candidates when the pane source owner changes', as
         finish = resolve
       })
   )
-  const preload = binding.preloadAnimationData()
+  const preload = binding.preload()
   h.setProps(draft => {
     draft.path = 'RP/entity/new.json'
   })
@@ -684,7 +747,7 @@ it('shares timeline commands and playback state while only persistent edits ente
   expect(binding.timeline.currentTime).toBe(0.5)
   expect(binding.playback.timelinePlayhead).toBe(0.5)
   expect(h.resource.history.undoSize).toBe(1)
-  await binding.undoAnimation()
+  await binding.undo()
   expect(binding.timeline.selectedKeyframeSideDetail?.components).toEqual([0, 0, 0])
   expect(h.resource.dirty.value).toBe(false)
 })
@@ -704,10 +767,10 @@ function animationPickerViewer() {
 }
 const secondAnimationPath = 'RP/animations/second.animation.json'
 const thirdAnimationPath = 'RP/animations/third.animation.json'
-const clipSource = (id: string) =>
+const clipSource = (...ids: string[]) =>
   JSON.stringify({
     format_version: '1.8.0',
-    animations: { [id]: { animation_length: 2, bones: {} } }
+    animations: Object.fromEntries(ids.map(id => [id, { animation_length: 2, bones: {} }]))
   })
 async function pickerFixture(firstSource = animationSource) {
   const h = await setup({
@@ -799,9 +862,9 @@ it('deletes the active clip, chooses a remaining accepted clip and length, and r
     await settledTick()
     expect(Object.keys(h.animationDocument()!.animations)).toEqual(['animation.second'])
     expect(h.binding.clips.selectedAnimation).toBe('animation.second')
-    expect(h.binding.animateLength()).toBe(4)
+    expect(h.binding.clock.animateLength()).toBe(4)
     expect(h.resource.history.undoSize).toBe(1)
-    await h.binding.undoAnimation()
+    await h.binding.undo()
     await h.session.flush()
     await settledTick()
     expect(Object.keys(h.animationDocument()!.animations)).toEqual([
@@ -845,15 +908,45 @@ it('restarts a completed clip from the accepted zero playhead before asking the 
   const h = await pickerFixture(source)
   try {
     h.binding.clips.onAnimateClipChange('animation.first')
-    h.binding.setAnimateTime(2)
+    h.binding.clock.setAnimateTime(2)
     h.viewer.loadAnimations({ 'animation.first': {} })
     await settledTick()
     h.viewer.seekAnimation.mockClear()
-    await h.binding.toggleAnimatePlayback()
+    await h.binding.toggleSelected()
     expect(h.viewer.seekAnimation.mock.calls[0]).toEqual(['animation.first', 0])
     expect(h.viewer.playAnimation).toHaveBeenCalledWith('animation.first', { exclusive: false })
     await settledTick()
-    expect(h.binding.animateTime()).toBe(0)
+    expect(h.binding.clock.animateTime()).toBe(0)
+  } finally {
+    h.scope.dispose()
+    h.store.clear()
+  }
+})
+
+it('pauses and resumes the clip whose button was pressed, also if another one is selected', async () => {
+  const h = await pickerFixture(clipSource('animation.first', 'animation.second'))
+  const { clips, playback, clock } = h.binding
+  const pauseAnimation = vi.fn()
+  Object.assign(h.viewer, { pauseAnimation })
+  try {
+    clips.onAnimateClipChange('animation.first')
+    clock.setPlayingAnimationIds(['animation.first', 'animation.second'])
+    await settledTick()
+
+    playback.toggleClipPlaying('animation.second')
+    await settledTick()
+    expect(pauseAnimation.mock.calls).toEqual([['animation.second']])
+    expect(playback.isClipPaused('animation.second')).toBe(true)
+    expect(playback.isClipPaused('animation.first')).toBe(false)
+    expect(clips.selectedAnimation).toBe('animation.second')
+
+    clips.onAnimateClipChange('animation.first')
+    await settledTick()
+    h.viewer.playAnimation.mockClear()
+    playback.toggleClipPlaying('animation.second')
+    await settledTick()
+    expect(h.viewer.playAnimation.mock.calls).toEqual([['animation.second', { exclusive: false }]])
+    expect(playback.isClipPaused('animation.second')).toBe(false)
   } finally {
     h.scope.dispose()
     h.store.clear()
@@ -933,7 +1026,7 @@ it('still has no model in its file after an animation was connected', async () =
   await h.session.flush()
   expect(geometry.snapshot().source).toBe('{}')
   expect(h.emitError).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('no model'))
-  h.resource.remapPath(geometryPath, 'RP/models/moved.geo.json')
+  h.store.moveFiles(geometryPath, 'RP/models/moved.geo.json')
   h.setSize(6)
   await h.session.flush()
   expect(geometry.snapshot().source).toBe('{}')

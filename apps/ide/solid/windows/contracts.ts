@@ -1,4 +1,4 @@
-import type { useColorMode } from '~/composables/useColorMode'
+import type { useColorMode } from '~/shell/useColorMode'
 import type { Session } from '~/session/createSession'
 import type { WorkbenchCommands } from '../runtime/hostContracts'
 

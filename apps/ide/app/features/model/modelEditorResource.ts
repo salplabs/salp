@@ -30,6 +30,7 @@ import {
 } from '@salplabs/editor-model'
 import { animationEditorDataPath } from '~/utils/studioFiles'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
+import type { OpenFile } from '~/workbench/resources/openFiles'
 import type { KeptFiles } from '~/workbench/resources/editorResourceTypes'
 import {
   createResourceCollection,
@@ -39,7 +40,7 @@ import type {
   EditorResourceHandle,
   EditorResourceRegistry
 } from '~/workbench/resources/editorResourceStore'
-import { documentPathSuffix, normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
+import { normalizeDocumentPath, sameDocumentPath } from '~/workbench/editor/documentIdentity'
 
 export type ModelSelectionSnapshot = {
   geometry: number
@@ -113,13 +114,19 @@ type ModelSourceBinding = {
   animationPath?: string | null
 }
 
+type ModelPaths = Pick<ModelResourceState, 'geometryPath' | 'animationPath'>
+
+/** Also if both have no file. */
+const isSamePath = (left: string | null | undefined, right: string | null | undefined) =>
+  normalizeDocumentPath(left ?? '') === normalizeDocumentPath(right ?? '')
+
 type ModelMembers = {
   geometry: DocumentResource | null
   animation: DocumentResource | null
   curves: DocumentResource | null
 }
 export type ModelResource = ReturnType<typeof createResourceCollection<ModelResourceState>> & {
-  remapPath(from: string, to: string): void
+  filesMoved(): void
   acceptsLaunch(seedPath: string, animationPath: string | null): boolean
   bindSources(next: ModelSourceBinding): void
   snapshotSources(): ModelMembers
@@ -162,26 +169,9 @@ export function acquireModelResource(
   acquireDocument: (path: string) => EditorResourceHandle<DocumentResource>,
   publishOverlay?: (path: string, source: DraftSource, dirty: boolean) => void | Promise<void>
 ): EditorResourceHandle<ModelResource> {
-  const moved = store
-    .forPath(geometryPath)
-    .find(
-      resource =>
-        'acceptsLaunch' in resource &&
-        (resource as ModelResource).acceptsLaunch(geometryPath, animationPath)
-    )
-  let identity =
-    moved?.identity ??
-    'model:' +
-      normalizeDocumentPath(geometryPath) +
-      ':' +
-      normalizeDocumentPath(animationPath ?? '')
-  if (!moved && store.list().some(resource => resource.identity === identity))
-    identity += ':' + crypto.randomUUID()
-  return store.acquire(identity, () => {
+  const create = (identity: string, seed: OpenFile): ModelResource => {
     const owner = getOwner()
-    let seed = geometryPath
-    let seedAnimation = animationPath
-    let binding: ModelSourceBinding | null = null
+    const seedAnimation = animationPath ? store.file(animationPath) : null
     let handles: EditorResourceHandle<DocumentResource>[] = []
     let readers: TapeReader[] = []
     let stop: (() => void) | undefined
@@ -197,6 +187,25 @@ export function acquireModelResource(
     const updateMembers = (next: ModelMembers) => {
       memberDraft = next
       runWithOwner(null, () => setMembers(next))
+    }
+    /** Whether the members are the files that the published state names, or will name. */
+    let isBound = false
+    const boundPaths = (): ModelPaths => ({
+      geometryPath: memberDraft.geometry?.path ?? null,
+      animationPath: memberDraft.animation?.path ?? null
+    })
+    const isBoundTo = ({ geometryPath, animationPath }: ModelPaths) =>
+      isBound &&
+      isSamePath(memberDraft.geometry?.path, geometryPath) &&
+      isSamePath(memberDraft.animation?.path, animationPath)
+    /** Where the files of a state are when a queued command runs. They can have moved by then. */
+    function pathsOf(state: ModelResourceState): () => ModelPaths {
+      const { geometry, animation } = memberDraft
+      if (!isBoundTo(state)) return () => state
+      return () => ({
+        geometryPath: geometry?.path ?? null,
+        animationPath: animation?.path ?? null
+      })
     }
     const members = () =>
       Object.values(memberDraft).filter((member): member is DocumentResource => !!member)
@@ -247,6 +256,7 @@ export function acquireModelResource(
     const update = (state: ModelResourceState, changes: Partial<ModelProjection> = {}) => {
       if (!acceptsWork()) return
       const { geometry, animation } = memberDraft
+      const paths = boundPaths()
       // Text without a model is not in this state, whatever else changes.
       for (const doc of members())
         if (doc !== geometry || !isGeometryMissing) versions.set(doc, doc.snapshot().revision)
@@ -255,8 +265,8 @@ export function acquireModelResource(
       const next: ModelProjection = {
         geometry: state.geometry,
         animation: state.animation,
-        geometryPath: state.geometryPath,
-        animationPath: state.animationPath,
+        geometryPath: paths.geometryPath ?? state.geometryPath,
+        animationPath: paths.animationPath ?? state.animationPath,
         animationDirty: state.animationDirty,
         locks: state.locks,
         selection: state.selection,
@@ -276,13 +286,13 @@ export function acquireModelResource(
     }
     function project() {
       const current = collection.snapshot().value
-      if (!current || !binding || phase !== 'idle') return
+      if (!current || !isBound || phase !== 'idle') return
       const { geometry, animation, curves } = memberDraft
-      const isGeometryNew = changed(geometry) || current.geometryPath !== binding.geometryPath
+      const isGeometryNew = changed(geometry) || !isSamePath(current.geometryPath, geometry?.path)
       const isAnimationNew =
         changed(animation) ||
         changed(curves) ||
-        current.animationPath !== (binding.animationPath ?? null) ||
+        !isSamePath(current.animationPath, animation?.path) ||
         (!current.animation && !!animation?.snapshot().source)
       if (!isGeometryNew && !isAnimationNew) return
       const readGeometry = (doc: DocumentResource): GeometryDocument | null => {
@@ -317,13 +327,12 @@ export function acquireModelResource(
         geometry: nextGeometry ?? current.geometry,
         animation: nextAnimation ?? current.animation,
         animationDirty: !!animation?.snapshot().dirty,
-        geometryPath: binding.geometryPath ?? current.geometryPath,
-        animationPath: binding.animationPath ?? null
+        animationPath: animation?.path ?? null
       })
     }
     function bindSources(next: ModelSourceBinding) {
       if (!acceptsWork()) return
-      binding = next
+      isBound = true
       stop?.()
       const previous = handles
       const previousReaders = readers
@@ -360,16 +369,8 @@ export function acquireModelResource(
         })
       })
     }
-    function ensureBinding(state: ModelResourceState) {
-      if (
-        binding?.geometryPath === state.geometryPath &&
-        binding?.animationPath === state.animationPath
-      )
-        return
-      bindSources({
-        geometryPath: state.geometryPath,
-        animationPath: state.animationPath
-      })
+    function ensureBinding(paths: ModelPaths) {
+      if (!isBoundTo(paths)) bindSources(paths)
     }
     const flush = async () => {
       await queue.flush()
@@ -425,16 +426,13 @@ export function acquireModelResource(
         fields?: FieldChange[]
       } = {}
     ) {
+      const pathsNow = pathsOf(state)
       return queue.enqueue(async () => {
-        if (isReadonlyResourcePath(seed)) return false
+        if (isReadonlyResourcePath(seed.path)) return false
         if (!acceptsWork()) return false
-        if (
-          options.fields &&
-          (binding?.geometryPath !== state.geometryPath ||
-            binding?.animationPath !== state.animationPath)
-        )
-          return false
-        ensureBinding(state)
+        const paths = pathsNow()
+        if (options.fields && !isBoundTo(paths)) return false
+        ensureBinding(paths)
         await collection.flush()
         if (!acceptsWork()) return false
         const before = options.before ?? collection.snapshot().value
@@ -563,43 +561,18 @@ export function acquireModelResource(
       dirty: resourcePort(resourceDirty),
       hasUnsavedChangesNow: () => previewDraft.failed || collection.hasUnsavedChangesNow(),
       get sourcePaths() {
-        return [...new Set([seed, ...members().flatMap(resource => resource.sourcePaths ?? [])])]
+        return [
+          ...new Set([seed.path, ...members().flatMap(resource => resource.sourcePaths ?? [])])
+        ]
       },
       acceptsLaunch: (path, animation) =>
-        normalizeDocumentPath(seed) === normalizeDocumentPath(path) &&
-        normalizeDocumentPath(seedAnimation ?? '') === normalizeDocumentPath(animation ?? ''),
+        isSamePath(seed.path, path) && isSamePath(seedAnimation?.path, animation),
       sourceDocument: path =>
-        members().find(resource =>
-          resource.sourcePaths?.some(
-            source => normalizeDocumentPath(source) === normalizeDocumentPath(path ?? '')
-          )
-        ) ?? null,
-      remapPath(from, to) {
-        if (
-          ![seed, seedAnimation, binding?.geometryPath, binding?.animationPath].some(
-            path => path && documentPathSuffix(path, from) !== null
-          )
-        )
-          return
-        const remap = (path: string | null) => {
-          const suffix = path ? documentPathSuffix(path, from) : null
-          return suffix === null ? path : to + suffix
-        }
-        seed = remap(seed)!
-        seedAnimation = remap(seedAnimation)
-        if (binding)
-          binding = {
-            ...binding,
-            geometryPath: remap(binding.geometryPath ?? null),
-            animationPath: remap(binding.animationPath ?? null)
-          }
+        members().find(document => sameDocumentPath(document.path, path)) ?? null,
+      filesMoved() {
         const current = collection.snapshot().value
-        if (current)
-          update({
-            ...current,
-            geometryPath: remap(current.geometryPath),
-            animationPath: remap(current.animationPath)
-          })
+        // A changed file is read again anyway, along with its path.
+        if (current && isBound && !isBoundTo(current) && !members().some(changed)) update(current)
       },
       async load(state) {
         if (!acceptsWork()) return false
@@ -629,7 +602,7 @@ export function acquireModelResource(
           geometry &&
           (!child ||
             changed(child) ||
-            isReadonlyResourcePath(seed) ||
+            isReadonlyResourcePath(seed.path) ||
             state.geometry !== collection.snapshot().value?.geometry)
         )
           return Promise.resolve()
@@ -642,14 +615,16 @@ export function acquireModelResource(
             preview = preview.replaceAll('\n', '\r\n')
         }
 
+        const pathsNow = pathsOf(state)
         return queue.enqueue(async () => {
           if (!acceptsWork()) return
           await previewPublication.publish(async isCurrent => {
-            for (const [path, source] of [
-              [state.geometryPath, preview],
-              [state.animationPath, state.animationSourceSnapshot]
-            ]) {
+            for (const [kind, source] of [
+              ['geometryPath', preview],
+              ['animationPath', state.animationSourceSnapshot]
+            ] as const) {
               if (!isCurrent()) return
+              const path = pathsNow()[kind]
               if (path && source !== null && source !== undefined)
                 await publishOverlay?.(path, source, dirty)
             }
@@ -686,5 +661,8 @@ export function acquireModelResource(
       }
     }
     return resource
-  })
+  }
+  return store.acquireAt('model', geometryPath, create, resource =>
+    (resource as ModelResource).acceptsLaunch(geometryPath, animationPath)
+  )
 }

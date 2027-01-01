@@ -21,7 +21,15 @@ export default defineConfig({
   },
   test: {
     projects: [
-      { test: { name: 'node', environment: 'node', include: ['app/**/*.test.ts'], setupFiles } },
+      {
+        test: {
+          name: 'node',
+          environment: 'node',
+          include: ['app/**/*.test.ts'],
+          exclude: ['app/features/*/ui/**'],
+          setupFiles
+        }
+      },
       // Build plugins and lint configuration run in Node without the IDE setup.
       {
         test: {
@@ -44,6 +52,8 @@ export default defineConfig({
           name: 'dom',
           environment: 'jsdom',
           include: [
+            'app/features/*/ui/**/*.test.ts',
+            'app/features/*/ui/**/*.test.tsx',
             'solid/**/*.test.ts',
             'solid/**/*.test.tsx',
             'sidecar/**/*.test.ts',

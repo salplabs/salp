@@ -18,7 +18,8 @@ import {
 } from './featureViewMembership'
 import { normalizeDocumentPath, sameDocumentPath } from './documentIdentity'
 import { FeatureTabProjectKey } from './featureTabProject'
-import { tabGroupMemberPath, TabGroupsKey } from './tabGroups'
+import { TabGroupsKey } from './tabGroups'
+import { tabGroupMemberPath, tabIcon } from './tabs'
 import type { IdeTab } from './ideTabs'
 import type {
   FeatureTabEditorChoice,
@@ -229,9 +230,7 @@ export function useFeatureTabNavigation(options: {
               const fileIcon =
                 appearance(item) ??
                 options.resolveFileIcon?.(memberPath) ??
-                (!memberPath && item.presentation
-                  ? { icon: item.presentation.icon }
-                  : icon(memberPath))
+                (memberPath ? icon(memberPath) : { icon: tabIcon(item) })
               return {
                 tabId: item.id,
                 path: memberPath,

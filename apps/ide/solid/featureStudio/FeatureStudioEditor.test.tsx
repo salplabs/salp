@@ -998,6 +998,7 @@ describe('Configure', () => {
     })
     flush()
     expect(test.handle()?.hasPendingEdits?.()).toBe(true)
+    expect(test.handle()?.inputNow?.()).toBe('{"name":"Mud Pig"}')
     fireEvent.input(within(root).getByRole('textbox', { name: 'Name' }), {
       target: { value: 'Pig Copy' }
     })

@@ -168,11 +168,10 @@ export default defineConfig({
       {
         // Reactivity analysis requires destructured signal pairs; retain the pilot scope.
         files: [
-          'apps/ide/app/composables/*SearchRead.ts',
+          'apps/ide/app/project/*SearchRead.ts',
           'apps/ide/app/components/sidebar/views/scm/*Read.ts',
           'apps/ide/app/features/flow/runtime/schemas.ts',
-          'apps/ide/solid/features/json-form/useJsonSchemas.ts',
-          'apps/ide/solid/windows/createFeatureStudio.ts',
+          'apps/ide/app/features/json-form/ui/useJsonSchemas.ts',
           'apps/ide/solid/library/ProjectLibrary.tsx'
         ],
         rules: {

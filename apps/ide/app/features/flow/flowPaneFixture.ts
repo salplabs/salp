@@ -38,7 +38,7 @@ export async function openFlowPane(
     store.acquire(`document:text:${path}`, () =>
       createDocumentResource({
         identity: path,
-        path,
+        file: { path },
         initialSource
       })
     ).resource

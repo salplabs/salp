@@ -120,14 +120,11 @@ describe('debugger gutter', () => {
     await whenSettled()
     expect(script.has('○', 'breakpoint')).toBe(true)
     await startRunning(debug)
-    debug.applyState({ verified: { 'BP/scripts/main.js': [2] } })
+    await whenSettled()
+    expect(script.has('●', 'breakpoint')).toBe(true)
     mc.push({ type: 'StoppedEvent', reason: 'breakpoint', thread: 1 })
     await vi.advanceTimersByTimeAsync(1600)
     expect(debug.snapshot().status).toBe('paused')
-    debug.applyState({ sourcePath: 'BP/scripts/main.js' })
-    debug.applyState({
-      selectedFrame: { id: 1, name: 'main', filename: 'scripts/main.js', line: 2, column: 1 }
-    })
     await whenSettled()
     expect(script.has('●', 'paused')).toBe(true)
     expect(script.has('', 'paused-line')).toBe(true)
@@ -159,10 +156,6 @@ describe('debugger gutter', () => {
     mc.push({ type: 'StoppedEvent', reason: 'breakpoint', thread: 1 })
     await vi.advanceTimersByTimeAsync(1600)
     expect(debug.snapshot().status).toBe('paused')
-    debug.applyState({ sourcePath: 'BP/scripts/a.ts' })
-    debug.applyState({
-      selectedFrame: { id: 1, name: 'main', filename: 'BP/scripts/a.ts', line: 1, column: 1 }
-    })
     await whenSettled()
     expect(script.has('▶', 'paused')).toBe(true)
     await debug.dispose()

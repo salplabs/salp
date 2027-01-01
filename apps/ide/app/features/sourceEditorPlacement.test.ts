@@ -2,8 +2,8 @@ import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createMemo } from '@solidjs/signals'
 
 import { afterEach, expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '~/composables/useIdeDocuments'
-import { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
+import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
 import { openingEditor, replaceEditors } from '../../test/editors'
 import { jsonFormFileOpeners } from './json-form/jsonFormFileOpeners'
 

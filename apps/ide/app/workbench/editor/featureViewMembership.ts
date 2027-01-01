@@ -1,7 +1,7 @@
 import type { IdeTab } from './ideTabs'
 import type { FeatureTabEditorChoice } from './featureTabMenuTypes'
 import { sameDocumentPath } from './documentIdentity'
-import { tabGroupMemberPath } from './tabGroups'
+import { tabGroupMemberPath, tabSourcePaths } from './tabs'
 
 /** Navigation projection never changes canonical save/history resource ownership. */
 export function representedViewPaths(
@@ -10,12 +10,9 @@ export function representedViewPaths(
 ): readonly string[] {
   return [
     ...new Set(
-      [
-        tab.path,
-        tabGroupMemberPath(tab),
-        ...(tab.lifecycle?.sourcePaths?.(tab) ?? []),
-        ...(resolve?.(tab) ?? [])
-      ].filter(Boolean)
+      [tab.path, tabGroupMemberPath(tab), ...tabSourcePaths(tab), ...(resolve?.(tab) ?? [])].filter(
+        Boolean
+      )
     )
   ]
 }

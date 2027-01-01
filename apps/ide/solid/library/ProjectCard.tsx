@@ -13,7 +13,7 @@ import {
   classes
 } from '@salplabs/ui'
 import type { ProjectCatalogEntry } from '@salplabs/ide-runtime/protocol'
-import type { ProjectPackIcon } from '../../app/composables/useProjectPackIcons'
+import type { ProjectPackIcon } from '../../app/project/useProjectPackIcons'
 import {
   canDeleteProjectFiles,
   canLocateProject,

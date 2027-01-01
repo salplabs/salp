@@ -1,3 +1,5 @@
+import { editorServices } from '../../../test/editorServices'
+import { layerFilePathFor } from '~/utils/studioFiles'
 import { savesBytes, savesText } from '../../../test/savedFiles'
 import { whenSettled } from '~/runtime/settled'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -8,7 +10,6 @@ import {
 } from './textureEditorResource'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { encodeImageBytes } from '~/shared/image/imageCodec'
-import type { EditorServices } from '~/workbench/editor/editorDefinitions'
 
 const stores: EditorResourceRegistry[] = []
 afterEach(() => {
@@ -34,7 +35,7 @@ async function fixture(aliases = false) {
     unknown: { keep: true }
   })
   const writes: string[] = []
-  const services: EditorServices = {
+  const services = editorServices({
     readText: async () => source,
     readExternalText: async () => source,
     readBytes: async path => {
@@ -50,7 +51,7 @@ async function fixture(aliases = false) {
     saveText: savesText(async (_path, value) => {
       source = value
     })
-  }
+  })
   store.bindServices(services)
   store.bindServices(services)
   const handle = acquireTextureSetResource(path, store)
@@ -163,7 +164,7 @@ it('preserves dirty canonical textures and their save path across rename and reo
     f.disk.delete(path)
     f.disk.set(path.replace('RP/textures/', 'RP/moved/'), bytes)
   }
-  for (const resource of f.store.list()) resource.remapPath?.('RP/textures', 'RP/moved')
+  f.store.moveFiles('RP/textures', 'RP/moved')
   const reopened = acquireTextureResource(renamed, f.store)
   expect(reopened.resource).toBe(direct.resource)
   expect(f.resource.value.value?.imageData.data[0]).toBe(8)
@@ -213,22 +214,39 @@ it('does not reacquire image handles after a set closes during metadata loading'
   const pending = new Promise<void>(resolve => {
     finish = resolve
   })
-  store.bindServices({
-    readText: async () => '{"minecraft:texture_set":{"color":"stone"}}',
-    readBytes: async () => encodeImageBytes('RP/stone.tga', state(1).imageData),
-    parseTextureSet: async () => {
-      await pending
-      return {
-        formatVersion: '1.21.30',
-        layers: { color: { value: 'stone', kind: 'reference' } },
-        diagnostics: []
+  store.bindServices(
+    editorServices({
+      readText: async () => '{"minecraft:texture_set":{"color":"stone"}}',
+      readBytes: async () => encodeImageBytes('RP/stone.tga', state(1).imageData),
+      parseTextureSet: async () => {
+        await pending
+        return {
+          formatVersion: '1.21.30',
+          layers: { color: { value: 'stone', kind: 'reference' } },
+          diagnostics: []
+        }
       }
-    }
-  })
+    })
+  )
   const handle = acquireTextureSetResource('RP/stone.texture_set.json', store, 'RP/stone.tga')
   const loading = handle.resource.selectLayer('color')
   handle.release()
   finish()
   expect(await loading).toBe(false)
   expect(store.list()).toEqual([])
+})
+
+it('moves the rejected layers of a renamed texture to the trash', async () => {
+  const store = new EditorResourceRegistry()
+  stores.push(store)
+  const deleteFile = vi.fn(async () => {})
+  store.bindServices(editorServices({ readExternalText: async () => 'layers', deleteFile }))
+  const texture = acquireTextureResource('RP/textures/a.tga', store).resource
+  texture.setRejectedLayers({ reason: 'invalid', source: 'layers' })
+  await whenSettled()
+  store.moveFiles('RP/textures', 'RP/moved')
+  await texture.trashRejectedLayers(texture.rejectedLayers()!)
+  expect(deleteFile).toHaveBeenCalledExactlyOnceWith(layerFilePathFor('RP/moved/a.tga'))
+  await whenSettled()
+  expect(texture.rejectedLayers()).toBeNull()
 })

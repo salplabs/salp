@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { editorServices } from '../../test/editorServices'
 import { parseJsonc } from '@salplabs/ide-runtime/browser'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
@@ -156,7 +157,7 @@ async function settingsProject() {
   } as unknown as OpenedProject
   await vi.waitFor(() => expect(session.library.visible()).toBe(true))
   vi.spyOn(session.library.workspace, 'projectNow').mockReturnValue(project)
-  documents.resources.bindServices({ saveText: session.editor.saveText })
+  documents.startProject(project)
   return { scope, session, documents, disk: () => disk }
 }
 
@@ -230,12 +231,14 @@ it('leaves typing unsaved while settings wait for the session', async () => {
   const started = Promise.withResolvers<void>()
   const finish = Promise.withResolvers<void>()
   try {
-    documents.resources.bindServices({
-      publishOverlay: () => {
-        started.resolve()
-        return finish.promise
-      }
-    })
+    documents.resources.bindServices(
+      editorServices({
+        publishOverlay: () => {
+          started.resolve()
+          return finish.promise
+        }
+      })
+    )
     documents.open({ path: 'config.json', content: disk() })
     const resource = documents.getResource('config.json')!
     const pending = session.shell.editProjectConfig(() => '{"indentSpaces":2}')
@@ -263,7 +266,11 @@ it.each(['blur', 'leave'])(
     try {
       await vi.waitFor(() => expect(session.library.visible()).toBe(true))
       updatePreference('autoSave', 'focusChange')
-      const commands: Partial<EditorCommands> = { saveAll, hasPendingEdits: () => false }
+      const commands: Partial<EditorCommands> = {
+        saveAll,
+        hasUnfinishedEditsNow: () => false,
+        inputsNow: () => new Map()
+      }
       session.setEditor(commands as EditorCommands)
       documents.open({ path: 'first.txt', content: '' })
       await whenSettled()
@@ -273,7 +280,7 @@ it.each(['blur', 'leave'])(
       if (entry === 'blur') window.dispatchEvent(new Event('blur'))
       else {
         const leaving = session.shell.withDirtyGuard(vi.fn())
-        session.guard.resolveDirty('save')
+        session.closing.answer('save')
         await leaving
       }
       expect(saveAll).toHaveBeenCalledOnce()

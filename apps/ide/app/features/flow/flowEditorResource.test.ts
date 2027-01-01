@@ -1,3 +1,4 @@
+import { editorServices } from '../../../test/editorServices'
 import { savesText } from '../../../test/savedFiles'
 import { describe, expect, it } from 'vitest'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
@@ -19,13 +20,13 @@ describe('flowEditorResource', () => {
       store.acquire(`document:json:${normalizeDocumentPath(path)}`, () =>
         createProjectDocumentResource({
           identity: `document:json:${normalizeDocumentPath(path)}`,
-          path,
-          services: {
+          file: { path },
+          services: editorServices({
             saveText: savesText((path, content) => sources.set(path, content)),
             async readExternalText(nextPath) {
-              return sources.get(nextPath)
+              return sources.get(nextPath)!
             }
-          }
+          })
         })
       )
 
@@ -62,9 +63,9 @@ describe('flowEditorResource', () => {
     const renamed = 'BP/entities/renamed.json'
     const savedSource = '{"minecraft:entity":{}}'
     const sources = new Map([[original, savedSource]])
-    const services = { readExternalText: async (path: string) => sources.get(path) }
-    const store = new EditorResourceRegistry(services)
-    store.bindServices(services)
+    const services = { readExternalText: async (path: string) => sources.get(path)! }
+    const store = new EditorResourceRegistry(editorServices(services))
+    store.bindServices(editorServices(services))
     const setup = createFlowSession({
       tab: createFlowTab({ path: original }),
       resources: store
@@ -75,7 +76,7 @@ describe('flowEditorResource', () => {
       const source = flow.sourceDocuments.value.source!
       sources.set(renamed, savedSource)
       sources.delete(original)
-      source.remapPath?.(original, renamed)
+      store.moveFiles(original, renamed)
       await source.commit('{"minecraft:entity":{"edited":true}}', { allowInvalid: true })
 
       expect(await source.revert()).toBe(true)
@@ -90,9 +91,11 @@ describe('flowEditorResource', () => {
     const path = 'BP/entities/a.json'
     const renamed = 'BP/entities/b.json'
     const sources = new Map([[path, '{"from":"a"}']])
-    const store = new EditorResourceRegistry({
-      readExternalText: async path => sources.get(path) ?? '{}'
-    })
+    const store = new EditorResourceRegistry(
+      editorServices({
+        readExternalText: async path => sources.get(path) ?? '{}'
+      })
+    )
     const open = (path: string) =>
       createFlowSession({ tab: createFlowTab({ path }), resources: store }).resources[0]!
         .resource as FlowResource
@@ -100,7 +103,7 @@ describe('flowEditorResource', () => {
       const first = open(path)
       await first.flush()
       const document = first.sourceDocuments.value.source!
-      for (const resource of store.list()) resource.remapPath?.(path, renamed)
+      store.moveFiles(path, renamed)
       expect(first.sourcePaths).toEqual([renamed, FLOW_LAYOUT_FILE])
       expect(store.forPath(path)).toEqual([])
       sources.set(path, '{"from":"new"}')
@@ -123,9 +126,9 @@ describe('flowEditorResource', () => {
       store.acquire(`document:json:${normalizeDocumentPath(path)}`, () =>
         createProjectDocumentResource({
           identity: `document:json:${normalizeDocumentPath(path)}`,
-          path,
+          file: { path },
           initialSource: path === FLOW_LAYOUT_FILE ? '{"version":3,"layouts":{}}\n' : '{}',
-          services: {}
+          services: editorServices({})
         })
       )
     const baseline = store.list().length
