@@ -18,12 +18,8 @@ import type {
   McStructureSession
 } from '@salplabs/ide-runtime/protocol'
 import { valueOf } from '@salplabs/json-source/tape'
-import {
-  createProjectBinaryResource,
-  type BinaryResource,
-  type DocumentResource
-} from '~/workbench/resources/editorResources'
-import { sameBytes } from '~/workbench/resources/binaryResource'
+import { createProjectBinaryResource, sameBytes } from '~/workbench/resources/binaryResource'
+import type { BinaryResource, DocumentResource } from '~/workbench/resources/editorResources'
 import type { EditorServices } from '~/workbench/editor/editorDefinitions'
 import type {
   EditorResourceRegistry,

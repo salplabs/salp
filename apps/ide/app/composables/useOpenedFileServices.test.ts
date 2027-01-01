@@ -10,8 +10,8 @@ import type {
   ParticlePreviewContext,
   ImageEditContext
 } from '~/shared/preview/previewContext'
+import { createProjectBinaryResource } from '~/workbench/resources/binaryResource'
 import {
-  createProjectBinaryResource,
   createProjectDocumentResource,
   type ProjectResourceServices
 } from '~/workbench/resources/editorResources'

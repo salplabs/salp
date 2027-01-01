@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
+import { createBinaryResource, createProjectBinaryResource } from './binaryResource'
 import {
-  createBinaryResource,
   createDocumentResource,
   createProjectDocumentResource,
-  createProjectBinaryResource,
   createPreviewResource,
   createReadonlyResource,
   type ProjectResourceServices

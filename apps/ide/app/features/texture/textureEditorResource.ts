@@ -16,11 +16,8 @@ import { createLifetime } from '~/runtime/owner'
 import type { ReadonlyPort } from '~/runtime/ports'
 import type { EditorServices } from '~/workbench/editor/editorDefinitions'
 import { createSessionTools } from '~/workbench/editor/editorSessionFactories'
-import {
-  createProjectBinaryResource,
-  type BinaryResource,
-  type DocumentResource
-} from '~/workbench/resources/editorResources'
+import { createProjectBinaryResource } from '~/workbench/resources/binaryResource'
+import type { BinaryResource, DocumentResource } from '~/workbench/resources/editorResources'
 import type {
   EditorResourceHandle,
   EditorResourceRegistry

@@ -16,7 +16,7 @@ import { createJsonFormTab } from '~/features/json-form/jsonFormContracts'
 import { jsonFormEditorDefinition } from '~/features/json-form/jsonFormEditorDefinition'
 import { workbenchEditorDefinitions } from '~/workbench/editor/builtinEditorDefinitions'
 import { configureIdeFeatureEditors } from '~/workbench/editor/ideComposition'
-import { createBinaryResource } from '~/workbench/resources/editorResources'
+import { createBinaryResource } from '~/workbench/resources/binaryResource'
 import { storedSnapshot } from '../../test/recoverySnapshot'
 import { useTabSession } from '~/workbench/editor/useTabSession'
 import type {

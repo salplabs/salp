@@ -1,8 +1,8 @@
 import { trackLifetimes } from '../../test/lifetimes'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createSignal } from '@solidjs/signals'
+import { createBinaryResource } from '~/workbench/resources/binaryResource'
 import {
-  createBinaryResource,
   createProjectDocumentResource,
   type DocumentResource
 } from '~/workbench/resources/editorResources'
