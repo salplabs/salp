@@ -6,8 +6,28 @@ import { parseArgs } from 'node:util'
 import { isMain, ROOT, run } from './commands.mjs'
 
 export const AREAS = ['tools', 'architecture', 'rust', 'ide', 'desktop', 'vscode']
+/** Rust code is in every product: the engines of the IDE, the desktop app and the CLI in VS Code. */
+const AREA_FILES = [
+  [/^(?:crates|fuzz|examples|\.cargo)\/|(?:^|\/)Cargo\.(?:toml|lock)$/, AREAS],
+  // Rust tests read these packages.
+  [/^packages\/(?:protocol|data|example-ui-extension|ide-runtime\/src\/generated)\//, AREAS],
+  [/^packages\//, ['tools', 'architecture', 'ide', 'desktop', 'vscode']],
+  [/^apps\/ide\//, ['tools', 'architecture', 'ide', 'desktop']],
+  [/^apps\/site\//, ['architecture', 'ide']],
+  [/^apps\/desktop\//, ['tools', 'architecture', 'desktop']],
+  [/^apps\/vscode\//, ['tools', 'architecture', 'vscode']],
+  [/^(?:docs\/.*|[^/]+\.md|\.github\/.*\.md)$/, ['tools', 'architecture']]
+]
 const MODES = ['quick', 'full', 'release']
 const node = process.execPath
+
+/** The areas that a change to `files` can break. A file that no rule knows affects all of them. */
+export function affectedAreas(files) {
+  const affected = new Set(
+    files.flatMap(file => AREA_FILES.find(([pattern]) => pattern.test(file))?.[1] ?? AREAS)
+  )
+  return AREAS.filter(area => affected.has(area))
+}
 
 // Feature-isolated engines whose own tests must pass without the rest of the workspace.
 const ISOLATED_QUERY_OWNERS = [
@@ -286,7 +306,8 @@ function areaCommands(mode, area, offline) {
             ['pnpm', '-C', 'apps/ide', 'exec', 'vp', 'build'],
             ['pnpm', '-C', 'apps/site', 'build'],
             [node, 'apps/ide/build/checkWebBuild.mjs'],
-            ['pnpm', 'package:agent']
+            ['pnpm', 'package:agent'],
+            ['pnpm', '-C', 'packages/pegea', 'package']
           ]
     case 'desktop':
       return mode === 'quick'
@@ -324,13 +345,29 @@ export function main(args = process.argv.slice(2), runner = run) {
       area: { type: 'string', default: 'all' },
       offline: { type: 'boolean' },
       'dry-run': { type: 'boolean' },
+      base: { type: 'string' },
       help: { type: 'boolean', short: 'h' }
     }
   })
   if (values.help) {
     console.log(
-      `Usage: node .github/scripts/verify.mjs [quick|full|release] [--area all|${AREAS.join('|')}] [--offline] [--dry-run]`
+      `Usage: node .github/scripts/verify.mjs [quick|full|release] [--area all|${AREAS.join('|')}] [--offline] [--dry-run]\n       node .github/scripts/verify.mjs areas [--base COMMIT]`
     )
+    return
+  }
+  if (positionals[0] === 'areas') {
+    // Without a commit to compare with, as on `main`, everything is affected.
+    const areas = values.base
+      ? affectedAreas(
+          runner('git', ['diff', '--name-only', '--no-renames', `${values.base}...HEAD`], {
+            stdio: 'pipe',
+            encoding: 'utf8'
+          })
+            .stdout.split('\n')
+            .filter(Boolean)
+        )
+      : AREAS
+    console.log(JSON.stringify(areas))
     return
   }
   if (positionals.length > 1)

@@ -6,7 +6,13 @@
 
 # Pegea
 
-Salp's text editor. It renders, highlights and edits text. Files, language servers and other services come from the host application. It has no dependencies and isn't published to npm.
+Salp's text editor. It renders, highlights and edits text. Files, language servers and other services come from the host application. It has no dependencies.
+
+```sh
+npm install pegea
+```
+
+Every release of Salp publishes it with the same version number. Before 1.0, a minor version may change the API.
 
 ![A file of 1 GB, open at line 9,300,000 of 12,165,667](images/gigabyte.webp)
 

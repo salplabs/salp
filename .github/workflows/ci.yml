@@ -1,28 +1,56 @@
 name: CI
 
 on:
-  # Hosted runs remain manual-only.
+  pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+# A new push to a pull request stops its old run. On `main`, a run finishes.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  # Open pull requests may pin unmerged data. Make this check required to merge.
-  data-pin:
-    if: ${{ !github.event.repository.private }}
-    name: Pinned data is merged
+  changes:
+    name: Choose the checks
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      areas: ${{ steps.areas.outputs.areas }}
+      systems: ${{ steps.areas.outputs.systems }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
       - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide
-      - run: node .github/scripts/data.mjs check-pin
+      # Open pull requests may pin unmerged data, but can't be merged with it.
+      - name: Check that the pinned data is merged
+        run: node .github/scripts/data.mjs check-pin
+      - id: areas
+        name: Choose the areas that this change can break
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        # GitHub runs few macOS jobs at once, so they wait until the merge.
+        run: |
+          echo "areas=$(node .github/scripts/verify.mjs areas ${BASE:+--base "$BASE"})" >> "$GITHUB_OUTPUT"
+          if [ -n "$BASE" ]; then systems='["ubuntu-latest"]'
+          else systems='["ubuntu-latest","macos-latest","windows-latest"]'; fi
+          echo "systems=$systems" >> "$GITHUB_OUTPUT"
 
   architecture:
-    if: ${{ !github.event.repository.private }}
+    needs: changes
+    if: ${{ contains(fromJSON(needs.changes.outputs.areas), 'architecture') }}
     name: Architecture and tooling
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -33,21 +61,21 @@ jobs:
       - name: Install the pinned Rust toolchain and targets
         run: rustup show
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: node .github/scripts/verify.mjs full --area tools
       - run: node .github/scripts/verify.mjs full --area architecture
-      - name: Advisory audit
-        run: |
-          cargo install cargo-audit --locked
-          cargo audit
 
   rust:
-    if: ${{ !github.event.repository.private }}
-    name: Rust / MSRV (${{ matrix.os }})
+    needs: changes
+    if: ${{ contains(fromJSON(needs.changes.outputs.areas), 'rust') }}
+    name: Rust (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON(needs.changes.outputs.systems) }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -58,14 +86,18 @@ jobs:
       - name: Install the pinned minimum Rust toolchain
         run: rustup show
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # Oxc has long file names that Cargo cannot check out on Windows by itself.
       - run: node .github/scripts/fetch-crates.mjs
       - run: node .github/scripts/verify.mjs full --area rust
 
   vscode:
-    if: ${{ !github.event.repository.private }}
+    needs: changes
+    if: ${{ contains(fromJSON(needs.changes.outputs.areas), 'vscode') }}
     name: VS Code extension
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -77,9 +109,11 @@ jobs:
       - run: node .github/scripts/verify.mjs full --area vscode
 
   ide:
-    if: ${{ !github.event.repository.private }}
-    name: IDE and desktop
+    needs: changes
+    if: ${{ contains(fromJSON(needs.changes.outputs.areas), 'ide') }}
+    name: IDE, website and packages
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -90,6 +124,43 @@ jobs:
       - name: Install the pinned Rust toolchain and targets
         run: rustup show
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: pnpm install --frozen-lockfile
       - run: node .github/scripts/verify.mjs full --area ide
+
+  desktop:
+    needs: changes
+    if: ${{ contains(fromJSON(needs.changes.outputs.areas), 'desktop') }}
+    name: Desktop
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install Linux WebView dependencies
+        run: >-
+          sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev
+          libappindicator3-dev librsvg2-dev patchelf
+      - name: Install the pinned Rust toolchain and targets
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: pnpm install --frozen-lockfile
       - run: node .github/scripts/verify.mjs full --area desktop
+
+  # The one check that `main` requires, as GitHub waits forever for a skipped one.
+  passed:
+    name: CI passed
+    if: ${{ always() }}
+    needs: [changes, architecture, rust, vscode, ide, desktop]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: exit 1

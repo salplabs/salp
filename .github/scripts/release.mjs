@@ -10,18 +10,21 @@ import { ROOT, isMain, run } from './commands.mjs'
 const DESKTOP_CONFIG = 'apps/desktop/src-tauri/tauri.conf.json'
 const VSCODE_MANIFEST = 'apps/vscode/package.json'
 
+export const workspaceVersion = (root = ROOT) =>
+  parse(readFileSync(join(root, 'Cargo.toml'), 'utf8')).workspace.package.version
+
 export function checkTag(tag, root = ROOT) {
-  const version = parse(readFileSync(join(root, 'Cargo.toml'), 'utf8')).workspace.package.version
+  const version = workspaceVersion(root)
   if (tag !== `v${version}`)
     throw new Error(`Release tag ${tag} differs from workspace version v${version}`)
   // The desktop updater compares against the bundled app version.
   const desktop = JSON.parse(readFileSync(join(root, DESKTOP_CONFIG), 'utf8')).version
   if (desktop !== version)
     throw new Error(`Desktop version ${desktop} differs from workspace version ${version}`)
-  // Only stable releases package the extension, as VS Code has no prerelease versions.
-  if (releaseChannel(tag) === 'stable') {
+  // Betas have no extension.
+  if (releaseChannel(tag) !== 'beta') {
     const extension = JSON.parse(readFileSync(join(root, VSCODE_MANIFEST), 'utf8')).version
-    if (extension !== version)
+    if (extension !== extensionVersion(version))
       throw new Error(`VS Code version ${extension} differs from workspace version ${version}`)
   }
   return version
@@ -37,10 +40,28 @@ export function releaseChannel(tag) {
   return match[1] === 'nightly' ? 'nightly' : match[1] ? 'beta' : 'stable'
 }
 
+/**
+ * The VS Code stores only take versions like 1.2.3. A nightly has its date as
+ * the last number, so it is newer than the releases it follows: 1.2.20270101.
+ */
+export function extensionVersion(version) {
+  const [base, prerelease] = version.split('-')
+  const date = /^nightly\.(\d{8})/.exec(prerelease ?? '')?.[1]
+  return date ? base.replace(/\d+$/, date) : base
+}
+
+/** Order two tags or versions as SemVer does. */
+export function compareVersions(a, b) {
+  const [left, right] = [a, b].map(version => version.replace(/^v/, '').split('-'))
+  const compare = (x = '', y = '') => x.localeCompare(y, 'en', { numeric: true })
+  if (left[0] !== right[0]) return compare(left[0], right[0])
+  // A prerelease comes before its release.
+  return !left[1] - !right[1] || compare(left[1], right[1])
+}
+
 /** Whether `tag` is stable and no other stable tag is newer, unlike a patch for an older line. */
 export function isLatest(tag, tags) {
-  const newer = other =>
-    /^v\d+\.\d+\.\d+$/.test(other) && other.localeCompare(tag, 'en', { numeric: true }) > 0
+  const newer = other => /^v\d+\.\d+\.\d+$/.test(other) && compareVersions(other, tag) > 0
   return releaseChannel(tag) === 'stable' && !tags.some(newer)
 }
 
@@ -53,7 +74,7 @@ export function remoteTags(directory = ROOT) {
   return Array.from(refs.matchAll(/refs\/tags\/(.+)/g), match => match[1])
 }
 
-/** Set the workspace and desktop version for a prerelease build; the lockfile follows separately. */
+/** Set the version of every product for a prerelease build; the lockfile follows separately. */
 export function setVersion(version, root = ROOT) {
   releaseChannel(`v${version}`)
   const cargo = join(root, 'Cargo.toml')
@@ -65,11 +86,13 @@ export function setVersion(version, root = ROOT) {
   if (updated === manifest && parse(manifest).workspace.package.version !== version)
     throw new Error('Cargo.toml has no [workspace.package] version')
   writeFileSync(cargo, updated)
-  const desktop = join(root, DESKTOP_CONFIG)
-  writeFileSync(
-    desktop,
-    readFileSync(desktop, 'utf8').replace(/("version":\s*)"[^"]*"/, `$1"${version}"`)
-  )
+  for (const [file, own] of [
+    [DESKTOP_CONFIG, version],
+    [VSCODE_MANIFEST, extensionVersion(version)]
+  ]) {
+    const path = join(root, file)
+    writeFileSync(path, readFileSync(path, 'utf8').replace(/("version":\s*)"[^"]*"/, `$1"${own}"`))
+  }
 }
 
 /**
@@ -152,8 +175,7 @@ if (isMain(import.meta.url)) {
       // Workspace members carry the version in Cargo.lock; builds run with --locked.
       if (!values['skip-lock']) run('cargo', ['update', '--workspace'])
     } else if (positionals[0] === 'nightly-version') {
-      const version = parse(readFileSync(join(ROOT, 'Cargo.toml'), 'utf8')).workspace.package
-        .version
+      const version = workspaceVersion()
       const base = version.split('-')[0]
       const released = run('git', ['tag', '--list', `v${base}`], {
         stdio: 'pipe',

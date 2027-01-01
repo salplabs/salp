@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'vite-plus/test'
+import { releaseNotes } from './changelog.mjs'
 const publication = JSON.parse(
   readFileSync(new URL('../../publication.json', import.meta.url), 'utf8')
 )
@@ -18,6 +19,8 @@ test('native installer metadata agrees with the public publisher and direct cont
   assert.equal(config.bundle.publisher, publication.publisher)
   for (const field of ['contact', 'disclaimer', 'responsibility'])
     assert.ok(config.bundle.longDescription.includes(publication[field]))
-  assert.ok(text('.github/workflows/release.yml').includes('--notes-file docs/release-notice.md'))
+  assert.ok(releaseNotes('v0.1.0').endsWith(text('docs/release-notice.md').trim()))
+  for (const workflow of ['release', 'nightly'])
+    assert.match(text(`.github/workflows/${workflow}.yml`), /changelog\.mjs notes[^]*--notes-file/)
   assert.ok(text('.github/workflows/release.yml').includes('!github.event.repository.private'))
 })

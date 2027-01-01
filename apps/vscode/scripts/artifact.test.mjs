@@ -6,7 +6,7 @@ import JSZip from 'jszip'
 import manifest from '../package.json' with { type: 'json' }
 import assert from 'node:assert/strict'
 import { onTestFinished, test } from 'vite-plus/test'
-import { binaryTarget, filename, targets } from './artifact.mjs'
+import { binaryTarget, cliVersion, filename, isPreRelease, targets } from './artifact.mjs'
 
 function headers() {
   const pe = Buffer.alloc(128)
@@ -53,7 +53,7 @@ test('project context actions and shortcut chords refer to registered commands',
     assert.equal(new Set(keybindings.map(item => item[platform])).size, keybindings.length)
 })
 
-test('publication instructions require the entire matching preview set', async () => {
+test('publication instructions require the entire matching set', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'salp-release-'))
   onTestFinished(() => rm(dir, { recursive: true, force: true }))
   await mkdir(join(dir, 'release'))
@@ -67,7 +67,7 @@ test('publication instructions require the entire matching preview set', async (
     const zip = new JSZip()
     zip.file(
       'extension.vsixmanifest',
-      `<Identity Id="${manifest.name}" Publisher="${manifest.publisher}" Version="${manifest.version}" TargetPlatform="${target}"/><Property Id="Microsoft.VisualStudio.Code.PreRelease" Value="true"/>`
+      `<Identity Id="${manifest.name}" Publisher="${manifest.publisher}" Version="${manifest.version}" TargetPlatform="${target}"/><Property Id="Microsoft.VisualStudio.Code.PreRelease" Value="${isPreRelease}"/>`
     )
     zip.file('extension/package.json', JSON.stringify(manifest))
     for (const file of [
@@ -82,7 +82,7 @@ test('publication instructions require the entire matching preview set', async (
       'bin/bedrock-LICENSE',
       'bin/bedrock-LICENSE.bridge-core',
       'bin/bedrock-LICENSE-DOCS',
-      `bin/salp-bedrock-${manifest.version}.bin`
+      `bin/salp-bedrock-${cliVersion}.bin`
     ])
       zip.file('extension/' + file.replace(/^\.\//, ''), 'fixture')
     const cli = target.startsWith('win32') ? 'salp.exe' : 'salp'
@@ -100,5 +100,9 @@ test('publication instructions require the entire matching preview set', async (
   const complete = check()
   assert.equal(complete.status, 0, complete.stderr)
   for (const tool of ['vsce', 'ovsx'])
-    assert.ok(complete.stdout.includes(tool + ' publish --pre-release --packagePath'))
+    assert.ok(
+      complete.stdout.includes(
+        `${tool} publish ${isPreRelease ? '--pre-release ' : ''}--packagePath`
+      )
+    )
 })

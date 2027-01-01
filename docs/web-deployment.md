@@ -2,12 +2,13 @@
 
 Use the [Void CLI](https://void.cloud/guide/deployment) from the workspace with Salp's own Cloudflare account. Each package has its own `void.config.ts`. Deploy only the apps that changed.
 
-A stable [release](cli-release.md#what-a-release-updates) deploys all three. Use the steps below for the first deployment, for previews and for changes between releases.
+A stable [release](cli-release.md#what-a-release-updates) deploys all but the nightly one. Use the steps below for the first deployment, for previews and for changes between releases.
 
 | Worker | Intended host | Build locally | Output |
 | --- | --- | --- | --- |
 | salp-site | salp.app | `pnpm -C apps/site build:cloudflare` | `apps/site/dist` |
 | salp-ide | edit.salp.app | `pnpm build:ide` | `apps/ide/dist` |
+| salp-ide-nightly | nightly.salp.app | `pnpm build:ide`, then deploy with `SALP_WEB_CHANNEL=nightly` | `apps/ide/dist` |
 | salp-preview | preview.salp.dev | `pnpm -C packages/actions build:phone` | `packages/actions/phone/dist` |
 
 The site includes the docs, guides, blog and Overbite demo. The phone host serves only the QR page and its assets. Asset comparisons for individual pull requests stay in GitHub artifacts.

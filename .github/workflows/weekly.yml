@@ -1,14 +1,30 @@
-name: Fuzz
+name: Weekly
 
 on:
+  schedule:
+    - cron: '0 5 * * 1'
   workflow_dispatch:
-  # Temporarily disabled
+
+permissions:
+  contents: read
 
 jobs:
+  # Not in CI, as a new advisory would block pull requests that didn't cause it.
+  audit:
+    if: ${{ github.repository == 'salplabs/salp' }}
+    name: Advisory audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo install cargo-audit --locked
+      - run: cargo audit
+
   fuzz:
-    if: ${{ !github.event.repository.private }}
+    if: ${{ github.repository == 'salplabs/salp' }}
     name: Parser and archive fuzz smoke
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     env:
       RUSTUP_TOOLCHAIN: nightly
     steps:

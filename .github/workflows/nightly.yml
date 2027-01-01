@@ -1,9 +1,8 @@
 name: Nightly
 
 on:
-  # Manual-only while this repository is private. Once public, add:
-  #   schedule:
-  #     - cron: '0 3 * * *'
+  schedule:
+    - cron: '0 3 * * *'
   workflow_dispatch:
 
 permissions:
@@ -15,7 +14,7 @@ concurrency:
 
 jobs:
   version:
-    if: ${{ !github.event.repository.private && github.ref == 'refs/heads/main' }}
+    if: ${{ github.repository == 'salplabs/salp' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-22.04
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -37,11 +36,16 @@ jobs:
           commit="$(node .github/scripts/data.mjs resolve)"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
       - id: changed
-        name: Skip a nightly if neither Salp nor its data changed
+        name: Skip a nightly before the first release, or if neither Salp nor its data changed
         env:
           GH_TOKEN: ${{ github.token }}
           DATA_COMMIT: ${{ steps.data.outputs.commit }}
         run: |
+          if ! git tag --list 'v*' | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo 'Nightlies start once there is a stable release.'
+            echo changed=false >> "$GITHUB_OUTPUT"
+            exit
+          fi
           notes="$(gh release view channel-nightly --json body -q .body 2>/dev/null || true)"
           case "$notes" in
             *"Built from commit $GITHUB_SHA with data commit $DATA_COMMIT."*) echo changed=false >> "$GITHUB_OUTPUT" ;;
@@ -67,9 +71,18 @@ jobs:
       version: ${{ needs.version.outputs.version }}
       data: ${{ needs.version.outputs.data }}
 
+  vscode:
+    needs: version
+    if: ${{ needs.version.outputs.changed == 'true' }}
+    uses: ./.github/workflows/vscode.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+      data: ${{ needs.version.outputs.data }}
+
   publish:
     needs: [version, cli, desktop]
     runs-on: ubuntu-22.04
+    timeout-minutes: 30
     permissions:
       contents: write
     env:
@@ -77,6 +90,8 @@ jobs:
       TAG: v${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -100,11 +115,70 @@ jobs:
           draft="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
             --json isDraft --jq .isDraft || true)"
           if [ "$draft" != false ]; then
+            node .github/scripts/changelog.mjs notes --tag "$TAG" > "$RUNNER_TEMP/notes.md"
             gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" --prerelease --latest=false \
-              --title "Nightly $TAG" --generate-notes --notes-file docs/release-notice.md
+              --title "Nightly $TAG" --notes-file "$RUNNER_TEMP/notes.md"
           fi
       - name: Point the nightly channel at it and keep the last 7 nightlies
         run: >-
           node .github/scripts/publish-channel.mjs --channel nightly --tag "$TAG" --keep 7
           --data ${{ needs.version.outputs.data }}
+
+  # Both stores trust this file and environment by name, so renaming either breaks it.
+  stores:
+    needs: [version, vscode, publish]
+    name: Publish the extension with ${{ matrix.tool }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    environment: Publish VS Code
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [vsce, ovsx]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide --filter salp-vscode
+      - run: node .github/scripts/release.mjs set-version --tag v${{ needs.version.outputs.version }} --skip-lock
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: salp-vscode-*
+          path: apps/vscode/release
+          merge-multiple: true
+      - run: pnpm -C apps/vscode verify:release --publish ${{ matrix.tool }}
+
+  # On a host of its own, as browsers keep the projects of each host apart.
+  web:
+    needs: [version, publish]
+    name: Deploy nightly.salp.app
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    environment:
+      name: Deploy Web
+      url: https://nightly.salp.app
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+      - name: Install the pinned Rust toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - run: node .github/scripts/release.mjs set-version --tag v${{ needs.version.outputs.version }}
+      - run: node .github/scripts/data.mjs set --commit ${{ needs.version.outputs.data }}
+      - run: pnpm -C apps/ide build
+      # Apart from the build, so that only this step sees the token.
+      - run: pnpm -C apps/ide deploy:cloudflare --skip-build
+        env:
+          SALP_WEB_CHANNEL: nightly
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

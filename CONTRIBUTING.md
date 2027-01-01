@@ -49,6 +49,8 @@ pnpm verify full --area <area>       # tools, architecture, rust, ide, desktop o
 pnpm verify full --dry-run           # print the commands
 ```
 
+CI runs the areas that your change can break, on Linux. macOS and Windows follow after the merge. The title of a pull request becomes a line in the [changelog](docs/cli-release.md#changelog), so it has to be a conventional commit such as `fix(ide): keep the open tab`.
+
 ## Rust builds
 
 - Use `cargo check-crate` and `cargo test-crate` instead of `cargo check -p` and `cargo test -p`, which compile dependencies again for each crate. Use `-p` for release builds, benchmarks and crate features.

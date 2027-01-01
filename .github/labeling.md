@@ -2,7 +2,7 @@
 
 `.github/workflows/labels.yml` adds labels to issues and pull requests. The rules are in `.github/scripts/github-labels.mjs`.
 
-It only runs by hand while the repository is private. Add the `issues` and `pull_request_target` triggers to turn it on again.
+It runs when one is opened or edited, and by hand for a single number.
 
 - Issue forms set the type. Their Area field becomes an `area:` label.
 - For pull requests, the type comes from the title (`fix`, `feat`, `docs` and so on), then from the box in the template. Changed files decide the area.

@@ -2,6 +2,7 @@
 const TYPES = {
   fix: 'bug',
   feat: 'feature',
+  upd: 'feature',
   docs: 'docs',
   perf: 'performance',
   refactor: 'maintenance',
@@ -12,6 +13,12 @@ const TYPES = {
   style: 'maintenance',
   revert: 'maintenance'
 }
+
+/** A conventional commit title: its type, scope, `!` for a breaking change, and summary. */
+export const TITLE = new RegExp(
+  `^(${Object.keys(TYPES).join('|')})(?:\\(([^)]+)\\))?(!)?:\\s+(\\S.*)$`,
+  'i'
+)
 
 const FORM_AREAS = {
   'IDE and workspace': 'ide',
@@ -36,7 +43,7 @@ const FORM_TYPES = {
   Dependencies: 'dependencies'
 }
 
-const AREA_PATHS = [
+export const AREA_PATHS = [
   [
     'ide',
     /^(?:apps\/ide\/|packages\/(?:ide-[^/]+|agent-host|asset-source|editor-[^/]+|model-viewer|particle-renderer)\/)/
@@ -82,7 +89,7 @@ const AREA_TEXT = [
   ['ci', /\b(?:github actions|ci|release automation|verification tooling)\b/i]
 ]
 
-const SCOPES = {
+export const SCOPES = {
   ide: 'ide',
   desktop: 'desktop',
   cli: 'cli',
@@ -174,9 +181,7 @@ export function inferLabels({
   const paths = files.flatMap(file =>
     typeof file === 'string' ? [file] : [file.filename, file.previous_filename].filter(Boolean)
   )
-  const commit = title.match(
-    /^(fix|feat|docs|perf|refactor|chore|test|ci|build|style|revert)(?:\(([^)]+)\))?!?:\s+/i
-  )
+  const commit = title.match(TITLE)
   const type = inferType(title, body, author, commit, isPullRequest, paths)
   if (type) labels.add(`type: ${type}`)
 

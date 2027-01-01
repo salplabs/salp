@@ -97,6 +97,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -137,14 +139,43 @@ jobs:
           draft="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
             --json isDraft --jq .isDraft || true)"
           if [ "$draft" != false ]; then
+            node .github/scripts/changelog.mjs notes > "$RUNNER_TEMP/notes.md"
             gh release create "$TAG" dist/* "${flags[@]}" \
-              --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
-              --notes-file docs/release-notice.md
+              --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --notes-file "$RUNNER_TEMP/notes.md"
           fi
           if [ "$channel" = beta ]; then
             node .github/scripts/publish-channel.mjs --channel beta --tag "$TAG" \
               --data ${{ needs.verify-tag.outputs.data }}
           fi
+
+  # npm trusts this file and environment by name, so renaming either breaks it.
+  npm:
+    needs: publish
+    # A prerelease skips `vscode`, which must not skip this job too.
+    if: >-
+      ${{ !cancelled() && needs.publish.result == 'success' &&
+      github.repository == 'salplabs/salp' }}
+    name: Publish Pegea to npm
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    environment: Publish npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # The package ships its changelog, which comes from the history.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -C packages/pegea package
+      - run: node .github/scripts/publish-npm.mjs --directory packages/pegea/dist
 
   # Both stores trust this file and environment by name, so renaming either breaks it.
   stores:
@@ -166,7 +197,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
-      - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-vscode
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide --filter salp-vscode
       - uses: actions/download-artifact@v8
         with:
           pattern: salp-vscode-*

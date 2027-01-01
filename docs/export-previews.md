@@ -33,7 +33,7 @@ The comparison uses `git diff` and a second build of the base commit, in the rea
 
 ## This repository
 
-While the repository is private, its workflows are in `.github/disabled-workflows`. They build [examples/export-preview](../examples/export-preview).
+Its workflows are not turned on yet. They are in `.github/disabled-workflows`. They build [examples/export-preview](../examples/export-preview).
 
 ```sh
 cargo test -p salp_export

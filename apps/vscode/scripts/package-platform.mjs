@@ -27,29 +27,39 @@ if (process.argv.length > 2) {
   process.exit(process.argv.includes('--help') ? 0 : 1)
 }
 run('pnpm', ['install', '--frozen-lockfile', '--filter', 'salp-ide', '--filter', 'salp-vscode'])
-const { host: target } = await import('./artifact.mjs')
+const { cliVersion, host: target, isPreRelease } = await import('./artifact.mjs')
 if (process.env.SALP_VSIX_TARGET && process.env.SALP_VSIX_TARGET !== target) {
   throw new Error(`Expected ${process.env.SALP_VSIX_TARGET}, got ${target}`)
 }
 const binary = process.platform === 'win32' ? 'salp.exe' : 'salp'
 fetchCrates()
+const { productChangelog } = await import('../../../.github/scripts/changelog.mjs')
+const { extensionVersion } = await import('../../../.github/scripts/release.mjs')
 const { buildCli } = await import('../../../.github/scripts/cli-size.mjs')
 buildCli()
 const { prepareCliNotices } = await import('../../desktop/scripts/native-notices.mjs')
 const { metadata, license } = prepareCliNotices()
 const { version } = JSON.parse(readFileSync(join(EXTENSION, 'package.json'), 'utf8'))
 const cli = metadata.packages.find(pkg => pkg.name === 'salp_cli')
-if (cli?.version !== version) throw new Error(`CLI ${cli?.version} must match extension ${version}`)
+if (cli?.version !== cliVersion || extensionVersion(cliVersion) !== version)
+  throw new Error(`CLI ${cli?.version} must match extension ${version}`)
 mkdirSync(join(EXTENSION, 'bin'), { recursive: true })
 writeFileSync(join(EXTENSION, 'bin', 'LICENSE'), license)
 cpSync(join(metadata.target_directory, 'release', binary), join(EXTENSION, 'bin', binary))
 run('cargo', ['bedrock-data', '--out-dir', join(EXTENSION, 'bin'), '--no-stamp'])
+writeFileSync(
+  join(EXTENSION, 'bin', 'CHANGELOG.md'),
+  productChangelog('VS Code', cliVersion, {
+    file: join(EXTENSION, 'CHANGELOG.md'),
+    label: version
+  })
+)
 // Only include this release's native files, even after packaging another version.
 const ignore = readFileSync(join(EXTENSION, '.vscodeignore'), 'utf8')
 const files = [
   binary,
   'LICENSE',
-  `salp-bedrock-${version}.bin`,
+  `salp-bedrock-${cliVersion}.bin`,
   'bedrock-LICENSE',
   'bedrock-LICENSE.bridge-core',
   'bedrock-LICENSE-DOCS',
@@ -69,7 +79,9 @@ for (const [command, args] of [
       'vsce',
       'package',
       '--no-dependencies',
-      '--pre-release',
+      ...(isPreRelease ? ['--pre-release'] : []),
+      '--changelog-path',
+      'bin/CHANGELOG.md',
       '--target',
       target,
       '--ignoreFile',

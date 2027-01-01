@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { onTestFinished, test, vi } from 'vite-plus/test'
-import { AREAS, bundlePath, commands, commandEnvironment, main } from './verify.mjs'
+import { AREAS, affectedAreas, bundlePath, commands, commandEnvironment, main } from './verify.mjs'
 import { run } from './commands.mjs'
 
 const has = (plan, text) => plan.some(command => command.join(' ').includes(text))
@@ -36,6 +36,25 @@ test('production frontend verification prepares release WASM once before buildin
       )
     }
   }
+})
+
+test('CI checks only what a change can break, and everything if that is unclear', () => {
+  assert.deepEqual(affectedAreas(['docs/ide.md', 'README.md']), ['tools', 'architecture'])
+  assert.deepEqual(affectedAreas(['apps/vscode/src/extension.ts']), [
+    'tools',
+    'architecture',
+    'vscode'
+  ])
+  assert.ok(!affectedAreas(['packages/pegea/src/index.ts']).includes('rust'))
+  for (const file of [
+    'crates/json/src/lib.rs',
+    'packages/protocol/src/generated/protocol.ts',
+    'pnpm-lock.yaml',
+    'data.json',
+    '.github/workflows/ci.yml',
+    'some-new-file'
+  ])
+    assert.deepEqual(affectedAreas(['README.md', file]), AREAS, file)
 })
 
 test('every tooling owner runs its own tests in the tools area', () => {
