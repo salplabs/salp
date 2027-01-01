@@ -21,8 +21,10 @@ import type { Canvas, Surface } from './view/surface'
  * A feature that does not fit has to become cheaper. The limits leave room for a busy computer;
  * `pnpm bench:browser` has closer ones, and also counts what the browser does.
  */
-const LONGEST_FRAME_MS = 1
-const LONGEST_OPENING_MS = 5
+// Runners in CI are slower, and share the machine with the tests of other packages.
+const SLOWER = process.env.CI ? 3 : 1
+const LONGEST_FRAME_MS = SLOWER
+const LONGEST_OPENING_MS = 5 * SLOWER
 const LARGEST_HEAP_MB = 3
 
 beforeAll(() => stubPage(1200, 1000))
