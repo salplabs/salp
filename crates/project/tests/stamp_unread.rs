@@ -266,6 +266,11 @@ async fn files_with_new_permissions_are_read_once() {
 /// A project with files of the same size and time in a folder outside its packs.
 fn project_with_a_spare_folder() -> tempfile::TempDir {
     let dir = project(OLD);
+    // Windows tells files apart only by when they changed, and its clock ticks
+    // every 16 ms. Files of both folders could otherwise share a tick.
+    if cfg!(windows) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
     write(dir.path(), "spare/a.json", r#"{"id":"x"}"#, OLD);
     write(dir.path(), "spare/b.json", r#"{"id":"y"}"#, OLD);
     for name in ["a.json", "b.json"] {
