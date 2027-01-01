@@ -84,6 +84,11 @@ export class SourceText implements TextVersion {
     }
     return this.source
   }
+
+  /** A file written as JSON, such as the backup of unsaved work, holds the text itself. */
+  toJSON(): string {
+    return this.toString()
+  }
 }
 
 /** The text of a file for whoever stores it in parts, without joining it where that can be. */

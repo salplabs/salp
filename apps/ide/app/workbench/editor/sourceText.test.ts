@@ -57,3 +57,11 @@ it.each([
   expect(mixed.since(now)).toBeUndefined()
   expect(edited(now, 0, 0, 'y').since(now)).toEqual({ from: 0, to: 0, insert: 'y' })
 })
+
+it('is the whole file in a backup', () => {
+  const draft = { path: 'a.json', source: edited(open('{\r\n}'), 1, 1, '\n  "a": 1') }
+  expect(JSON.parse(JSON.stringify(draft))).toEqual({
+    path: 'a.json',
+    source: '{\r\n  "a": 1\r\n}'
+  })
+})
