@@ -27,37 +27,23 @@ The one rule behind all of it: **work per keystroke and per frame never grows wi
 - Code that runs per keystroke or frame avoids allocations: it reuses rows, buffers and the window object, and keeps numbers in typed arrays. Measure with Chromium's allocation profiler before and after you change it.
 - Touch devices keep the browser's own caret, selection handles and magnifier.
 
-## Keyboard commands
+- The last large text stays reachable through a weak reference, so opening it again with the same content is almost free. Handing over an existing `Text` is cheapest.
+- Glyph textures and row buffers on the graphics card start small and grow with what is on the screen.
 
-Import `editorCommands` from `@salplabs/pegea/commands` when binding application shortcuts
-for comments, line operations or multiple selections. Import it statically with the key handler.
-The root export contains the basic commands used by editing fields. Both use the same
-`runCommand` read-only check.
+## Commands and search
 
-Search captures nonempty selection ranges at opening. Set `query.inSelection` to search
-only fully contained matches. The ranges follow edits even as navigation selects matches.
-Close and reopen search to capture another selection. Replace all is one undo step.
-Use `await search.replaceAll()` for the count. Small edits return it immediately.
-Larger jobs yield between batches and return zero if another edit, a change of search,
-a switch of documents or a change to read-only cancels the job.
-
-In Salp use Ctrl+Enter (Command+Enter on macOS) for a line below and add Shift for
-a line above. Ctrl+D selects the next occurrence. Ctrl+K then Ctrl+D skips the active
-one. The editor menu offers the same commands without a keyboard.
-
-A tab saves nested folds as pairs of line number and hidden count. Restore children
-before their parents on the same text. Changing the text while the tab is away discards
-the snapshot. Wrap heights and block measurements belong to the current view.
+- `@salplabs/pegea/commands` has all editing commands. The root export only has those that small fields need. Import it statically next to the key handler, so the first shortcut doesn't wait for a download.
+- Search remembers the selection from when it opens. `query.inSelection` looks for matches inside it, and the ranges follow edits.
+- `await search.replaceAll()` returns the count. Large jobs pause between batches, and return zero when an edit, another search or another document cancels them.
+- A tab saves its folds as pairs of line and hidden count. Restore children before their parents, on the same text.
 
 ## Narrow screens
 
-Continuation rows keep up to a third of the available columns as indentation.
-Wrapping, movement and hit testing use the same break positions. A long line with
-fixed-size segments can move a boundary one UTF-16 unit to keep a surrogate pair
-together. Mixed-direction rows use the browser's text ranges for caret positions
-and selection rectangles. Run `node bench/geometry.mjs` from this package to check
-both renderers at 390 px.
+- Wrapping, moving the caret and hit testing share the same break positions.
+- Rows with text in both directions use the browser's text ranges for the caret and selections.
+- On touch screens, files can scroll past the last line, so a software keyboard doesn't cover it.
 
-On touch screens, file views allow extra scroll space past the last line to keep
-it above a software keyboard. Desktop files and short input fields stop at the
-end of the content.
+## Tried and dropped
+
+- **Following each lexer state on its own** was several times slower when comments overlap, and on one long line. The lexer skips bytes that no possible state cares about instead.
+- **Custom highlights for colors:** see above, browsers go through all ranges again.

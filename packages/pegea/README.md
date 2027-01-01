@@ -12,7 +12,6 @@ Files, language servers and everything else come from the app around it, like Sa
 [**Try it**](#try-it) ·
 [How fast](#faster-than-the-editors-you-know) ·
 [How it works](docs/how-it-works.md) ·
-[Performance measurements](docs/performance.md) ·
 [Salp](https://github.com/salplabs/salp)
 
 > [!NOTE]
@@ -43,7 +42,7 @@ It's also small, and takes little more memory than the file itself:
 | Download                            |            50 KB | **43 KB** | 609 KB |       101 KB |
 | JavaScript memory with a 10 MB file |        **13 MB** | **13 MB** |  77 MB |        31 MB |
 
-All editors had the same features turned on: JSON colors, folding, search, bracket matching, indent guides, several carets and more. We measured on an M1 Mac in Edge. Scrolling with WebGPU is too close to CodeMirror to call. [All the numbers](docs/speed.md) have the details, and the results with only the basics.
+All editors had the same features turned on: JSON colors, folding, search, bracket matching, indent guides, several carets and more. We measured on an M1 Mac in Edge. Scrolling with WebGPU is too close to CodeMirror to call. [Speed and limits](docs/speed.md) has the details.
 
 ## It only works on what you see
 
@@ -89,10 +88,9 @@ drawWithGpu(view) // Leave this out to draw with the DOM.
 
 Want to make it even faster? [Speed and limits](docs/speed.md) shows how we measure, and which limits a change has to keep.
 
-### Define a language
+## Define a language
 
-Import `defineLanguage` from `@salplabs/pegea/lexer`. Compile once, then reuse the
-language across documents. The editor does not import the builder.
+`defineLanguage` from `@salplabs/pegea/lexer` compiles a description once. Reuse the result for every document. The editor itself doesn't import the builder.
 
 ```ts
 import { defineLanguage, FUNCTION, PROPERTY } from '@salplabs/pegea/lexer'
@@ -110,160 +108,29 @@ const shader = defineLanguage({
 })
 ```
 
-`manifestLanguage(name, data)` validates JSON and rejects callbacks. Only trusted
-application code may supply `wordRole` or `triggers`. A trigger is keyed by one
-ASCII character, adds runs with `runs.add(from, end, role)` and returns the first
-unconsumed UTF-16 offset. It must advance within the line and respect structural
-delimiters. See [the examples](src/lexer/examples.ts) and [the data fields](src/lexer/spec.ts).
-Use `verifyLanguage(language, [{ source, tokens, brackets }])` from
-`@salplabs/pegea/lexer/test` with independent examples. It checks the table, tree,
-brackets and token cuts against each other and reports the first disagreement.
-
-The tree composes up to nine states in one integer. Over-budget grammars fail at
-definition. Nesting, interpolation and regex literals require a hand-written
-`Language`. The low-level kit exports word scanners, roles, run readers,
-`TokenRuns`, `BracketList`, types and `withContext`. Table storage and shared
-scratch state remain internal. At a cut, supply the document and line part to
-`tokenize` as the view does. Structural state is exact. Word and key lookaround
-extends 256 UTF-16 units on each side so one enormous line cannot stall scrolling.
-Longer unresolved context can use the general name or string color.
-
-Run `node bench/geometry.mjs` for the phone-width mixed-script checks and
-`node bench/lexer.mjs [--dom] [--molang] [--rounds=5]` to alternate fresh browsers
-between hand-written and compiled lexers. The latter prints individual samples,
-including probe-adjusted times, retained heap and heap after closing.
-It also checks the state at the end of a 50,000-line script after inserting a
-comment opener at the start. The 95th percentile of 101 edits must stay under
-or at 1 ms. For the standard suite, `node bench/browser.mjs --samples` prints
-each browser's load, raw and probe-adjusted results, including the distribution
-of 300 scroll frames. Pass `--dom` to test without WebGPU.
+- [The fields](src/lexer/spec.ts) and [examples](src/lexer/examples.ts) are in the code. `manifestLanguage(name, data)` reads the same from JSON and rejects callbacks, because only trusted code may supply `wordRole` and `triggers`.
+- A language has up to nine states. Larger ones fail when they are defined. Nesting, interpolation and regex literals need a hand-written `Language`.
+- Words and keys are only looked at 256 UTF-16 units to each side, so one enormous line can't stall scrolling. Longer ones can get the general color.
+- Test a language with `verifyLanguage(language, [{ source, tokens, brackets }])` from `@salplabs/pegea/lexer/test`. It checks the lexer's parts against each other and against your examples.
 
 ## Extensions
 
-An `Extension` is a function from an editor view to a cleanup function. Use the
-returned function to detach early. Switching documents and disposing the view
-also detach the extension. Install the next document's features before its first
-flush. Import only the entries the host uses.
+An extension is a function from a view to its cleanup. Every one has its own entry, so an application only downloads what it uses.
 
 ```ts
 import { guides } from '@salplabs/pegea/extensions/guides'
 import { stickyLines } from '@salplabs/pegea/extensions/stickyLines'
-view.use(guides) // indentation guides and the whitespace option
+
+view.use(guides)
 const remove = view.use(stickyLines(3))
 remove()
 ```
 
-Search, selectionMatches and directives have separate entries. Git markers use
-`@salplabs/pegea/extensions/git`. The comparison view loads from
-`@salplabs/pegea/extensions/diff` only when requested.
+Switching documents and disposing the view detach extensions too. Install those of the next document before its first flush.
 
-## Token faces
+- **Overview:** `overview()` is the ruler. Pass it the `minimap` module to add the map. Give the view a parent of its own.
+- **Comparison:** `extensions/diff` takes strings for a read-only review, or a live `EditorDocument` as the new version to edit it with its own undo history. The original is always read-only.
+- **Peek:** the host passes a function that lends the document, or returns null for a read-only preview. Every view of a file has to share one document and its language server subscription. The host saves, and keeps unsaved text alive before the peek lets go. Close the peek before you remove its block. Never copy a preview back to disk.
+- **Suggestions:** the editor shows grey text that a host supplies. No provider runs in Salp.
 
-Use CSS variables such as `--salp-code-keyword-weight: bold` and
-`--salp-code-keyword-style: italic` on the editor. Supported weights are normal,
-bold and 700. Types use bold and comments use italic by default. Call
-`view.measure()` when changing the editor theme directly. Styled glyphs share the
-regular atlas texture and baseline. Only rows with styled runs need DOM spans.
-
-### Document overview
-
-Use `view.use(overview())` from `@salplabs/pegea/extensions/overview` for a clickable
-ruler. Git, matches and diagnostics have independent lanes. Pass the
-`@salplabs/pegea/extensions/minimap` module to `overview` to add the draggable token
-map. The ruler tracks the whole document, the adjacent map tracks a window around
-the slider. Both follow folds, wrapping and block heights. Use a dedicated parent
-for the view. In the IDE, enable Minimap in Editor settings on a wide desktop.
-Narrow panes, touch and screen reader mode keep the space for code. Use Find,
-Go to Problem and Previous/Next Change without the map.
-
-### Editing commands
-
-On desktop press Mod+K then Left/Right to move by a part of an identifier, or use
-Mod+Alt+Shift+Left/Right to select one. Mod+Alt+Backspace/Delete removes one part.
-Mod is Command on Mac and Control elsewhere. For a rectangle, press Mod+K then
-Shift and an arrow. Mod+K followed by J joins lines, A/R sorts ascending/descending, T trims trailing
-spaces and tabs, and U/L changes case. The IDE also offers these transformations
-in the editor menu. Rebind shortcuts in Settings.
-
-Paste at an indented blank prefix to rebase a multiline fragment. Whole lines
-copied without a selection still paste above the caret. In Replace, Preserve case
-adapts the replacement to upper, lower or initial capitals after expanding groups.
-
-Use the mouse or pen to drag selected text, including multiple selections.
-Hold Option on Mac or Control elsewhere to copy. Escape cancels. Dragging from
-a read-only pane always copies, and dropping inside the original selection does
-nothing. Moving within a file is one undo step. Between files each document
-owns its undo step. On touch, use the native selection handles and Cut, Copy
-or Paste. File drops continue to belong to the host.
-
-### Language features
-
-With the Salp language server, Alt+Shift+Right expands the selection and
-Alt+Shift+Left restores the previous one. The editor menu has both commands.
-The folding gutter combines local folds with ranges from the server. Resting
-the caret highlights nearby occurrences. The star in the gutter and the Quick
-fix button in the hover appear after a positive response. Mod+. asks for
-actions at any time.
-
-Linked editing mirrors a temporary Molang name within one expression. Wait
-for the matching names to highlight before typing. Escape exits, as do
-composition, a second cursor or an unrelated edit. Turn off Linked editing
-in Editor settings to always edit one occurrence. Names with different
-capitalization, redirects and ambiguous expressions stay independent.
-Snippet choices use a list or Alt+Up/Down. Filename variables come from the
-document URI.
-
-CodeLens is off by default. Enable it in Editor settings to see how many other
-files in the project connect to each definition. Select the count above the line
-or in its context menu to choose a file. An entity's connections include matching
-spawn rules and client entities. Each file appears once. If no connections are
-known, the editor leaves the line alone. Use **Find References** for individual
-occurrences. Names assembled at runtime can be missed.
-
-### Comparing versions
-
-The comparison constructor accepts strings for read-only review. Pass a live
-`EditorDocument` as the new version to edit it with its own history. Calling
-`update` on a shared comparison never writes the supplied snapshot into it.
-Use `sideBySide(true)` to compare in two synchronized panes. The original is
-always read-only. The IDE switches back to unified below 760 CSS pixels.
-
-In a Git working tree comparison choose **Edit working tree**. This pins the
-source document so edits survive closing the comparison. Save the file from
-the comparison or the source tab. Patch selection uses the Git patch on disk,
-so save before selecting new edits. Staged snapshots, conflicts and agent
-reviews retain their review workflows.
-
-### Suggestions and definition peek
-
-The demo's **Suggest** button supplies a sample string. Tab accepts the rest,
-Alt+Right accepts a word, Escape dismisses it. Touch clients can call the same
-actions. The host can announce the current suggestion through its accessible
-status area and must report completion or snippet activity through `blocked`.
-No provider runs in the IDE.
-
-The IDE loads **Peek** on demand for Go to Definition (F12 or a modifier click).
-It opens with the first target. When there are several, F12 and Shift+F12 or the
-buttons in its header go through them. **Open in tab** opens a persistent text
-view, beside the source for same-file results. Read-only targets remain previews.
-The demo uses the same bounded, colored preview for **Peek at line**. Click or press Enter to edit,
-Escape to return. Editing follows the parent renderer, with separate drawing
-targets and a shared GPU device and glyph atlas. A host must provide an
-abortable acquisition function that returns null for read-only previews or a
-lease on the canonical document. Use the same resource for every view and
-keep its language-server subscription alive. Implement `retainUnsaved` by
-pinning the source in the workspace before releasing the peek's reference.
-The host owns saving and the close guard. Always close the peek when removing
-its containing block or switching documents. Never copy a preview back to disk.
-
-Run `node bench/extensions.mjs` to check a seven-line preview with its 1 MiB
-file already open. It times preview, activation and editing with both views
-drawing, checks renderer inheritance and scroll position, then checks live
-nodes, listeners and heap after closing. Run `node bench/geometry.mjs` for the
-two-way split scroll, minimap repaint and exact-fit regressions.
-
-Use `node bench/browser.mjs --mode=many` for 10,000 synthetic CodeLens rows,
-or `--mode=lens` for 80. Other modes are `marks`, `map`, `sticky`, `search`,
-`git` and `full`. Full combines all drawing modes with 80 lenses, drag, selection
-matches and directives. The baseline uses the editor with guides. Each mode
-uses the same limits and checks that typing actually inserts every character.
+Themes can set `--salp-code-keyword-weight` and `--salp-code-keyword-style`, and the same for other tokens. Call `view.measure()` after you change a theme directly.

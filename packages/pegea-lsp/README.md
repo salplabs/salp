@@ -19,20 +19,10 @@ const features = client.attach(view, uri, languageId)
 - **Popups only have elements for visible rows**, and get their place in the frame that shows the text.
 - A request without an answer is `null` for features. Only a command that the user started reports a problem.
 
+- **A file over four million UTF-16 units has no language server.** Its labels disappear when it grows past that.
+- **Hints come in windows.** A request covers the visible rows with some lines around them. Folds split it, and only one runs at a time. The client shows them together once all have arrived, up to 512.
+- No snippet variable reads the clipboard.
+
 ## Limits
 
-Tests fail when the client reaches 21.5 KB compressed, or when filtering 5,000 suggestions takes 0.7 ms. What shows Markdown is not part of that. It loads with the first text to show.
-
-Translation hints follow the visible rows with up to 60 lines of context. Each request covers
-at most 170 lines and 65,536 UTF-16 units. Folded gaps split the request into consecutive
-windows, with one active call. A scroll outside the window cancels it. The client publishes
-up to 512 hints and 65,536 units of text and tooltips together after all windows arrive.
-The document color request stays independent because it has no range.
-For dense replies conversion examines at most 4,096 hints per window and 128 parts
-per label. Labels clear when a file crosses the four-million-unit server cutoff.
-Run `node bench/hints.mjs` to measure publication and retained heap in Chromium.
-
-Snippet choices appear as a native list. Tap a value or use Alt+Up/Down
-in the editor, then Tab to continue. Repeated stops change together.
-`TM_FILENAME` and `TM_FILENAME_BASE` come from the attached file URI.
-No snippet variable reads the clipboard.
+`src/budget.test.ts` limits the download and the time to filter 5,000 suggestions. What shows Markdown doesn't count, because it loads with the first text to show. `node bench/hints.mjs` measures hints in Chromium.

@@ -24,6 +24,11 @@ Known gaps and ideas. None of this is promised. Remove an entry when it is done.
 - Compare previews with captures from Minecraft. So far we only compare our own pictures.
 - Measure 120 Hz on a real screen, and a real phone. Test losing the device in galleries, item previews and worlds.
 
+**Text editor** ([Pegea](../packages/pegea/README.md))
+
+- With WebGPU, opening a 1 MB file for the second time missed its limit in `bench/limits.json` when we last measured it.
+- Opening a 20 MB file takes longer than a frame.
+
 **Agent**
 
 - Measure whether a change to the tools helps agents.

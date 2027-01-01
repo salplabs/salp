@@ -2,9 +2,7 @@
 
 ## All the numbers
 
-We compared the editors twice, each time with the same features in all of them. Lower is better everywhere.
-
-### With the features of a code editor
+We compared the editors with the same features in all of them. Lower is better everywhere.
 
 JSON colors, line numbers, undo, the active line, folding, bracket matching, closing brackets, indent guides, search and replace, highlights for the selected text, several carets, line commands and dragging text.
 
@@ -22,24 +20,6 @@ JSON colors, line numbers, undo, the active line, folding, bracket matching, clo
 | JavaScript memory with 10 MB, in MB    |         12.9 |      12.7 |   77.5 |         30.9 |
 | Code to download, in KB (brotli)       |           50 |        43 |    609 |          101 |
 
-### With only the basics
-
-JSON colors, line numbers, undo and the active line.
-
-| Milliseconds, unless it says otherwise | Pegea WebGPU | Pegea DOM | Monaco | CodeMirror 6 |
-| -------------------------------------- | -----------: | --------: | -----: | -----------: |
-| Type a character                       |         0.65 |      0.90 |   1.38 |         2.37 |
-| Type in 10 MB                          |         0.75 |      1.19 |   1.08 |         3.23 |
-| Scroll by a line                       |         0.51 |      0.31 |   0.83 |         0.56 |
-| Jump 3 pages                           |         0.59 |      1.27 |   2.51 |         3.61 |
-| Jump 3 pages in 10 MB                  |         0.69 |      1.24 |   2.43 |         4.59 |
-| Open another file of 1 MB              |          1.6 |       2.4 |   16.1 |          9.5 |
-| Open another file of 10 MB             |          6.9 |       7.5 |   67.0 |         29.3 |
-| Load the page with 1 MB                |          105 |        57 |    267 |           87 |
-| JavaScript memory with 1 MB, in MB     |          3.0 |       2.7 |   22.1 |          6.6 |
-| JavaScript memory with 10 MB, in MB    |         12.5 |      12.3 |   75.3 |         30.4 |
-| Code to download, in KB (brotli)       |           41 |        34 |    573 |           89 |
-
 ### How we measured
 
 Each number is the median of seven rounds in fresh browsers, with the editors taking turns: headless Edge at 2x on an M1, on December 30, 2026, with Monaco 0.58.0 and `@codemirror/view` 6.44.5. The text is nested JSON with different values, and all editors show it in the same font and size.
@@ -52,31 +32,31 @@ Each number is the median of seven rounds in fresh browsers, with the editors ta
 
 Read them with some care:
 
-- **Earlier versions of this table were wrong.** They counted Monaco with all of its languages, and only a part of everyone's memory. Pegea's lead at typing also was too large.
-- Small differences mean nothing. Between rounds, most times vary by up to a third, and some for opening files by more. Scrolling is a tie between CodeMirror and Pegea with WebGPU. So is typing in 10 MB with only the basics between Monaco and Pegea with the DOM.
-- Not everything could be equal. Pegea and Monaco color pairs of brackets in the first table, but CodeMirror has nothing built in for that, and Monaco stops doing it in the large file. Pegea always frames matching brackets. It has no search panel of its own, so we gave it a plain one.
+- Small differences mean nothing. Between rounds, most times vary by up to a third, and some for opening files by more. Scrolling is a tie between CodeMirror and Pegea with WebGPU.
+- Not everything could be equal. Pegea and Monaco color pairs of brackets, but CodeMirror has nothing built in for that, and Monaco stops doing it in the large file. Pegea always frames matching brackets. It has no search panel of its own, so we gave it a plain one.
 - CodeMirror's indent guides come from `@replit/codemirror-indentation-markers`.
 - Monaco draws with the DOM here, as it does by default. Its WebGPU mode is experimental.
 
 ## Test and measure a change
 
-```sh
-pnpm -C packages/pegea test            # tests, with limits for speed and size
-pnpm -C packages/pegea bench           # times the text and marks without a browser
-pnpm -C packages/pegea bench:browser   # times a real browser; needs Edge, Chrome or Chromium
-```
+Run these in `packages/pegea`. The browser ones need Edge, Chrome or Chromium.
 
-Run `bench:browser` before and after you change something that runs with every key or frame, and add `--dom` to measure the DOM instead of WebGPU. Run it alone, as other work on your computer changes the results.
+| Command                                        | What it does                                                                                         |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `pnpm test`                                    | Tests, with limits for speed and size                                                                |
+| `pnpm bench`                                   | Times the text, lexer and marks without a browser                                                    |
+| `pnpm bench:browser`                           | Times opening, typing, scrolling and memory in a browser, against `bench/limits.json`                |
+| `node bench/geometry.mjs`                      | Checks carets, wrapping and mixed scripts with both renderers on a narrow screen                     |
+| `node bench/extensions.mjs`                    | Times peek and the other extensions, and looks for nodes, listeners and memory left behind           |
+| `node bench/lexer.mjs [--dom] [--molang]`      | Compares the hand-written lexers with compiled ones                                                  |
+
+`bench:browser` takes `--dom` for the DOM renderer, `--rounds=5`, `--samples` for every single result, `--fixture=json|mixed|molang` and `--mode` for one feature: `marks`, `map`, `lens`, `many`, `sticky`, `search`, `git` or `full` for all together.
+
+Measure before and after a change to anything that runs with every key or frame. Run it alone, because other work on the computer changes the results.
 
 ## Limits
 
-Tests fail when Pegea gets slow or big:
-
-- Typing, scrolling and jumping may take 1 ms of script with everything turned on.
-- Opening 1 MB may take 5 ms and 3 MB of memory.
-- The core may reach 41 KB compressed.
-
-The browser benchmark has stricter limits in `bench/limits.json`. Only raise one as a decision of its own.
+The limits are in the code: `src/size.budget.test.ts`, `src/speed.budget.test.ts` and `bench/limits.json`. They only go down. When a change doesn't fit, make the code smaller or faster.
 
 ## Why the benchmark works the way it does
 
