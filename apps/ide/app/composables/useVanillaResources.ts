@@ -8,7 +8,6 @@ import type { ReadonlyResourceHost } from '@salplabs/ide-extension-api'
 import { readVanillaFile } from '~/shared/vanillaSource'
 import { vanillaPacks, type VanillaPacks } from '~/shared/vanillaPacks'
 import { vanillaImportTarget } from '~/shared/vanillaImport'
-import { captureProjectOperation } from '~/utils/projectOperation'
 import type { SidebarVanillaImport } from '~/shared/sidebarHost'
 import type { VanillaImportOptions } from './useVanillaImport'
 
@@ -26,7 +25,7 @@ export function useVanillaResources(
     if (signal?.aborted) throw new Error('Import cancelled')
     const existing = imports.get(resource)
     if (existing) return existing
-    const work = importNow(resource, signal)
+    const work = startImport(resource, signal)
     imports.set(resource, work)
     try {
       await work
@@ -34,14 +33,10 @@ export function useVanillaResources(
       if (imports.get(resource) === work) imports.delete(resource)
     }
   }
-  async function importNow(resource: string, signal?: AbortSignal): Promise<void> {
+  async function startImport(resource: string, signal?: AbortSignal): Promise<void> {
     const vanilla = parseVanillaResourcePath(resource)
     if (!vanilla) throw new Error('Not a vanilla file')
-    const owner = captureProjectOperation(
-      options.currentProject,
-      options.documents,
-      () => !signal?.aborted
-    )
+    const owner = options.lifetime.capture(() => !signal?.aborted)
     if (!owner) throw new Error('Open a project before importing files')
     const path = vanillaImportTarget(vanilla.path, options.packRoots())
     if (!path) throw new Error('This project has no matching pack')
@@ -100,11 +95,7 @@ export function useVanillaResources(
       const version = versions.get(id)
       if (!version || signal?.aborted) throw new Error('Refresh the installed pack list')
       if (!options.loadReview) throw new Error('Bulk import is unavailable')
-      const owner = captureProjectOperation(
-        options.currentProject,
-        options.documents,
-        () => !signal?.aborted
-      )
+      const owner = options.lifetime.capture(() => !signal?.aborted)
       if (!owner) throw new Error('Open a project before importing files')
       const selected = [...new Set(paths)]
       const catalog = await requestInstalledVanillaCatalog(version)

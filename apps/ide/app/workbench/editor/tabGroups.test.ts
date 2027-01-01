@@ -255,7 +255,6 @@ describe('first-class workspace tab groups', () => {
       const b = open('b.json')
       const sharedB = createFileTab({
         path: sharedA.path,
-        documentId: sharedA.documentId,
         preview: false
       })
       const paneId = workspace.snapshot().focusedGroupId
@@ -388,8 +387,8 @@ describe('first-class workspace tab groups', () => {
 
   it('ignores invalid or duplicate persisted membership without hiding canonical tabs', () => {
     const { workspace, groups } = setup()
-    const a = createFileTab({ id: 'a', path: 'a.json', documentId: 'a' })
-    const b = createFileTab({ id: 'b', path: 'b.json', documentId: 'b' })
+    const a = createFileTab({ id: 'a', path: 'a.json' })
+    const b = createFileTab({ id: 'b', path: 'b.json' })
     workspace.groupStore.restoreLayout(
       [{ id: 'pane', tabIds: ['a', 'b'], activeTabId: 'a' }],
       [a, b],

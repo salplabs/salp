@@ -1,3 +1,4 @@
+import type { Component } from 'solid-js'
 import type { CodeEditorHost, CodeEditorOptions } from '../codeEditor/types'
 type EditorPaneIdentity = {
   key: string
@@ -17,15 +18,15 @@ export type TextPane = EditorPaneIdentity & {
 export type PaneModel = object
 export type FeaturePane = EditorPaneIdentity & {
   type: 'feature'
-  renderer: string
+  /** From the definition of the editor. */
+  component: Component<{ model: PaneModel }>
   model: PaneModel
 }
-export type EditorPane =
-  | TextPane
-  | FeaturePane
-  | {
-      type: 'loading' | 'error'
-      key: string
-      message: string
-      retry?(): void
-    }
+/** What shows in place of an editor that still loads or did not open. */
+export type PaneStatus = {
+  type: 'loading' | 'error'
+  key: string
+  message: string
+  retry?(): void
+}
+export type EditorPane = TextPane | FeaturePane | PaneStatus

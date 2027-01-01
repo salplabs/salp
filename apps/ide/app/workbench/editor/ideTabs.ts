@@ -8,7 +8,7 @@ import type { GitTextureDiff } from '@salplabs/ide-runtime/protocol'
 // Module augmentation requires an interface; feature contracts provide its members.
 
 export interface ContributedEditorTabs {}
-type ContributedEditorTab = ContributedEditorTabs[keyof ContributedEditorTabs]
+type ContributedEditorTab = NonNullable<ContributedEditorTabs[keyof ContributedEditorTabs]>
 
 type IdeTabKind = 'file' | 'audio' | 'diff' | keyof ContributedEditorTabs
 
@@ -64,7 +64,7 @@ export interface IdeTabBase {
 export interface IdeFileTab extends IdeTabBase {
   kind: 'file'
   path: string
-  documentId: string
+  sourceDocument: true
 }
 
 export interface IdeMediaTab extends IdeTabBase {
@@ -91,7 +91,6 @@ type IdeFileTabInput = {
   readonly?: boolean
   id?: string
   path: string
-  documentId: string
   title?: string
   preview?: boolean
 }
@@ -142,7 +141,7 @@ export function createFileTab(input: IdeFileTabInput): IdeFileTab {
     id: input.id ?? createTabId(),
     kind: 'file',
     path: input.path,
-    documentId: input.documentId,
+    sourceDocument: true,
     title: input.title ?? titleFromPath(input.path),
     preview: input.preview ?? true
   }
@@ -178,9 +177,9 @@ export function createDiffTab(input: IdeDiffTabInput): IdeDiffTab {
   }
 }
 
-/** Tabs that edit a shared source document. */
-export type IdeSourceDocumentTab = Extract<IdeTab, { documentId: string }>
+/** Tabs that edit the document of their path, which other tabs can show too. */
+export type IdeSourceDocumentTab = Extract<IdeTab, { sourceDocument: true }>
 
 export function isSourceDocumentTab(tab: IdeTab | null | undefined): tab is IdeSourceDocumentTab {
-  return !!tab && 'documentId' in tab
+  return !!tab && 'sourceDocument' in tab
 }

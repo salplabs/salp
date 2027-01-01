@@ -1,18 +1,18 @@
-import { FileChangedError, hasUnsavedResourceChanges } from '@salplabs/ide-core/workspace'
+import { FileChangedError, hasUnsavedResourceChangesNow } from '@salplabs/ide-core/workspace'
 import type { AssetKind } from '@salplabs/asset-source'
 import { parseJsonc } from '@salplabs/ide-runtime/browser'
 import type { DiscardedEdits } from '~/workbench/resources/discardedEdits'
-import { validJsonSource } from '~/workbench/resources/parsedValue'
-import { documentPathSuffix } from '~/workbench/editor/documentIdentity'
-import { readSource } from '~/workbench/editor/sourceText'
-import { isEditableTab } from '~/workbench/editor/tabHost'
 import { mapConcurrent } from '@salplabs/task-queue'
 import { ensureProjectParentDirectories } from './projectAssetWriter'
 import { findStudioMoves, makeRoom, type FileSteps, type PathMove } from './studioFiles'
 import { dispatchWorkspaceMutations, type WorkspaceMutation } from './workspaceEvents'
 import { isNotFound } from '~/utils/notFound'
 import type { IdeDocuments } from '~/composables/useIdeDocuments'
-import type { ProjectOperation, CaptureFileChangeNotifications } from './projectOperation'
+import {
+  turnsOf,
+  type CaptureFileChangeNotifications,
+  type ProjectOperation
+} from './projectOperation'
 
 /**
  * Publishes file changes to the language server, previews, watch build, project index and Git
@@ -58,36 +58,49 @@ const unsavedChanges = (path: string) =>
   new Error(`${path} has unsaved changes. Save or revert them first.`)
 
 /**
- * Edits a JSON file and saves it, through the editor's document if the file is open. Throws if that
- * has unsaved changes.
+ * Edits a JSON file and saves it through its document, which is opened for that if the file is
+ * closed. Throws if the file has unsaved changes.
  */
 export async function editProjectJson(
   operation: ProjectOperation,
-  documents: Pick<IdeDocuments, 'getResource'>,
+  documents: Pick<IdeDocuments, 'getResource' | 'resources'>,
   path: string,
-  edit: (source: string, value: unknown) => string,
-  save: (file: { path: string; content: string; closedSource?: string }) => Promise<boolean>
+  edit: (source: string, value: unknown) => string
 ) {
   const target = await readForEdit(operation, documents, path)
-  const { resource, revision } = target
   const source = target.source!
   const content = edit(source, await operation.run(() => parseJsonc(source)))
-  const unsaved = () => resource?.snapshot().dirty === true
-  const isCurrent = () => target.isCurrent() && !unsaved()
   const failed = () => new Error(`Could not update ${path}. Check the open file and try again.`)
   if (!target.isCurrent()) throw failed()
   if (source === content) return
-  if (unsaved()) throw unsavedChanges(path)
-  let saved: boolean
-  if (resource) {
-    if (!(await resource.commit(content, { isCurrent }))) throw failed()
+  if (target.resource?.snapshot().dirty) throw unsavedChanges(path)
+  const handle = documents.resources.acquireDocument(path, { initialSource: source })
+  const document = handle.resource
+  try {
+    await document.flushEdits()
+    const { revision } = document.snapshot()
+    const isCurrent = () => {
+      const now = document.snapshot()
+      return (
+        operation.isCurrent() &&
+        now.revision === revision &&
+        now.source === source &&
+        !now.dirty &&
+        !now.sourceConflict
+      )
+    }
+    if (!(await document.commit(content, { isCurrent }))) throw failed()
     // Save exactly the committed revision, because the user can type while the commit is published.
-    saved = await operation.run(() => resource.save({ revision: revision! + 1, source: content }))
-  } else {
-    if (!validJsonSource(readSource(content).normalized)) throw failed()
-    saved = await operation.run(() => save({ path, content, closedSource: source }))
+    const expected = { revision: revision + 1, source: content }
+    if (!(await operation.run(() => document.save(expected))))
+      throw new Error(`Could not save ${path}.`)
+  } catch (cause) {
+    // Nobody would see that a file they haven't opened has unsaved changes.
+    if (!target.resource && handle.references() === 1) await document.revert().catch(() => false)
+    throw cause
+  } finally {
+    handle.release()
   }
-  if (!saved) throw new Error(`Could not save ${path}.`)
 }
 
 export function fileEvents(
@@ -107,7 +120,11 @@ export function fileEvents(
   }
   return {
     notify,
-    publish: (changes: WorkspaceMutation[]) => dispatchWorkspaceMutations(sinks, changes)
+    /** Calls a function for the changes when the session gets them, so that it can read new texts. */
+    publish: (changes: WorkspaceMutation[] | (() => WorkspaceMutation[])) =>
+      turnsOf(operation.project.session).enqueue(() =>
+        dispatchWorkspaceMutations(sinks, typeof changes === 'function' ? changes() : changes)
+      )
   }
 }
 
@@ -253,7 +270,7 @@ export function writeEntries(
     return controller.deletePath(path, {
       async removeOnDisk() {
         const unsaved = documents
-          .unsavedWithin(path)
+          .unsavedWithinNow(path)
           .find(resource => !discarded?.includes(resource))
         if (unsaved) throw unsavedChanges(unsaved.sourcePaths?.[0] ?? path)
         if (change.kind === 'remove') return fs.remove(path)
@@ -266,22 +283,7 @@ export function writeEntries(
       publishMutation: () => publish([{ kind: 'unlink', path }]),
       closeOpen() {
         assertCurrent()
-        for (const file of documents.groupStore.listDocuments()) {
-          if (documentPathSuffix(file.path, path) === null) continue
-          const unsaved = documents.unsavedWithin(file.path)
-          const isDiscarded =
-            unsaved.length > 0 && unsaved.every(resource => discarded?.includes(resource))
-          if (isDiscarded || !documents.hasDirtyResource(file.path)) documents.close(file.id)
-          // Its newer edits can be saved as a new file.
-          else documents.getResource(file.path)?.observeWrite(null)
-        }
-        // Images, structures and studios have tabs without a text document.
-        for (const tab of documents.groupStore.listTabs()) {
-          if (documentPathSuffix(tab.path, path) === null || !isEditableTab(tab)) continue
-          if (documents.unsavedWithin(tab.path).some(file => !discarded?.includes(file))) continue
-          documents.closeTab(tab.id)
-          void documents.tabHost.close(tab.id)
-        }
+        documents.closeDeleted(path, discarded)
       }
     })
   }
@@ -293,7 +295,7 @@ export function writeEntries(
   const check = (path: string) => {
     assertCurrent()
     for (const resource of documents.resources.forPath(path)) {
-      if (resource.kind === 'document' || hasUnsavedResourceChanges(resource))
+      if (resource.kind === 'document' || hasUnsavedResourceChangesNow(resource))
         throw new FileChangedError(path)
     }
   }
@@ -407,6 +409,6 @@ export function unsavedDocumentPaths(
   paths: Iterable<string>
 ): string[] {
   return [...new Set(paths)].filter(path =>
-    documents.resources.forPath(path).some(hasUnsavedResourceChanges)
+    documents.resources.forPath(path).some(hasUnsavedResourceChangesNow)
   )
 }

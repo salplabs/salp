@@ -76,11 +76,11 @@ export function useFeatureStudio(options: FeatureStudioOptions) {
   if (stopThumbnails) onCleanup(stopThumbnails)
   const vanilla = options.vanilla ?? settingsVanillaSource()
   const namespace = () => {
-    const project = options.workspace.currentProject()
+    const project = options.workspace.projectNow()
     return identifierSlug(options.projectNamespace() || project?.name || 'project') || 'project'
   }
   const planner = createLateFeaturePlanner({
-    project: options.workspace.currentProject,
+    project: options.workspace.projectNow,
     documents: options.documents,
     packRoots: options.packRoots,
     namespace,

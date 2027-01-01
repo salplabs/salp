@@ -13,11 +13,11 @@ Paths are relative to `apps/ide/app`, except `solid/`, which is in `apps/ide`.
 | A setting | `utils/idePreferences.ts`. Settings creates the control from the definition |
 | A sidebar pane | `utils/sidebarPanes.ts`, and a panel in `solid/panels/` |
 | A panel in an editor | `defineEditorPanels`. Change size and visibility through its layout controller |
-| A feature or studio | `solid/features/ideFeatures.ts` |
+| An editor | `solid/features/editors.ts`, and a folder for it in `solid/features/` |
 
 ## Add an editor
 
-Use the most similar editor as a template:
+The [Solid rules](solid-frontend.md#add-an-editor) describe the steps. Use the most similar editor as a template:
 
 - Flow edits a text file and shares its document and undo history with the code editor. It renders with [Catena](../packages/catena).
 - Texture edits a binary file.
@@ -43,7 +43,21 @@ The browser can ask for folder permission again after a reload, and the user can
 
 ## Workspace recovery
 
-The browser stores drafts in IndexedDB and replaces the recovery stores in a database upgrade. The desktop app uses the journal of the shell. Both keep one snapshot per window and reject unsupported records. A window can take over the drafts of another window if its writer lock is free and the revision still matches.
+`useWorkspaceRecovery.ts` stores unsaved work 200 ms after the last edit and brings it back when the project opens. Its state is `closed`, `restoring`, `failed`, `recording` or `stopped`. Stored work only changes while it is `recording`, so a failed restore can be repeated.
+
+Each window has its own copy of the unsaved work of a project and writes only that one. A copy has these parts:
+
+| Part | Written when |
+| --- | --- |
+| One draft per file | The file has another revision, or the version on disk that the draft is based on changed |
+| Layout: groups, tabs, open documents | It differs from the stored one |
+| View state per tab | It differs from the stored one |
+
+- **Closed windows:** a window takes over the copies of closed windows when it loads a project. They are locked first and deleted together with the first save, which stores everything.
+- **Drafts that can't be opened** stay stored until the user discards them.
+- **Browser:** the parts are separate records in IndexedDB. Large texts are split, so an edit writes only the pieces it touches.
+- **Desktop:** the shell keeps one journal per project, which is written as a whole if a part changed.
+- **Other versions:** older formats are deleted. Newer or unknown records are kept, and recovery reports an error.
 
 ## Minecraft connection
 

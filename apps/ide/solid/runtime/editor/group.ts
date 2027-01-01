@@ -15,8 +15,6 @@ import type {
 import type { TabGroupSection } from '../../../app/workbench/editor/tabGroups'
 import type { EditorCode, EditorGroupElements } from '~/workbench/editor/paneInput'
 import { shallowEqual } from '~/utils/shallowEqual'
-import { ideContributions } from '~/workbench/editor/ideCompositionStore'
-import type { IdeFeatureCatalog } from '~/workbench/editor/ideFeatureCatalog'
 import { AgentControllerKey } from '~/workbench/agent/agentKey'
 import type { EditorPane } from '~/workbench/editor/editorPane'
 import { THREAD_TONES } from '../../agent/threadTone'
@@ -31,7 +29,7 @@ export function createEditorGroup(
   api: ReturnType<typeof useSalpEditorGroup>,
   actions: { focus(): void; split(): void; selectTab(select: () => void): void }
 ) {
-  const tab = (id: string) => (props.currentTabs?.() ?? props.tabs).find(entry => entry.id === id)
+  const tab = (id: string) => (props.tabsNow?.() ?? props.tabs).find(entry => entry.id === id)
   /** A command for the tab with an id, as long as the tab is there. */
   const onTab =
     <Args extends unknown[]>(run: (tab: Tab, ...args: Args) => unknown) =>
@@ -63,7 +61,7 @@ export function createEditorGroup(
         .map(tab => tab.id)
     )
   const dirty = tabsThat(api.tabDirty)
-  const saving = tabsThat(tab => props.isSaving(api.tabDocumentId(tab)))
+  const saving = tabsThat(api.tabSaving)
   /** Lives as long as its tab is in the strip, so a change reaches only what shows it. */
   const createTab = (current: () => Tab, id: string, record: () => TabGroupSection['group']) => {
     // The strip holds the tabs themselves, which change in place. What they say is published.
@@ -84,7 +82,7 @@ export function createEditorGroup(
       /** What an agent thread needs. */
       status: createMemo(() => {
         const tab = entry()
-        const status = tab.kind === 'agent' && agent?.()?.state.statuses[tab.threadId]
+        const status = tab.kind === 'agent' && agent?.()?.states.statuses()[tab.threadId]
         return status
           ? {
               label: status.label,
@@ -123,16 +121,6 @@ export function createEditorGroup(
     { keyed: section => section.id }
   )
 
-  const registrations = createMemo(() => {
-    props.tabHost.definitionRevision()
-    return (
-      (props.tabHost.definitionRegistry as Partial<IdeFeatureCatalog> | null)?.paneRegistrations ??
-      ideContributions().paneRegistrations
-    )
-  })
-  const [registered, setRegistered] = createSignal(0)
-  createEffect(registrations, current => current.subscribe(() => setRegistered(count => count + 1)))
-
   const [elements, setElements] = createSignal<EditorGroupElements | null>(null)
   createEffect(elements, elements => {
     if (!elements) return
@@ -163,22 +151,16 @@ export function createEditorGroup(
     split: actions.split,
     fontSize: () => props.fontSize,
     /** `restoring`: saved tabs shown while the workspace restore loads them. */
-    kind: (): 'file' | 'feature' | 'unsupported' | 'empty' | 'restoring' => {
-      registered()
+    kind: (): 'file' | 'feature' | 'empty' | 'restoring' => {
       const current = api.activeTab()
       if (!current) return 'empty'
-      if (current.kind === 'file') return 'file'
-      return registrations().hasAdapter(current.kind) ? 'feature' : 'unsupported'
+      return current.kind === 'file' ? 'file' : 'feature'
     },
     /** What its active tab opens in, such as `file` or `agent`. */
     editor: () => api.activeTab()?.kind ?? null,
     pane,
     studios,
     code,
-    renderer: (id: string) => {
-      registered()
-      return registrations().renderer(id)
-    },
     /** Lends the group its elements until the returned function runs. */
     bind(next: EditorGroupElements) {
       setElements(() => next)

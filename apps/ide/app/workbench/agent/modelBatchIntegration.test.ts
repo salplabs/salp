@@ -1,6 +1,7 @@
 import { createSignal } from '@solidjs/signals'
 import { expect, it, vi } from 'vite-plus/test'
 import { IDE_TOOLS } from '@salplabs/agent-host/tools'
+import { agentToolkits } from '~/features/agentToolkits'
 import { createIdeDocuments } from '~/composables/useIdeDocuments'
 import { captureProjectOperation } from '~/utils/projectOperation'
 import type {
@@ -48,7 +49,8 @@ function draftOver(
     sidebarHost: {
       readText: async (path: string) => (files.has(path) ? await fs.readText(path) : null)
     },
-    languageService: { connection: createSignal({} as LanguageServerConnection)[0] }
+    languageService: { connection: createSignal({} as LanguageServerConnection)[0] },
+    toolkits: agentToolkits
   } as unknown as Parameters<typeof createIdeAgentWorkspace>[0])
   live.listFiles = async () => [...files.keys()]
   const lint = vi.fn(() => [])

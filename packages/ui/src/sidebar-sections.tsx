@@ -159,8 +159,8 @@ export function createSidebarSections(storageKey: string | (() => string)): Side
    * Reopened sections take back at least the minimum height from their open siblings.
    * Callers may open a section from an effect, so measure a one-off untracked snapshot.
    */
-  const reopen = (id: string) => untrack(() => reopenNow(id))
-  const reopenNow = (id: string) => {
+  const reopen = (id: string) => untrack(() => takeSpace(id))
+  const takeSpace = (id: string) => {
     const entry = entries().find(item => item.id === id)
     const stored = state.weights[id]
     if (!entry || entry.fit() || isOpen(id, entry.defaultOpen?.() ?? true)) return

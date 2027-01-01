@@ -1,3 +1,4 @@
+import { savesText } from '../../../test/savedFiles'
 import { EditorGroupStore } from '~/workbench/editor/ideGroups'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { createDocumentResource } from '~/workbench/resources/editorResources'
@@ -15,8 +16,11 @@ import { createFileTab } from '~/workbench/editor/ideTabs'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import { resolveBedrockFileType } from '~/utils/bedrockFileTypes'
 import { createParticleEditTab, createParticlePreviewTab } from './particleContracts'
-import { particleFileOpeners } from './particleFileOpeners'
-import { serverPreviewFileOpeners } from '../serverPreview/serverPreviewFileOpeners'
+import { particleEditFileOpener } from './particleFileOpeners'
+import {
+  serverBlockFileOpener,
+  serverEntityFileOpener
+} from '../serverPreview/serverPreviewFileOpeners'
 
 vi.mock('~/utils/bedrockFileTypes', () => ({
   resolveBedrockFileType: vi.fn(),
@@ -32,23 +36,27 @@ describe('Particle source ownership', () => {
       resources: new EditorResourceRegistry({
         parseJsonc: JSON.parse,
         readExternalText: async () => '{}',
-        saveText: async (path, source) => {
+        saveText: savesText(async (path, source) => {
           writes.push([path, source])
-        }
+        })
       })
     })
     const editorTab = createParticleEditTab({ id: 'editor', path: 'RP/particles/a.json' })
     const previewTab = createParticlePreviewTab({ id: 'preview', path: editorTab.path })
+    const textTab = createFileTab({ path: editorTab.path })
+    host.configureTabs(() => [editorTab, previewTab, textTab])
     const editor = host.acquire(editorTab)
     const preview = host.acquire(previewTab)
     const source = editor.resources[0] as DocumentResource
     await source.flush()
     expect(preview.resources[0]).toBe(source)
     expect(preview.resources[1]).toBe(editor.resources[1])
-    const text = host.acquire(createFileTab({ path: editorTab.path, documentId: 'text' }))
+    const text = host.acquire(textTab)
     expect(text.resources[0]).toBe(source)
     await source.commit('{"edited":true}')
-    expect(host.hasExclusiveDirtyResources(editorTab.id)).toBe(false)
+    expect(host.dirtyCloseFiles([editorTab.id])).toEqual([])
+    // The preview shows the edit but can't save it.
+    expect(host.dirtyCloseFiles([editorTab.id, textTab.id])).toEqual([editorTab.path])
 
     host.remapPaths('RP/particles/a.json', 'RP/particles/renamed.json', () => {
       editorTab.path = 'RP/particles/renamed.json'
@@ -78,9 +86,9 @@ describe('Particle source ownership', () => {
 })
 
 const asyncOpeners = [
-  [particleFileOpeners[1]!, 'particle', 'RP/particles/a.json'],
-  [serverPreviewFileOpeners[0]!, 'entity', 'BP/entities/a.json'],
-  [serverPreviewFileOpeners[1]!, 'block', 'BP/blocks/a.json']
+  [particleEditFileOpener, 'particle', 'RP/particles/a.json'],
+  [serverEntityFileOpener, 'entity', 'BP/entities/a.json'],
+  [serverBlockFileOpener, 'block', 'BP/blocks/a.json']
 ] as const
 
 it.each(asyncOpeners)(
@@ -214,14 +222,13 @@ describe('Particle and coordinate preview lifecycle', () => {
     })
 
     workspace.closeTab(particle.tab.id)
-    expect(workspace.getByPath('RP/particles/spark.json')).toBeUndefined()
+    expect(workspace.getResource('RP/particles/spark.json')).toBeUndefined()
   })
 
   it('does not expose shared source history from a read-only preview tab', async () => {
     const registry = createEditorDefinitionRegistry()
     registry.register({
-      type: 'particle-preview',
-      getProps: () => ({}),
+      kind: 'particle-preview',
       createViewState: () => ({}),
       actionAdapter: {
         getState: () => null,

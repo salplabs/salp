@@ -1,5 +1,5 @@
+import { createProjectLifetime } from '~/utils/projectOperation'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import { createMemo } from 'solid-js'
 import { expect, it, vi } from 'vitest'
 import { createIdeDocuments } from '~/composables/useIdeDocuments'
 import { createLifetime } from '~/runtime/owner'
@@ -20,24 +20,25 @@ it('retires captured bookmark writes before the next project publishes its tabs'
     fs: { exists: async () => true, writeText }
   } as unknown as OpenedProject
   let current = first
+  const workspace = {
+    project: () => first,
+    projectNow: () => current,
+    subscribeProjectChange: () => () => {}
+  }
+  const lifetime = createProjectLifetime(workspace, documents)
   try {
     scope.run(() =>
       createSavedGroups({
-        documents,
-        workspace: {
-          project: createMemo(() => first),
-          currentProject: () => current,
-          subscribeProjectChange: () => () => {}
-        },
+        project: { workspace: workspace as never, documents, lifetime },
         syncMode: () => 'live',
         refreshGitStatus: vi.fn()
       })
     )
     const options = vi.mocked(useSavedTabGroups).mock.calls[0]![0]
-    const before = options.currentOwner!()
+    const before = options.ownerNow!()
     const io = options.io()!
     current = { ...first, id: 'two' }
-    expect(options.currentOwner!()).not.toBe(before)
+    expect(options.ownerNow!()).not.toBe(before)
     await expect(io.write('old bookmark')).rejects.toThrow('stale')
     expect(writeText).not.toHaveBeenCalled()
   } finally {

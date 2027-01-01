@@ -1,4 +1,4 @@
-import { hasUnsavedResourceChanges, type TransactionResource } from '@salplabs/ide-core/workspace'
+import { hasUnsavedResourceChangesNow } from '@salplabs/ide-core/workspace'
 import { isReadonlyResourcePath, retainReadonlyResourcePath } from '../resources/resourceAccess'
 import { createEffect, createSignal, runWithOwner, onCleanup } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
@@ -17,11 +17,7 @@ import {
   type SerializedEditorTab
 } from './editorTabRecovery'
 import { EditorResourceRegistry, type EditorResourceHandle } from '../resources/editorResourceStore'
-import type {
-  AnyEditorResource,
-  DocumentResource,
-  DocumentStart
-} from '../resources/editorResources'
+import type { AnyEditorResource, DocumentResource } from '../resources/editorResources'
 import { DiscardedEdits } from '../resources/discardedEdits'
 import { historyControllerFor } from '../resources/editorResources'
 import { releaseAll } from '../resources/resourceOwnership'
@@ -31,8 +27,7 @@ export type TabInstance = EditorSession
 
 function tabIdentity(tab: IdeTab): string {
   if (tab.lifecycle) return tab.lifecycle.identity(tab)
-  if (isSourceDocumentTab(tab))
-    return `${tab.kind}:${normalizeDocumentPath(tab.path)}:${tab.documentId}`
+  if (isSourceDocumentTab(tab)) return `${tab.kind}:${normalizeDocumentPath(tab.path)}`
   switch (tab.kind) {
     case 'audio':
       return `${tab.kind}:${normalizeDocumentPath(tab.path)}:${tab.mime}`
@@ -45,21 +40,26 @@ function tabIdentity(tab: IdeTab): string {
   throw new Error(`Editor tab ${tab.kind} has no lifecycle identity.`)
 }
 
-function ownedPaths(resource: AnyEditorResource): readonly string[] {
-  return [...(resource.sourcePaths ?? []), ...(resource.heldPaths ?? [])]
-}
-
 export function isEditableTab(tab: IdeTab): boolean {
   if (tab.readonly || isReadonlyResourcePath(tab.path)) return false
   return isSourceDocumentTab(tab) || tab.lifecycle?.editable === true
 }
 
-/** Another file can still undo an edit they share. The registry disposes the resource after that. */
-function sharesUndo(resource: AnyEditorResource): boolean {
-  const member = resource as AnyEditorResource & Partial<TransactionResource>
-  return (['undo', 'redo'] as const).some(direction =>
-    member.transactionEntries?.(direction).some(({ members }) => members.size > 1)
-  )
+/** Collections consist of other resources. Everything else stands for its own files. */
+const isCollection = (resource: AnyEditorResource) => resource.kind === 'collection'
+
+const collectionsFirst = (left: AnyEditorResource, right: AnyEditorResource) =>
+  Number(isCollection(right)) - Number(isCollection(left))
+
+type TabSession = {
+  instance: TabInstance
+  handles: readonly EditorResourceHandle<AnyEditorResource>[]
+}
+
+/** What the host has for an open tab. The group store owns the tab itself. */
+type TabSlot = {
+  /** Missing while the editor loads. */
+  session: TabSession | null
 }
 
 /**
@@ -78,17 +78,11 @@ export class TabHost {
   private registryGeneration = 0
   private pathRemapDepth = 0
   private adoptingReadonly = false
-  private readonly tabGenerations = new Map<string, number>()
   private tabs: () => readonly IdeTab[] = () => []
   private pinConfiguredTab?: (tabId: string) => void
-  private readonly documentEdits = new Map<string, () => void>()
-  private readonly instances = new Map<string, TabInstance>()
-  private readonly documentResources = new Map<string, EditorResourceHandle<DocumentResource>>()
+  private readonly slots = new Map<string, TabSlot>()
+  /** Closed tabs whose files still finish their work. */
   private readonly closing = new Map<string, Promise<void>>()
-  private readonly sessionHandles = new Map<
-    string,
-    Array<EditorResourceHandle<AnyEditorResource>>
-  >()
   private readonly recoveredTabReleases = new WeakMap<IdeTab, () => void>()
 
   constructor(options?: {
@@ -99,6 +93,34 @@ export class TabHost {
     this.registry = options?.registry ?? null
     this.state = options?.state ?? new TabStateStore()
     this.resources = options?.resources ?? new EditorResourceRegistry()
+    this.resources.onEdit = document => this.pinViewsOf(document)
+    this.resources.openPaths = () =>
+      this.tabs()
+        .filter(tab => !this.sessionOf(tab.id))
+        .flatMap(tab => this.sourcePaths(tab))
+    this.lifetime.run(() =>
+      createEffect(this.resources.unsaved, unsaved => {
+        for (const resource of unsaved) this.pinViewsOf(resource)
+      })
+    )
+  }
+
+  private slot(tabId: string): TabSlot {
+    let slot = this.slots.get(tabId)
+    if (!slot) this.slots.set(tabId, (slot = { session: null }))
+    return slot
+  }
+
+  private sessionOf(tabId: string): TabInstance | undefined {
+    return this.slots.get(tabId)?.session?.instance
+  }
+
+  private sessions(): TabInstance[] {
+    return [...this.slots.values()].flatMap(({ session }) => session?.instance ?? [])
+  }
+
+  private tab(tabId: string): IdeTab | undefined {
+    return this.sessionOf(tabId)?.tab ?? this.tabs().find(tab => tab.id === tabId)
   }
 
   get definitionRegistry(): EditorDefinitionRegistry | null {
@@ -111,19 +133,13 @@ export class TabHost {
   }
 
   /** Runs for every edit, so it leaves at the flag that nearly all tabs have already lost. */
-  private pinResourceViews(resource: AnyEditorResource): void {
-    for (const tab of this.tabs()) if (tab.preview) this.pinResourceView(tab, resource)
-    for (const { tab } of this.instances.values())
-      if (tab.preview) this.pinResourceView(tab, resource)
+  private pinViewsOf(resource: AnyEditorResource): void {
+    for (const tab of this.tabs()) if (tab.preview) this.pinViewOf(tab, resource)
+    for (const { tab } of this.sessions()) if (tab.preview) this.pinViewOf(tab, resource)
   }
 
-  private pinResourceView(tab: IdeTab, resource: AnyEditorResource): void {
-    if (!isEditableTab(tab)) return
-    if (
-      !this.instances.get(tab.id)?.resources.includes(resource) &&
-      !this.dormantResources(tab).includes(resource)
-    )
-      return
+  private pinViewOf(tab: IdeTab, resource: AnyEditorResource): void {
+    if (!isEditableTab(tab) || !this.resourcesOf(tab).includes(resource)) return
     // Before the flag changes, so that the layout notices.
     this.pinConfiguredTab?.(tab.id)
     tab.preview = false
@@ -137,7 +153,7 @@ export class TabHost {
   }
 
   hasDefinition(kind: IdeTab['kind']): boolean {
-    return this.registry?.list().some(definition => definition.type === kind) ?? false
+    return this.registry?.list().some(definition => definition.kind === kind) ?? false
   }
 
   /** Whether `acquire` works at once, without `prepare`. */
@@ -148,20 +164,17 @@ export class TabHost {
   async prepare(tab: IdeTab): Promise<() => boolean> {
     const registry = this.registry
     const generation = this.registryGeneration
-    const tabGeneration = this.tabGenerations.get(tab.id) ?? 0
+    const slot = this.slot(tab.id)
     if (!registry) throw new Error('Editor registry is not configured.')
     await registry.ensure?.(tab.kind)
     await tab.readAgain?.(tab)
     if (generation !== this.registryGeneration)
       throw new Error('Editor workspace changed while loading.')
-    if (tabGeneration !== (this.tabGenerations.get(tab.id) ?? 0))
-      throw new Error('Editor tab closed while loading.')
+    if (this.slots.get(tab.id) !== slot) throw new Error('Editor tab closed while loading.')
     registry.get(tab.kind)
     // Recheck at session creation too: close can run between promise resolution
     // and the pane's continuation, after the checks above have completed.
-    return () =>
-      generation === this.registryGeneration &&
-      tabGeneration === (this.tabGenerations.get(tab.id) ?? 0)
+    return () => generation === this.registryGeneration && this.slots.get(tab.id) === slot
   }
 
   private releaseRecoveredTab(tab: IdeTab, recovery?: EditorTabRecovery): void {
@@ -182,7 +195,7 @@ export class TabHost {
   releaseRecoveryTab(tab: IdeTab): void {
     const retained = this.recoveredTabReleases.get(tab)
     if (retained) return retained()
-    const recovery = this.registry?.list().find(entry => entry.type === tab.kind)?.recovery
+    const recovery = this.registry?.list().find(entry => entry.kind === tab.kind)?.recovery
     this.releaseRecoveredTab(tab, recovery)
   }
 
@@ -194,7 +207,7 @@ export class TabHost {
     if (!this.hasDefinition(tab.kind)) await registry.ensure?.(tab.kind)
     if (registry !== this.registry || generation !== this.registryGeneration)
       throw new Error('Editor metadata request is stale.')
-    const definition = registry.list().find(entry => entry.type === tab.kind)
+    const definition = registry.list().find(entry => entry.kind === tab.kind)
     if (!definition?.recovery)
       throw new Error(`The ${tab.kind} view cannot be saved in a tab group.`)
     const descriptor = portableEditorTab({
@@ -222,7 +235,7 @@ export class TabHost {
     if (!this.hasDefinition(serialized.kind as IdeTab['kind']))
       await registry.ensure?.(serialized.kind as IdeTab['kind'])
     if (!current()) return null
-    const definition = registry.list().find(entry => entry.type === serialized.kind)
+    const definition = registry.list().find(entry => entry.kind === serialized.kind)
     const tab = await definition?.recovery?.restoreTab(serialized, context)
     if (!tab) return null
     if (serialized.readonly === true) tab.readonly = true
@@ -261,33 +274,10 @@ export class TabHost {
     return null
   }
 
-  /** Keep a background source alive until its owning document closes. */
-  retainDocumentResource(
-    documentId: string,
-    path: string,
-    start?: DocumentStart
-  ): DocumentResource {
-    const existing = this.documentResources.get(documentId)
-    if (existing) return existing.resource
-    const handle = this.resources.acquireDocument(path, start)
-    this.documentResources.set(documentId, handle)
-    const { resource } = handle
-    const stop = resource.subscribeEdits?.(() => this.pinResourceViews(resource))
-    if (stop) this.documentEdits.set(documentId, stop)
-    return resource
-  }
-
-  releaseDocumentResource(documentId: string): void {
-    this.documentEdits.get(documentId)?.()
-    this.documentEdits.delete(documentId)
-    this.documentResources.get(documentId)?.release()
-    this.documentResources.delete(documentId)
-  }
-
   sourcePaths(tab: IdeTab): readonly string[] {
     if (tab.lifecycle?.retainsSource === false) return []
     const paths =
-      this.instances.get(tab.id)?.resources.flatMap(resource => resource.sourcePaths ?? []) ?? []
+      this.sessionOf(tab.id)?.resources.flatMap(resource => resource.sourcePaths ?? []) ?? []
     return [
       ...new Set([tab.path, ...(paths.length ? paths : (tab.lifecycle?.sourcePaths?.(tab) ?? []))])
     ]
@@ -296,16 +286,15 @@ export class TabHost {
   /** Every file whose drafts this tab owns, linked files it does not represent included. */
   ownedPaths(tab: IdeTab): readonly string[] {
     const held =
-      this.instances.get(tab.id)?.resources.flatMap(resource => resource.heldPaths ?? []) ?? []
+      this.sessionOf(tab.id)?.resources.flatMap(resource => resource.heldPaths ?? []) ?? []
     return [...new Set([...this.sourcePaths(tab), ...held])]
   }
 
   /** Navigation can represent related files without changing canonical save ownership. */
   representedPaths(tab: IdeTab): readonly string[] {
     const related =
-      this.instances
-        .get(tab.id)
-        ?.resources.flatMap(resource => resource.navigationPaths?.() ?? []) ?? []
+      this.sessionOf(tab.id)?.resources.flatMap(resource => resource.navigationPaths?.() ?? []) ??
+      []
     return [
       ...new Set(
         [
@@ -328,7 +317,7 @@ export class TabHost {
       for (const resource of this.resources.list()) resource.remapPath?.(from, to)
       remapTabs()
       this.state.movePlaces(from, to)
-      for (const session of this.instances.values()) {
+      for (const session of this.sessions()) {
         if (adoptReadonly || session.tab.lifecycle?.retainOnRename)
           session.identity = tabIdentity(session.tab)
       }
@@ -350,7 +339,7 @@ export class TabHost {
   /** A renamed file keeps its state for the next session. Anything else starts afresh. */
   private dropState(old: TabInstance, tab: IdeTab): void {
     const document = isSourceDocumentTab(tab) && this.resources.documentAt(tab.path)
-    if (document && old.definition.type === tab.kind && old.resources.includes(document))
+    if (document && old.definition.kind === tab.kind && old.resources.includes(document))
       this.state.handOver(tab.id)
     else this.state.remove(tab.id)
   }
@@ -361,7 +350,8 @@ export class TabHost {
 
   acquire(tab: IdeTab): TabInstance {
     if (tab.readAgain) throw new Error(`${tab.path} has not been read yet.`)
-    const existing = this.instances.get(tab.id)
+    const slot = this.slot(tab.id)
+    const existing = slot.session?.instance
     const identity = tabIdentity(tab)
     // Reactive callers may supply a new proxy for the same logical tab. Object
     // identity is therefore not a safe lifetime boundary. Conversely, the
@@ -369,7 +359,7 @@ export class TabHost {
     // must dispose the old controller and reset its view state.
     if (existing && (existing.identity === identity || this.retainsDuringRename(tab))) {
       existing.tab = tab
-      if (this.isDirty(tab.id)) tab.preview = false
+      if (this.isDirtyNow(tab.id)) tab.preview = false
       return existing
     }
     const definitionRegistry = this.registry
@@ -430,7 +420,6 @@ export class TabHost {
               | undefined
           )
         : undefined
-    let stopDirtyWatch: (() => void) | undefined
     const instance: TabInstance = {
       tab,
       identity,
@@ -448,244 +437,146 @@ export class TabHost {
       dispose: () => {
         if (disposed) return
         disposed = true
-        try {
-          releaseAll([
-            { release: () => stopDirtyWatch?.() },
-            ...resourceHandles,
-            { release: () => owner.dispose() }
-          ])
-        } finally {
-          if (this.instances.get(tab.id) === instance) this.instances.delete(tab.id)
-          this.sessionHandles.delete(tab.id)
-        }
+        // First, because a tab without a session keeps what it shows open.
+        if (slot.session?.instance === instance) slot.session = null
+        releaseAll([...resourceHandles, { release: () => owner.dispose() }])
       }
     }
-    this.instances.set(tab.id, instance)
-    this.sessionHandles.set(tab.id, resourceHandles)
-    if (isEditableTab(tab)) {
-      // Pin at command admission, before parsing or native publication can yield.
-      const documents = resources.filter(
-        resource => resource.kind === 'document'
-      ) as DocumentResource[]
-      const subscriptions = documents.flatMap(resource =>
-        resource.subscribeEdits
-          ? [
-              resource.subscribeEdits(() => {
-                if (!disposed) this.pinResourceViews(resource)
-              })
-            ]
-          : []
-      )
-      if (documents.some(resource => hasUnsavedResourceChanges(resource)))
-        instance.tab.preview = false
-      // Non-text controllers retain their existing projection until their native slice.
-      const legacy = resources.filter(resource => resource.kind !== 'document')
-      const legacyLifetime = legacy.length ? owner.run(() => createLifetime()) : null
-      legacyLifetime?.run(() =>
-        createEffect(
-          () => legacy.some(resource => resource.dirty.value),
-          dirty => {
-            if (dirty) instance.tab.preview = false
-          }
-        )
-      )
-      stopDirtyWatch = () => {
-        for (const unsubscribe of subscriptions) unsubscribe()
-        legacyLifetime?.dispose()
-      }
-    }
+    slot.session = { instance, handles: resourceHandles }
+    if (this.isDirtyNow(tab.id)) tab.preview = false
     return instance
   }
 
-  /** Whether an editable tab currently owns at least one dirty resource. */
-  isDirty(tabId: string): boolean {
-    const instance = this.instances.get(tabId)
-    const tab = instance?.tab ?? this.tabs().find(tab => tab.id === tabId)
-    if (!tab || !isEditableTab(tab)) return false
-    return (instance?.resources ?? this.dormantResources(tab)).some(
-      resource => hasTrackedResourceWork(resource) || hasUnsavedResourceChanges(resource)
+  /** The resources of a tab's session, or what other tabs have open of its files. */
+  private resourcesOf(tab: IdeTab): readonly AnyEditorResource[] {
+    return (
+      this.sessionOf(tab.id)?.resources ?? [
+        ...new Set(this.sourcePaths(tab).flatMap(path => this.resources.forPath(path)))
+      ]
+    )
+  }
+
+  private editableResources(tabId: string): readonly AnyEditorResource[] {
+    const tab = this.tab(tabId)
+    return tab && isEditableTab(tab) ? this.resourcesOf(tab) : []
+  }
+
+  /** Whether a file of the tab has unsaved changes, for commands. */
+  isDirtyNow(tabId: string): boolean {
+    return this.editableResources(tabId).some(
+      resource => hasTrackedResourceWork(resource) || hasUnsavedResourceChangesNow(resource)
     )
   }
 
   /** The tab's text files with unsaved edits, those its studio changes beside its own included. */
   unsavedDocuments(tabId: string): DocumentResource[] {
-    const tab = this.tabs().find(tab => tab.id === tabId)
-    const resources =
-      this.instances.get(tabId)?.resources ??
-      (tab && isEditableTab(tab) ? this.dormantResources(tab) : [])
-    const documents = resources
-      .flatMap(resource => [...(resource.sourcePaths ?? []), ...(resource.heldPaths ?? [])])
-      .flatMap(path => this.resources.forPath(path))
+    const documents = this.editableResources(tabId)
+      .flatMap(resource => this.withFiles(resource))
       .filter(
         (resource): resource is DocumentResource =>
-          resource.kind === 'document' && hasUnsavedResourceChanges(resource)
+          resource.kind === 'document' && hasUnsavedResourceChangesNow(resource)
       )
     return [...new Set(documents)]
   }
 
-  /** Native dirty publication for UI; command admission must keep using isDirty(). */
-  readDirty(tabId: string): boolean {
+  /** `isDirtyNow` for components, which follow it. */
+  isDirty(tabId: string): boolean {
     const { unsaved, unsavedPaths, read } = this.resources
     if (!unsaved().size) return false
     // A tab may get its session later, with files that were unsaved before.
     read()
-    const instance = this.instances.get(tabId)
-    const tab = instance?.tab ?? this.tabs().find(tab => tab.id === tabId)
+    const instance = this.sessionOf(tabId)
+    const tab = this.tab(tabId)
     if (!tab || !isEditableTab(tab)) return false
     return instance
       ? instance.resources.some(resource => unsaved().has(resource))
       : this.sourcePaths(tab).some(path => unsavedPaths[normalizeDocumentPath(path)])
   }
 
-  /** Cold tab paths still identify already-live canonical resources. */
-  private dormantResources(tab: IdeTab): AnyEditorResource[] {
-    return [...new Set(this.sourcePaths(tab).flatMap(path => this.resources.forPath(path)))]
+  /** The files at a path, without collections that have it among others. */
+  private filesAt(paths: readonly string[]): AnyEditorResource[] {
+    return paths.flatMap(path => this.resources.forPath(path)).filter(file => !isCollection(file))
+  }
+
+  /** A resource and the files that it keeps open, which are not always all of its `sourcePaths`. */
+  private withFiles(resource: AnyEditorResource): AnyEditorResource[] {
+    return [resource, ...(resource.members?.() ?? []), ...this.filesAt(resource.heldPaths ?? [])]
+  }
+
+  /** What these tabs can save. A tab without a session gets all of its files with the session. */
+  private heldBy(tabs: readonly IdeTab[]): Set<AnyEditorResource> {
+    return new Set(
+      tabs
+        .filter(isEditableTab)
+        .flatMap(
+          tab =>
+            this.sessionOf(tab.id)?.resources.flatMap(resource => this.withFiles(resource)) ??
+            this.filesAt(this.sourcePaths(tab))
+        )
+    )
+  }
+
+  /** What the other tabs still have when `closing` are gone. */
+  private keptWithout(closing: ReadonlySet<string>): Set<AnyEditorResource> {
+    return this.heldBy(this.tabs().filter(tab => !closing.has(tab.id)))
   }
 
   /**
-   * True when this tab is the last view of at least one dirty resource.
-   * Shared views must close without prompting or discarding sibling edits.
+   * Unsaved resources that only these tabs can save. A preview may still show one of them.
+   * Collections come before their files.
    */
-  hasExclusiveDirtyResources(tabId: string): boolean {
-    return this.closingResources([tabId]).length > 0
-  }
-
-  /** The files that other tabs still show when `closing` are gone. */
-  private outsideResources(closing: ReadonlySet<string>): Set<AnyEditorResource> {
-    const outside = this.tabs().filter(tab => !closing.has(tab.id) && isEditableTab(tab))
-    const canonicalLeaves = (paths: readonly string[]) =>
-      [...new Set(paths.flatMap(path => this.resources.forPath(path)))].filter(
-        resource => resource.kind === 'document' || resource.kind === 'binary'
-      )
-    const outsideResources = new Set<AnyEditorResource>()
-    for (const tab of outside) {
-      const instance = this.instances.get(tab.id)
-      if (instance)
-        for (const resource of instance.resources) {
-          outsideResources.add(resource)
-          // Composite sessions retain their child handles internally. Their
-          // surviving view protects every child, even if no source pane mounted.
-          for (const child of canonicalLeaves(ownedPaths(resource))) outsideResources.add(child)
-        }
-      // A cold source view only owns its declared authored paths. Expanding
-      // every composite indexed at that path would protect unrelated siblings.
-      const declaredPaths = new Set(this.sourcePaths(tab).map(normalizeDocumentPath))
-      for (const resource of canonicalLeaves([...declaredPaths])) outsideResources.add(resource)
-      if (!instance)
-        for (const resource of this.dormantResources(tab)) {
-          const fullyRepresented =
-            resource.sourcePaths?.length &&
-            resource.sourcePaths.every(path => declaredPaths.has(normalizeDocumentPath(path)))
-          const sameView = [...closing].some(id => {
-            const owner = this.instances.get(id)?.tab ?? this.tabs().find(tab => tab.id === id)
-            return owner && tabIdentity(owner) === tabIdentity(tab)
-          })
-          if (fullyRepresented || sameView) {
-            outsideResources.add(resource)
-            for (const child of canonicalLeaves(ownedPaths(resource))) outsideResources.add(child)
-          }
-        }
-    }
-    return outsideResources
-  }
-
-  /** Treat all retiring views as one owner when determining whether drafts survive. */
-  private closingResources(tabIds: readonly string[]): AnyEditorResource[] {
+  private lostWith(tabIds: readonly string[]): AnyEditorResource[] {
     const closing = new Set(tabIds)
-    const resources = new Set<AnyEditorResource>()
-    for (const id of closing) {
-      const instance = this.instances.get(id)
-      const tab = instance?.tab ?? this.tabs().find(tab => tab.id === id)
-      if (tab && isEditableTab(tab))
-        for (const resource of instance?.resources ?? this.dormantResources(tab))
-          resources.add(resource)
-    }
-    const outsideResources = this.outsideResources(closing)
-    const candidates = new Set<AnyEditorResource>()
-    for (const resource of resources) {
-      const leaves =
-        resource.kind === 'collection'
-          ? [...new Set(ownedPaths(resource).flatMap(path => this.resources.forPath(path)))].filter(
-              child => child !== resource && (child.kind === 'document' || child.kind === 'binary')
-            )
-          : []
-      // A composite's revert can affect every child. If any child remains with
-      // an outside view, persist only its exclusive canonical siblings.
-      if (
-        outsideResources.has(resource) ||
-        leaves.some(child => hasUnsavedResourceChanges(child) && outsideResources.has(child))
-      ) {
-        for (const child of leaves) if (!outsideResources.has(child)) candidates.add(child)
-      } else candidates.add(resource)
-    }
-    return [...candidates].filter(resource => {
-      if (!hasUnsavedResourceChanges(resource) || outsideResources.has(resource)) return false
-      const handle = [...closing]
-        .flatMap(id => this.sessionHandles.get(id) ?? [])
-        .find(handle => handle.resource === resource)
-      if (!handle) return true
-      let references = [...closing]
-        .flatMap(id => this.sessionHandles.get(id) ?? [])
-        .filter(handle => handle.resource === resource).length
-      for (const background of this.documentResources.values())
-        if (background.resource === resource) references++
-      return handle.references() <= references
-    })
+    const kept = this.keptWithout(closing)
+    return [...this.heldBy([...closing].flatMap(id => this.tab(id) ?? []))]
+      .filter(
+        resource =>
+          !kept.has(resource) &&
+          hasUnsavedResourceChangesNow(resource) &&
+          // Saving or discarding a collection includes all of its files. If another tab keeps one,
+          // only the others count, each on its own.
+          !(isCollection(resource) && this.unsavedFiles(resource).some(file => kept.has(file)))
+      )
+      .sort(collectionsFirst)
   }
 
-  /** Canonical paths, counted once even when several closing views share them. */
+  private unsavedFiles(collection: AnyEditorResource): readonly AnyEditorResource[] {
+    return collection.members?.().filter(hasUnsavedResourceChangesNow) ?? []
+  }
+
+  /** The files with changes that closing a tab loses. */
+  lostFiles(tabId: string): AnyEditorResource[] {
+    return this.lostWith([tabId]).filter(file => !isCollection(file))
+  }
+
+  /** The files with changes that closing these tabs loses. */
   dirtyCloseFiles(tabIds: readonly string[]): string[] {
-    const paths = new Set<string>()
-    for (const resource of this.closingResources(tabIds)) {
-      const owned =
-        resource.kind === 'collection' ? ownedPaths(resource) : (resource.sourcePaths ?? [])
-      const represented = owned.length
-        ? owned
-        : tabIds.flatMap(id => {
-            const tab = this.instances.get(id)?.tab ?? this.tabs().find(tab => tab.id === id)
-            return tab &&
-              (this.instances.get(id)?.resources ?? this.dormantResources(tab)).includes(resource)
-              ? [tab.path]
-              : []
-          })
-      // Composite resources aggregate child dirtiness; count the dirty authored
-      // documents rather than every clean source indexed by the composite.
-      const leaves =
-        resource.kind === 'collection'
-          ? represented
-              .flatMap(path => this.resources.forPath(path))
-              .filter(
-                child =>
-                  child !== resource &&
-                  (child.kind === 'document' || child.kind === 'binary') &&
-                  hasUnsavedResourceChanges(child)
-              )
-          : []
-      for (const path of leaves.length
-        ? leaves.flatMap(child => child.sourcePaths ?? [])
-        : represented)
-        paths.add(normalizeDocumentPath(path))
-    }
-    return [...paths]
+    const paths = this.lostWith(tabIds).flatMap(resource => {
+      const files = isCollection(resource) ? this.unsavedFiles(resource) : []
+      const owned = files.length
+        ? files.flatMap(file => file.sourcePaths ?? [])
+        : (resource.sourcePaths ?? [])
+      if (owned.length) return owned
+      return tabIds.flatMap(id => {
+        const tab = this.tab(id)
+        return tab && this.resourcesOf(tab).includes(resource) ? [tab.path] : []
+      })
+    })
+    return [...new Set(paths.map(normalizeDocumentPath))]
   }
 
   async saveTabs(tabIds: readonly string[]): Promise<boolean> {
-    const resources = this.closingResources(tabIds).sort(
-      (left, right) => Number(right.kind === 'collection') - Number(left.kind === 'collection')
-    )
-    await this.resources.save(resources)
-    return this.closingResources(tabIds).length === 0
+    await this.resources.save(this.lostWith(tabIds))
+    return this.lostWith(tabIds).length === 0
   }
 
   async discardTabs(tabIds: readonly string[]): Promise<boolean> {
     let discarded = true
-    const kept = this.outsideResources(new Set(tabIds))
-    const resources = this.closingResources(tabIds).sort(
-      (left, right) => Number(right.kind === 'collection') - Number(left.kind === 'collection')
-    )
-    const approved = new DiscardedEdits(resources)
-    for (const resource of resources) {
-      if (!hasUnsavedResourceChanges(resource)) continue
+    const lost = this.lostWith(tabIds)
+    const kept = this.keptWithout(new Set(tabIds))
+    const approved = new DiscardedEdits(lost)
+    for (const resource of lost) {
+      if (!hasUnsavedResourceChangesNow(resource)) continue
       // Someone can edit a file while the ones before it are read again.
       if (!approved.includes(resource) || !(await this.resources.discard([resource], kept)))
         discarded = false
@@ -694,7 +585,7 @@ export class TabHost {
   }
 
   get(tabId: string, tab?: IdeTab): TabInstance | undefined {
-    const instance = this.instances.get(tabId)
+    const instance = this.sessionOf(tabId)
     if (
       !instance ||
       !tab ||
@@ -722,79 +613,59 @@ export class TabHost {
    * Concurrent closes for the same tab share one promise.
    */
   close(tabId: string): Promise<void> {
-    const pending = this.closing.get(tabId)
-    if (pending) return pending
-    this.tabGenerations.set(tabId, (this.tabGenerations.get(tabId) ?? 0) + 1)
-    const instance = this.instances.get(tabId)
-    if (!instance) return Promise.resolve()
-    const handles = this.sessionHandles.get(tabId) ?? []
-    const work = (async () => {
-      const failures: unknown[] = []
-      try {
-        for (const handle of handles) {
-          // Other tabs/background retainers still need the live resource.
-          if (handle.references() > 1) continue
-          try {
-            await flushResourceWork(handle.resource)
-          } catch (error) {
-            failures.push(error)
-          }
-          if (sharesUndo(handle.resource)) continue
-          try {
-            await handle.resource.close?.()
-          } catch (error) {
-            failures.push(error)
-          }
-        }
+    const session = this.slots.get(tabId)?.session
+    // First, so that what still loads for the tab is dropped. If the tab is open and only gets
+    // another session, for example after a rename, its files count as shown from here on.
+    this.slots.delete(tabId)
+    const before = this.closing.get(tabId)
+    if (!session) return before ?? Promise.resolve()
+    const closing = Promise.all([before, this.closeSession(session)])
+      .then(() => {})
+      .finally(() => {
+        if (this.closing.get(tabId) === closing) this.closing.delete(tabId)
+      })
+    this.closing.set(tabId, closing)
+    return closing
+  }
+
+  private async closeSession({ instance, handles }: TabSession): Promise<void> {
+    const failures: unknown[] = []
+    for (const handle of handles)
+      for (const settle of [
+        () => flushResourceWork(handle.resource),
+        () => handle.resource.close?.()
+      ])
         try {
-          instance.dispose()
+          // Another tab can open the file while its work finishes.
+          if (handle.isLast()) await settle()
         } catch (error) {
           failures.push(error)
         }
-      } finally {
-        // An empty/shared-only session can finish synchronously. Yield until
-        // the close promise is registered before removing its map entry.
-        await Promise.resolve()
-        this.closing.delete(tabId)
-      }
-      if (failures.length === 1) throw failures[0]
-      if (failures.length) throw new AggregateError(failures, 'Could not close tab resources')
-    })()
-    this.closing.set(tabId, work)
-    return work
+    try {
+      instance.dispose()
+    } catch (error) {
+      failures.push(error)
+    }
+    if (failures.length === 1) throw failures[0]
+    if (failures.length) throw new AggregateError(failures, 'Could not close tab resources')
   }
 
-  async save(tabId: string): Promise<boolean> {
-    const instance = this.instances.get(tabId)
-    const tab = this.tabs().find(tab => tab.id === tabId)
-    const resources =
-      instance?.resources ?? (tab && isEditableTab(tab) ? this.dormantResources(tab) : [])
-    if (!resources.length) return false
-    return await this.resources.save(resources)
+  save(tabId: string): Promise<boolean> {
+    return this.resources.save(this.editableResources(tabId))
   }
 
   /** Explicit user revert reloads shared sources for all their consumers. */
-  async revert(tabId: string): Promise<boolean> {
-    const instance = this.instances.get(tabId)
-    const tab = this.tabs().find(tab => tab.id === tabId)
-    const resources =
-      instance?.resources ?? (tab && isEditableTab(tab) ? this.dormantResources(tab) : [])
-    if (!resources.length) return false
-    return await this.resources.revert(resources)
-  }
-
-  async discard(tabId: string): Promise<boolean> {
-    return this.discardTabs([tabId])
+  revert(tabId: string): Promise<boolean> {
+    return this.resources.revert(this.editableResources(tabId))
   }
 
   async clear(): Promise<void> {
     this.registryGeneration++
     const failures: unknown[] = []
-    const pending = new Map(this.closing)
-    for (const id of this.instances.keys()) {
-      if (!pending.has(id)) pending.set(id, this.close(id))
-    }
-    for (const result of await Promise.allSettled(pending.values())) {
+    const closing = [...new Set([...this.slots.keys(), ...this.closing.keys()])].map(id =>
+      this.close(id)
+    )
+    for (const result of await Promise.allSettled(closing)) {
       if (result.status === 'rejected') failures.push(result.reason)
     }
     // Background documents can retain resources after every pane has closed.
@@ -811,26 +682,7 @@ export class TabHost {
         failures.push(error)
       }
     }
-    this.instances.clear()
-    this.closing.clear()
-    this.tabGenerations.clear()
-    this.sessionHandles.clear()
-    for (const stop of this.documentEdits.values()) {
-      try {
-        stop()
-      } catch (error) {
-        failures.push(error)
-      }
-    }
-    this.documentEdits.clear()
-    for (const handle of this.documentResources.values()) {
-      try {
-        handle.release()
-      } catch (error) {
-        failures.push(error)
-      }
-    }
-    this.documentResources.clear()
+    this.slots.clear()
     try {
       this.resources.clear()
     } catch (error) {

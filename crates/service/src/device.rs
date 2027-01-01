@@ -194,10 +194,11 @@ impl DeviceServer {
     /// Offer `upload` on the page in place of the previous export.
     pub fn publish(&self, upload: DeviceUpload) {
         let mut page = lock(&self.shared.page);
-        let revision = page
-            .export
-            .as_ref()
-            .map_or(1, |previous| previous.meta.revision + 1);
+        let revision = match &page.export {
+            Some(previous) if previous.files == upload.files => previous.meta.revision,
+            Some(previous) => previous.meta.revision + 1,
+            None => 1,
+        };
         page.export = Some(Published {
             meta: DeviceExport {
                 label: upload.label,
@@ -655,7 +656,10 @@ mod tests {
             assert_eq!(get(server.port, &link).await.1, b"other");
         }
 
-        server.publish(upload("dev 1.0.2", None, &[]));
+        // The same files again are nothing new to install.
+        for _ in 0..2 {
+            server.publish(upload("dev 1.0.2", None, &[]));
+        }
         let (_, version) = get(server.port, &format!("/{token}/version")).await;
         assert_eq!(version, br#"{"revision":3}"#);
         assert_eq!(server.status().export.unwrap().revision, 3);

@@ -1,3 +1,4 @@
+import { savesText, unsaved } from '../../../test/savedFiles'
 import { describe, expect, it, vi } from 'vitest'
 import { bindProjectEditorServices } from './projectEditorServices'
 
@@ -19,12 +20,12 @@ describe('project editor service lifetime', () => {
     const publish = vi.fn()
     const context = { owner: 'first' }
     const binding = bindProjectEditorServices(
-      { saveText: write, publishOverlay: publish, getContext: () => context },
+      { saveText: savesText(write), publishOverlay: publish, getContext: () => context },
       () => current
     )
     expect(binding.services.getContext?.('editor')).toBe(context)
     current = false
-    await expect(binding.services.saveText?.('same.json', 'old')).rejects.toThrow('closed')
+    await expect(binding.services.saveText?.(unsaved('same.json'), 'old')).rejects.toThrow('closed')
     await expect(binding.services.publishOverlay?.('same.json', 'old', true)).rejects.toThrow(
       'closed'
     )

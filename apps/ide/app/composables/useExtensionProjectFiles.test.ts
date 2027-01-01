@@ -6,24 +6,23 @@ let document: { source: string; revision: number } | null = null
 /** Paths that turn dirty while the capture reads them. */
 let dirtyAfterCapture: string[] = []
 let captured = false
-vi.mock('~/utils/projectOperation', () => ({
-  captureProjectOperation: () => ({
-    run: (work: () => unknown) => work(),
-    assertCurrent() {},
-    project: { fs: {} },
-    sources: { getBytes: () => null },
-    fs: {
-      exists: async () => {
-        captured = true
-        return disk !== null
-      },
-      readBytes: async () => disk
-    }
-  })
-}))
 vi.mock('@salplabs/ide-core/file-plan', () => ({ executeFilePlan: applied }))
 
 const { useExtensionProjectFiles } = await import('./useExtensionProjectFiles')
+
+const operation = {
+  run: (work: () => unknown) => work(),
+  assertCurrent() {},
+  project: { fs: {} },
+  sources: { getBytes: () => null },
+  fs: {
+    exists: async () => {
+      captured = true
+      return disk !== null
+    },
+    readBytes: async () => disk
+  }
+}
 
 function host(dirty: string[]) {
   const documents = {
@@ -42,7 +41,7 @@ function host(dirty: string[]) {
   }
   return useExtensionProjectFiles({
     documents,
-    currentProject: () => ({}),
+    lifetime: { capture: () => operation },
     captureFileChangeNotifications: () => () => {},
     icon: () => ({ icon: 'i-lucide-file' }),
     remove: async () => {},

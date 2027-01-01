@@ -1,22 +1,18 @@
 import { getContext } from '@solidjs/signals'
-import type { EditorPaneHandle } from '../../app/workbench/editor/editorRegistry'
-import type { PaneAdapterInput } from '~/workbench/editor/paneInput'
-import { useStudioPane } from './editor/studioPane'
+import type { PaneContent, SessionPane } from '~/workbench/editor/paneInput'
 import { FeatureStudioKey, type FeatureStudioModel } from './featureStudio'
 
 export type FeatureStudioPaneModel = {
   studio: FeatureStudioModel
   /** The tab's focus and unsaved draft. Returns the disconnect. */
-  connect(handle: EditorPaneHandle): () => void
+  connect: SessionPane['connect']
 }
 
 /** The pane of the Create Feature tab. It uses the shared model of the session. */
-export function useFeatureStudioPane(input: PaneAdapterInput) {
+export function featureStudioPane({ connect }: SessionPane): PaneContent<FeatureStudioPaneModel> {
   const studio = getContext(FeatureStudioKey)
-  return useStudioPane(
-    input,
-    'create-feature',
-    session => !!studio && !!input.context() && session.tab.kind === 'create-feature',
-    (_, { commands }): FeatureStudioPaneModel => ({ studio: studio!, connect: commands.connect })
-  )
+  return {
+    isReady: () => !!studio,
+    open: () => ({ studio: studio!, connect })
+  }
 }

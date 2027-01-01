@@ -6,23 +6,20 @@
  */
 export async function loadWorkbench() {
   const [
-    { createIdeComposition },
-    { installIdeComposition },
+    { installIdeEditors },
     { createWorkbenchHost },
     { mountWorkbenchSession },
     { createShellOutlets },
     { createUiExtensions }
   ] = await Promise.all([
-    import('./features/ideFeatures'),
-    import('../app/workbench/editor/ideComposition'),
+    import('./features/editors'),
     import('./runtime/host'),
     import('./runtime/mount'),
     import('./shell/mountShell'),
     import('./extensions/createUiExtensions')
   ])
   return {
-    createIdeComposition,
-    installIdeComposition,
+    installIdeEditors,
     createWorkbenchHost,
     mountWorkbenchSession,
     createShellOutlets,

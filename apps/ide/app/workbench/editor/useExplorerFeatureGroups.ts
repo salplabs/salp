@@ -1,9 +1,8 @@
 import { createSignal, onCleanup } from '@solidjs/signals'
-import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import type { IdeDocuments } from '~/composables/useIdeDocuments'
 import type { SidebarFeatureGroups } from '~/shared/sidebarHost'
 import type { FeatureGroupView } from '~/shared/featureGroups'
-import { captureProjectOperation } from '~/utils/projectOperation'
+import type { ProjectLifetime } from '~/utils/projectOperation'
 import { sameDocumentPath } from './documentIdentity'
 import type { FeatureTabProject } from './featureTabProject'
 import { openSavedTabView } from './savedTabViews'
@@ -12,7 +11,7 @@ import { openSavedTabView } from './savedTabViews'
 export function useExplorerFeatureGroups(options: {
   project: FeatureTabProject
   documents: IdeDocuments
-  currentProject(): OpenedProject | null
+  lifetime: ProjectLifetime
   showEditor(): void
   reportError?(message: string, retry: () => void): void
   reportMissing?(paths: readonly string[]): void
@@ -67,7 +66,7 @@ export function useExplorerFeatureGroups(options: {
     const feature = accepted?.features.find(feature => feature.key === key)
     if (!accepted?.current() || !feature || acceptedState.loading) return
     update({ ...acceptedState, loading: true, error: null })
-    const operation = captureProjectOperation(options.currentProject, documents, accepted.current)
+    const operation = options.lifetime.capture(accepted.current)
     if (!operation) return
     let anchorId: string | null =
       documents.tabGroups.list(accepted.paneId).find(group => group.featureKey === key)
@@ -226,9 +225,7 @@ export function useExplorerFeatureGroups(options: {
     const paneId = documents.groupStore.getFocusedGroupId(),
       pane = documents.groupStore.getGroup(paneId)
     const navigationCurrent = project.beginNavigation?.() ?? (() => true)
-    const operation = captureProjectOperation(
-      options.currentProject,
-      documents,
+    const operation = options.lifetime.capture(
       () =>
         !disposed &&
         serial === request &&

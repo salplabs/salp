@@ -27,6 +27,8 @@ const viewers: Array<{
   setTexture: ReturnType<typeof vi.fn>
   setModel: ReturnType<typeof vi.fn>
   dispose: ReturnType<typeof vi.fn>
+  setEntityState: ReturnType<typeof vi.fn>
+  setColorMode: ReturnType<typeof vi.fn>
   viewport: string
 }> = []
 vi.mock('./loadModelViewer', () => ({
@@ -35,6 +37,8 @@ vi.mock('./loadModelViewer', () => ({
       updateGeometry = vi.fn(() => true)
       loadedModel = viewerReady
       dispose = vi.fn()
+      setEntityState = vi.fn()
+      setColorMode = vi.fn()
       setTexture = vi.fn(async (url: string) => {
         this.texture = url
       })
@@ -198,7 +202,7 @@ function fixture(
   return { props, setProps, preview, api, host, readBytes, reads, ...callbacks, wrapper, changes }
 }
 
-async function renameFixture() {
+async function renameFixture(grouped = false) {
   const path = 'RP/entity/test.json'
   const controller = 'RP/animation_controllers/test.json'
   const id = 'controller.animation.test.move'
@@ -225,7 +229,7 @@ async function renameFixture() {
   let failed = false
   let revision = 1
   let reconnect = false
-  const { api } = fixture(false, {
+  const { api } = fixture(grouped, {
     path,
     files: project.files,
     context: {
@@ -316,6 +320,26 @@ it('renames an unshared animation to a dotted name with the index available', as
   expect(await api.exposed.renameShortName('animation', 'walk', 'move.arms')).toBeNull()
   expect(await project.live(path)).toContain('"move.arms"')
   expect(await project.live(controller)).toContain('"move.arms"')
+})
+
+it('runs the entity in the viewer as soon as it is read', async () => {
+  vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({
+    geometries: [
+      { geometryId: 'geometry.test', geometryPath: 'RP/models/test.geo.json', texturePaths: [] }
+    ]
+  } as never)
+  const { api } = await renameFixture(true)
+  expect(viewers.at(-1)!.setEntityState).toHaveBeenLastCalledWith(api.exposed.entity())
+})
+
+it('draws in the color mode of the new theme', async () => {
+  const f = fixture()
+  await vi.waitFor(() => expect(f.preview.snapshot().value).toBeTruthy())
+  const { classList } = document.documentElement
+  cleanups.push(() => classList.remove('dark'))
+  classList.add('dark')
+  await flushPromises()
+  expect(viewers.at(-1)!.setColorMode).toHaveBeenLastCalledWith('dark')
 })
 
 describe('model texture lifecycle', () => {

@@ -566,11 +566,9 @@ export class WorkspaceController {
   }
 
   /**
-   * Run a filesystem rename under the current activation, then remap open
-   * resources. Disk failure leaves workspace state unchanged; remap runs only
-   * after the filesystem and session mutation succeed. When disk succeeds and
-   * mutation fails, the filesystem change stands and the error surfaces so the
-   * host can recover without silently rebinding open resources.
+   * Renames on disk, moves the open resources and then updates the project session. If the rename
+   * fails, nothing has changed. If only the update fails, the resources are at the new path like
+   * their files, and the error tells so.
    */
   async renamePath(
     from: string,
@@ -601,6 +599,9 @@ export class WorkspaceController {
         this.assertCurrent(generation)
         this.sources.invalidate(from)
         this.sources.invalidate(to)
+        // First, so that edits made while the workspace updates belong to the new path.
+        ops.remap(from, to)
+        this.sources.remap(from, to)
         try {
           await ops.publishMutation()
           this.assertCurrent(generation)
@@ -611,8 +612,6 @@ export class WorkspaceController {
             { cause: error }
           )
         }
-        ops.remap(from, to)
-        this.sources.remap(from, to)
       } catch (cause) {
         failures.push(cause)
       }

@@ -1,7 +1,7 @@
 import { createMemo } from '@solidjs/signals'
 import type { ActionKeybind, IdeAction } from '~/utils/actions'
 import type { LatePart } from '~/runtime/latePart'
-import type { AgentController } from './useAgentSidebar'
+import type { AgentController } from './agentController'
 
 const HOUR = 3_600_000
 
@@ -21,8 +21,9 @@ export function agentActions(
   project: () => unknown
 ): IdeAction[] {
   const shown = () => {
-    const id = agent()?.activeId()
-    return id && agent()!.paneVisible(id) ? id : null
+    const threads = agent()?.threads
+    const id = threads?.activeId.value
+    return id && threads?.visible.value[id] ? id : null
   }
   /** For the thread on screen, so the agent is there already. */
   const act = (run: (agent: AgentController, id: string) => void) => () => {
@@ -45,7 +46,7 @@ export function agentActions(
       icon: 'i-lucide-arrow-right',
       defaultKeybind: AGENT_KEYBINDS.next,
       when: ctx => ctx.hasProject,
-      run: actLate(agent => agent.openNextWaiting())
+      run: actLate(agent => agent.actions.openNextWaiting())
     },
     {
       ...base,
@@ -53,7 +54,7 @@ export function agentActions(
       title: 'New Agent Thread',
       icon: 'i-lucide-plus',
       when: ctx => ctx.hasProject,
-      run: actLate(agent => agent.newThread())
+      run: actLate(agent => agent.actions.create())
     },
     {
       ...onThread,
@@ -62,8 +63,8 @@ export function agentActions(
       icon: 'i-lucide-check',
       defaultKeybind: AGENT_KEYBINDS.done,
       run: act((agent, id) => {
-        agent.settle(id)
-        agent.openNextWaiting()
+        agent.actions.settle(id)
+        agent.actions.openNextWaiting()
       })
     },
     {
@@ -73,8 +74,8 @@ export function agentActions(
       icon: 'i-lucide-moon',
       defaultKeybind: AGENT_KEYBINDS.snooze,
       run: act((agent, id) => {
-        agent.snooze(id, Date.now() + HOUR)
-        agent.openNextWaiting()
+        agent.actions.snooze(id, Date.now() + HOUR)
+        agent.actions.openNextWaiting()
       })
     },
     {
@@ -82,29 +83,29 @@ export function agentActions(
       id: 'agent.fork',
       title: 'Fork Thread',
       icon: 'i-lucide-git-fork',
-      run: act((agent, id) => agent.forkThread(id))
+      run: act((agent, id) => agent.actions.fork(id))
     },
     {
       ...onThread,
       id: 'agent.sideChat',
       title: 'Start Side Chat',
       icon: 'i-lucide-message-circle',
-      run: act((agent, id) => agent.sideChat(id))
+      run: act((agent, id) => agent.actions.sideChat(id))
     },
     {
       ...onThread,
       id: 'agent.archive',
       title: 'Archive Thread',
       icon: 'i-lucide-archive',
-      run: act((agent, id) => agent.archiveThread(id))
+      run: act((agent, id) => agent.removal.archive(id))
     },
     {
       ...base,
       id: 'agent.undo',
       title: 'Undo Last Thread Change',
       icon: 'i-lucide-undo-2',
-      when: () => !!agent()?.undoText(),
-      run: () => agent()?.undo()
+      when: () => !!agent()?.threads.undoable.value,
+      run: () => agent()?.threads.undo()
     }
   ]
 }
@@ -113,17 +114,16 @@ export function agentActions(
 const TESTED_LIMIT = 8
 
 /**
- * What Build uses: a thread's draft, or the project again. Threads publish with every streamed
- * word, so the list changes only when what the menu shows does.
+ * What Build uses: a thread's draft, or the project again. The list changes only when what
+ * the menu shows does.
  */
 export function draftTestActions(part: LatePart<AgentController>): () => IdeAction[] {
   const drafts = createMemo(() => {
     const agent = part()
-    if (!agent?.nativeAgent) return '[]'
-    const tested = agent.testing()
-    const changed = new Set(agent.changesets().map(entry => entry.threadId))
-    const shown = agent
-      .threads()
+    if (!agent?.providers.native) return '[]'
+    const tested = agent.test.shown()
+    const changed = new Set(agent.changes.list.value.map(entry => entry.threadId))
+    const shown = agent.threads.list.value
       .filter(
         thread =>
           thread.id === tested ||
@@ -153,8 +153,8 @@ export function draftTestActions(part: LatePart<AgentController>): () => IdeActi
         description: 'Build this agent thread’s changes',
         icon: 'i-lucide-git-compare-arrows',
         control: 'toggle',
-        pressed: () => part()?.testing() === id,
-        run: () => void part()?.testDraft(id)
+        pressed: () => part()?.test.shown() === id,
+        run: () => void part()?.test.start(id)
       })
     ),
     {
@@ -163,8 +163,8 @@ export function draftTestActions(part: LatePart<AgentController>): () => IdeActi
       title: 'Back to the Project',
       description: 'Build without the thread’s changes',
       icon: 'i-lucide-undo-2',
-      when: ctx => ctx.hasProject && (part()?.testing() ?? null) !== null,
-      run: () => void part()?.stopTesting()
+      when: ctx => ctx.hasProject && (part()?.test.shown() ?? null) !== null,
+      run: () => void part()?.test.stop()
     }
   ])
 }

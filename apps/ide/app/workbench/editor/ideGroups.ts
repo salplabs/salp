@@ -19,20 +19,11 @@ import {
 } from '../agent/agentContracts'
 import { createFeatureStudioTab, type IdeFeatureStudioTab } from '~/featureStudio/featureStudioTab'
 import { documentPathSuffix, sameDocumentPath } from './documentIdentity'
-import type { EditorLanguage } from '../codeEditor/editorLanguage'
 import { createSignal, runWithOwner } from '@solidjs/signals'
 import { TabGroups, type SerializedTabGroup } from './tabGroups'
 import { keepUnchanged, sameContents } from '~/utils/publication'
 
 export const MAX_EDITOR_GROUPS = 3
-
-/** Metadata for an open source document; content and history live in resources. */
-export type EditorDocument = {
-  readonly id: string
-  readonly path: string
-  readonly language: EditorLanguage
-  isSameDocument(path: string | null | undefined): boolean
-}
 
 export type EditorTabOpenOptions = {
   readonly?: boolean
@@ -41,7 +32,6 @@ export type EditorTabOpenOptions = {
 }
 
 export type EditorDocumentInput = EditorTabOpenOptions & {
-  id?: string
   path: string
   /** Absent while the file cannot be read. The document then reads it itself, and can try again. */
   content?: string
@@ -84,12 +74,6 @@ export type OpenSourceEditorResult<T extends IdeSourceDocumentTab> = {
   groupId: string
 }
 
-export type CloseTabResult = {
-  tab: IdeTab
-  /** True when no remaining tab references this document. */
-  documentOrphaned: boolean
-}
-
 function createGroupId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID()
@@ -107,14 +91,13 @@ function createEmptyGroup(): EditorGroup {
 
 /**
  * VS Code-style editor workspace: up to {@link MAX_EDITOR_GROUPS} panes,
- * each with its own tab strip. File entries are metadata only; source content
- * and lifetimes belong to the host-owned resource registry.
+ * each with its own tab strip. The resource registry owns the files that tabs show.
  */
 export class EditorGroupStore {
   constructor(
     private readonly options: {
       sourcePaths?: (tab: IdeTab) => readonly string[]
-      isDirty?: (tabId: string) => boolean
+      isDirtyNow?: (tabId: string) => boolean
     } = {}
   ) {}
   readonly tabGroups = new TabGroups({
@@ -130,14 +113,12 @@ export class EditorGroupStore {
     getTab: id => this.tabs.get(id),
     activate: (groupId, tabId) => this.setActive(groupId, tabId),
     pin: id => this.pinTab(id),
-    isDirty: id => this.options.isDirty?.(id) ?? false
+    isDirtyNow: id => this.options.isDirtyNow?.(id) ?? false
   })
 
   private readonly tabs = new Map<string, IdeTab>()
   private readonly groups: EditorGroup[] = [createEmptyGroup()]
   private focusedGroupIdValue = this.groups[0]!.id
-  private readonly documents = new Map<string, EditorDocument>()
-  private activeDocumentIdValue: string | null = null
 
   private readonly tabPresentations = new Map<
     string,
@@ -200,13 +181,6 @@ export class EditorGroupStore {
           : (group.tabIds[0] ?? null)
       }
     }
-    let activeDocumentId = this.activeDocumentIdValue
-    if (hidden.has(this.getActiveTab()?.id ?? '')) {
-      const visibleId = groups.find(group => group.id === this.focusedGroupIdValue)?.activeTabId
-      const visibleTab = visibleId ? this.tabs.get(visibleId) : undefined
-      activeDocumentId =
-        visibleTab && isSourceDocumentTab(visibleTab) ? visibleTab.documentId : null
-    }
     return {
       groups,
       tabs: this.listTabs()
@@ -218,9 +192,7 @@ export class EditorGroupStore {
               ...(tab.featureSlot ? { featureSlot: { ...tab.featureSlot } } : {})
             }) as IdeTab
         ),
-      documents: this.listDocuments().map(document => ({ ...document })),
       focusedGroupId: this.focusedGroupIdValue,
-      activeDocumentId,
       tabGroups: this.presentTabGroups(this.tabGroups.snapshot(), hidden)
     }
   }
@@ -229,7 +201,6 @@ export class EditorGroupStore {
     const next = this.snapshot()
     next.groups = keepUnchanged(before.groups, next.groups, 'tabIds')
     next.tabs = keepUnchanged(before.tabs, next.tabs, 'featureSlot')
-    next.documents = keepUnchanged(before.documents, next.documents)
     next.tabGroups = keepUnchanged(before.tabGroups, next.tabGroups, 'tabIds', 'recentTabIds')
     if (sameContents(before, next)) return
     this.published = next
@@ -286,61 +257,6 @@ export class EditorGroupStore {
         ? focusedGroupId
         : this.groups[0]!.id
       this.tabGroups.normalize(tabGroups)
-      const active = this.getActiveTab()
-      this.activeDocumentIdValue = active && isSourceDocumentTab(active) ? active.documentId : null
-    } finally {
-      this.publish()
-    }
-  }
-
-  listDocuments(): EditorDocument[] {
-    return [...this.documents.values()]
-  }
-
-  getDocument(id: string): EditorDocument | undefined {
-    return this.documents.get(id)
-  }
-
-  getDocumentByPath(path: string): EditorDocument | undefined {
-    return this.listDocuments().find(document => document.isSameDocument(path))
-  }
-
-  getActiveDocument(): EditorDocument | undefined {
-    const id = this.activeDocumentIdValue
-    return id ? this.documents.get(id) : undefined
-  }
-
-  registerDocument(document: EditorDocument, activate = true): void {
-    try {
-      this.documents.set(document.id, document)
-      if (activate) this.activeDocumentIdValue = document.id
-    } finally {
-      this.publish()
-    }
-  }
-
-  setActiveDocument(id: string): void {
-    if (!this.documents.has(id)) throw new Error(`No editor document with id ${id}`)
-    if (this.activeDocumentIdValue === id) return
-    this.activeDocumentIdValue = id
-    this.publish()
-  }
-
-  removeDocument(id: string): void {
-    try {
-      if (!this.documents.delete(id)) return
-      if (this.activeDocumentIdValue === id) {
-        this.activeDocumentIdValue = this.documents.keys().next().value ?? null
-      }
-    } finally {
-      this.publish()
-    }
-  }
-
-  clearDocuments(): void {
-    try {
-      this.documents.clear()
-      this.activeDocumentIdValue = null
     } finally {
       this.publish()
     }
@@ -380,9 +296,6 @@ export class EditorGroupStore {
     const group = this.requireGroup(groupId)
     if (!group.tabIds.includes(tabId)) throw new Error(`Tab ${tabId} is not in group ${groupId}`)
     group.activeTabId = tabId
-    const tab = this.tabs.get(tabId)
-    if (isSourceDocumentTab(tab) && this.documents.has(tab.documentId))
-      this.activeDocumentIdValue = tab.documentId
     this.focusedGroupId = groupId
     if (!this.tabGroups.recordActivation(tabId)) this.publish()
   }
@@ -401,7 +314,7 @@ export class EditorGroupStore {
   }
 
   unpinTab(tabId: string): boolean {
-    if (this.tabGroups.isDirty(tabId)) return false
+    if (this.tabGroups.isDirtyNow(tabId)) return false
     let changed = false
     for (const id of this.tabGroups.memberTabIds(tabId)) {
       const tab = this.tabs.get(id)!
@@ -414,26 +327,22 @@ export class EditorGroupStore {
     return changed
   }
 
-  /** Pin every tab that views the given document. Returns whether any tab changed. */
-  pinDocument(documentId: string): boolean {
+  /** Keeps every tab that edits the document of a file, and says whether one was temporary. */
+  pinFile(path: string): boolean {
     let changed = false
-    for (const tab of this.tabs.values()) {
-      if (isSourceDocumentTab(tab) && tab.documentId === documentId && tab.preview) {
-        tab.preview = false
-        changed = true
-      }
+    for (const tab of this.sourceTabs(path)) {
+      changed ||= tab.preview
+      tab.preview = false
     }
     if (changed) this.publish()
     return changed
   }
 
-  referencesDocument(documentId: string): boolean {
-    for (const tab of this.tabs.values()) {
-      if (isSourceDocumentTab(tab) && tab.documentId === documentId) {
-        return true
-      }
-    }
-    return false
+  /** The tabs that edit the document of a file. */
+  sourceTabs(path: string): IdeSourceDocumentTab[] {
+    return this.listTabs()
+      .filter(isSourceDocumentTab)
+      .filter(tab => sameDocumentPath(tab.path, path))
   }
 
   referencesPath(path: string): boolean {
@@ -531,7 +440,6 @@ export class EditorGroupStore {
    */
   openFileInFocused(
     path: string,
-    documentId: string,
     options?: EditorTabOpenOptions & { preview?: boolean; title?: string }
   ): OpenFileTabResult {
     try {
@@ -557,7 +465,6 @@ export class EditorGroupStore {
       const tab = createFileTab({
         readonly: options?.readonly,
         path,
-        documentId,
         title: options?.title ?? titleFromPath(path),
         preview: asPreview
       })
@@ -812,55 +719,17 @@ export class EditorGroupStore {
     }
   }
 
-  closeTab(tabId: string): CloseTabResult | null {
+  closeTab(tabId: string): IdeTab | null {
     try {
       this.tabGroups.invalidate(tabId)
       const tab = this.tabs.get(tabId)
-      if (!tab) {
-        return null
-      }
-
+      if (!tab) return null
       const group = this.groups.find(entry => entry.tabIds.includes(tabId))
-      if (!group) {
-        this.tabs.delete(tabId)
-        this.tabGroups.removeTab(tabId)
-        return {
-          tab,
-          documentOrphaned: isSourceDocumentTab(tab)
-            ? !this.referencesDocument(tab.documentId)
-            : true
-        }
-      }
-
-      this.removeTabFromGroup(group, tabId)
+      if (group) this.removeTabFromGroup(group, tabId)
       this.tabs.delete(tabId)
       this.tabGroups.removeTab(tabId)
-
-      const documentOrphaned = isSourceDocumentTab(tab)
-        ? !this.referencesDocument(tab.documentId)
-        : true
-
-      if (group.tabIds.length === 0 && this.groups.length > 1) this.removeGroup(group.id)
-      return { tab, documentOrphaned }
-    } finally {
-      this.publish()
-    }
-  }
-
-  /** Close every tab for a document (e.g. file deleted from disk). */
-  closeDocument(documentId: string): CloseTabResult[] {
-    try {
-      const results: CloseTabResult[] = []
-      for (const tab of this.listTabs()) {
-        if (!isSourceDocumentTab(tab) || tab.documentId !== documentId) {
-          continue
-        }
-        const result = this.closeTab(tab.id)
-        if (result) {
-          results.push(result)
-        }
-      }
-      return results
+      if (group?.tabIds.length === 0 && this.groups.length > 1) this.removeGroup(group.id)
+      return tab
     } finally {
       this.publish()
     }
@@ -1142,7 +1011,6 @@ export class EditorGroupStore {
       this.tabGroups.clear()
       this.groups.splice(0, this.groups.length, createEmptyGroup())
       this.focusedGroupId = this.groups[0]!.id
-      this.clearDocuments()
     } finally {
       this.publish()
     }
@@ -1163,7 +1031,7 @@ export class EditorGroupStore {
         if (!tab?.preview || (preserveActive && id === group.activeTabId)) return []
         // Replacement is a canonical command. Recheck authoritative resource state
         // here even when no presentation/effect has observed the preceding edit.
-        if (this.options.isDirty?.(id)) {
+        if (this.options.isDirtyNow?.(id)) {
           this.pinTab(id)
           return []
         }

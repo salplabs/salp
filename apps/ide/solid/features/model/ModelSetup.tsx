@@ -246,6 +246,7 @@ export function ModelEntitySetupCard(props: {
         value={null}
         query={value()}
         onQueryChange={next => setIdentifier(next)}
+        keepTyped
         onValueChange={next => next !== null && setIdentifier(next)}
         loading={!suggestions()}
         loadingLabel="Finding identifiers…"

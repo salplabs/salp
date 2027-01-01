@@ -620,7 +620,7 @@ function createSavedGroups(
   const { list, loading, error } = saved
   const [focused, setFocused] = createSignal<string | null>(() => (activation(), null))
   const [selection, setSelection] = createSignal<readonly string[]>(() => (activation(), []))
-  const exists = (group: SavedTabGroup) => saved.currentGroups().includes(group)
+  const exists = (group: SavedTabGroup) => saved.listNow().includes(group)
   type Request = { group: SavedTabGroup; owner: SidebarProjectOperation }
   let running: Request | null = null
   const [busyWith, setBusy] = createSignal<Request | null>(() => (activation(), null))

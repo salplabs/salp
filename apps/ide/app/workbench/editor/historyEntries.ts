@@ -5,6 +5,8 @@ export abstract class HistoryEntries<Entry extends { transaction?: ResourceTrans
   protected entries: Entry[] = []
   protected cursor = 0
   private cleanPointer = 0
+  /** The newest entry when the last save started. Later edits don't extend it. */
+  private saved: Entry | undefined
   private readonly limit: number
   private version = 0
   readonly revision: { readonly value: number }
@@ -78,9 +80,13 @@ export abstract class HistoryEntries<Entry extends { transaction?: ResourceTrans
   }
 
   protected mergeableEntry(): Entry | undefined {
-    if (this.cursor === this.entries.length && this.cleanPointer !== this.cursor) {
-      return this.entries[this.cursor - 1]
-    }
+    const last = this.entries[this.cursor - 1]
+    if (
+      this.cursor === this.entries.length &&
+      this.cleanPointer !== this.cursor &&
+      last !== this.saved
+    )
+      return last
   }
 
   protected recordEntry(entry: Entry): boolean {
@@ -154,5 +160,19 @@ export abstract class HistoryEntries<Entry extends { transaction?: ResourceTrans
   markClean(): void {
     this.cleanPointer = this.cursor
     this.changed()
+  }
+
+  /**
+   * Call this when a save starts, and the result once it is done. Undo back to what was saved is
+   * then clean, even if there were edits during the save.
+   */
+  startSave(): () => void {
+    const last = (this.saved = this.entries[this.cursor - 1])
+    return () => {
+      // Too many later edits can have removed the entry.
+      this.cleanPointer = last ? this.entries.indexOf(last) + 1 || -1 : 0
+      this.saved = undefined
+      this.changed()
+    }
   }
 }

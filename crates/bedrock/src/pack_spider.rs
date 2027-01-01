@@ -2406,7 +2406,7 @@ impl FileId {
 
 /// Compressed-sparse-row PackSpider adjacency.
 ///
-/// Built once per project revision (`index_queries::pack_spider_graph`) and
+/// Built once per project revision (`crate::derived`) and
 /// shared by feature groups and the reference graph. Single-target and
 /// whole-project walks read the same per-kind posting lists.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]

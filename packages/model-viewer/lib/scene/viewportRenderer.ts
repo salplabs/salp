@@ -377,6 +377,10 @@ export class ViewportRenderer {
       this.copy.drawImage(this.source, 0, 0)
     }
   }
+  /** About how many bytes the textures take, decoded and on the GPU. Shapes are far smaller. */
+  heldBytes() {
+    return this.images.reduce((sum, { width, height }) => sum + width * height * 8, 0)
+  }
   dispose() {
     if (this.disposed) return
     this.disposed = true

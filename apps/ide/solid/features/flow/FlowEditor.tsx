@@ -15,10 +15,10 @@ import { FlowCardButtons } from './FlowCardButtons'
 import { FlowCardEditor } from './FlowCardEditor'
 import { FlowPalette } from './FlowPalette'
 import { FlowValueEditor } from './FlowValueEditor'
-import type { FlowServices } from './contracts'
+import type { FlowPaneModel } from './contracts'
 
 /** The canvas draws itself. Solid only owns what floats over it, so moving things runs none of it. */
-export function FlowEditor(props: { model: { pane: FlowPane; services: FlowServices } }) {
+export function FlowEditor(props: { model: FlowPaneModel }) {
   const { pane, services } = untrack(() => props.model)
   let canvas!: HTMLDivElement
   let map!: HTMLDivElement

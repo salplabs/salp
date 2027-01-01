@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import { resolveActionBadge, resolveActionValue, flattenActionGroups } from '~/utils/actions'
-import { ideActionMetadata } from '~/workbench/editor/ideComposition'
+import { editorCatalog } from '~/workbench/editor/editorCatalog'
 import { JSON_FORM_COMMANDS } from './jsonFormContracts'
 import { createJsonFormActionGroups } from './jsonFormActions'
 
 describe('Visual Editor local actions', () => {
   it('provides keyboard metadata to Settings without a mounted editor', () => {
-    const actions = flattenActionGroups(ideActionMetadata()).filter(
+    const actions = flattenActionGroups(editorCatalog().commands()).filter(
       action => action.category === 'Visual Editor'
     )
     const commands = actions.filter(action => action.defaultKeybind)

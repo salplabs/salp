@@ -1,6 +1,8 @@
+import { savesText } from '../../test/savedFiles'
+import { createProjectLifetime } from '~/utils/projectOperation'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { mountedGroup, workspaceActions, workspaceDefaults } from '../../test/editorWorkspace'
-import { storedSnapshot } from '../../test/recoverySnapshot'
+import { memoryRecoveryStore } from '../../test/recoveryStore'
 import { flushPromises, mountOwner } from '../../test/owner'
 
 import { createMemo } from '@solidjs/signals'
@@ -11,13 +13,13 @@ import { FLOW_LAYOUT_FILE } from '@salplabs/editor-flow'
 import { createFlowTab } from '~/features/flow/flowContracts'
 import { createOpenedFileStore } from '~/utils/openedFiles'
 import { useSalpEditorWorkspace } from '~/workbench/editor/useSalpEditorWorkspace'
-import type { WorkspaceRecoverySnapshot } from '~/workbench/editor/workspaceRecovery'
 import type {
   DocumentResource,
   ProjectResourceServices
 } from '~/workbench/resources/editorResources'
 import { trackResourceWork } from '~/workbench/resources/resourcePendingWork'
 import { createIdeDocuments } from './useIdeDocuments'
+import { useOpenedFileAccess } from './useOpenedFileAccess'
 import { useOpenedFileServices } from './useOpenedFileServices'
 import { useWorkspaceRecovery } from './useWorkspaceRecovery'
 
@@ -44,20 +46,25 @@ async function openTurtle() {
   )
   const saveText = vi.fn(async () => {})
   const report = vi.fn()
-  let snapshot: WorkspaceRecoverySnapshot | null = null
+  const store = memoryRecoveryStore()
   let editor!: ReturnType<typeof useSalpEditorWorkspace>
   let recovery!: ReturnType<typeof useWorkspaceRecovery>
   const page = mountOwner(() => {
-    const services = useOpenedFileServices(files, documents, {
-      model: () => null,
-      image: () => null,
-      particle: () => null,
-      resources: createMemo((): ProjectResourceServices | null => {
-        const project = workspace.project()
-        return project && { authoredProject: { id: project.id, fs: project.fs } }
-      }),
-      subscribeProjectChange: workspace.subscribeProjectChange
-    })
+    const services = useOpenedFileServices(
+      files,
+      documents,
+      useOpenedFileAccess(files, documents),
+      {
+        model: () => null,
+        image: () => null,
+        particle: () => null,
+        resources: createMemo((): ProjectResourceServices | null => {
+          const project = workspace.project()
+          return project && { authoredProject: { id: project.id, fs: project.fs } }
+        }),
+        lifetime: createProjectLifetime(workspace, documents)
+      }
+    )
     const resources = createMemo(() => (workspace.project() ? services.resources() : null))
     editor = useSalpEditorWorkspace(
       {
@@ -69,26 +76,19 @@ async function openTurtle() {
         subscribeProjectChange: workspace.subscribeProjectChange,
         readExternalText: fs.readText,
         publishOverlay,
-        saveText
+        saveText: savesText(saveText)
       },
       workspaceActions()
     )
     recovery = useWorkspaceRecovery({
       documents,
-      project: workspace.project,
-      currentProject: workspace.currentProject,
-      subscribeProjectChange: workspace.subscribeProjectChange,
+      workspace,
       flushEditors: async () => {
         await Promise.all(documents.tabs().map(tab => editor.commands.flushTab(tab.id)))
       },
       publishBinary: vi.fn(),
       report,
-      store: {
-        load: async () => snapshot,
-        save: async value => {
-          snapshot = storedSnapshot(value)
-        }
-      }
+      store
     })
   })
   fixtures.push({
@@ -102,10 +102,8 @@ async function openTurtle() {
     if (next) void recovery.open(next)
   })
   await recovery.open(opened)
-  const { documentId } = documents.open({ path: PATH, content: '{}', preview: false }).tab as {
-    documentId: string
-  }
-  const flow = documents.openEditorTab(createFlowTab({ path: PATH, documentId })).tab
+  documents.open({ path: PATH, content: '{}', preview: false })
+  const flow = documents.openEditorTab(createFlowTab({ path: PATH })).tab
   documents.tabHost.acquire(flow)
   const layout = documents.resources.forPath(FLOW_LAYOUT_FILE)[0] as DocumentResource
   await layout.flush()
@@ -135,7 +133,7 @@ async function openTurtle() {
       )
     },
     resource: documents.getResource(PATH)!,
-    draft: () => snapshot?.drafts.find(draft => draft.path === PATH)
+    draft: () => store.snapshot()?.drafts.find(draft => draft.path === PATH)
   }
 }
 

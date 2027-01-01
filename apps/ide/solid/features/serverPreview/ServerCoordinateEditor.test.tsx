@@ -9,7 +9,7 @@ import type { ServerCoordinatePreviewData } from '../../../app/features/serverPr
 import { resolveGroupedPreviewAssets } from '../../../app/features/model/previewAssets'
 import { vanillaPacks } from '../../../app/shared/vanillaPacks'
 import { createPreviewResource } from '../../../app/workbench/resources/editorResources'
-import { documentStudioFixture } from '../../runtime/editor/remainders/documentStudioFixture'
+import { documentStudioFixture } from '../studio/documentStudioFixture'
 import { ServerCoordinateEditor } from './ServerCoordinateEditor'
 
 const views: Array<{ dispose(): void; setCoordinateOverlays: ReturnType<typeof vi.fn> }> = []

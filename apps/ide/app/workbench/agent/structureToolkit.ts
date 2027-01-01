@@ -3,9 +3,8 @@ import type { McStructureBlock, McStructureEdit } from '@salplabs/ide-runtime/pr
 
 /**
  * What the agent's structure tools need from the structure feature: the Rust structure engine,
- * block-state transforms and a flat-color voxel renderer. The feature contributes the
- * implementation (`agentToolkits` in its contribution), so workbench code never imports editor
- * packages itself.
+ * block-state transforms and a flat-color voxel renderer. `app/features/agentToolkits.ts` loads the
+ * implementation, so workbench code never imports editor packages itself.
  */
 
 export type { StructureOperation } from '@salplabs/agent-host/structureContracts'

@@ -5,8 +5,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import { useIdeWorkspace } from './useIdeWorkspace'
 import { TabHost } from './tabHost'
-import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
-import { workbenchEditorDefinitions } from './builtinEditorDefinitions'
+import {
+  createEditorDefinitionRegistry,
+  workbenchSessionDefinitions
+} from '../../../test/editorRegistry'
 import {
   createFeatureCompositeProbe,
   featureCompositeProbeDefinition
@@ -22,7 +24,7 @@ function setup() {
   const documents = useIdeWorkspace([], {
     tabHost: new TabHost({
       registry: createEditorDefinitionRegistry([
-        ...workbenchEditorDefinitions,
+        ...workbenchSessionDefinitions,
         featureCompositeProbeDefinition
       ])
     })
@@ -71,7 +73,7 @@ describe('group-local editor views', () => {
       expect(copy.id).not.toBe(source.id)
       expect(copy.kind).toBe('file')
       if (copy.kind !== 'file') throw new Error('Expected a source view')
-      expect(copy.documentId).toBe(source.documentId)
+      expect(copy.sourceDocument).toBe(true)
       expect(test.documents.tabGroups.get(foreign.id)?.tabIds).toEqual(originalIds)
       expect(test.documents.focusedGroupId()).toBe(test.left)
       expect(test.documents.activeTab()?.id).toBe(copy.id)
@@ -205,9 +207,7 @@ describe('group-local editor views', () => {
         .tabs()
         .filter(tab => tab.kind === 'file' && tab.path === standalone.path)
       expect(copies).toHaveLength(2)
-      expect(
-        copies.every(tab => tab.kind === 'file' && tab.documentId === standalone.documentId)
-      ).toBe(true)
+      expect(copies.every(tab => tab.kind === 'file' && tab.sourceDocument)).toBe(true)
       expect(test.documents.tabGroups.visibleTabs(test.left).map(tab => tab.id)).toEqual([
         test.anchor.id,
         standalone.id

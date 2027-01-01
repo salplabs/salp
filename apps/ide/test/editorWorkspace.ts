@@ -1,3 +1,4 @@
+import { savesBytes, savesText } from './savedFiles'
 import type { IdeActionGroup } from '~/utils/actions'
 import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
 import { createSignal } from 'solid-js'
@@ -17,15 +18,14 @@ export function workspaceDefaults() {
     formatOnSaveScript: false,
     resolveFileIcon: null,
     editorContexts: {},
-    saveText: vi.fn(),
-    saveBytes: vi.fn()
+    saveText: vi.fn(savesText(() => {})),
+    saveBytes: vi.fn(savesBytes(() => {}))
   }
 }
 
 export function workspaceActions() {
   return {
     requestClose: vi.fn(),
-    requestCloseMany: vi.fn(),
     updateCursor: vi.fn(),
     openPath: vi.fn(),
     setHints: vi.fn()
@@ -35,6 +35,7 @@ export function workspaceActions() {
 export function groupActions() {
   return {
     ...workspaceActions(),
+    requestCloseMany: vi.fn(),
     focus: vi.fn(),
     activateTab: vi.fn(),
     pin: vi.fn(),

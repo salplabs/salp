@@ -113,16 +113,18 @@ export function PerformanceOutput() {
     setError('')
     if (!resumed && !rejoin) setHandover(result.handover)
     let available = source()
+    let isHolding = cursor() !== null
     if (result.connection !== connection()) {
       available = diagnostics(result.schema)
       held = []
       setSource(available)
       connect(result.connection)
       setCursor(null)
+      isHolding = false
     }
     if (!result.frames.length) return
-    if (cursor() === null) available.decode(result.frames)
-    else held = [...held, ...result.frames].slice(-2400)
+    if (isHolding) held = [...held, ...result.frames].slice(-2400)
+    else available.decode(result.frames)
   }
   // Reading diagnostics drains the service queue. Keep at most one unfinished
   // read across pauses, scoped to the same debugger session and device.

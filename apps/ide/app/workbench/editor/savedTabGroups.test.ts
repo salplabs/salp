@@ -74,7 +74,7 @@ describe('project saved tab group documents', () => {
     expect(test.write).not.toHaveBeenCalled()
   })
 
-  it.each(['source', 'content', 'bytes', 'documentId', 'objectUrl', 'projectPath'])(
+  it.each(['source', 'content', 'bytes', 'objectUrl', 'projectPath'])(
     'rejects runtime or working-copy field %s before saving',
     async field => {
       const test = setup()

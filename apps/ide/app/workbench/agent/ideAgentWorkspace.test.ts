@@ -1,11 +1,10 @@
 import { createLifetime } from '~/runtime/owner'
+import { whenSettled } from '~/runtime/settled'
 
 import { expect, it, vi } from 'vite-plus/test'
 import { createIdeDocuments } from '~/composables/useIdeDocuments'
 import { captureProjectOperation } from '~/utils/projectOperation'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import { installIdeComposition } from '~/workbench/editor/ideComposition'
-import { createIdeComposition } from '../../../solid/features/ideFeatures'
 import { createIdeAgentWorkspace } from './ideAgentWorkspace'
 
 it('captures unsaved canonical binary bytes for visual inspection instead of reading saved pixels', async () => {
@@ -30,14 +29,12 @@ it('captures unsaved canonical binary bytes for visual inspection instead of rea
       captureDraft
     } as never
   ])
-  installIdeComposition(() =>
-    createIdeComposition([{ id: 'model-agent', agentToolkits: [{ id: 'model' } as never] }])
-  )
   try {
     const workspace = createIdeAgentWorkspace({
       documents,
-      captureOperation: () => captureProjectOperation(() => opened, documents)
-    } as Parameters<typeof createIdeAgentWorkspace>[0])
+      captureOperation: () => captureProjectOperation(() => opened, documents),
+      toolkits: { model: async () => ({ id: 'model' }) }
+    } as unknown as Parameters<typeof createIdeAgentWorkspace>[0])
     const host = await workspace.visuals!('model')
     expect(await host!.readBytes!('RP/x.png')).toEqual(new Uint8Array([7]))
     expect(flush).toHaveBeenCalledOnce()
@@ -45,7 +42,32 @@ it('captures unsaved canonical binary bytes for visual inspection instead of rea
     expect(readBytes).not.toHaveBeenCalled()
   } finally {
     vi.restoreAllMocks()
-    installIdeComposition(createIdeComposition)
+    await documents.dispose()
+    scope.dispose()
+  }
+})
+
+it('gives a file another revision as soon as it is edited', async () => {
+  const scope = createLifetime()
+  const documents = scope.run(createIdeDocuments)
+  const opened = { id: 'visual', fs: {}, session: {} } as unknown as OpenedProject
+  documents.open({ path: 'RP/x.json', content: '{}', preview: false })
+  try {
+    const workspace = createIdeAgentWorkspace({
+      documents,
+      captureOperation: () => captureProjectOperation(() => opened, documents),
+      toolkits: { model: async () => ({ id: 'model' }) }
+    } as unknown as Parameters<typeof createIdeAgentWorkspace>[0])
+    const host = (await workspace.visuals!('model'))!
+    await whenSettled()
+    const before = host.revision!('RP/x.json')
+    const document = documents.getResource('RP/x.json')!
+    const { revision } = document.snapshot()
+    const committed = document.commit('{"a":1}')
+    while (document.snapshot().revision === revision) await Promise.resolve()
+    expect(host.revision!('RP/x.json')).not.toBe(before)
+    await committed
+  } finally {
     await documents.dispose()
     scope.dispose()
   }

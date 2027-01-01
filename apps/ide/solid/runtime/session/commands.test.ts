@@ -4,8 +4,8 @@ import { attachSessionCommands } from './commands'
 import type { SessionContext } from './types'
 
 it('loads what shows the agent before it opens the agent', async () => {
-  const requestSummon = vi.fn()
-  const load = vi.fn(async () => ({ agent: { requestSummon } }))
+  const summon = vi.fn()
+  const load = vi.fn(async () => ({ agent: { desk: { summon } } }))
   load.mockRejectedValueOnce(new Error('offline'))
   const attach = vi.fn()
   const failed = vi.fn()
@@ -13,7 +13,7 @@ it('loads what shows the agent before it opens the agent', async () => {
     session: {
       shell: { dialogs: { openSettings: vi.fn() } },
       output: { setMaximized: vi.fn() },
-      agent: { load: async () => ({ requestSummon }) }
+      agent: { load: async () => ({ desk: { summon } }) }
     },
     host: { attach },
     agent: { load },
@@ -23,7 +23,7 @@ it('loads what shows the agent before it opens the agent', async () => {
 
   summonAgent()
   await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce())
-  expect(requestSummon).not.toHaveBeenCalled()
+  expect(summon).not.toHaveBeenCalled()
   summonAgent()
-  await vi.waitFor(() => expect(requestSummon).toHaveBeenCalledOnce())
+  await vi.waitFor(() => expect(summon).toHaveBeenCalledOnce())
 })

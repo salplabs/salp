@@ -1,5 +1,4 @@
 import { afterEach, expect, it, vi } from 'vite-plus/test'
-import { IdeFeatureCatalog } from '~/workbench/editor/ideFeatureCatalog'
 import {
   captureProjectCapabilities,
   GIT_CAPABILITY_TIMEOUT,
@@ -13,21 +12,17 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('captures cold registered toolkit IDs without loading implementations and reports missing Git', async () => {
-  const load = vi.fn(async () => ({ agentToolkits: [] }))
-  const catalog = new IdeFeatureCatalog([{ id: 'custom', agentToolkitIds: ['custom'], load }])
+it('reports the toolkits and missing Git', async () => {
   const capabilities = await captureProjectCapabilities({
-    toolkitIds: catalog.listAgentToolkitIds(),
+    toolkitIds: ['custom'],
     featureKinds: ['entity'],
     analysis: ready,
     native: false,
     knowledge: true,
     rendering: () => ({ rendering: ready, gpu: { state: 'unavailable' } })
   })
-  expect(load).not.toHaveBeenCalled()
   expect(capabilities.toolkits).toEqual([{ id: 'custom', state: 'ready' }])
   expect(capabilities.git.state).toBe('unavailable')
-  catalog.dispose()
 })
 
 it('reports whether vanilla bases are available beside the feature kinds', async () => {

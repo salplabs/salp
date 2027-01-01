@@ -5,8 +5,8 @@ import {
   getOwner,
   onCleanup,
   runWithOwner,
-  until,
   untrack,
+  until,
   type Accessor
 } from '@solidjs/signals'
 import type { GitFileStatus, GitStatus } from '@salplabs/ide-runtime/protocol'
@@ -20,19 +20,18 @@ const GIT_STATUS_REFRESH_MS = 60_000
 /** The active project owns one async status graph and its visible-panel polling. */
 export function useIdeGitStatus(options: {
   project: Accessor<ProjectWithGit>
-  currentProject?: () => ProjectWithGit
+  projectNow: () => ProjectWithGit
   panelVisible: Accessor<boolean>
 }) {
   const owner = getOwner()
-  const currentProject = () =>
-    options.currentProject ? options.currentProject() : untrack(options.project)
+  const { projectNow } = options
   const [gitStatus, publish] = createSignal<GitStatus | null>(null)
   type Request = { project: NonNullable<ProjectWithGit>; abort: AbortController }
   const [requested, request] = createSignal<Request | null>(null)
   const result = createMemo(
     () => {
       const input = requested()
-      if (!input || input.abort.signal.aborted || input.project !== currentProject()) return null
+      if (!input || input.abort.signal.aborted || input.project !== untrack(projectNow)) return null
       onCleanup(() => input.abort.abort())
       return input.project.git!.status().then(value => ({ input, value }))
     },
@@ -52,7 +51,7 @@ export function useIdeGitStatus(options: {
    * queued behind it, shared by every fresh caller meanwhile.
    */
   function refreshGitStatus(options: { fresh?: boolean } = {}): Promise<GitStatus | null> {
-    const project = currentProject()
+    const project = projectNow()
     if (!active || !project?.git) {
       admitted?.input.abort.abort()
       admitted = undefined
@@ -80,7 +79,7 @@ export function useIdeGitStatus(options: {
       )
     )
       .then(next => {
-        if (active && currentProject() === project) onGitStatusChange(next.value)
+        if (active && projectNow() === project) onGitStatusChange(next.value)
         return next.value
       })
       .finally(() => {

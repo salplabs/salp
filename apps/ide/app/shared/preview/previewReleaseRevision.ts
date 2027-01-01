@@ -1,4 +1,5 @@
 import { createSignal } from '@solidjs/signals'
+import { heldWhileHidden } from '@salplabs/ui/view-shown'
 
 const [releaseRevision, setReleaseRevision] = createSignal(0)
 
@@ -8,7 +9,7 @@ const [releaseRevision, setReleaseRevision] = createSignal(0)
  * layered over the old release are stale; previews read this reactively
  * (preview contexts fold it into their `revision`) to reload them.
  */
-export const previewReleaseRevision = releaseRevision
+export const previewReleaseRevision = heldWhileHidden(releaseRevision)
 
 /** The vanilla packs owner reports that the release in use changed. */
 export function previewReleaseChanged(): void {

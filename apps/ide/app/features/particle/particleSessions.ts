@@ -1,3 +1,4 @@
+import type { IdeParticlePreviewTab, IdeParticleEditTab } from './particleContracts'
 import type {
   EditorSessionFactoryContext,
   EditorSessionSetup
@@ -6,10 +7,8 @@ import { createSession, createSessionTools } from '~/workbench/editor/editorSess
 import { acquireLinkedFiles } from '~/workbench/editor/linkedFiles'
 
 export function createParticleEditSession(
-  context: EditorSessionFactoryContext
+  context: EditorSessionFactoryContext<IdeParticleEditTab>
 ): EditorSessionSetup {
-  if (context.tab.kind !== 'particle-edit')
-    throw new Error('Particle edit session factory received another tab kind.')
   const { sourceResource, previewResource } = createSessionTools(context)
   const handle = sourceResource(context.tab.path, { readsJson: true })
   return createSession(
@@ -24,10 +23,8 @@ export function createParticleEditSession(
 }
 
 export function createParticlePreviewSession(
-  context: EditorSessionFactoryContext
+  context: EditorSessionFactoryContext<IdeParticlePreviewTab>
 ): EditorSessionSetup {
-  if (context.tab.kind !== 'particle-preview')
-    throw new Error('Particle preview session factory received another tab kind.')
   const { sourceResource, previewResource } = createSessionTools(context)
   return createSession(
     [

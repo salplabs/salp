@@ -1,3 +1,4 @@
+import type { IdeFileTab, IdeMediaTab, IdeDiffTab } from './ideTabs'
 import {
   createPreviewResource,
   createReadonlyResource,
@@ -80,16 +81,16 @@ export function createSession(
   }
 }
 
-export function createFileSession(context: EditorSessionFactoryContext): EditorSessionSetup {
-  if (context.tab.kind !== 'file')
-    throw new Error('File session factory received another tab kind.')
+export function createFileSession(
+  context: EditorSessionFactoryContext<IdeFileTab>
+): EditorSessionSetup {
   const { sourceResource } = createSessionTools(context)
   return { resources: [sourceResource(context.tab.path)] }
 }
 
-export function createAudioSession(context: EditorSessionFactoryContext): EditorSessionSetup {
-  if (context.tab.kind !== 'audio')
-    throw new Error('Audio session factory received another tab kind.')
+export function createAudioSession(
+  context: EditorSessionFactoryContext<IdeMediaTab>
+): EditorSessionSetup {
   const { acquire, services } = createSessionTools(context)
   return {
     resources: [
@@ -104,9 +105,9 @@ export function createAudioSession(context: EditorSessionFactoryContext): Editor
   }
 }
 
-export function createDiffSession(context: EditorSessionFactoryContext): EditorSessionSetup {
-  if (context.tab.kind !== 'diff')
-    throw new Error('Diff session factory received another tab kind.')
+export function createDiffSession(
+  context: EditorSessionFactoryContext<IdeDiffTab>
+): EditorSessionSetup {
   const { acquire, services } = createSessionTools(context)
   return {
     context: () => services.getContext?.('git'),

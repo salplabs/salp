@@ -39,10 +39,10 @@ export function createVoxelSelectionCommands(options: {
   clipboard: VoxelClipboardBinding
   commit(edits: StudioEdit[], label: string, operation?: 'move'): Promise<number>
   notify(message: string, tone?: 'info' | 'error'): void
-  currentTool(): StudioTool
+  tool(): StudioTool
   targetCell(): Cell
   lastPointer(): PointerEvent | null
-  followPointer(event: PointerEvent): void
+  followPointer(event: PointerEvent, placement?: StudioPlacement): void
   setSelection(box: Box | null): void
 }) {
   const { source, activeBlock, placement, setPlacement, writeHint, commit, notify, setSelection } =
@@ -147,17 +147,18 @@ export function createVoxelSelectionCommands(options: {
     label: string,
     settings: { anchor?: Cell; clear?: Box | null; follow?: boolean } = {}
   ) {
-    options.currentTool().cancel?.()
+    options.tool().cancel?.()
     const anchor = settings.anchor ?? options.snapshotState().selection?.min ?? options.targetCell()
-    setPlacement({
+    const placed: StudioPlacement = {
       clipboard,
       anchor: { ...anchor },
       follow: settings.follow ?? true,
       label,
       clear: settings.clear ?? null
-    })
-    if (options.lastPointer() && (settings.follow ?? true))
-      options.followPointer(options.lastPointer()!)
+    }
+    setPlacement(placed)
+    const pointer = options.lastPointer()
+    if (pointer) options.followPointer(pointer, placed)
   }
 
   async function pasteClipboard(): Promise<boolean> {

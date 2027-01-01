@@ -29,6 +29,7 @@ vi.mock('./voxelTerrain', async () => {
       },
       animating: () => false,
       stats: () => ({ sections: 0, drawn: 0, culled: 0, quads: 0, drawCalls: 0 }),
+      heldBytes: () => 0,
       dispose() {}
     })
   }
@@ -261,6 +262,17 @@ describe('voxel renderer model batching', () => {
     loseDevice()
     render.rest()
     expect(restPass).toHaveBeenCalledOnce()
+  })
+
+  it('reports how many bytes its blocks hold', async () => {
+    const render = await create()
+    const empty = render.heldBytes()
+    const block = upload('block')
+    render.setRegion(block)
+    const { quads, modelInstances } = block.mesh
+    expect(render.heldBytes() - empty).toBe(quads.byteLength + modelInstances!.cells.byteLength * 2)
+    render.removeRegion('block')
+    expect(render.heldBytes()).toBe(empty)
   })
 
   it('projects all handles with one layout read and keeps zoom rays independent', async () => {

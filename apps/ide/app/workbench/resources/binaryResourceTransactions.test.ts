@@ -2,6 +2,33 @@ import { describe, expect, it, vi } from 'vitest'
 import { createBinaryResource, createProjectBinaryResource } from './binaryResource'
 
 describe('canonical binary persistence', () => {
+  it('saves without a conflict if the file holds the same bytes already', async () => {
+    let disk = new Uint8Array([1])
+    const resource = createBinaryResource<number>({
+      identity: 'texture:same-bytes.bin',
+      decode: bytes => bytes[0]!,
+      encode: value => new Uint8Array([value]),
+      clone: value => value,
+      readExternal: async () => disk.slice(),
+      async save(bytes, { checkDisk }) {
+        await checkDisk()
+        disk = bytes.slice()
+      }
+    })
+    try {
+      await resource.load(disk)
+      await resource.commit(2)
+      disk = new Uint8Array([2])
+      expect(await resource.save()).toBe(true)
+      expect(resource.snapshot()).toMatchObject({ value: 2, dirty: false, conflict: false })
+      await resource.commit(3)
+      disk = new Uint8Array([9])
+      await expect(resource.save()).rejects.toThrow('Resolve the external file conflict')
+    } finally {
+      resource.dispose()
+    }
+  })
+
   it('never saves cached bytes as clean after encoding the current value fails', async () => {
     let rejectEncoding = true
     let disk = new Uint8Array([1])
@@ -69,6 +96,13 @@ describe('canonical binary persistence', () => {
       expect(resource.observedDisk()).toEqual(new Uint8Array([2]))
       expect(resource.bytes.value).toEqual(new Uint8Array([3]))
       expect(resource.dirty.value).toBe(true)
+      // What was saved is clean, and what was there before isn't any more.
+      await resource.undo()
+      expect(resource.snapshot()).toMatchObject({ value: 2, dirty: false })
+      await resource.undo()
+      expect(resource.snapshot()).toMatchObject({ value: 1, dirty: true })
+      await resource.redo()
+      await resource.redo()
       await expect(resource.save()).resolves.toBe(true)
       expect(disk).toEqual(new Uint8Array([3]))
       expect(resource.dirty.value).toBe(false)

@@ -18,7 +18,10 @@ import { ModelBrush } from './ModelBrush'
 import { ModelLook } from './ModelLook'
 import { blockVisualLabel, ModelBlockLook } from './ModelBlockLook'
 import { blockVisuals, cubeUvRects, readBlockVisual } from '@salplabs/editor-model'
-import { blockFaceTexture, blockMaterialsNow } from '../../../app/features/model/blockFaceTexture'
+import {
+  blockFaceTexture,
+  activeBlockMaterials
+} from '../../../app/features/model/blockFaceTexture'
 import { ModelAnimation } from './ModelAnimation'
 import { ModelEntity } from './ModelEntity'
 import { ModelScripts } from './ModelScripts'
@@ -487,7 +490,7 @@ export function ModelStudioInspector(props: {
       const bone = props.api.currentBone()
       if (!document || !cube || !bone || focus() !== 'look') return null
       const face = props.api.selectedFace()
-      const materials = blockMaterialsNow(document, exposed.blockVisual(), condition =>
+      const materials = activeBlockMaterials(document, exposed.blockVisual(), condition =>
         exposed.evaluateBlock(condition)
       )
       const name = blockFaceTexture(

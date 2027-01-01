@@ -1,9 +1,9 @@
-import { createSignal } from '@solidjs/signals'
+import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 
 import { expect, it, vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { createIdeDocuments } from './useIdeDocuments'
-import { captureProjectOperation } from '~/utils/projectOperation'
+import { createProjectLifetime } from '~/utils/projectOperation'
 import { writeEntries } from '~/utils/projectFiles'
 import { createProjectLintPlanApplier } from './projectLintOperations'
 
@@ -22,20 +22,29 @@ function setup() {
     readText: vi.fn(async (path: string) => files.get(path) ?? '')
   }
   documents.resources.bindServices({ readExternalText: fs.readText })
-  const [project, setProject] = createSignal({ id: 'first', fs } as unknown as OpenedProject)
+  const workspace = createTestProjectWorkspace({ id: 'first', fs } as unknown as OpenedProject)
+  const lifetime = createProjectLifetime(workspace, documents)
   const created = vi.fn(async (_path: string) => {})
   const apply = createProjectLintPlanApplier({
-    project,
+    lifetime,
     documents,
     create: path =>
       writeEntries(
-        captureProjectOperation(project, documents)!,
+        lifetime.capture()!,
         documents,
         { kind: 'create', path, content: '', mode: 'ensure' },
         () => created(path)
       )
   })
-  return { project, setProject, documents, files, fs, created, apply }
+  return {
+    project: workspace.projectNow,
+    setProject: workspace.select,
+    documents,
+    files,
+    fs,
+    created,
+    apply
+  }
 }
 
 it('does not create missing fix targets after a project switch during preflight', async () => {
@@ -56,7 +65,7 @@ it('does not create missing fix targets after a project switch during preflight'
   expect(fs.createFile).not.toHaveBeenCalled()
   expect(created).not.toHaveBeenCalled()
   expect(plan).not.toHaveBeenCalled()
-  expect(documents.files()).toEqual([])
+  expect(documents.resources.documents()).toEqual([])
   await documents.clear()
 })
 
@@ -77,7 +86,7 @@ it('does not publish or apply a fix after an accepted target write completes in 
   await expect(applying).rejects.toThrow('Project operation is stale')
   expect(created).not.toHaveBeenCalled()
   expect(plan).not.toHaveBeenCalled()
-  expect(documents.files()).toEqual([])
+  expect(documents.resources.documents()).toEqual([])
   await documents.clear()
 })
 

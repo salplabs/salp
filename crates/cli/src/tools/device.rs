@@ -30,8 +30,7 @@ impl DevicePage {
         })
     }
 
-    /// Offer the build `session` just made. A build that changed nothing keeps
-    /// its version, so devices aren't told to install it again.
+    /// Offer the build `session` just made, unless it changed nothing.
     pub(crate) async fn publish(
         &mut self,
         session: &BuildSession<'_>,
@@ -40,7 +39,6 @@ impl DevicePage {
         stats: &BuildStats,
         quiet: bool,
     ) -> Result<()> {
-        // Every export takes a new version, so only changes get one.
         self.changed |= stats.files_written > 0 || stats.files_pruned > 0;
         if !self.changed {
             return Ok(());

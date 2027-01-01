@@ -1,3 +1,4 @@
+import type { IdeModelPreviewTab, IdeModelEditTab } from './modelContracts'
 import type {
   EditorSessionFactoryContext,
   EditorSessionSetup
@@ -7,9 +8,9 @@ import { acquireLinkedFiles } from '~/workbench/editor/linkedFiles'
 import { acquireModelResource } from './modelEditorResource'
 import { supportsModelEdit } from './modelKinds'
 
-export function createModelEditSetup(context: EditorSessionFactoryContext): EditorSessionSetup {
-  if (context.tab.kind !== 'model-edit')
-    throw new Error('Model edit session factory received another tab kind.')
+export function createModelEditSetup(
+  context: EditorSessionFactoryContext<IdeModelEditTab>
+): EditorSessionSetup {
   const tab = context.tab
   const { previewResource, sourceResource, services } = createSessionTools(context)
   const handle = acquireModelResource(
@@ -33,10 +34,8 @@ export function createModelEditSetup(context: EditorSessionFactoryContext): Edit
 }
 
 export function createModelPreviewSession(
-  context: EditorSessionFactoryContext
+  context: EditorSessionFactoryContext<IdeModelPreviewTab>
 ): EditorSessionSetup {
-  if (context.tab.kind !== 'model-preview')
-    throw new Error('Model preview session factory received another tab kind.')
   const { sourceResource, previewResource } = createSessionTools(context)
   return createSession(
     [sourceResource(context.tab.path), previewResource(context.tab.kind, context.tab.path)],

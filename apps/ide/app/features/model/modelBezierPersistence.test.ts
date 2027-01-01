@@ -1,3 +1,4 @@
+import { savesText } from '../../../test/savedFiles'
 import { WorkspaceController } from '@salplabs/ide-core/workspace'
 import { whenSettled } from '~/runtime/settled'
 import { createModelEditTab } from '~/features/model/modelContracts'
@@ -29,11 +30,11 @@ async function setup(failSidecar = false, throwMissing = false, commitCurve = tr
       return disk.get(path)
     },
     parseJsonc: JSON.parse,
-    saveText: async (path, source) => {
+    saveText: savesText(async (path, source) => {
       if (failSidecar && path === animationEditorDataPath(animationPath))
         throw new Error('curve write failed')
       disk.set(path, source)
-    }
+    })
   })
   const factory = createModelEditSetup({
     tab: createModelEditTab({ path: geometryPath, animationPath }),

@@ -18,6 +18,7 @@ import {
   type EditorGroupActions
 } from '~/workbench/editor/useSalpEditorGroup'
 import { createGroupPanes } from '../editor/groupPanes'
+import { createKeptStudios } from '../editor/keptStudios'
 import { createEditorGroup, type EditorWorkspace } from '../editor/group'
 import type { IdeTab } from '~/workbench/editor/ideTabs'
 import type { EditorWorkspaceDependencies } from '../serviceContracts'
@@ -81,7 +82,6 @@ export function createWorkbenchWorkspace(session: EditorWorkspaceDependencies): 
   } satisfies SalpEditorWorkspaceInput
   const api = useSalpEditorWorkspace(input, {
     requestClose: editor.requestClose,
-    requestCloseMany: editor.requestCloseMany,
     updateCursor: cursor => {
       status.cursor = cursor
     },
@@ -92,13 +92,14 @@ export function createWorkbenchWorkspace(session: EditorWorkspaceDependencies): 
   onCleanup(() => {
     runWithOwner(null, () => setEditor(previous => (previous === api.commands ? null : previous)))
   })
+  const keptStudios = createKeptStudios()
   const createGroup = (id: string) => {
     // Keep the departing group available to in-flight focus and navigation callbacks.
     let currentGroup = api.groups().find(group => group?.id === id)!
     const props = {
-      currentTabs: api.currentTabs,
-      currentGroup: () => api.currentGroup(id),
-      isFocusedGroup: () => api.currentFocusedGroupId() === id,
+      tabsNow: api.tabsNow,
+      groupNow: () => api.groupNow(id),
+      isFocusedGroup: () => api.focusedGroupIdNow() === id,
       preservesFocus: () => editor.preservesFocus?.() ?? false,
       isCurrentTab: (tab: IdeTab) => api.isCurrentTab(id, tab),
       get group() {
@@ -107,9 +108,6 @@ export function createWorkbenchWorkspace(session: EditorWorkspaceDependencies): 
       },
       get tabs() {
         return api.tabs()
-      },
-      get documentIds() {
-        return api.documentIds()
       },
       get focused() {
         return api.focusedGroupId() === id
@@ -136,7 +134,6 @@ export function createWorkbenchWorkspace(session: EditorWorkspaceDependencies): 
       },
       resolveFileIcon: input.resolveFileIcon,
       tabHost: api.tabHost,
-      isSaving: api.isSaving,
       get canSplit() {
         return api.canSplitGroup(id)
       },
@@ -158,8 +155,8 @@ export function createWorkbenchWorkspace(session: EditorWorkspaceDependencies): 
       },
       pin: api.onPinTab,
       unpin: api.onUnpinTab,
-      requestClose: api.onRequestClose,
-      requestCloseMany: api.onRequestCloseMany,
+      requestClose: tabId => api.requestClose([tabId]),
+      requestCloseMany: api.requestClose,
       updateCursor: cursor => api.onCursor(cursor, id),
       splitRight: () => api.onSplitRight(id),
       moveTab: api.onMoveTab,
@@ -187,6 +184,7 @@ export function createWorkbenchWorkspace(session: EditorWorkspaceDependencies): 
           get tab() {
             return controller.activeTab()
           },
+          session: controller.tabSession,
           get focused() {
             return props.focused
           },
@@ -198,15 +196,16 @@ export function createWorkbenchWorkspace(session: EditorWorkspaceDependencies): 
           },
           tabHost: api.tabHost,
           tabIds: () => props.group.tabIds,
-          currentTabs: api.currentTabs,
+          tabsNow: api.tabsNow,
           isCurrentTab: props.isCurrentTab,
           isOpenTab: tab => api.isOpenTab(id, tab),
+          keptStudios,
           binding: group.binding
         })
       )
     })
-    createEffect(() => pane()?.() ?? null, controller.bindPane)
-    onCleanup(api.bindGroup(id, controller))
+    createEffect(() => pane()?.shown() ?? null, controller.bindPane)
+    onCleanup(api.bindGroup(id, controller, () => untrack(pane)?.hiddenNow()))
     return group
   }
   const groups = mapArray(() => api.groups().flatMap(group => group?.id ?? []), createGroup)

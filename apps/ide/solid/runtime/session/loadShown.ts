@@ -1,5 +1,5 @@
 import type { LatePart } from '~/runtime/latePart'
-import type { IdeFeatureCatalog } from '~/workbench/editor/ideFeatureCatalog'
+import type { EditorCatalog } from '~/workbench/editor/editorCatalog'
 import { preloadPanel } from '../../panels/SidebarPanel'
 import type { AgentView } from '../agent/agentView'
 import type { AgentThreads } from '../panels/agentThreads'
@@ -16,7 +16,7 @@ export function loadShown(options: {
   /** What was open in the project that opens by itself; null when the library shows. */
   plan: WorkbenchRestorePlan | null
   panes: readonly (string | null)[]
-  contributions: Pick<IdeFeatureCatalog, 'ensure' | 'paneRegistrations'>
+  editors: Pick<EditorCatalog, 'ensure' | 'parts'>
   agent: Pick<LatePart<AgentView>, 'load'>
   threads: Pick<LatePart<AgentThreads>, 'load'>
 }) {
@@ -25,8 +25,8 @@ export function loadShown(options: {
   for (const pane of options.panes) if (pane) fetch(preloadPanel(pane))
   for (const { editor } of plan.groups) {
     if (!editor) continue
-    fetch(options.contributions.ensure(editor as Parameters<IdeFeatureCatalog['ensure']>[0]))
-    fetch(options.contributions.paneRegistrations.renderer(editor)?.preload?.())
+    fetch(options.editors.ensure(editor))
+    fetch(options.editors.parts(editor)?.component?.preload?.())
     if (editor === 'agent' || editor === 'agent-review') fetch(options.agent.load())
   }
   if (options.panes.includes('agent')) fetch(options.threads.load())

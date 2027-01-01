@@ -60,6 +60,7 @@ export default defineConfig({
       'no-control-regex': 'off',
       'salp/no-class-list': 'error',
       'salp/no-row-spread': 'error',
+      'salp/no-tracked-now': 'error',
       'no-unused-vars': [
         'error',
         { argsIgnorePattern: '^_', varsIgnorePattern: '^_', ignoreRestSiblings: true }
@@ -104,7 +105,9 @@ export default defineConfig({
       {
         files: ['apps/ide/app/session/**/*.{ts,tsx}'],
         rules: {
-          'max-lines': ['error', { max: 500, skipBlankLines: false, skipComments: false }]
+          'max-lines': ['error', { max: 500, skipBlankLines: false, skipComments: false }],
+          // Also reports callbacks that use a part of the session before it exists.
+          'no-use-before-define': ['error', { functions: false, classes: false, variables: true }]
         }
       },
       {

@@ -6,13 +6,13 @@ import { createFeatureThumbnails } from '~/shared/preview/featureThumbnails'
 import { appThumbnailStore } from '~/shared/preview/thumbnailStore'
 import { previewRelease } from '~/shared/preview/layeredFiles'
 import { useVanillaResources } from '~/composables/useVanillaResources'
-import type { useIdePreviewServices } from '~/composables/useIdePreviewServices'
-import type { useIdeProjectCommands } from '~/composables/useIdeProjectCommands'
+import type { PreviewServices } from '~/composables/useIdePreviewServices'
+import type { ProjectFiles } from '~/composables/useProjectFiles'
+import type { ProjectConfig } from '~/composables/useProjectConfig'
 import type { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
 import type { useLanguageService } from '~/composables/useLanguageService'
 import type { useToast } from '~/composables/useToast'
 import { publishOutsideChanges } from '~/utils/outsideChanges'
-import { captureProjectOperation } from '~/utils/projectOperation'
 import { isOpenedFilePath } from '~/utils/openedFiles'
 import type { OutsideChanges } from '@salplabs/ide-runtime/browser'
 import { createLatePart } from '~/runtime/latePart'
@@ -20,8 +20,9 @@ import type { Project } from './project'
 
 export function createFeatures(options: {
   project: Project
-  previewServices: ReturnType<typeof useIdePreviewServices>
-  projectCommands: ReturnType<typeof useIdeProjectCommands>
+  previewServices: PreviewServices
+  projectFiles: ProjectFiles
+  config: ProjectConfig
   languageService: ReturnType<typeof useLanguageService>
   fileOpeners: ReturnType<typeof useIdeFileOpeners>
   toast: ReturnType<typeof useToast>
@@ -30,16 +31,17 @@ export function createFeatures(options: {
   showEditor(): void
 }) {
   const {
-    project: { workspace, documents },
+    project: { workspace, documents, lifetime },
     previewServices,
-    projectCommands,
+    projectFiles,
     languageService,
     fileOpeners,
     toast,
     refreshExplorer
   } = options
-  const { modelPreviewContext: context, requestFeatureGroup, publisher } = previewServices
-  const { packRoots, projectNamespace, resolveProjectFileIcon } = projectCommands
+  const { modelPreviewContext: context, requestFeatureGroup } = previewServices
+  const { publisher } = projectFiles
+  const { packRoots, projectNamespace, resolveProjectFileIcon } = options.config
   const { openExplorerFile, openExplorerFileFromEditor } = fileOpeners
   /** Shared by all views that show features (see `featureThumbnails`). */
   const featureThumbnails = createFeatureThumbnails({
@@ -54,7 +56,7 @@ export function createFeatures(options: {
   // thumbnails once.
   let changedAssets: string[] = []
   onCleanup(
-    previewServices.assetChanges.subscribe(change => {
+    projectFiles.assetChanges.subscribe(change => {
       if (changedAssets.push(change.path) > 1) return
       queueMicrotask(() => {
         featureThumbnails.invalidate(changedAssets)
@@ -62,8 +64,8 @@ export function createFeatures(options: {
       })
     })
   )
-  function onOutsideChanges(changes: OutsideChanges) {
-    const operation = captureProjectOperation(workspace.currentProject, documents)
+  const publishOutside = (changes: OutsideChanges) => {
+    const operation = lifetime.capture()
     if (!operation) return
     publishOutsideChanges(changes, {
       isCurrent: operation.isCurrent,
@@ -81,6 +83,7 @@ export function createFeatures(options: {
       markProjectIndexDirty: publisher.markProjectIndexDirty
     })
   }
+  onCleanup(languageService.onOutsideChanges(publishOutside))
   const featureStudio = useFeatureStudioWiring({
     workspace,
     documents,
@@ -93,20 +96,19 @@ export function createFeatures(options: {
     toast,
     projectFeatureGroup: requestFeatureGroup,
     projectFeatureCatalog: kind => previewServices.requestFeatureCatalog(kind),
-    listFiles: opened => previewServices.listProjectFilesCached(opened),
+    listFiles: projectFiles.list,
     fileType: path => resolveProjectFileIcon(path).fileTypeId ?? null,
     thumbnails: featureThumbnails,
     generators: featureGenerators,
     preview: { context, drawers: featureThumbnailDrawers },
-    indexRevision: () =>
-      `${languageService.indexRevision()}:${previewServices.projectIndexRevision()}`,
+    indexRevision: () => `${languageService.indexRevision()}:${projectFiles.revision()}`,
     created: refreshExplorer
   })
   const vanillaImport = createLatePart(async () => {
     const { useVanillaImport } = await import('~/composables/useVanillaImport')
     return () =>
       useVanillaImport({
-        currentProject: workspace.currentProject,
+        lifetime,
         documents,
         packRoots,
         ...publisher,
@@ -119,7 +121,7 @@ export function createFeatures(options: {
   })
   const vanillaResources = useVanillaResources({
     loadReview: vanillaImport.load,
-    currentProject: workspace.currentProject,
+    lifetime,
     documents,
     packRoots,
     ...publisher,
@@ -128,5 +130,5 @@ export function createFeatures(options: {
       fileOpeners.openExplorerFile(path, { preview: false, isCurrent: () => !signal?.aborted }),
     imported: refreshExplorer
   })
-  return { featureStudio, vanillaImport, vanillaResources, onOutsideChanges }
+  return { featureStudio, vanillaImport, vanillaResources }
 }

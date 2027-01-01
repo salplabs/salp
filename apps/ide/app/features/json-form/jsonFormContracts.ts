@@ -4,13 +4,12 @@ import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 export interface IdeJsonFormTab extends IdeTabBase {
   kind: 'json-form'
   path: string
-  documentId: string
+  sourceDocument: true
 }
 
 type IdeJsonFormTabInput = {
   id?: string
   path: string
-  documentId: string
   title?: string
   preview?: boolean
 }
@@ -20,7 +19,7 @@ export function createJsonFormTab(input: IdeJsonFormTabInput): IdeJsonFormTab {
     id: input.id ?? createTabId(),
     kind: 'json-form',
     path: input.path,
-    documentId: input.documentId,
+    sourceDocument: true,
     title: input.title ?? `Visual · ${titleFromPath(input.path)}`,
     preview: input.preview ?? false,
     presentation: { icon: 'i-lucide-sliders-horizontal', primary: true, titlePrefix: 'Visual' },
@@ -28,7 +27,7 @@ export function createJsonFormTab(input: IdeJsonFormTabInput): IdeJsonFormTab {
       editable: true,
       identity: tab => {
         if (tab.kind !== 'json-form') throw new Error('Invalid Visual tab.')
-        return `${tab.kind}:${normalizeDocumentPath(tab.path)}:${tab.documentId}`
+        return `${tab.kind}:${normalizeDocumentPath(tab.path)}`
       }
     }
   }

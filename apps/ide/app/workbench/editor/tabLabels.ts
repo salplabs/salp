@@ -2,10 +2,10 @@ import { createMemo } from '@solidjs/signals'
 import { isReadonlyResourcePath } from '../resources/resourceAccess'
 import type { SerializedTabGroup, TabGroupSection } from './tabGroups'
 import { keepUnchanged } from '~/utils/publication'
-import { isSourceDocumentTab, type IdeTab } from './ideTabs'
+import type { IdeTab } from './ideTabs'
+import { normalizeDocumentPath } from './documentIdentity'
 import { isEditableTab } from './tabHost'
 import { useFeatureTabNavigation } from './useFeatureTabNavigation'
-import { normalizeDocumentPath } from './documentIdentity'
 import type { SalpEditorGroupInput } from './useSalpEditorGroup'
 
 /** Tab icons for editors that aren't text editors and don't set their own icon. */
@@ -19,7 +19,7 @@ const EDITOR_TAB_KIND_TAGS: Partial<Record<IdeTab['kind'], string>> = { diff: 'D
 export function createTabLabels(props: SalpEditorGroupInput) {
   const featureNavigation = useFeatureTabNavigation({
     tabs: () => props.tabs,
-    currentTabs: props.currentTabs,
+    tabsNow: props.tabsNow,
     groupId: () => props.group.id,
     activeTabId: () => props.group.activeTabId,
     resolveFileIcon: path => props.resolveFileIcon?.(path) ?? fileIcon(path)
@@ -49,7 +49,7 @@ export function createTabLabels(props: SalpEditorGroupInput) {
   const tabGroup = (tab: IdeTab) => groupsByTab().get(tab.id) ?? null
 
   function tabGroupDirty(ids: readonly string[]): boolean {
-    return ids.some(id => props.tabHost.readDirty(id))
+    return ids.some(id => props.tabHost.isDirty(id))
   }
 
   function fileIcon(path: string): { icon: string; color?: string } {
@@ -103,14 +103,12 @@ export function createTabLabels(props: SalpEditorGroupInput) {
     if (!isEditableTab(tab)) return false
     const group = tabGroup(tab)
     return (group && !group.expanded ? group.tabIds : [tab.id]).some(id =>
-      props.tabHost.readDirty(id)
+      props.tabHost.isDirty(id)
     )
   }
 
-  function tabDocumentId(tab: IdeTab): string {
-    const document = props.documentIds.get(normalizeDocumentPath(tabPath(tab)))
-    if (document) return document
-    return isSourceDocumentTab(tab) ? tab.documentId : ''
+  function tabSaving(tab: IdeTab): boolean {
+    return !!props.tabHost.resources.savingPaths[normalizeDocumentPath(tabPath(tab))]
   }
 
   function tabPath(tab: IdeTab): string {
@@ -129,7 +127,7 @@ export function createTabLabels(props: SalpEditorGroupInput) {
     tabKind,
     tabBackIcon,
     tabDirty,
-    tabDocumentId,
+    tabSaving,
     tabPath
   }
 }

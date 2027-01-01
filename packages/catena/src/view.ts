@@ -243,7 +243,7 @@ export class GraphView {
     if (!this.#surface) return this.invalidate()
     this.#surface.setTheme(theme)
     // In the next frame, a view transition would already fade to the old colors.
-    this.#drawNow()
+    this.#drawImmediately()
   }
 
   /** Reads the size of the element. Has to be called when the density of the screen changes. */
@@ -260,11 +260,11 @@ export class GraphView {
     // Nothing is on the screen yet, and whoever opened this has used up the current frame.
     if (isFirst) this.invalidate()
     // Resizing a canvas empties it, so waiting for the next frame would flicker.
-    else this.#drawNow()
+    else this.#drawImmediately()
   }
 
   /** Draws in place of the frame that may be pending. */
-  #drawNow(): void {
+  #drawImmediately(): void {
     cancelAnimationFrame(this.#frame)
     this.#frame = 0
     this.draw()

@@ -6,24 +6,14 @@ import {
   type WorldEntry
 } from '@salplabs/ide-runtime/browser/shell'
 import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
-import type { IdeDocuments } from '~/composables/useIdeDocuments'
-import type { useProjectWorkspace } from '~/composables/useProjectWorkspace'
 import type { NotificationSink } from '~/utils/notifications'
-import { captureProjectOperation } from '~/utils/projectOperation'
 import type { TemplateExportTarget, WorldDiscoveryStatus } from '~/utils/templateExport'
+import type { Project } from './project'
 
-type WorldProject = {
-  workspace: ReturnType<typeof useProjectWorkspace>
-  documents: IdeDocuments
-}
-
-export function createWorldDiscovery({
-  workspace,
-  documents,
-  allowed
-}: WorldProject & {
-  allowed(): boolean
-}) {
+export function createWorldDiscovery(
+  { workspace, documents, lifetime }: Project,
+  allowed: () => boolean
+) {
   const [installed, setInstalled] = createSignal<WorldEntry[]>([])
   const [targets, setTargets] = createSignal<TemplateExportTarget[]>([])
   const [status, setStatus] = createSignal<WorldDiscoveryStatus>('searching')
@@ -32,14 +22,13 @@ export function createWorldDiscovery({
 
   async function refresh() {
     const request = ++latest
-    const opened = workspace.currentProject()
+    const opened = workspace.projectNow()
     const runtime = workspace.snapshot().runtimeKind
-    const operation = captureProjectOperation(workspace.currentProject, documents)
+    const operation = lifetime.capture()
     const stillCurrent = () =>
       request === latest &&
       workspace.snapshot().runtimeKind === runtime &&
-      workspace.currentProject() === opened &&
-      (!opened || operation?.isCurrent() === true)
+      (operation ? operation.isCurrent() : !workspace.projectNow())
     // Clear the lists only for another project or runtime. Other refreshes keep them, to avoid
     // flicker.
     if (scope?.project !== opened || scope.runtime !== runtime) {
@@ -127,21 +116,17 @@ export function createWorldDiscovery({
   }
 }
 
-export function createWorldFolders({
-  workspace,
-  documents,
-  toast
-}: WorldProject & {
+export function createWorldFolders(
+  { workspace, documents, lifetime }: Project,
   toast: NotificationSink
-}) {
+) {
   const [roots, setRoots] = createSignal<string[]>([DEFAULT_WORLD_DIRECTORY])
   async function refresh() {
-    const opened = workspace.currentProject()
-    if (!opened) {
+    if (!workspace.projectNow()) {
       setRoots([DEFAULT_WORLD_DIRECTORY])
       return
     }
-    const operation = captureProjectOperation(workspace.currentProject, documents)
+    const operation = lifetime.capture()
     if (!operation) return
     try {
       const roots = await configuredWorldDirectories(operation.fs)

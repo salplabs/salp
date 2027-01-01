@@ -550,7 +550,7 @@ export class ModelEditorViewport {
     this.isDrawing = true
     queueMicrotask(() => {
       this.isDrawing = false
-      this.frames.now()
+      this.frames.drawImmediately()
     })
   }
   protected onResize() {
@@ -718,6 +718,10 @@ export class ModelEditorViewport {
     const update = this.modelUpdateQueue.then(operation)
     this.modelUpdateQueue = update.catch(() => undefined)
     return update
+  }
+
+  heldBytes() {
+    return this.renderer.heldBytes()
   }
 
   dispose() {

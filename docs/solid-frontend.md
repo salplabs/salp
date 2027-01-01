@@ -7,12 +7,14 @@ Rules with a name in parentheses are enforced by a lint rule.
 ## State
 
 - `app/` contains state and logic, `solid/` contains components. `app/` must not import `solid/` (`salp/no-solid-in-app`).
-- `app/session/createSession.ts` creates the modules of `app/session/`. Each owns its signals and returns getters and commands. Memos may only read modules created before them. Components use them through `SessionContext`.
+- `app/session/createSession.ts` creates the modules of `app/session/`. Each owns its signals and returns getters and commands. Create a module after everything it uses, also in callbacks (`no-use-before-define`). If an earlier module has to react to a later one, let the later one subscribe to an event or register a handler. Components use the modules through `SessionContext`.
 - Each file has one document, which all editors of the file share: its text, undo history, saved version and saves. Get it with `resources.acquireDocument(path)`, which loads the file, or find an open one with `documentAt(path)`. `missing` is true if the file doesn't exist yet. Moving a file keeps its document. Moving it to the path of another open document fails.
+- Save a document with `document.save()`. It passes itself to `saveText`, which writes the file or finds that somebody else has changed it, and then changes its own state with the result. `saveText` and `saveBytes` don't look for open documents. They report a failure by rejecting.
+- `app/composables/` has one module for each step of an edit in a project: `useProjectOverlays` tells builds, diagnostics and previews about unsaved edits, `useProjectSaves` writes files, and `useCloseRequests` closes tabs and asks about unsaved changes. `useProjectDocumentServices` connects them, and also handles files that were opened without a project.
 - New editors call `sourceResource(path)` in their session factory. Read project services from `resources.services` there and not later, because they change with the project. Pass `{ readsJson: true }` only if the editor uses `parsed`, since the JSON is parsed only while such an editor is open.
 - Components read a document with `resource.read()`, which keeps the last valid value while the JSON is invalid. Commands use `resource.snapshot()`, whose `parsed` is null in that case.
 - Change a document with `resource.edit`. Its callback gets the current document and returns changes, a new text, or null to cancel. Use `commit` only to replace the whole text, with `{ allowInvalid: true }` for an incomplete draft.
-- Destructure signals where you create them: `const [busy, setBusy] = createSignal(false)` (`salp/no-signal-tuple`). Return the getter and commands such as `close()`. Return the setter only if another module has to write the value.
+- Return the getter of a signal and commands such as `close()`. Return the setter only if another module has to write the value.
 - Pass components the model that owns the signals, such as `SourceControl`, and call `scm.busy()`. Use one signal per value, and `createStore` for forms. For state that resets with the project, use `createSignal(() => (revision(), null))`.
 - Solid applies writes later. If a command has to read a value right after it was written, keep it in a `Cell`, or in the `EditorGroupStore` for tabs.
 - If an object reads better than functions, such as for a row, use getters: `get title() { return thread().title }`. Don't spread or destructure it in setup code, because the copy doesn't update (`salp/no-state-copy`).
@@ -27,10 +29,21 @@ Rules with a name in parentheses are enforced by a lint rule.
 - Return a cleanup function from `onSettled` for listeners, timers and observers.
 - Use `children(() => props.children)` if you read a slot more than once. Each read can create its content again.
 - Load data with `createMemo(() => promise)` inside `Loading` and `Errored`, and retry with `refresh`. Set a `loadingValue` if setup code reads the memo immediately.
-- Before the first `await` of a command, save its path and pack roots and call `captureProjectOperation`. Afterwards, check that the project and file are still the same. `createCreationDialog` does this for dialogs that create files. Render them in a `CreationWindow`.
+- Before the first `await` of a command, save its path and pack roots and call `lifetime.capture()`, or `captureProjectOperation` outside the session. Afterwards, check that the project and file are still the same. Reset what belongs to one project in `lifetime.onEnd`. `createCreationDialog` does this for dialogs that create files. Render them in a `CreationWindow`.
 - Use `createOptimistic` only for state that can be rolled back. Don't show a file as saved before it is.
 - Publish long lists and class instances with `markRaw`. Stores create a signal for each field that is read and freeze their contents. Keep unchanged items identical.
 - Test which values a change updates with `followChanges` in `solid/testState.ts`.
+
+## Names
+
+- `now` marks a value as it is at this moment: `cell.now`, and functions that end in `Now` and return such a value, such as `isDirtyNow(path)`. Commands, event handlers and code after an `await` use them. They aren't tracked.
+- Everything else is reactive, such as `cell.value` and `isDirty(path)`. Memos, effects and components read these (`salp/no-tracked-now`).
+- Don't use `now` in any other name. Name a function that skips a queue or a delay after what it skips, such as `saveUnqueued`.
+- Name both parts of a signal where you create it: `const [busy, setBusy] = createSignal(false)` (`salp/no-signal-tuple`).
+
+```tsx
+<Button disabled={!docs.isDirty(path)} onClick={() => docs.isDirtyNow(path) && save(path)} />
+```
 
 ## Loading
 
@@ -39,6 +52,33 @@ Rules with a name in parentheses are enforced by a lint rule.
 - Use `createLatePart` for services that startup doesn't need. It is null until loaded, and commands wait for `load()`.
 - Show a loading state only for the part that is loading.
 - Content that arrives late must not move visible content. Reserve its space or show both together.
+
+## Add an editor
+
+An editor consists of a folder in `solid/features/` and one line in `solid/features/editors.ts`. The smallest one is `solid/extensions/definition.ts`. `solid/features/flow` edits a file and loads its code late.
+
+1. Add the type of its tab to `ContributedEditorTabs`. `editors.ts` doesn't compile until it lists an editor for that kind.
+2. Write a `SessionDefinition`. `createSession` gets the resources of a tab, `recovery` restores the tab after a restart, and `actionAdapter` creates its commands.
+3. Write the component. It takes one prop, `model`, whose type you choose.
+4. Write the pane, a function that gets a `SessionPane` and returns `{ open }`. `open` makes the model. `isReady` delays it until the file has loaded. For an editor that only needs props, use `documentStudioPane(pane, () => props)`.
+5. Connect the three with `editorParts({ session, createPane, component })`. It doesn't compile if the pane makes another model than the component takes.
+6. Describe the editor with `defineEditor` in `definition.ts`. This file is part of the startup bundle: pass a large editor as `load`, which imports its parts, and a small one as `parts` with a `lazy` component.
+
+- The editor group gets the session and releases it. A pane lasts as long as its session is shown, and the old pane closes before the new one opens, so that the new one reads what the old one saved.
+- Create memos in the pane function and not in `open`, which runs in an effect. Hidden studios can't create memos there. Clean up what `open` creates with `onCleanup`.
+- Read `pane.context()` in memos and effects, so that a new font size or connection doesn't create the editor again. In commands that continue after an `await`, check `pane.isCurrentNow()`.
+- `pane.connect(handle)` gives the workbench the commands of the editor, such as `flush`. Report changes with `pane.emit`. Both do nothing once the pane is closed.
+
+## Studios that stay open
+
+A studio is an editor whose code loads on first use. If its `EditorPaneHandle` has `heldBytes`, it stays mounted while another tab is shown, and its camera, selection, scroll position, open panels and unsaved input stay with it. `solid/runtime/editor/groupPanes.ts` decides which ones stay and provides `ViewShown` for everything in them.
+
+- A hidden studio must not work when files change, and shows the latest files in its first frame after it returns. Only what has to be loaded again, such as a changed texture, comes later. Add new studios to `hiddenStudios.test.tsx`, which checks both.
+- Values of a shared model that components follow are held for hidden studios by their owner. Resources use `resourcePort(read)`, others `heldWhileHidden(read)`. Event handlers and commands still read the current value.
+- Wrap listeners for changed assets in `viewAssetListener`. It reports the last change of each file when the studio returns. Pause a `TapeReader` while the studio is hidden.
+- Animations, timers and listeners on the window check `ViewShown`. Popups close with their view. Use `closesWithView` for dialogs, and cancel requests that would open something in `onViewHidden`.
+- A text field saves its text when it loses the focus, which also happens when the studio is hidden.
+- `heldBytes` returns about how many bytes the studio holds besides its elements, its canvases and its document. When all hidden studios of the window hold more than the limit in `keptStudios.ts`, those shown longest ago close, and are built again from their saved state when they return. If `hasPendingEdits` is true, the studio first runs `flush`, and stays if that fails.
 
 ## Components
 

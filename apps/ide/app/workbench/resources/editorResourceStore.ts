@@ -2,7 +2,7 @@ import { createMemo, createSignal, runWithOwner, type Accessor } from '@solidjs/
 import { createKeySet, type KeySet } from '@salplabs/ui/key-set'
 import { createLifetime, type Lifetime } from '~/runtime/owner'
 import {
-  hasUnsavedResourceChanges,
+  hasUnsavedResourceChangesNow,
   WorkspaceResourceRegistry,
   type EditorResourceHandle as ResourceHandle
 } from '@salplabs/ide-core/workspace'
@@ -32,15 +32,21 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
   private readonly lifetime: Lifetime
   readonly read: Accessor<readonly AnyEditorResource[]>
   /**
-   * What the UI marks as unsaved. A command asks `hasUnsavedResourceChanges` instead, which knows
+   * What the UI marks as unsaved. A command asks `hasUnsavedResourceChangesNow` instead, which knows
    * of an edit before it is published, and `hasTrackedResourceWork` for one that is on its way.
    */
   readonly unsaved: Accessor<ReadonlySet<AnyEditorResource>>
   /** The files of the unsaved resources, for a row or a mark that knows only its path. */
   readonly unsavedPaths: KeySet
   readonly unsavedCount: Accessor<number>
+  /** The text files that are being saved, for the mark of their tab. */
+  readonly savingPaths: KeySet
   /** Call it after resources moved to other paths, which they don't say themselves. */
   readonly pathsChanged: () => void
+  /** Runs when a document accepts an edit, before anything shows it. */
+  onEdit: (document: DocumentResource) => void = () => {}
+  /** The files of tabs without a session. The tab host knows them. */
+  openPaths: () => Iterable<string> = () => []
   private openedDocuments = 0
   /** Where files are being moved to right now. */
   private readonly destinations = new Set<{ readonly path: string }>()
@@ -54,7 +60,11 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
       const next = inventory()
       runWithOwner(null, () => publish(next))
     }
-    super({ normalizePath: normalizeDocumentPath, inventoryChanged: changed })
+    super({
+      normalizePath: normalizeDocumentPath,
+      inventoryChanged: changed,
+      openPaths: () => this.openPaths()
+    })
     inventory = () => super.list()
     this.project = { services }
     this.lifetime = lifetime
@@ -76,6 +86,16 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
       })
     )!
     this.unsavedCount = lifetime.run(() => createMemo(() => Object.keys(this.unsavedPaths).length))!
+    this.savingPaths = lifetime.run(() =>
+      createKeySet(() => {
+        read()
+        // A file is unsaved until its save is done.
+        return [...this.unsaved()]
+          .filter(isDocument)
+          .filter(document => document.saving.value)
+          .map(document => normalizeDocumentPath(document.path))
+      })
+    )!
   }
 
   /** A resource says no to a save while its file changed on disk. The user has to choose first. */
@@ -108,15 +128,13 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
     return this.list().filter(isDocument)
   }
 
-  documentAt(path: string | null | undefined): DocumentResource | undefined {
-    return this.forPath(path).find(isDocument)
+  /** The open text file at `path`, or all of them in that folder. */
+  documentsWithin(path: string): DocumentResource[] {
+    return this.within(path).filter(isDocument)
   }
 
-  /** Everything open from a file, or from a folder and the folders in it. */
-  within(path: string): AnyEditorResource[] {
-    return this.list().filter(resource =>
-      resource.sourcePaths?.some(source => documentPathSuffix(source, path) !== null)
-    )
+  documentAt(path: string | null | undefined): DocumentResource | undefined {
+    return this.forPath(path).find(isDocument)
   }
 
   /**
@@ -166,7 +184,7 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
       for (const resource of this.within(to)) {
         if (
           !isDocument(resource) &&
-          !(resource.kind === 'binary' && hasUnsavedResourceChanges(resource))
+          !(resource.kind === 'binary' && hasUnsavedResourceChangesNow(resource))
         )
           continue
         for (const path of resource.sourcePaths ?? []) {
@@ -200,6 +218,7 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
         const resource = owner.run(factory)
         if (!resource) throw new Error('Editor resource factory did not create a resource.')
         this.assertNotReserved(resource)
+        if (isDocument(resource)) resource.subscribeEdits?.(() => this.onEdit(resource))
         const dispose = resource.dispose
         let disposed = false
         resource.dispose = () => {

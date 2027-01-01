@@ -294,7 +294,6 @@ const RESTORING: Omit<
   pane: none,
   studios: empty,
   code: none,
-  renderer: () => undefined,
   bind: () => nothing,
   dropHint: none,
   select: nothing,

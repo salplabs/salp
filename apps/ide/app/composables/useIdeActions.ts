@@ -9,7 +9,7 @@ import {
 
 export function useIdeActions(options: {
   context: () => ActionContext
-  currentContext?: () => ActionContext
+  contextNow?: () => ActionContext
   actions: () => IdeAction[]
   groups?: () => IdeActionGroup[]
 }) {
@@ -31,7 +31,7 @@ export function useIdeActions(options: {
 
   /** The state an action is asked about when it runs. Only the parts that it reads are looked up. */
   const contextFor = (override?: Partial<ActionContext>): ActionContext => {
-    const context = options.currentContext?.() ?? options.context()
+    const context = options.contextNow?.() ?? options.context()
     return override ? Object.create(context, Object.getOwnPropertyDescriptors(override)) : context
   }
 

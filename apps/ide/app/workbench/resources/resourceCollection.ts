@@ -1,14 +1,16 @@
 import type { Changes } from '@salplabs/pegea/document'
 import { createMemo, createSignal, onCleanup, runWithOwner } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
+import { heldWhileHidden } from '@salplabs/ui/view-shown'
 import {
   discardChanges,
-  hasUnsavedResourceChanges,
+  hasUnsavedResourceChangesNow,
   resourceHistory,
   type ResourceTransaction,
   type TransactionResource
 } from '@salplabs/ide-core/workspace'
 import type { DocumentResource, EditableEditorResource, KeptFiles } from './editorResourceTypes'
+import { resourcePort } from './resourcePort'
 
 type Member = EditableEditorResource & Partial<TransactionResource>
 
@@ -49,16 +51,6 @@ function createOwnedCollection<T>(
   }
   const readValue = createMemo(() => read().value)
   const readRevision = createMemo(() => read().revision)
-  const value = {
-    get value() {
-      return readValue()
-    }
-  }
-  const revision = {
-    get value() {
-      return readRevision()
-    }
-  }
   const dirtyRead = createMemo(() => readMembers().some(resource => resource.dirty.value))
   const loadingRead = createMemo(() => readMembers().some(resource => resource.loading.value))
   const errorRead = createMemo(
@@ -71,11 +63,6 @@ function createOwnedCollection<T>(
         : 'conflict' in resource && (resource.conflict as { value: boolean }).value
     )
   )
-  const dirty = {
-    get value() {
-      return dirtyRead()
-    }
-  }
   const history = resourceHistory(() => {
     readMembers()
     return members().filter(
@@ -94,34 +81,23 @@ function createOwnedCollection<T>(
   const resource = {
     kind: 'collection' as const,
     identity,
-    value,
-    revision,
-    dirty,
+    members,
+    value: resourcePort(readValue),
+    revision: resourcePort(readRevision),
+    dirty: resourcePort(dirtyRead),
     history,
-    read,
+    read: heldWhileHidden(read),
     snapshot,
     setValue,
     get sourcePaths() {
       return [...new Set(members().flatMap(resource => resource.sourcePaths ?? []))]
     },
-    loading: {
-      get value() {
-        return loadingRead()
-      }
-    },
-    error: {
-      get value() {
-        return errorRead()
-      }
-    },
-    conflict: {
-      get value() {
-        return conflictRead()
-      }
-    },
+    loading: resourcePort(loadingRead),
+    error: resourcePort(errorRead),
+    conflict: resourcePort(conflictRead),
     flush,
     hasPendingWork: () => members().some(resource => resource.hasPendingWork?.()),
-    hasUnsavedChanges: () => members().some(hasUnsavedResourceChanges),
+    hasUnsavedChangesNow: () => members().some(hasUnsavedResourceChangesNow),
     undo: () => history.move('undo'),
     redo: () => history.move('redo'),
     markClean: () => {
@@ -131,7 +107,7 @@ function createOwnedCollection<T>(
       await flush()
       let saved = false
       for (const resource of members())
-        if (hasUnsavedResourceChanges(resource) && (await resource.save())) saved = true
+        if (hasUnsavedResourceChangesNow(resource) && (await resource.save())) saved = true
       return saved
     },
     async revert() {
@@ -145,7 +121,7 @@ function createOwnedCollection<T>(
       let discarded = true
       for (const resource of members())
         if (
-          hasUnsavedResourceChanges(resource) &&
+          hasUnsavedResourceChangesNow(resource) &&
           !kept?.has(resource) &&
           !(await discardChanges(resource, kept))
         )

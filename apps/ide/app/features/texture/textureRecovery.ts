@@ -7,7 +7,7 @@ import {
   type EditorTabRecovery,
   type EditorTabRecoveryContext
 } from '~/workbench/editor/editorTabRecovery'
-import { createTextureTab, type IdeTextureTabInput } from './textureContracts'
+import { createTextureTab, type IdeTextureTab, type IdeTextureTabInput } from './textureContracts'
 
 async function createRecoveredTexture(
   input: Omit<IdeTextureTabInput, 'objectUrl' | 'mime'>,
@@ -24,8 +24,8 @@ async function createRecoveredTexture(
 }
 
 /** Texture recreates its own URL, association and lifecycle from portable data. */
-export const textureRecovery: EditorTabRecovery = {
-  serializeTab: tab => (tab.kind === 'image' ? { textureSetPath: tab.textureSetPath ?? null } : {}),
+export const textureRecovery: EditorTabRecovery<IdeTextureTab> = {
+  serializeTab: tab => ({ textureSetPath: tab.textureSetPath ?? null }),
   async restoreTab(stored, context) {
     const input = recoveryTabInput(stored)
     if (!input || mediaKindForPath(input.path) !== 'image') return null

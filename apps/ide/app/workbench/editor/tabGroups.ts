@@ -55,7 +55,7 @@ type TabGroupStore = {
   activate(paneId: string, tabId: string): void
   pin(tabId: string): unknown
   move(tabIds: readonly string[], paneId: string, index?: number): void
-  isDirty?(tabId: string): boolean
+  isDirtyNow?(tabId: string): boolean
 }
 
 /** First-class workspace groups own membership; canonical tabs retain resources and editor state. */
@@ -198,8 +198,8 @@ export class TabGroups {
     return group ? group.featureKey : (this.contexts.get(tabId)?.key ?? null)
   }
 
-  isDirty(tabId: string): boolean {
-    return this.memberTabIds(tabId).some(id => this.store.isDirty?.(id))
+  isDirtyNow(tabId: string): boolean {
+    return this.memberTabIds(tabId).some(id => this.store.isDirtyNow?.(id))
   }
 
   private project(record: TabGroupRecord): void {

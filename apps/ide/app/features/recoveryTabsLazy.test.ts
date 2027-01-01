@@ -1,16 +1,10 @@
 import { expect, it, vi } from 'vitest'
-import { createIdeComposition } from '../../solid/features/ideFeatures'
-import {
-  configureIdeFeatureEditors,
-  ideContributions,
-  installIdeComposition
-} from '~/workbench/editor/ideComposition'
+import { editors } from '../../solid/features/editors'
+import { EditorCatalog } from '~/workbench/editor/editorCatalog'
 import { TabHost } from '~/workbench/editor/tabHost'
 
 it('loads only the features needed by saved tabs and orphaned recovery drafts', async () => {
-  installIdeComposition(createIdeComposition)
-  const host = new TabHost()
-  const registration = configureIdeFeatureEditors(host)
+  const host = new TabHost({ registry: new EditorCatalog(editors) })
   const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:recovery')
   const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
   const context = {
@@ -53,12 +47,8 @@ it('loads only the features needed by saved tabs and orphaned recovery drafts', 
     expect(host.resources.list()).toEqual([])
     for (const tab of [structure, texture, world]) if (tab) host.releaseRecoveryTab(tab)
   } finally {
-    await registration.close()
+    await host.clear()
     createUrl.mockRestore()
     revokeUrl.mockRestore()
-    // Other tests opt into all implementation contracts explicitly in setup.
-    installIdeComposition(createIdeComposition)
-    const contributions = ideContributions()
-    await Promise.all(contributions.listFeatureIds().map(id => contributions.loadFeature(id)))
   }
 })

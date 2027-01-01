@@ -8,7 +8,7 @@ import { createFeatureStudioModel } from '../featureStudio'
 import { createLatePart } from '~/runtime/latePart'
 import { createSession } from '~/session/createSession'
 import { useColorMode } from '~/composables/useColorMode'
-import { ideContributions } from '~/workbench/editor/ideCompositionStore'
+import { editorCatalog } from '~/workbench/editor/editorCatalog'
 import { useToast } from '~/composables/useToast'
 import { createCommandBar } from '../commandBar'
 import { createExplorer } from '../explorer'
@@ -26,7 +26,7 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
   // One session owns every island, including their provide/inject ancestry.
   const session = createSession()
   useUiExtensions(session, host.getUiExtensions?.())
-  const { files, shell, sidebar, sidebarLayout, editor, output, guard, persistence } = session
+  const { files, shell, sidebar, sidebarLayout, editor, output, guard, closing } = session
   const { folderSetup } = session.project
   const commandBar = createCommandBar(session, reportError)
   const notices = createNotices(session, reportError)
@@ -46,32 +46,24 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
   const colorMode = useColorMode()
   const toast = useToast()
   const notifications = createNotifications(toast, reportError)
+  const closeRequestOf = (question: ReturnType<typeof closing.question>) =>
+    question && {
+      token: question.batch,
+      busy: question.name === 'applying',
+      count: question.files.length,
+      files: question.files.map(path => files.intake.displayPath(path))
+    }
   const workflows = useWorkbenchWorkflows({
     dirty: guard.request,
     setup: folderSetup.request,
-    close: () => {
-      if (!persistence.closeConfirmOpen()) return null
-      const payload = persistence.closeConfirmPayload()
-      if (!payload) return null
-      return {
-        token: persistence.currentCloseRequest()?.token ?? payload,
-        busy: persistence.closeConfirmBusy(),
-        count: persistence.closeConfirmCount(),
-        files: persistence.closeConfirmFiles().map(path => files.intake.displayPath(path))
-      }
-    },
+    close: () => closeRequestOf(closing.question()),
     current: () => ({
-      dirty: guard.currentRequest(),
-      close: persistence.currentCloseRequest(),
-      setup: folderSetup.current()
+      dirty: guard.requestNow(),
+      close: closeRequestOf(closing.questionNow()),
+      setup: folderSetup.requestNow()
     }),
     resolveDirty: guard.resolveDirty,
-    resolveClose: choice =>
-      choice === 'save'
-        ? persistence.saveAndCloseConfirm()
-        : choice === 'discard'
-          ? persistence.discardAndCloseConfirm()
-          : persistence.cancelCloseConfirm()
+    resolveClose: closing.answer
   })
   const visiblePanes = () => [
     sidebarLayout.desktopSidebarPaneId(),
@@ -83,7 +75,7 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     toast,
     clipboardStore: editor.documents.explorerClipboard,
     savedGroups: sidebar.savedGroups,
-    touchedPaths: () => session.agent()?.touchedPaths() ?? [],
+    touchedPaths: () => session.agent()?.changes.touchedPaths() ?? [],
     shown: () => visiblePanes().includes('explorer'),
     ownerRevision: () => editor.documents.activationRevision()
   })
@@ -116,7 +108,7 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
   loadShown({
     plan: savedPlan,
     panes: Object.values(untrack(shell.panels.regionPanes)),
-    contributions: ideContributions(),
+    editors: editorCatalog(),
     agent,
     threads: panels.agent
   })
@@ -136,7 +128,7 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
       unlock: liveReload.unlock
     },
     project: session.library.workspace.project,
-    currentProject: session.library.workspace.currentProject,
+    projectNow: session.library.workspace.projectNow,
     reportError
   })
   const windows = { session, commands: host.commands, colorMode }

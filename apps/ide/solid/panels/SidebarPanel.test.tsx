@@ -7,6 +7,7 @@ import { createPublish } from '../runtime/panels/publish'
 import type { SidebarHost } from '~/shared/sidebarHost'
 import type { SourceControl } from '../runtime/panels/sourceControl'
 import type { TurnChangeset } from '~/workbench/agent/changeset'
+import type { AgentRunView } from '~/workbench/agent/run'
 import type { AgentThread } from '~/workbench/agent/threads'
 import type { Panels } from '../runtime/panels'
 import { createThreadSummary, type AgentThreads } from '../runtime/panels/agentThreads'
@@ -58,8 +59,7 @@ const node = (patch: Partial<AgentThread> = {}, level = 0, children = 0) => ({
   level,
   children
 })
-type Status = AgentThreads['state']['statuses'][string]
-type Run = AgentThreads['state']['runs'][string]
+type Statuses = ReturnType<AgentThreads['agent']['states']['statuses']>
 
 /** What the panels show, as plain values. */
 const initial = () => ({
@@ -104,21 +104,11 @@ const initial = () => ({
       done: [node()]
     } as ReturnType<AgentThreads['sections']>,
     changes: {} as Record<string, TurnChangeset>,
-    state: {
-      description: 'Codex',
-      canEdit: true,
-      activeId: 'one',
-      statuses: {} as Record<string, Status>,
-      runs: {} as Record<string, Run>,
-      renamingId: null as string | null,
-      renameDraft: '',
-      reviewing: [],
-      reviewLoading: false,
-      hostError: null as string | null,
-      reviewStorageError: null,
-      threadStorageError: null,
-      undoText: null
-    }
+    statuses: {} as Statuses,
+    runs: {} as Record<string, Partial<AgentRunView>>,
+    renaming: null as { id: string; title: string } | null,
+    hostError: null as string | null,
+    canEdit: true
   },
   worlds: {
     ...base,
@@ -209,24 +199,46 @@ function fixture(configure?: (state: State, scm: SourceControl) => void) {
     historyMenu: vi.fn(() => []),
     rowMenu: vi.fn(() => [])
   } satisfies Partial<SourceControl> as unknown as SourceControl
-  const agent = {
-    nativeAgent: true,
-    state: { reviewLoading: false },
-    requestSummon: vi.fn(),
-    newThread: vi.fn(),
-    openThread: vi.fn(),
-    beginRename: vi.fn(),
-    cancelRename: vi.fn(),
-    archiveThread: vi.fn(),
-    acceptChanges: vi.fn(),
-    stop: vi.fn()
-  }
   const values = initial()
   configure?.(values, sourceControl)
   const [state, setState] = createSignal(values)
   const update = <K extends keyof State>(panel: K, patch: Partial<State[K]>) => {
     setState(state => ({ ...state, [panel]: { ...state[panel], ...patch } }))
     flush()
+  }
+  const cell = <T,>(read: () => T) => ({
+    get value() {
+      return read()
+    }
+  })
+  const agent = {
+    providers: {
+      native: true,
+      error: cell(() => state().agent.hostError),
+      defaults: cell(() => ({ provider: 'codex', model: '' }))
+    },
+    threads: {
+      list: cell(() => []),
+      activeId: cell(() => 'one'),
+      growing: cell(() => ({})),
+      saveError: cell(() => null),
+      undoable: cell(() => null)
+    },
+    runs: { view: (id: string) => state().agent.runs[id] ?? null, stop: vi.fn() },
+    changes: { loading: cell(() => false) },
+    review: { inProgress: cell(() => new Set()), accept: vi.fn() },
+    states: { statuses: () => state().agent.statuses },
+    desk: { summon: vi.fn() },
+    actions: {
+      create: vi.fn(),
+      renaming: cell(() => state().agent.renaming),
+      open: vi.fn(),
+      beginRename: vi.fn(),
+      cancelRename: vi.fn()
+    },
+    removal: { archive: vi.fn() },
+    files: { canEdit: () => state().agent.canEdit },
+    loadError: () => null
   }
   const panels = {
     sourceControl,
@@ -243,28 +255,22 @@ function fixture(configure?: (state: State, scm: SourceControl) => void) {
       ['settings']
     ),
     agent: latePart(
-      testModel<AgentThreads>(
-        () => state().agent,
-        {
-          agent,
-          run: (work: () => unknown) => void work(),
-          expand: vi.fn(),
-          expanded: () => true,
-          summary: (thread: Accessor<AgentThread>) =>
-            createThreadSummary(
-              {
-                get state() {
-                  return state().agent.state as unknown as AgentThreads['state']
-                },
-                changesOf: id => state().agent.changes[id],
-                titleOf: () => undefined
-              },
-              thread
-            ),
-          rowMenu: menu()
-        },
-        ['state']
-      )
+      testModel<AgentThreads>(() => state().agent, {
+        agent,
+        run: (work: () => unknown) => void work(),
+        expand: vi.fn(),
+        expanded: () => true,
+        summary: (thread: Accessor<AgentThread>) =>
+          createThreadSummary(
+            {
+              agent: agent as unknown as AgentThreads['agent'],
+              changesOf: id => state().agent.changes[id],
+              titleOf: () => undefined
+            },
+            thread
+          ),
+        rowMenu: menu()
+      })
     ),
     worlds: latePart(
       testModel<Worlds>(() => state().worlds, {
@@ -725,9 +731,9 @@ describe('native activity panels', () => {
     fireEvent.click(test.view.getByRole('button', { name: /Ask the agent/ }))
     fireEvent.click(test.view.getByRole('treeitem', { name: /^My thread/ }))
     fireEvent.click(test.view.getByRole('button', { name: 'Archive My thread' }))
-    expect(test.agent.requestSummon).toHaveBeenCalledOnce()
-    expect(test.agent.openThread).toHaveBeenCalledWith('one')
-    expect(test.agent.archiveThread).toHaveBeenCalledWith('one')
+    expect(test.agent.desk.summon).toHaveBeenCalledOnce()
+    expect(test.agent.actions.open).toHaveBeenCalledWith('one')
+    expect(test.agent.removal.archive).toHaveBeenCalledWith('one')
     finish(test)
   })
   it('lists the threads an agent started below their parent and folds them', () => {
@@ -738,7 +744,7 @@ describe('native activity panels', () => {
     expect(child.getAttribute('aria-level')).toBe('2')
     fireEvent.click(test.view.getByRole('button', { name: 'Hide threads of My thread' }))
     expect(test.panels.agent().expand).toHaveBeenCalledExactlyOnceWith('one', false)
-    expect(test.agent.openThread).not.toHaveBeenCalled()
+    expect(test.agent.actions.open).not.toHaveBeenCalled()
     finish(test)
   })
   it('keeps Agent row focus and inline rename stable across live thread updates', () => {
@@ -749,9 +755,9 @@ describe('native activity panels', () => {
     fireEvent.mouseDown(row)
     flush()
     fireEvent.keyDown(tree, { key: 'F2' })
-    expect(test.agent.beginRename).toHaveBeenCalledWith('one')
-    const { state, sections } = initial().agent
-    test.update('agent', { state: { ...state, renamingId: 'one', renameDraft: 'A new title' } })
+    expect(test.agent.actions.beginRename).toHaveBeenCalledWith('one')
+    const { sections } = initial().agent
+    test.update('agent', { renaming: { id: 'one', title: 'A new title' } })
     const input = view.getByRole('textbox', { name: 'Thread title' })
     expect(document.activeElement).toBe(input)
     const streamed = [{ role: 'assistant', text: 'A streamed update' }] as AgentThread['messages']
@@ -759,7 +765,7 @@ describe('native activity panels', () => {
     expect(view.getByRole('textbox', { name: 'Thread title' })).toBe(input)
     expect(document.activeElement).toBe(input)
     fireEvent.keyDown(input, { key: 'Escape' })
-    expect(test.agent.cancelRename).toHaveBeenCalledOnce()
+    expect(test.agent.actions.cancelRename).toHaveBeenCalledOnce()
     finish(test)
   })
   it('disables empty Source Control actions while permitting a file with staged and unstaged changes', async () => {
@@ -849,7 +855,7 @@ describe('native activity panels', () => {
     const test = mount('agent', state => {
       state.agent.count = 0
       state.agent.sections.done = []
-      state.agent.state.hostError = 'Desktop host disconnected'
+      state.agent.hostError = 'Desktop host disconnected'
     })
     expect(test.view.getByText('Agent host unavailable')).toBeDefined()
     expect(test.view.queryByRole('textbox', { name: 'Search threads' })).toBeNull()
@@ -857,7 +863,7 @@ describe('native activity panels', () => {
     const summon = test.view.getAllByRole('button', { name: /Ask the agent/ })
     expect(summon).toHaveLength(1)
     fireEvent.click(summon[0]!)
-    expect(test.agent.requestSummon).toHaveBeenCalledOnce()
+    expect(test.agent.desk.summon).toHaveBeenCalledOnce()
     finish(test)
   })
   it('marks Agent threads that still hold changes to review', () => {
@@ -871,20 +877,20 @@ describe('native activity panels', () => {
     expect(test.view.getByRole('img', { name: '12 additions, 4 deletions' })).toBeDefined()
     expect(test.view.getByText('Cow · No new problems')).toBeDefined()
     fireEvent.click(test.view.getByRole('button', { name: 'Keep changes' }))
-    expect(test.agent.acceptChanges).toHaveBeenCalledExactlyOnceWith('c')
+    expect(test.agent.review.accept).toHaveBeenCalledExactlyOnceWith('one')
     finish(test)
   })
   it('lists every running thread with what it does and stops one', () => {
     const test = mount('agent', state => {
       const { agent } = state
       agent.sections.working = [node({ id: 'asks' }), node({ id: 'two', title: 'Other thread' })]
-      agent.state.statuses = {
+      agent.statuses = {
         asks: { kind: 'approval', label: 'Needs approval' },
         two: { kind: 'working', label: 'Working' }
       }
-      agent.state.runs = {
-        asks: { startedAt: Date.now(), approval: {} } as Run,
-        two: { startedAt: Date.now() } as Run
+      agent.runs = {
+        asks: { startedAt: Date.now(), approval: {} as AgentRunView['approval'] },
+        two: { startedAt: Date.now() }
       }
       agent.running = 2
     })
@@ -892,8 +898,8 @@ describe('native activity panels', () => {
     expect(within(tree).getAllByRole('treeitem')).toHaveLength(2)
     expect(within(tree).getByText('Waiting for your approval')).toBeDefined()
     fireEvent.click(within(tree).getAllByRole('button', { name: /Stop/ })[1]!)
-    expect(test.agent.stop).toHaveBeenCalledExactlyOnceWith('two')
-    expect(test.agent.openThread).not.toHaveBeenCalled()
+    expect(test.agent.runs.stop).toHaveBeenCalledExactlyOnceWith('two')
+    expect(test.agent.actions.open).not.toHaveBeenCalled()
     finish(test)
   })
   it('opens World previews and exports through the existing world session services', () => {
@@ -978,15 +984,15 @@ describe('native activity panels', () => {
 
 it('keeps restored filters editable on small or read-only Agent and World lists', () => {
   const agent = mount('agent', state => {
-    state.agent.state.canEdit = false
+    state.agent.canEdit = false
     state.agent.filter = 'remembered filter'
     state.agent.sections.done = []
   })
   expect(
     (agent.view.getByRole('textbox', { name: 'Search threads' }) as HTMLInputElement).value
   ).toBe('remembered filter')
-  expect(agent.agent.requestSummon).not.toHaveBeenCalled()
-  expect(agent.agent.newThread).not.toHaveBeenCalled()
+  expect(agent.agent.desk.summon).not.toHaveBeenCalled()
+  expect(agent.agent.actions.create).not.toHaveBeenCalled()
   finish(agent)
   const worlds = mount('worlds', state => {
     state.worlds.filter = 'remembered world'

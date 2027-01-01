@@ -174,7 +174,8 @@ export function createSessionState(context: SessionContext): WorkbenchState {
     },
     agent: {
       get running() {
-        return session.agent()?.running() ?? false
+        const agent = session.agent()
+        return !!agent?.runs.view(agent.threads.activeId.value ?? '')
       }
     },
     get shortcuts() {

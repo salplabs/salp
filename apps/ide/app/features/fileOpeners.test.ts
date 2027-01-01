@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createFileOpenActions } from '~/shared/fileOpeners'
-import { listIdeFileOpeners } from '~/workbench/editor/ideComposition'
+import { editorCatalog } from '~/workbench/editor/editorCatalog'
 
 describe('contributed file opening policy', () => {
   it('uses feature metadata for both action eligibility and default editor selection', async () => {
     const run = vi.fn()
     const target = { path: 'RP/particles/spark.json', fileType: 'particle' }
-    const openers = listIdeFileOpeners().filter(opener =>
+    const openers = editorCatalog().openers.filter(opener =>
       ['particle-edit', 'model-edit'].includes(opener.id)
     )
     const actions = createFileOpenActions(target, openers, run)
@@ -27,7 +27,7 @@ describe('contributed file opening policy', () => {
   })
 
   it('uses the Structure feature policy for configured roots and writable binary structures', () => {
-    const openers = listIdeFileOpeners().filter(opener => opener.id.startsWith('structure-'))
+    const openers = editorCatalog().openers.filter(opener => opener.id.startsWith('structure-'))
     const target = {
       path: 'behavior/worldgen/structures/a.json',
       behaviorPackRoot: 'behavior',

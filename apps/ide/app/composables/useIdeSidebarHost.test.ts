@@ -1,3 +1,5 @@
+import { savesText } from '../../test/savedFiles'
+import { createProjectLifetime } from '~/utils/projectOperation'
 import { createEffect, createMemo, flush } from '@solidjs/signals'
 import { whenSettled as settled } from '~/runtime/settled'
 import { expect, it, vi } from 'vitest'
@@ -6,13 +8,14 @@ import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createExplorer } from '../../solid/runtime/explorer'
 import { createLifetime } from '~/runtime/owner'
 import { createIdeDocuments } from './useIdeDocuments'
+import { useSidebarRequests } from './useSidebarRequests'
 import { useIdeSidebarHost } from './useIdeSidebarHost'
 
 it('clears Explorer unsaved state when a recovered canonical document is saved', async () => {
   const owner = createLifetime()
   const documents = owner.run(createIdeDocuments)
   documents.resources.bindServices({
-    saveText: async () => {},
+    saveText: savesText(async () => {}),
     readExternalText: async () => 'original'
   })
   const { tab } = documents.open({ path: 'note.txt', content: 'original', preview: false })
@@ -21,13 +24,15 @@ it('clears Explorer unsaved state when a recovered canonical document is saved',
   await resource.restoreDraft('recovered text', 'original', 'original')
   const seen: boolean[] = []
   owner.run(() => {
-    const sidebar = useIdeSidebarHost({
+    const host = useIdeSidebarHost({
       documents,
+      requests: useSidebarRequests(() => {}),
       project: () => null,
+      projectNow: () => null,
       runtimeKind: () => 'web'
     } as never)
     createEffect(
-      () => sidebar.host.openEditors.find(editor => editor.tabId === tab.id)?.dirty,
+      () => host.openEditors.find(editor => editor.tabId === tab.id)?.dirty,
       dirty => {
         if (dirty !== undefined) seen.push(dirty)
       }
@@ -38,7 +43,7 @@ it('clears Explorer unsaved state when a recovered canonical document is saved',
   await resource.save()
   await settled()
   expect(resource.snapshot().dirty).toBe(false)
-  expect(documents.tabHost.isDirty(tab.id)).toBe(false)
+  expect(documents.tabHost.isDirtyNow(tab.id)).toBe(false)
   expect(seen).toEqual([true, false])
   await documents.dispose()
   owner.dispose()
@@ -53,12 +58,14 @@ it('initializes Explorer when a new project publishes without replacing the docu
     { name: 'config.json', path: 'config.json', kind: 'file' as const }
   ])
   const explorer = owner.run(() => {
-    const { host } = useIdeSidebarHost({
+    const host = useIdeSidebarHost({
       project: workspace.project,
-      currentProject: workspace.currentProject,
+      projectNow: workspace.projectNow,
       subscribeProjectChange: workspace.subscribeProjectChange,
+      lifetime: createProjectLifetime(workspace, documents),
       runtimeKind: () => 'web',
       documents,
+      requests: useSidebarRequests(() => {}),
       activePath: () => null,
       packRoots: () => ({}),
       worldRoots: () => [],
@@ -101,11 +108,12 @@ it('tells whoever reads the project files that a project opened', async () => {
   const workspace = createTestProjectWorkspace<OpenedProject | null>(null)
   // A browser project has no path on disk, so its files are all that says it is open.
   const seen = owner.run(() => {
-    const { host } = useIdeSidebarHost({
+    const host = useIdeSidebarHost({
       project: workspace.project,
-      currentProject: workspace.currentProject,
+      projectNow: workspace.projectNow,
       runtimeKind: () => 'web',
-      documents
+      documents,
+      requests: useSidebarRequests(() => {})
     } as never)
     return { open: createMemo(() => !!host.fs), key: createMemo(() => host.projectKey) }
   })

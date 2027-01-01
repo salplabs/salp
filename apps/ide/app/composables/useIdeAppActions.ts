@@ -434,8 +434,8 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
     }
   }
   /** The same as the browser has it now, for an action that is about to run. */
-  const currentContext: ActionContext = Object.create(context, {
-    hasProject: { get: () => !!workspace.currentProject() },
+  const contextNow: ActionContext = Object.create(context, {
+    hasProject: { get: () => !!workspace.projectNow() },
     inputFocused: { get: () => browserEditTarget() !== null },
     browserCopyAvailable: { get: () => browserCopyTarget() !== null && !clipboardTarget() },
     browserPasteAvailable: { get: () => browserPasteTarget() && !clipboardTarget() }
@@ -528,7 +528,7 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
 
   const ideActions = useIdeActions({
     context: actionContext,
-    currentContext: () => currentContext,
+    contextNow: () => contextNow,
     // Asked again only when what this list itself reads changes. State that changes more often,
     // like what is available, belongs in the functions of an action.
     actions: (): IdeAction[] => [

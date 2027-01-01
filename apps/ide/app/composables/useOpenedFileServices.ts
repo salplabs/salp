@@ -1,10 +1,10 @@
-import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import { Accessor, createMemo, markRaw, onCleanup } from '@solidjs/signals'
 
 import { parseJsonc, parseTextureSet } from '@salplabs/ide-runtime/browser'
 import { isOpenedFilePath, type OpenedFileStore } from '~/utils/openedFiles'
+import type { ProjectLifetime } from '~/utils/projectOperation'
 import type { IdeDocuments } from './useIdeDocuments'
-import { useOpenedFileConflicts } from './useOpenedFileConflicts'
+import type { OpenedFileAccess } from './useOpenedFileAccess'
 import { PreviewAssetStore } from '~/shared/preview/assetStore'
 import {
   noFeatureVisual,
@@ -21,72 +21,22 @@ type ProjectContexts = {
   image: Accessor<ImageEditContext | null>
   particle: Accessor<ParticlePreviewContext | null>
   resources: Accessor<ProjectResourceServices | null>
-  subscribeProjectChange?: (listener: () => void) => () => void
+  lifetime: Pick<ProjectLifetime, 'onEnd'>
 }
 
 /** Loose files keep their original IO while sharing the active document owner. */
 export function useOpenedFileServices(
   files: OpenedFileStore,
   documents: IdeDocuments,
-  project?: ProjectContexts
+  { readers }: Pick<OpenedFileAccess, 'readers'>,
+  project: ProjectContexts
 ) {
-  const conflicts = useOpenedFileConflicts(files, documents)
   const isOpenedPath = (path: string) => files.has(path) || isOpenedFilePath(path)
-  const readers = createMemo(() => {
-    void documents.activationRevision()
-    const controller = documents.controller
-    const operation = controller.captureOperation(() => documents.controller === controller)
-    const sources = controller.sources
-    async function saveBytes(path: string, bytes: Uint8Array) {
-      const saved = bytes.slice()
-      const document = documents.getResource(path)
-      await controller.write(path, async () => {
-        operation.assertCurrent()
-        if (document) {
-          if (document.snapshot().sourceConflict)
-            throw new Error('Resolve the external file conflict before saving.')
-          const diskSource = await operation.run(() => files.readText(path))
-          if (documents.getResource(path) !== document)
-            throw new Error('Workspace operation is stale')
-          if (document.detectDiskConflict(diskSource))
-            throw new Error('Resolve the external file conflict before saving.')
-        }
-        await operation.runWrite(() => files.writeBytes(path, saved))
-      })
-      if (!operation.isCurrent()) return
-      const current = sources.getBytes(path)
-      if (current?.length === saved.length && current.every((byte, index) => byte === saved[index]))
-        sources.markClean(path)
-    }
-    function publishBinaryOverlay(path: string, bytes: Uint8Array, dirty: boolean) {
-      operation.assertCurrent()
-      if (!files.has(path)) throw new Error(`File is not open: ${path}`)
-      sources.setDocument(path, bytes, dirty)
-    }
-    return {
-      sources,
-      readText: (path: string) => operation.run(() => controller.readText(path, files.readText)),
-      readBytes: (path: string) => operation.run(() => sources.readBytes(path, files.readBytes)),
-      readExternalText: (path: string) => operation.run(() => files.readText(path)),
-      readExternalBytes: (path: string) => operation.run(() => files.readBytes(path)),
-      parseJsonc,
-      listFiles: () => operation.run(() => files.listResourceFiles()),
-      saveBytes,
-      subscribeBytes: (path: string, listener: (bytes: Uint8Array) => void) =>
-        sources.subscribe(path, () => {
-          const bytes = sources.getBytes(path)
-          if (operation.isCurrent() && bytes) listener(bytes)
-        }),
-      publishBinaryOverlay,
-      publishOverlay: (path: string, source: DraftSource, dirty: boolean) =>
-        publishBinaryOverlay(path, new TextEncoder().encode(source.toString()), dirty)
-    }
-  })
   const mixedReaders = createMemo(() => {
     const local = readers()
-    const resourceContext = project?.resources()
-    const modelContext = project?.model()
-    const imageContext = project?.image()
+    const resourceContext = project.resources()
+    const modelContext = project.model()
+    const imageContext = project.image()
     // Preview readers fall back to vanilla; editing services never do.
     const readProjectText = modelContext?.readText ?? resourceContext?.readText
     const readProjectBytes = modelContext?.readBytes ?? resourceContext?.readBytes
@@ -122,15 +72,10 @@ export function useOpenedFileServices(
   })
   const assetStore = asset
   const retireAssets = () => releaseAssetStore?.()
-  const stopActivation = documents.subscribeActivation(retireAssets)
-  const stopProject = project?.subscribeProjectChange?.(retireAssets)
-  onCleanup(() => {
-    stopActivation()
-    stopProject?.()
-    retireAssets()
-  })
+  onCleanup(project.lifetime.onEnd(retireAssets))
+  onCleanup(retireAssets)
   const model = createMemo<ModelPreviewContext>(() => {
-    const context = project?.model()
+    const context = project.model()
     return {
       ...context,
       ...mixedReaders(),
@@ -158,7 +103,7 @@ export function useOpenedFileServices(
     }
   })
   const particle = createMemo<ParticlePreviewContext>(() => {
-    const context = project?.particle()
+    const context = project.particle()
     const local = readers()
     return {
       ...context,
@@ -171,13 +116,15 @@ export function useOpenedFileServices(
       ...(context?.writeBytes
         ? {
             writeBytes: (path: string, bytes: Uint8Array) =>
-              isOpenedPath(path) ? local.saveBytes(path, bytes) : context.writeBytes!(path, bytes)
+              isOpenedPath(path)
+                ? local.saveBytes({ path }, bytes)
+                : context.writeBytes!(path, bytes)
           }
         : {})
     }
   })
   const image = createMemo<ImageEditContext>(() => {
-    const context = project?.image()
+    const context = project.image()
     return {
       ...context,
       ...mixedReaders(),
@@ -193,13 +140,13 @@ export function useOpenedFileServices(
     }
   })
   const resources = createMemo<ProjectResourceServices>(() => {
-    const context = project?.resources()
+    const context = project.resources()
     const local = readers()
     const controller = documents.controller
     const operation = controller.captureOperation(
       () =>
         documents.controller === controller &&
-        (!project || project.resources() === context) &&
+        project.resources() === context &&
         (!context?.authoredProject || controller.ownsAuthoredProject(context.authoredProject))
     )
     const fs = context?.authoredProject?.fs as
@@ -230,14 +177,6 @@ export function useOpenedFileServices(
           throw new Error(`Original bytes are not available for ${path}.`)
         })
       },
-      saveText: (path, source) => {
-        if (isOpenedPath(path) || !context)
-          return local.saveBytes(path, new TextEncoder().encode(source))
-        return operation.runWrite(() => {
-          if (!context.saveText) throw new Error(`Saving is not available for ${path}.`)
-          return context.saveText(path, source)
-        })
-      },
       // Opened files are edited in place; only a project creates new files.
       createText: async (path, source) => {
         if (isOpenedPath(path) || !context?.createText)
@@ -254,13 +193,6 @@ export function useOpenedFileServices(
           throw new Error(`Deleting is not available for ${path}.`)
         await operation.runWrite(() => context.deleteFile!(path, discarded))
       },
-      saveBytes: (path, bytes) => {
-        if (isOpenedPath(path) || !context) return local.saveBytes(path, bytes)
-        return operation.runWrite(() => {
-          if (!context.saveBytes) throw new Error(`Saving is not available for ${path}.`)
-          return context.saveBytes(path, bytes)
-        })
-      },
       publishBinaryOverlay: (path, bytes, dirty) =>
         isOpenedPath(path) || !context
           ? local.publishBinaryOverlay(path, bytes, dirty)
@@ -275,12 +207,6 @@ export function useOpenedFileServices(
     model,
     particle,
     image,
-    resources,
-    conflicts,
-    saveBytes: (path: string, bytes: Uint8Array) => readers().saveBytes(path, bytes),
-    publishBinaryOverlay: (path: string, bytes: Uint8Array, dirty: boolean) =>
-      readers().publishBinaryOverlay(path, bytes, dirty),
-    publishOverlay: (path: string, source: DraftSource, dirty: boolean) =>
-      readers().publishOverlay(path, source, dirty)
+    resources
   }
 }

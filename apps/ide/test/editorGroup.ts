@@ -128,7 +128,7 @@ export function testEditorGroup(
   const menu = testFeatureMenu(() => values().shown ?? null, actions.menu)
   return testModel<EditorGroup>(
     () => ({ ...GROUP, ...values(), sections: (values().sections ?? []).map(section) }),
-    { ...actions, menu, renderer: () => undefined },
+    { ...actions, menu },
     ['id']
   )
 }

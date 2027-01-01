@@ -4,7 +4,7 @@ import { createRoot, flush } from 'solid-js'
 import { expect, it } from 'vitest'
 import { createDialogueStudio } from '../../../app/features/dialogue/runtime/createDialogueStudio'
 import { DialogueSource } from '../../../app/features/dialogue/runtime/dialogueSource'
-import { documentStudioFixture } from '../../runtime/editor/remainders/documentStudioFixture'
+import { documentStudioFixture } from '../studio/documentStudioFixture'
 import { useDocumentStudio } from '../studio/useDocumentStudio'
 import { DialogueGraph } from './dialogueGraph'
 

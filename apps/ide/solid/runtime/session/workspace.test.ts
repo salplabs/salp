@@ -1,9 +1,10 @@
+import { savesBytes, savesText } from '../../../test/savedFiles'
 import { render } from '@solidjs/testing-library'
 import { createComponent } from 'solid-js'
 import { whenSettled } from '~/runtime/settled'
 import { createLifetime } from '~/runtime/owner'
 import { createEffect, createRoot, createSignal, mapArray } from '@solidjs/signals'
-import '../../../test/installIdeComposition'
+import '../../../test/installEditors'
 
 const flushPromises = () => new Promise<void>(resolve => setTimeout(resolve, 0))
 import { singleSelection, Text } from '@salplabs/pegea'
@@ -72,7 +73,6 @@ async function setup() {
     const first = documents.open({ path: 'one.txt', content: '{"one":1}', preview: false }).tab
     const second = documents.open({ path: 'two.txt', content: '{"two":2}', preview: false }).tab
     const close = vi.fn(),
-      closeMany = vi.fn(),
       saveText = vi.fn(async () => true)
     const [editor, setEditor] = createSignal<EditorCommands | null>(null)
     const owner = {}
@@ -108,14 +108,13 @@ async function setup() {
         toFileUri: null,
         contexts: {},
         resourceServices: null,
-        saveText,
-        saveBytes: async () => true,
-        listFiles: () => documents.files().map(file => file.path),
+        saveText: savesText(saveText),
+        saveBytes: savesBytes(async () => true),
+        listFiles: () => documents.resources.documents().map(file => file.path),
         webRoot: () => null,
         onOverlay: vi.fn(),
         onImageOverlay: vi.fn(),
         requestClose: close,
-        requestCloseMany: closeMany,
         openPath: vi.fn(),
         selectTab: (select: () => void) => {
           back.push(documents.groupStore.getActiveTab()?.id)
@@ -142,7 +141,6 @@ async function setup() {
       group,
       back,
       close,
-      closeMany,
       saveText,
       editor
     }
@@ -194,7 +192,7 @@ describe('the editor workspace', () => {
       expect(store.getFocusedGroupId()).toBe(left)
       expect(store.getActiveTab()).toBe(first)
       await whenSettled()
-      expect(store.read().activeDocumentId).toBe(documents.getByPath(first.path)!.id)
+      expect(store.read().groups[0]!.activeTabId).toBe(first.id)
       if (grouped) expect(store.read().tabGroups[0]!.recentTabIds).toEqual([first.id, second.id])
       expect(publish).toHaveBeenCalledOnce()
     }
@@ -497,7 +495,7 @@ describe('the editor workspace', () => {
   })
 
   it('revalidates canonical tab commands after the closed popup snapshot is cleared', async () => {
-    const { documents, first, second, group, close, closeMany } = await setup()
+    const { documents, first, second, group, close } = await setup()
     const service = group()
     const capture = async (label: string) => {
       service.menu!.show(first.id)
@@ -517,7 +515,7 @@ describe('the editor workspace', () => {
     documents.closeTab(second.id)
     await whenSettled()
     closeRight()
-    expect(closeMany).not.toHaveBeenCalled()
+    expect(close).not.toHaveBeenCalled()
 
     const unpin = await capture('Unpin')
     documents.unpinTab(first.id)
@@ -529,7 +527,7 @@ describe('the editor workspace', () => {
     const closeCurrent = await capture('Close')
     closeCurrent()
     expect(close).toHaveBeenCalledOnce()
-    expect(close).toHaveBeenCalledWith(expect.objectContaining({ id: first.id }))
+    expect(close).toHaveBeenCalledWith([first.id])
 
     // Keep the command target pinned while creating the later group member.
     documents.pinTab(first.id)
@@ -539,7 +537,6 @@ describe('the editor workspace', () => {
     await whenSettled()
     oldGroupClose()
     expect(close).toHaveBeenCalledOnce()
-    expect(closeMany).not.toHaveBeenCalled()
   })
 
   it('groups a tab that is dropped on another one', async () => {
@@ -666,13 +663,8 @@ describe('the editor workspace', () => {
     expect(service.sections()[0]!.tabs()).toHaveLength(1)
     await documents.getResource(first.path)!.commit('{"changed":true}', { allowInvalid: true })
     service.close(first.id)
-    expect(fixture.closeMany).toHaveBeenCalledOnce()
-    expect(fixture.closeMany.mock.calls[0]![0]).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ id: first.id, dirty: true }),
-        expect.objectContaining({ id: second.id })
-      ])
-    )
+    expect(fixture.close).toHaveBeenCalledOnce()
+    expect(fixture.close.mock.calls[0]![0].toSorted()).toEqual([first.id, second.id].toSorted())
     expect(documents.tabs()).toHaveLength(2)
     service.toggleGroup(first.id)
     service.split()
@@ -749,7 +741,7 @@ describe('the editor workspace', () => {
     )
     fixture.editor()!.getHistoryController()!.redo()
     await vi.waitFor(() => expect(text()).toBe('{ "two":2}'))
-    await fixture.editor()!.saveTab(second.id)
+    await fixture.editor()!.saveTabs([second.id])
     expect(fixture.saveText).toHaveBeenCalledWith(second.path, '{ "two":2}')
     expect(documents.getResource(second.path)!.dirty.value).toBe(false)
   })

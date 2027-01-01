@@ -1,49 +1,37 @@
 import { createEffect, createMemo, onCleanup, runWithOwner, untrack } from '@solidjs/signals'
 import { exportProject } from '@salplabs/ide-runtime/browser'
-import type { IdeDocuments } from '~/composables/useIdeDocuments'
 import type { useIdePrefs } from '~/composables/useIdePrefs'
 import type { useIdeProjectCommands } from '~/composables/useIdeProjectCommands'
-import type { useProjectWorkspace } from '~/composables/useProjectWorkspace'
+import type { ProjectConfig } from '~/composables/useProjectConfig'
 import { updatePreference } from '~/utils/idePreferences'
 import type { NotificationSink } from '~/utils/notifications'
-import { readStored, writeStored, type PersistentStorage } from '~/utils/persistentStorage'
-import { captureProjectOperation, StaleProjectOperation } from '~/utils/projectOperation'
-import type { DraftTests } from '~/workbench/agent/agentSession'
+import { StaleProjectOperation } from '~/utils/projectOperation'
+import type { DraftTests } from '~/workbench/agent/draftTest'
 import type { ScriptDebugger } from '~/workbench/debugger/scriptDebugger'
 import { useBuildSession } from '~/composables/useBuildSession'
 import { useBuildSource } from '~/composables/useBuildSource'
 import { useMinecraftSync } from '~/composables/useMinecraftSync'
 import { useExportStatus } from '~/composables/useExportStatus'
 import { useServerMove } from '~/composables/useServerMove'
-import { useSessionProfile } from '~/composables/useSessionProfile'
+import type { BuildConfiguration } from '~/composables/useSessionProfile'
 import { useDeviceLink } from '~/composables/useDeviceLink'
 import { useLiveReload } from '~/composables/useLiveReload'
 import { useBuildMethod } from '~/composables/useBuildMethod'
 import {
-  DEFAULT_PROFILE,
   developmentProfile,
   exportChannels,
   findProfile,
   profileLabel,
-  serverPin,
-  withServerTarget
+  serverPin
 } from '~/shared/buildProfiles'
-import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
-import { isBdsActive, useBdsServer } from '../composables/useBdsServer'
+import { createBuildProfile, createServer } from './buildProfile'
+import type { Project } from './project'
 import type { createWorldDiscovery } from './worlds'
 
-type BuildProject = {
-  documents: IdeDocuments
-  workspace: ReturnType<typeof useProjectWorkspace>
-}
+export type Build = ReturnType<typeof createBuild>
 
-export function createBuild(
-  options: BuildProject & {
-    configuration: ReturnType<typeof useSessionProfile>['configuration']
-    exportBusy(): boolean
-  }
-) {
-  const { workspace, documents } = options
+export function createBuild(options: { project: Project; configuration: BuildConfiguration }) {
+  const { workspace, documents, lifetime } = options.project
   const exportStatus = useExportStatus({
     scope: () => {
       const project = workspace.project()
@@ -54,17 +42,15 @@ export function createBuild(
     resources: documents.resources
   })
   const buildSource = useBuildSource({
-    configuration: () => options.configuration(untrack(workspace.buildProfile))
+    configuration: () => options.configuration.forProfile(untrack(workspace.buildProfile))
   })
   const buildSession = useBuildSession({
     source: buildSource.session,
-    project: workspace.project,
-    currentProject: workspace.currentProject,
-    subscribeProjectChange: workspace.subscribeProjectChange,
+    workspace,
     beforeBuild: async () => {
-      const operation = captureProjectOperation(workspace.currentProject, documents)
+      const operation = lifetime.capture()
       if (!operation) throw new StaleProjectOperation()
-      if (options.exportBusy())
+      if (exportStatus.busyNow())
         throw new Error('Wait for the current export to finish before building.')
       await operation.run(() => operation.controller.waitForWrites())
     },
@@ -73,7 +59,7 @@ export function createBuild(
     buildProfile: workspace.buildProfile,
     // Passes the targets in the same request, so that the server stays one of them.
     setBuildProfile: (profile, mode) =>
-      workspace.setBuildProfile(profile, mode, options.configuration(profile))
+      workspace.setBuildProfile(profile, mode, options.configuration.forProfile(profile))
   })
   const build = {
     ...buildSession,
@@ -86,26 +72,38 @@ export function createBuild(
   return { build, buildSession, buildSource, exportStatus }
 }
 
-export function createBuildTargets(
-  options: BuildProject & {
-    engine: ReturnType<typeof createBuild>
-    idePrefs: ReturnType<typeof useIdePrefs>
-    projectCommands: ReturnType<typeof useIdeProjectCommands>
-    persistentStorage: PersistentStorage | null
-    scriptDebugger: ScriptDebugger | undefined
-    toast: NotificationSink
-    serverEnabled(): boolean
-    markBuild(): void
-    saveAll(): Promise<boolean>
-    openConsole(): void
-    showServerPanel(): void
-  }
+export type Builds = ReturnType<typeof createBuilds>
+
+/** What builds the open project: its server, the builds themselves and the profile they use. */
+export function createBuilds(
+  options: Parameters<typeof createServer>[0] &
+    Pick<Parameters<typeof createBuildProfile>[0], 'idePrefs' | 'persistentStorage'>
 ) {
+  const server = createServer(options)
+  const engine = createBuild({ project: options.project, configuration: server.configuration })
+  const profile = createBuildProfile({ ...options, server, build: engine.build })
+  return { ...engine, server, profile }
+}
+
+export type BuildTargets = ReturnType<typeof createBuildTargets>
+
+export function createBuildTargets(options: {
+  project: Project
+  builds: Builds
+  idePrefs: ReturnType<typeof useIdePrefs>
+  projectCommands: ReturnType<typeof useIdeProjectCommands>
+  config: ProjectConfig
+  scriptDebugger: ScriptDebugger | undefined
+  toast: NotificationSink
+  markBuild(): void
+  saveAll(): Promise<boolean>
+  openConsole(): void
+  showServerPanel(): void
+}) {
   const {
-    workspace,
-    documents,
+    project: { workspace, lifetime },
     projectCommands,
-    persistentStorage,
+    config,
     idePrefs,
     scriptDebugger,
     toast,
@@ -113,25 +111,17 @@ export function createBuildTargets(
     openConsole,
     showServerPanel
   } = options
-  const { build, buildSession, buildSource, exportStatus } = options.engine
-  const native = createMemo(
-    () => workspace.runtimeKind() === 'tauri' && workspace.project()?.origin === 'native'
-  )
-  const bdsServer = useBdsServer({
-    project: workspace.project,
-    profile: workspace.buildProfile,
-    native,
-    toast,
-    enabled: createMemo(options.serverEnabled)
-  })
+  const { build, buildSession, buildSource, exportStatus, server } = options.builds
+  const { native, bdsServer, serverInUse } = server
+  const { selectProfile, ensureDevelopmentProfile } = options.builds.profile
   const minecraftSync = useMinecraftSync({
     project: workspace.project,
     native,
     toast,
     profile: workspace.buildProfile,
-    preview: () => findProfile(projectCommands.buildProfiles(), workspace.buildProfile()).preview,
-    async configureSession(configuration) {
-      const { overwrite, ...lasting } = sessionProfile.withServer(configuration)
+    preview: () => findProfile(config.buildProfiles(), workspace.buildProfile()).preview,
+    async configureSession({ profile, overwrite }) {
+      const lasting = server.configuration.forProfile(profile)
       // Only the session that builds next may overwrite packs.
       const draft = buildSource.selected()
       await workspace.configureSession(draft ? lasting : { ...lasting, overwrite })
@@ -139,7 +129,7 @@ export function createBuildTargets(
         buildSource.configure({ ...lasting, overwrite })
     },
     runBuild: async () => {
-      const operation = captureProjectOperation(workspace.currentProject, documents)
+      const operation = lifetime.capture()
       if (!operation) return
       openConsole()
       if (!(await saveAll()) || !operation.isCurrent()) return
@@ -153,9 +143,7 @@ export function createBuildTargets(
     native,
     followsBuilds: () =>
       workspace.buildMode() === 'debug' &&
-      findProfile(projectCommands.buildProfiles(), workspace.buildProfile()).targets.includes(
-        'device'
-      ),
+      findProfile(config.buildProfiles(), workspace.buildProfile()).targets.includes('device'),
     describe() {
       const project = untrack(workspace.project)?.name ?? ''
       const draft = buildSource.selected()
@@ -163,7 +151,7 @@ export function createBuildTargets(
       const development = untrack(workspace.buildMode) === 'debug'
       // Devices get development builds, so `dev` replaces a release profile.
       const profile = development ? untrack(workspace.buildProfile) : 'dev'
-      const summary = findProfile(projectCommands.buildProfiles(), profile)
+      const summary = findProfile(config.buildProfiles(), profile)
       const made =
         summary.exports.find(item => (item.format ?? 'mcaddon') === 'mcaddon') ?? summary.exports[0]
       const label = profileLabel({
@@ -197,17 +185,40 @@ export function createBuildTargets(
       }
     }
   })
+  /**
+   * Whether Build will ask where to test first. Until then, nothing builds on its own, because a
+   * watch build would go where the user hasn't chosen.
+   */
+  const unanswered = () => native() && idePrefs.askBuildProfile()
+  const liveReload = useLiveReload({
+    debugger: scriptDebugger,
+    projectPath: createMemo(() => {
+      const project = workspace.project()
+      return workspace.runtimeKind() === 'tauri' && project?.origin === 'native'
+        ? project.locationKey
+        : null
+    }),
+    // Builds go nowhere until the user has chosen where to test.
+    reaches: createMemo(
+      () =>
+        !unanswered() &&
+        findProfile(config.buildProfiles(), workspace.buildProfile()).targets.some(
+          target => target === 'minecraft' || target === 'minecraftPreview'
+        )
+    ),
+    notify: (title, description) => void toast.add({ title, description, color: 'info' })
+  })
   const buildMethod = useBuildMethod({
     asking: idePrefs.askBuildProfile,
     profile: workspace.buildProfile,
-    targets: profile => findProfile(projectCommands.buildProfiles(), profile).targets,
+    targets: profile => findProfile(config.buildProfiles(), profile).targets,
     async chooseProfile(profile) {
       updatePreference('defaultBuildProfile', profile)
       await selectProfile(profile)
     },
     native,
     build: full => build.runBuild('manual', full),
-    project: () => workspace.currentProject()?.locationKey,
+    project: () => workspace.projectNow()?.locationKey,
     phase: () => build.snapshot().phase,
     minecraft: {
       check: () => liveReload.checkSetup(),
@@ -224,7 +235,7 @@ export function createBuildTargets(
     current: () => buildSource.selected()?.id ?? null,
     shown: () => buildSource.current()?.id ?? null,
     async test(draft) {
-      const operation = captureProjectOperation(workspace.currentProject, documents)
+      const operation = lifetime.capture()
       if (!operation) return
       // Drafts need a development build, because release builds always use the project.
       await ensureDevelopmentProfile()
@@ -253,7 +264,7 @@ export function createBuildTargets(
           color: 'info'
         })
       // If the user hasn't chosen where to test yet, the draft was never built.
-      if (!untrack(buildMethod.unanswered)) await build.runBuild()
+      if (!untrack(unanswered)) await build.runBuild()
     }
   }
   createEffect(
@@ -262,24 +273,6 @@ export function createBuildTargets(
       if (release && buildSource.selected()) buildSource.select(null)
     }
   )
-  const liveReload = useLiveReload({
-    debugger: scriptDebugger,
-    projectPath: createMemo(() => {
-      const project = workspace.project()
-      return workspace.runtimeKind() === 'tauri' && project?.origin === 'native'
-        ? project.locationKey
-        : null
-    }),
-    // Builds go nowhere until the user has chosen where to test.
-    reaches: createMemo(
-      () =>
-        !buildMethod.unanswered() &&
-        findProfile(projectCommands.buildProfiles(), workspace.buildProfile()).targets.some(
-          target => target === 'minecraft' || target === 'minecraftPreview'
-        )
-    ),
-    notify: (title, description) => void toast.add({ title, description, color: 'info' })
-  })
   /** For builds that the user starts. They go where the user chose to test. */
   const userBuild = {
     ...build,
@@ -331,75 +324,17 @@ export function createBuildTargets(
       untrack(() => bdsServer.afterBuild())
     }
   )
-  /**
-   * Whether the server of the open project is active, so that builds publish to it. Right after a
-   * project switch, the status can still belong to the previous project, so the path is compared
-   * too.
-   */
-  const serverInUse = createMemo(
-    () =>
-      isBdsActive(bdsServer.status()?.state) &&
-      bdsServer.statusPath() === workspace.project()?.locationKey
-  )
   useServerMove({
     pin: () => {
       if (!serverInUse()) return null
-      const profile = findProfile(projectCommands.buildProfiles(), workspace.buildProfile())
+      const profile = findProfile(config.buildProfiles(), workspace.buildProfile())
       return JSON.stringify(serverPin(profile))
     },
     start: () => bdsServer.start(),
     build: () => build.runBuild()
   })
-  const sessionProfile = useSessionProfile({
-    project: workspace.project,
-    current: workspace.currentProject,
-    profiles: projectCommands.buildProfiles,
-    profilesState: projectCommands.profilesState,
-    serverInUse,
-    defaultProfile: idePrefs.defaultBuildProfile,
-    stored: {
-      read: id => readStored(persistentStorage, `salp-build-profile:${id}`),
-      write: (id, profile) => writeStored(persistentStorage, `salp-build-profile:${id}`, profile)
-    },
-    setProfile: (profile, mode) => build.setProfile(profile, mode),
-    configure: configuration => workspace.configureSession(configuration),
-    runBuild: () => build.runBuild(),
-    onConfigureError: (cause, server) =>
-      toast.add({
-        title: server ? 'Could not build into the server' : 'Could not update where builds go',
-        description: hostErrorFromUnknown(cause).message,
-        color: 'error'
-      })
-  })
-  // A profile that maps packs to their own folders can't have the server as a target.
-  createEffect(
-    () => {
-      if (!serverInUse()) return null
-      const profile = findProfile(projectCommands.buildProfiles(), workspace.buildProfile())
-      return withServerTarget(profile.targets) ? null : profile.name
-    },
-    (profile, previous) => {
-      if (profile && profile !== previous)
-        untrack(() =>
-          toast.add({
-            title: 'Builds don’t reach the server',
-            description: `Profile ${profile} maps packs to their own folders. Add "server" to its target list to build into the server too.`,
-            color: 'warning'
-          })
-        )
-    }
-  )
-
-  /** Switches to the profile `name` and the mode that `config.json` sets for it. */
-  function selectProfile(name: string) {
-    return sessionProfile.choose(name)
-  }
-  /** The server and the debugger need a development build. */
-  async function ensureDevelopmentProfile() {
-    if (workspace.buildMode() !== 'debug') await selectProfile(DEFAULT_PROFILE)
-  }
   async function launchDedicatedServer() {
-    const operation = captureProjectOperation(workspace.currentProject, documents)
+    const operation = lifetime.capture()
     if (!operation) return
     showServerPanel()
     if (!bdsServer.eulaAccepted()) return
@@ -411,38 +346,30 @@ export function createBuildTargets(
     await bdsServer.start()
   }
 
-  function watchSaves() {
-    // Build after every save while a server is running, even if watch builds are off.
-    createEffect(
-      () =>
-        (idePrefs.watchBuilds() && !buildMethod.unanswered() && !buildMethod.exports()) ||
-        bdsServer.running(),
-      enabled => untrack(() => build.setWatchEnabled(enabled))
-    )
-  }
+  // Build after every save while a server is running, even if watch builds are off.
+  createEffect(
+    () =>
+      (idePrefs.watchBuilds() && !unanswered() && !buildMethod.exports()) || bdsServer.running(),
+    enabled => untrack(() => build.setWatchEnabled(enabled))
+  )
 
   return {
-    bdsServer,
     minecraftSync,
     deviceLink,
     liveReload,
     buildMethod,
     draftTests,
     userBuild,
-    configuration: sessionProfile.configuration,
-    selectProfile,
-    ensureDevelopmentProfile,
-    launchDedicatedServer,
-    watchSaves
+    launchDedicatedServer
   }
 }
 
 export function createExportDialog(
-  workspace: BuildProject['workspace'],
+  workspace: Project['workspace'],
   projectCommands: ReturnType<typeof useIdeProjectCommands>,
+  config: ProjectConfig,
   worlds: ReturnType<typeof createWorldDiscovery>
 ) {
-  const { packRoots } = projectCommands
   return {
     get open() {
       return projectCommands.exportDialogOpen()
@@ -457,7 +384,7 @@ export function createExportDialog(
       return projectCommands.exportError()
     },
     get packs() {
-      return Object.keys(packRoots())
+      return Object.keys(config.packRoots())
     },
     get worlds() {
       return worlds.targets()
@@ -466,7 +393,7 @@ export function createExportDialog(
       return worlds.status()
     },
     get channels() {
-      const profiles = projectCommands.buildProfiles()
+      const profiles = config.buildProfiles()
       const development = developmentProfile(workspace.buildMode(), workspace.buildProfile())
       return {
         release: exportChannels(findProfile(profiles, 'release')),

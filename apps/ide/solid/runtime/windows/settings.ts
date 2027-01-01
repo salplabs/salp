@@ -34,7 +34,7 @@ import {
   selectedEditor,
   type EditorWorkflow
 } from '~/utils/editorDefaults'
-import { ideActionMetadata, ideContributions } from '~/workbench/editor/ideComposition'
+import { editorCatalog } from '~/workbench/editor/editorCatalog'
 import {
   activeEditorKeybinds,
   configurableEditorCommandMetadata as configurableEditorCommands
@@ -98,15 +98,19 @@ export function createSettings(
 ) {
   const { shell, library, output, editor } = page
   const preferences = usePreferenceValues()
-  const contributions = ideContributions()
-  const features = contributions
-    .listFeatures()
-    .flatMap(feature => (feature.settings ? [{ id: feature.id, ...feature.settings }] : []))
-  const definitions = () => flattenActionGroups(ideActionMetadata(contributions))
+  const catalog = editorCatalog()
+  /** The pages of the editors. The kind of the first editor of a page names it. */
+  const editorPages = catalog.definitions
+    .filter(
+      ({ keybindings }, index, editors) =>
+        keybindings && editors.findIndex(editor => editor.keybindings === keybindings) === index
+    )
+    .map(({ kind, keybindings }) => ({ id: `${kind}-keybinds`, title: keybindings! }))
+  const definitions = () => flattenActionGroups(catalog.commands())
   const localCategories = createMemo(
     () =>
       new Set([
-        ...features.map(feature => feature.category),
+        ...editorPages.map(page => page.title),
         ...definitions().map(action => action.category ?? '')
       ])
   )
@@ -190,7 +194,7 @@ export function createSettings(
   const editorDefaults = editorDefaultsStore()
   // The rows of a list stay the same objects, so a change never takes the focus from a control.
   const editorRows = createMemo(() => {
-    const openers = contributions.listFileOpeners()
+    const { openers } = catalog
     return EDITOR_FILE_CATEGORIES.map((entry): EditorDefaultRow => ({
       id: entry.id,
       label: entry.label,
@@ -346,7 +350,7 @@ export function createSettings(
   )
   const featureKeybinds = [
     { id: EDITOR_KEYBINDS, label: 'Text Editor' },
-    ...features.map(feature => ({ id: `${feature.id}-keybinds`, label: feature.label }))
+    ...editorPages.map(({ id, title }) => ({ id, label: title }))
   ]
   function change(id: string, value: unknown) {
     if (id === PROJECT_INDENT) {
@@ -505,15 +509,20 @@ export function createSettings(
             }))
           }
         }
-        const feature = features.find(item => `${item.id}-keybinds` === id)
-        if (feature) await contributions.loadFeature(feature.id)
-        const actions = feature
+        const title = editorPages.find(page => page.id === id)?.title
+        // An editor knows its commands once it has loaded.
+        await Promise.all(
+          catalog.definitions
+            .filter(editor => title && editor.keybindings === title)
+            .map(editor => catalog.ensure(editor.kind))
+        )
+        const actions = title
           ? definitions()
-              .filter(entry => entry.category === feature.category)
+              .filter(entry => entry.category === title)
               .map(entry => all().get(entry.id) ?? entry)
           : registered().filter(entry => !localCategories().has(entry.category ?? ''))
         return {
-          title: feature ? `${feature.label} keybindings` : 'Keybindings',
+          title: title ? `${title} keybindings` : 'Keybindings',
           actions: actions.map(entry => action(entry, mac))
         }
       },

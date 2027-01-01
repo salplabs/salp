@@ -1,3 +1,4 @@
+import { createProjectLifetime } from '~/utils/projectOperation'
 import { whenSettled } from '~/runtime/settled'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createSignal } from '@solidjs/signals'
@@ -6,6 +7,7 @@ import { createIdeDocuments } from './useIdeDocuments'
 import { captureProjectOperation, type FileChangeNotifications } from '~/utils/projectOperation'
 
 import { describe, expect, it, vi } from 'vitest'
+import { useProjectFiles } from './useProjectFiles'
 import { batchImageFilter, useIdePreviewServices } from './useIdePreviewServices'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 
@@ -53,6 +55,24 @@ function project(id: string) {
   }
 }
 
+function createServices({
+  scheduleWatchBuild = () => {},
+  ...options
+}: Omit<Parameters<typeof useIdePreviewServices>[0], 'lifetime' | 'files'> & {
+  scheduleWatchBuild?(path?: string): void
+}) {
+  const { workspace, documents, languageService, refreshGitStatus } = options
+  const lifetime = createProjectLifetime(workspace, documents)
+  const project = { workspace, documents, lifetime }
+  const files = useProjectFiles({
+    project,
+    languageService,
+    scheduleWatchBuild,
+    refreshGitStatus
+  })
+  return { ...files, ...useIdePreviewServices({ ...options, lifetime, files }) }
+}
+
 function previewServices<T>(
   workspace: ReturnType<typeof createTestProjectWorkspace<T>>,
   {
@@ -70,7 +90,7 @@ function previewServices<T>(
   }
 ) {
   return owned(() =>
-    useIdePreviewServices({
+    createServices({
       workspace: workspace as never,
       documents: documents ?? createIdeDocuments(),
       languageService: {
@@ -99,7 +119,7 @@ function indexedPreview(opened: ReturnType<typeof project>) {
     setIndexRevision
   }
   const services = owned(() =>
-    useIdePreviewServices({
+    createServices({
       workspace: workspace as never,
       documents,
       languageService: languageService as never
@@ -123,7 +143,7 @@ describe('useIdePreviewServices', () => {
       setIndexRevision
     }
     const services = owned(() =>
-      useIdePreviewServices({
+      createServices({
         workspace: workspace as never,
         documents: createIdeDocuments(),
         languageService: languageService as never
@@ -181,7 +201,7 @@ describe('useIdePreviewServices', () => {
       indexRevision: createSignal(3)[0]
     }
     const services = owned(() =>
-      useIdePreviewServices({
+      createServices({
         workspace: createTestProjectWorkspace(project('release')) as never,
         documents: createIdeDocuments(),
         languageService: languageService as never
@@ -427,7 +447,7 @@ it('drops clean byte caches on disk notifications while keeping unsaved edits', 
     captureWorkspaceFileChanges: () => vi.fn(async () => {})
   })
   const notify = services.publisher.captureFileChangeNotifications(
-    captureProjectOperation(workspace.currentProject as never, documents)!
+    captureProjectOperation(workspace.projectNow as never, documents)!
   )
   await notify('a.png', '')
   await notify('b.png', '')
@@ -451,7 +471,7 @@ it('does not emit an old project notification after an awaited language update',
       })
   })
   const notify = services.publisher.captureFileChangeNotifications(
-    captureProjectOperation(workspace.currentProject as never, documents)!
+    captureProjectOperation(workspace.projectNow as never, documents)!
   )
   const notification = notify('a.json', '{"old":true}')
   workspace.select(() => project('new'))
@@ -664,7 +684,7 @@ it('never queues all-group queries without a current indexed project connection'
     indexRevision: createSignal(0)[0]
   }
   const services = owned(() =>
-    useIdePreviewServices({
+    createServices({
       workspace: workspace as never,
       documents: createIdeDocuments(),
       languageService: languageService as never
@@ -786,7 +806,7 @@ it('keeps the newest saved-build import status when same-index queries complete 
     indexRevision: createSignal(7)[0]
   }
   const services = owned(() =>
-    useIdePreviewServices({
+    createServices({
       workspace: workspace as never,
       documents,
       languageService: languageService as never
@@ -823,7 +843,7 @@ it('batches captured language publication while preserving asset policy and proj
   services.modelPreviewContext()!.subscribeAssetChanges!(changed)
   documents.controller.sources.setDocument('a.json', new Uint8Array([1]), false)
   const notify = services.publisher.captureFileChangeNotifications(
-    captureProjectOperation(workspace.currentProject as never, documents)!
+    captureProjectOperation(workspace.projectNow as never, documents)!
   )
   const changes = [
     { path: 'a.json', source: '{}' },
@@ -982,7 +1002,7 @@ it('publishes background drafts to model and particle views before indexing, eve
     const stopParticles = services.particlePreviewContext()!.subscribeAssetChanges!(particles)
     const resource = documents.getResource(path)!
     const notify = services.publisher.captureFileChangeNotifications(
-      captureProjectOperation(workspace.currentProject as never, documents)!
+      captureProjectOperation(workspace.projectNow as never, documents)!
     )
     await resource.commit('{"n":1}', { allowInvalid: true, deferParse: true })
     await notify(path, '{"n":1}', { overlay: true })

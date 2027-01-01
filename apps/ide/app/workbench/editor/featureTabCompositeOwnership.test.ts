@@ -1,3 +1,4 @@
+import { savesText } from '../../../test/savedFiles'
 import { whenSettled } from '~/runtime/settled'
 import { createMemo, setContext } from '@solidjs/signals'
 
@@ -53,7 +54,7 @@ async function fixture() {
   const services = {
     parseJsonc: JSON.parse,
     readExternalText: async () => '{}',
-    saveText: vi.fn(async () => {})
+    saveText: savesText(vi.fn(async () => {}))
   }
   const host = new TabHost({
     registry: createEditorDefinitionRegistry(),
@@ -132,16 +133,16 @@ async function fixture() {
       tabs: () => workspace.tabs(),
       representedPaths: tab => host.representedPaths(tab),
       editors: path => [
-        { id: 'text', label: 'Text Editor', editorKinds: ['file'] },
+        { id: 'text', label: 'Text Editor', editorKind: 'file' },
         ...(path === geometryPath
-          ? [{ id: 'model-preview', label: 'Model Preview', editorKinds: ['model-preview'] }]
+          ? [{ id: 'model-preview', label: 'Model Preview', editorKind: 'model-preview' }]
           : []),
         ...([animationPath, otherAnimation].includes(path)
-          ? [{ id: 'animation', label: 'Animation Editor', editorKinds: ['model-edit'] }]
+          ? [{ id: 'animation', label: 'Animation Editor', editorKind: 'model-edit' }]
           : [])
       ],
       files: () => files,
-      isDirty: path => workspace.hasDirtyResource(path),
+      isDirty: path => workspace.isDirtyNow(path),
       openFile
     })
     setContext(FeatureTabProjectKey, project)
@@ -151,7 +152,7 @@ async function fixture() {
     )
     navigation = useFeatureTabNavigation({
       tabs: () => workspace.tabs(),
-      currentTabs: () => workspace.groupStore.listTabs(),
+      tabsNow: () => workspace.groupStore.listTabs(),
       groupId: () => paneId,
       activeTabId: () => workspace.groupStore.getGroup(paneId)?.activeTabId ?? null
     })

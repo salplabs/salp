@@ -80,7 +80,7 @@ fn rename(db: &mut IndexDatabase, file: SourceFile, path: &str) {
 fn copy(db: &IndexDatabase, workspace: IndexWorkspace) -> (IndexDatabase, IndexWorkspace) {
     let mut fresh = IndexDatabase::default();
     let mut copies = BTreeMap::new();
-    let mut inputs = workspace.state(db).inputs().clone();
+    let mut inputs = workspace.state(db).pack(db).inputs.clone();
     let mut copy = |file: &mut SourceFile| {
         *file = *copies.entry(*file).or_insert_with(|| {
             let copy = SourceFile::new(
@@ -148,18 +148,19 @@ const COMPARISONS: ForEachFact<Compare> = ForEachFact {
         assert_eq!(unused(project), unused(fresh));
     },
     index: same_index,
-    // Only the index reads it.
-    reworded_index: same_index,
     layer: |(db, workspace), (fresh, copied)| {
         assert_eq!(pack_layer(db, workspace), pack_layer(fresh, copied));
     },
     graph: |(db, workspace), (fresh, copied)| {
-        let graph = |db, workspace: IndexWorkspace| pack_spider_graph(workspace.state(db)).clone();
+        let graph = |db, workspace: IndexWorkspace| {
+            let graph: &Arc<crate::PackSpiderGraph> = workspace.state(db).fact(db);
+            graph.clone()
+        };
         assert_eq!(graph(db, workspace), graph(fresh, copied));
     },
     references: |(db, workspace), (fresh, copied)| {
-        let references = pack_reference_graph(db, workspace);
-        assert_eq!(references, pack_reference_graph(fresh, copied));
+        let references: &Arc<crate::ReferenceGraph> = workspace.state(db).fact(db);
+        assert_eq!(references, copied.state(fresh).fact(fresh));
     },
     feature_groups: |(db, workspace), (fresh, copied)| {
         let groups = pack_feature_groups(db, workspace);
@@ -214,15 +215,13 @@ fn kinds(db: &IndexDatabase, workspace: IndexWorkspace) -> Vec<String> {
     store.kinds().map(str::to_owned).collect()
 }
 
-/// Compare every fact of the table and all that is answered from them, and
-/// check that the facts read nothing their entries do not list.
+/// Compare every fact of the table and all that is answered from them.
 fn assert_matches_fresh(db: &IndexDatabase, workspace: IndexWorkspace) {
     let (fresh, copied) = copy(db, workspace);
     assert_eq!(rows(db, workspace), rows(&fresh, copied));
     for (_, compare) in COMPARISONS.named() {
         compare((db, workspace), (&fresh, copied));
     }
-    assert_eq!(workspace.state(db).facts.derived.undeclared(), [""; 0]);
     assert_eq!(
         project_has_scripts(db, workspace),
         project_has_scripts(&fresh, copied)
@@ -312,7 +311,12 @@ fn read_one(db: &IndexDatabase, workspace: IndexWorkspace, which: usize) {
         1 => drop(schema_context(db, workspace).clone()),
         2 => drop(pack_layer(db, workspace)),
         3 => drop(pack_feature_groups(db, workspace).clone()),
-        4 => drop(pack_reference_graph(db, workspace).clone()),
+        4 => drop(
+            workspace
+                .state(db)
+                .fact::<crate::ReferenceGraph>(db)
+                .clone(),
+        ),
         5 => drop(pack_unused_files(db, workspace).clone()),
         6 => drop(jigsaw_pack(db, workspace).clone()),
         7 => {
@@ -596,6 +600,11 @@ fn jigsaw_previews_assemble_from_indexed_sources_and_reuse_the_pack_view() {
         .templates
         .iter()
         .all(|template| template.error.is_none()));
+
+    // The parses of closed files are gone again.
+    for file in workspace.files(&db) {
+        assert!(!Arc::ptr_eq(&json_read(&db, *file), &json_read(&db, *file)));
+    }
 
     // A structure set's preview presents the whole feature's jigsaw files.
     let related = jigsaw_preview_sources(&db, workspace, "BP/worldgen/structure_sets/root.json")
@@ -1947,7 +1956,7 @@ fn file_set_and_root_changes_match_a_fresh_build() {
     );
     workspace.set_files(db.write(), vec![one, catalog, png, sidecar]);
     assert_matches_fresh(&db, workspace);
-    assert_ne!(before, *workspace.state(&db).facts.store);
+    assert_ne!(before, workspace.state(&db).facts.store);
 
     // Adding a dependent file resolves it against the retained catalogs.
     let two = SourceFile::new(
@@ -2733,6 +2742,143 @@ fn an_edit_rebuilds_only_what_reads_it() {
     );
 }
 
+/// Each kind of edit in a project in which every fact is made. An edit must not
+/// make more facts again than listed here.
+#[test]
+fn facts_survive_edits_of_what_they_do_not_read() {
+    let mut db = IndexDatabase::default();
+    let mut file =
+        |path: &str, text: &str| SourceFile::new(db.write(), path.into(), text.into(), false);
+    let shape = |width: u32| {
+        format!(
+            r#"{{"format_version":"1.12.0","minecraft:geometry":[{{"description":{{"identifier":"geometry.bee","texture_width":{width}}}}}]}}"#
+        )
+    };
+    let town = |depth: u32| {
+        format!(
+            r#"{{"minecraft:jigsaw":{{"description":{{"identifier":"demo:town"}},"start_pool":"demo:start","max_depth":{depth}}}}}"#
+        )
+    };
+    let hat = |texture: &str| {
+        format!(
+            r#"{{"minecraft:attachable":{{"description":{{"identifier":"demo:hat","textures":{{"default":"{texture}"}}}}}}}}"#
+        )
+    };
+    let loot = |before: &str| {
+        format!(
+            r#"{{"pools":[{before}{{"rolls":1,"entries":[{{"type":"item","name":"demo:hat"}}]}}]}}"#
+        )
+    };
+    let component = |name: &str| {
+        format!(
+            "event.blockComponentRegistry.registerCustomComponent(\"{name}\", {{ onTick() {{}} }});"
+        )
+    };
+    let cow = file("BP/entities/cow.json", &entity("demo:cow"));
+    let function = file("BP/functions/a.mcfunction", "say hi");
+    let script = file("BP/scripts/main.js", &component("demo:one"));
+    let lang = file("RP/texts/en_US.lang", "demo.quest.a=A\ndemo.quest.b=B");
+    let languages = file("RP/texts/languages.json", r#"["en_US"]"#);
+    let model = file("RP/models/entity/bee.geo.json", &shape(16));
+    let town_file = file("BP/worldgen/structures/town.json", &town(1));
+    let hat_file = file("RP/attachables/hat.json", &hat("textures/items/hat"));
+    let chest = file("BP/loot_tables/chest.json", &loot(""));
+    let image = file("RP/textures/items/hat.png", "");
+    let notes = file("BP/notes.txt", "");
+    let stale = file("BP/entities/cow.json", &entity("demo:cow"));
+    let mut files = vec![cow, function, script, lang, languages, model, town_file];
+    files.extend([hat_file, chest, image]);
+    let workspace = workspace(db.write(), files.clone());
+    workspace.update(db.write(), |inputs| {
+        inputs.namespace = Some("demo".into());
+        inputs.built_outputs = vec![stale];
+        inputs.built = Some(true);
+    });
+    let mut check = |what: &str, expected: &str, edit: &mut dyn FnMut(&mut IndexInputs)| {
+        let output_rows = |db: &IndexDatabase| workspace.state(db).rows(db, stale).unwrap();
+        let before = output_rows(&db);
+        let mut changed = rebuilt(&mut db, workspace, edit);
+        // `others` holds rows of several files, each with its own lifetime.
+        changed.retain(|fact| *fact != "others");
+        if !same(&before, &output_rows(&db)) {
+            changed.insert(0, "output_rows");
+        }
+        assert_eq!(changed.join(" "), expected, "{what}");
+        assert_matches_fresh(&db, workspace);
+    };
+    check("nothing but spaces", "", &mut |db| {
+        cow.set_revision(db, entity("demo:cow").replace('{', "{ ").as_str().into());
+    });
+    check("words no key has", "unused_keys unused_files", &mut |db| {
+        function.set_revision(db, "say demo.other.x".into());
+    });
+    check(
+        "the first use of a key",
+        "unused_keys index unused_files",
+        &mut |db| {
+            function.set_revision(db, "say demo.quest.a".into());
+        },
+    );
+    check(
+        "where a name is",
+        "index layer graph references feature_groups unused_files",
+        &mut |db| {
+            chest.set_revision(db, loot("{},").as_str().into());
+        },
+    );
+    check(
+        "a texture that is named",
+        "schema_contexts index layer graph references feature_groups unused_files",
+        &mut |db| {
+            hat_file.set_revision(db, hat("textures/items/cap").as_str().into());
+        },
+    );
+    check(
+        "a custom component",
+        "schema_contexts unused_keys index layer graph references feature_groups unused_files",
+        &mut |db| {
+            script.set_revision(db, component("demo:two").as_str().into());
+        },
+    );
+    check("the rest of a block document", "layer", &mut |db| {
+        model.set_revision(db, shape(32).as_str().into());
+    });
+    check("the rest of a jigsaw file", "jigsaw", &mut |db| {
+        town_file.set_revision(db, town(2).as_str().into());
+    });
+    check(
+        "an identifier",
+        "schema_contexts unused_keys index layer graph references feature_groups unused_files",
+        &mut |db| {
+            cow.set_revision(db, entity("demo:calf").as_str().into());
+        },
+    );
+    check("a translation", "unused_keys index", &mut |db| {
+        lang.set_revision(db, "demo.quest.a=C\ndemo.quest.b=B".into());
+    });
+    check("the list of languages", "unused_keys index", &mut |db| {
+        languages.set_revision(db, r#"["de_DE"]"#.into());
+    });
+    check(
+        "a stale output",
+        "output_rows outputs schema_contexts unused_keys index unused_files",
+        &mut |db| {
+            stale.set_revision(db, entity("demo:calf").as_str().into());
+        },
+    );
+    check(
+        "a setting",
+        "outputs schema_contexts unused_keys index unused_files",
+        &mut |db| {
+            workspace.set_keep(db, vec!["RP/textures/items/hat.png".into()]);
+        },
+    );
+    check("a new file", "output_rows outputs schema_contexts unused_keys index layer graph references feature_groups jigsaw unused_files", &mut |db| {
+        files.push(notes);
+        workspace.set_files(db, files.clone());
+    });
+}
+
 #[test]
 fn a_file_hidden_by_another_at_its_path_appears_once_it_moves() {
     let mut db = IndexDatabase::default();
@@ -2795,47 +2941,22 @@ fn random_edits_on_branches_match_fresh_databases() {
     }
 }
 
-/// The jigsaw view reads texts and the file list, no rows and no settings.
-#[test]
-fn reads_that_no_listed_effect_stands_for_are_noticed() {
-    use crate::reads::{narrowed, Fact, TEXTS};
-    let mut db = IndexDatabase::default();
-    let file = SourceFile::new(db.write(), "BP/a.txt".into(), "a".into(), false);
-    let workspace = workspace(db.write(), vec![file]);
-    let state = workspace.state(&db);
-    assert_eq!(state.facts.derived.undeclared(), [""; 0]);
-    let made = JigsawPackView {
-        pack: Err(crate::JigsawPackIndexError::MissingBehaviorPack),
-    };
-    state.facts.derived.jigsaw.get_or_init(|| {
-        // Through another fact, too.
-        Fact::default().get_or_init(|| Arc::new(state.facts.store.kinds().count()));
-        narrowed(TEXTS, crate::derived::Effect::Jigsaw.bit(), || {
-            crate::file_facts::text(&db, file)
-        });
-        state.inputs();
-        crate::file_facts::text(&db, file);
-        Arc::new(made)
-    });
-    let found = state.facts.derived.undeclared();
-    assert_eq!(found.len(), 3, "{found:#?}");
-    for (found, what) in found.iter().zip(["Rows", "Settings", "narrowed"]) {
-        assert!(
-            found.starts_with("`jigsaw` reads") && found.contains(what),
-            "{found}"
-        );
-    }
-}
-
-/// Without any one rule of the table, an edit below leaves something stale.
+/// Without any one effect of its inputs, an edit below leaves a fact stale.
 #[test]
 fn every_rule_is_needed() {
     use crate::derived::{LEFT_OUT, RULES};
+    use crate::facts::Effect;
     make_one_edit_of_each_kind();
     let mut for_nothing = Vec::new();
-    for &(fact, effects) in RULES {
-        for &effect in effects {
-            LEFT_OUT.set(Some((fact, effect)));
+    for (fact, effects) in RULES.named() {
+        for effect in Effect::ALL {
+            // These only come with `Rows`.
+            let implied = matches!(effect, Effect::Content | Effect::Names)
+                && effects & Effect::Rows.bit() != 0;
+            if effects & effect.bit() == 0 || implied {
+                continue;
+            }
+            LEFT_OUT.set(Some((fact, effect.bit())));
             if std::panic::catch_unwind(make_one_edit_of_each_kind).is_ok() {
                 for_nothing.push((fact, effect));
             }
@@ -2844,8 +2965,8 @@ fn every_rule_is_needed() {
     LEFT_OUT.set(None);
     assert!(
         for_nothing.is_empty(),
-        "nothing gets stale without these rules in `derived.rs`: {for_nothing:?}\n\
-         Remove them, or add the edit that needs them to `make_one_edit_of_each_kind`."
+        "nothing gets stale without these effects of their inputs: {for_nothing:?}\n\
+         Read a narrower input, or add the edit that needs them to `make_one_edit_of_each_kind`."
     );
 }
 
@@ -2886,6 +3007,11 @@ fn make_one_edit_of_each_kind() {
     files.push(file("RP/textures/terrain_texture.json", atlas));
     files.push(file("BP/blocks/lamp.json", lamp));
     files.push(file("RP/sounds/sound_definitions.json", sounds));
+    let loot = |before: &str| {
+        format!(r#"{{"pools":[{before}{{"entries":[{{"type":"item","name":"demo:hat"}}]}}]}}"#)
+    };
+    let chest = file("BP/loot_tables/chest.json", &loot(""));
+    files.push(chest);
     let hat_file = file("RP/attachables/hat.json", &hat("textures/items/hat"));
     let languages = file("RP/texts/languages.json", r#"["en_US"]"#);
     files.extend([hat_file, languages]);
@@ -2916,6 +3042,10 @@ fn make_one_edit_of_each_kind() {
         cow.set_revision(db.write(), text.into());
         check(&db);
     }
+
+    // The same names in another place.
+    chest.set_revision(db.write(), loot("{},").as_str().into());
+    check(&db);
 
     // Another file is used.
     hat_file.set_revision(db.write(), hat("textures/blocks/gold").into());
@@ -3090,7 +3220,7 @@ fn edit_branches(seed: u64) {
                 workspace.set_built(db.write(), built);
             }
             (13, _) => {
-                let mut inputs = workspace.state(&db).inputs().clone();
+                let mut inputs = workspace.state(&db).pack(&db).inputs.clone();
                 inputs.keep = vec![(*path).into()];
                 inputs.custom_sources = random(4) == 0;
                 inputs.resource_pack = (random(4) != 0).then(|| "RP".into());

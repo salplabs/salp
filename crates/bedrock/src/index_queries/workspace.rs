@@ -5,12 +5,11 @@
 
 use super::cell::{Cell, Start};
 use super::{IndexDatabase, IndexInputs};
-use crate::derived::Effect;
-use crate::facts::{position, Change, Facts, Outputs, Pack};
+use crate::derived::Derive;
+use crate::facts::{position, Change, Effect, Facts, FileSet, Pack};
 use crate::file_facts;
 use crate::pack_spider::SharedLightningEntry;
-use crate::reads::{narrowed, note, TEXTS};
-use crate::{BedrockProjectIndex, BedrockProjectSettings, PackRoots};
+use crate::{BedrockProjectSettings, PackRoots};
 use salp_source::SourceFile;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -216,52 +215,34 @@ pub(crate) struct State {
     pub facts: Facts,
 }
 
-/// A set of files, one bit per handle.
-#[derive(Clone)]
-struct FileSet(Arc<[u64]>);
-
-impl FileSet {
-    fn new(files: &[SourceFile]) -> Self {
-        let len = files.iter().map(|file| file.index() + 1).max().unwrap_or(0);
-        let mut bits = vec![0_u64; len.div_ceil(64)];
-        for file in files {
-            bits[file.index() / 64] |= 1 << (file.index() % 64);
-        }
-        Self(bits.into())
-    }
-
-    fn contains(&self, file: SourceFile) -> bool {
-        self.0
-            .get(file.index() / 64)
-            .is_some_and(|bits| bits >> (file.index() % 64) & 1 != 0)
-    }
-}
-
 impl State {
     pub fn pack<'a>(&'a self, db: &'a IndexDatabase) -> Pack<'a> {
-        Self::pack_of(db, &self.data, &self.files)
+        Self::pack_of(db, &self.data, &self.files, &self.members)
     }
 
-    fn pack_of<'a>(db: &'a IndexDatabase, data: &'a Data, files: &'a [SourceFile]) -> Pack<'a> {
-        Pack::new(db, &data.inputs, &data.settings, &data.roots, files)
+    fn pack_of<'a>(
+        db: &'a IndexDatabase,
+        data: &'a Data,
+        files: &'a [SourceFile],
+        members: &'a FileSet,
+    ) -> Pack<'a> {
+        Pack {
+            db,
+            inputs: &data.inputs,
+            settings: &data.settings,
+            keep: &data.keep,
+            roots: &data.roots,
+            files,
+            members,
+        }
     }
 
     pub fn roots(&self) -> &PackRoots {
         &self.data.roots
     }
 
-    pub fn inputs(&self) -> &IndexWorkspaceInputs {
-        note(Effect::Settings.bit());
-        &self.data.inputs
-    }
-
-    pub fn files(&self) -> &[SourceFile] {
-        note(Effect::Files.bit());
-        &self.files
-    }
-
     pub fn file(&self, db: &IndexDatabase, path: &str) -> Option<SourceFile> {
-        Some(self.files[position(db, self.files(), path)?])
+        self.pack(db).file(path)
     }
 
     fn is_member(&self, file: SourceFile) -> bool {
@@ -276,16 +257,17 @@ impl State {
     fn from_rows(db: &IndexDatabase, rows: &WarmRows) -> Self {
         let data = &rows.data;
         let files = Arc::clone(&rows.files);
+        let members = FileSet::new(&files);
         let facts = Facts::build(
-            &Self::pack_of(db, data, &files),
+            &Self::pack_of(db, data, &files, &members),
             Arc::clone(&rows.paths),
             |at| rows.row(db, at),
         );
         Self {
             data: Arc::clone(data),
             generation: db.generation(),
-            members: FileSet::new(&files),
             files,
+            members,
             facts,
         }
     }
@@ -362,7 +344,7 @@ impl State {
             state.data = Arc::clone(data);
         }
         state.generation = db.generation();
-        let pack = Self::pack_of(db, data, &state.files);
+        let pack = Self::pack_of(db, data, &state.files, &state.members);
         state.facts.apply(&pack, &changes);
         this
     }
@@ -402,65 +384,12 @@ impl State {
 
     /// The rows of `file`, which need not be a member.
     pub fn rows(&self, db: &IndexDatabase, file: SourceFile) -> Option<SharedLightningEntry> {
-        let path = file.path(db);
-        if self.is_member(file) && self.file(db, path) == Some(file) {
-            return self.facts.store.shared(path).cloned();
-        }
-        let generation = file.generation(db);
-        if let Some((read, rows)) = self.facts.derived.others.lock().get(&file) {
-            if *read == generation {
-                return rows.clone();
-            }
-        }
-        let rows = file_facts::extract(db, file, self.roots(), &self.facts.paths);
-        let mut others = self.facts.derived.others.lock();
-        others.insert(file, (generation, rows.clone()));
-        drop(others);
-        rows
+        self.facts.rows(&self.pack(db), file)
     }
 
-    pub fn layer(&self, db: &IndexDatabase) -> &crate::PackLayer {
-        self.facts.layer(&self.pack(db))
-    }
-
-    pub fn index(&self, db: &IndexDatabase) -> &Arc<BedrockProjectIndex> {
-        let outputs = &self.facts.derived.outputs;
-        self.facts.index(&self.pack(db), &self.data.keep, || {
-            outputs.get_or_init(|| {
-                // An edit of an output counts as one of the settings.
-                let all = Effect::Rows.bit() | TEXTS;
-                let read = || Arc::new(self.read_outputs(db));
-                narrowed(all, Effect::Settings.bit(), read)
-            })
-        })
-    }
-
-    pub fn keep(&self) -> &salp_project_config::keep::KeepList {
-        note(Effect::Settings.bit());
-        &self.data.keep
-    }
-
-    fn read_outputs(&self, db: &IndexDatabase) -> Outputs {
-        let mut properties = BTreeSet::new();
-        let mut words = Vec::new();
-        for &output in &self.inputs().built_outputs {
-            if let Some(entry) = self.rows(db, output) {
-                if entry.file_type == "entity" {
-                    let names = entry.data("property").into_iter().flatten();
-                    properties.extend(names.map(str::to_owned));
-                }
-            }
-            // The index counts the words of its own files.
-            if !self.is_member(output) {
-                words.push(Arc::clone(super::name_words(db, output)));
-            }
-        }
-        Outputs {
-            properties: Arc::new(crate::SortedNames::new(
-                properties.iter().map(String::as_str),
-            )),
-            words: words.into(),
-        }
+    /// A result derived from the whole project.
+    pub fn fact<'a, T: Derive>(&'a self, db: &'a IndexDatabase) -> &'a Arc<T> {
+        self.facts.fact(&self.pack(db))
     }
 }
 
@@ -756,7 +685,7 @@ mod tests {
         assert!(rows(&db, workspace).is_none());
         // The snapshot can still start from the same ones.
         workspace.read_ahead(&old, files[2]);
-        assert_eq!(workspace.state(&old).files(), files);
+        assert_eq!(*workspace.state(&old).files, files);
         assert!(held.upgrade().is_none());
         // Another root starts over.
         workspace.set_root_uri(db.write(), "elsewhere".into());
@@ -789,7 +718,7 @@ mod tests {
             let row = row(state, &db, at);
             assert_eq!(row.data("entityTag").unwrap().to_vec(), [tag]);
         }
-        assert_eq!(state.files(), {
+        assert_eq!(*state.files, {
             files.sort_by_key(|file| file.path(&db).clone());
             files.clone()
         });
@@ -811,8 +740,8 @@ mod tests {
         workspace.read_ahead(&db, added);
         workspace.read_ahead(&old, held[0]);
         assert_eq!(workspace.read_ahead_from(&old, 0, &|| false), None);
-        assert_eq!(workspace.state(&old).files(), held);
-        assert_eq!(workspace.state(&db).files().len(), 5);
+        assert_eq!(*workspace.state(&old).files, held);
+        assert_eq!(workspace.state(&db).files.len(), 5);
     }
 
     #[test]

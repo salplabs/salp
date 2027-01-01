@@ -7,6 +7,29 @@ import {
   type ProfileSummary
 } from '~/shared/buildProfiles'
 
+export type BuildConfiguration = ReturnType<typeof createBuildConfiguration>
+
+/** What a session builds with a profile while the project's Dedicated Server runs or not. */
+export function createBuildConfiguration(options: {
+  profiles: Accessor<readonly ProfileSummary[]>
+  /** Whether the project's Dedicated Server runs, so builds also publish to it. */
+  serverInUse: Accessor<boolean>
+}) {
+  /** The profile's targets plus `server` while the server is in use; null for the profile's own. */
+  const targets = (profile: string) =>
+    options.serverInUse()
+      ? withServerTarget(findProfile(options.profiles(), profile).targets)
+      : null
+  return {
+    targets,
+    /** The session configuration for `profile`, for commands. */
+    forProfile(profile: string): SessionConfiguration {
+      const withServer = untrack(() => targets(profile))
+      return withServer ? { profile, targets: withServer } : { profile }
+    }
+  }
+}
+
 type SessionProfileOptions = {
   /** The open project; a new object when its session is replaced. */
   project: Accessor<{ id: string; session: unknown } | null>
@@ -18,14 +41,13 @@ type SessionProfileOptions = {
    * (`loaded`), or still the built-ins because that file is invalid (`invalid`).
    */
   profilesState: Accessor<'loading' | 'loaded' | 'invalid'>
-  /** Whether the project's Dedicated Server runs, so builds also publish to it. */
-  serverInUse: Accessor<boolean>
+  configuration: BuildConfiguration
   defaultProfile: Accessor<string>
   stored: {
     read(projectId: string): string | null
     write(projectId: string, profile: string): void
   }
-  /** Switch the session to another profile or mode; see `configuration`. */
+  /** Switch the session to another profile or mode, with its `configuration`. */
   setProfile(profile: string, mode: SalpBuildMode): Promise<void>
   /** Change the session's targets in place. */
   configure(configuration: SessionConfiguration): Promise<void>
@@ -106,7 +128,7 @@ export function useSessionProfile(options: SessionProfileOptions) {
       return null
     const name = known ? picked : DEFAULT_PROFILE
     const profile = findProfile(profiles, name)
-    const targets = options.serverInUse() ? withServerTarget(profile.targets) : null
+    const targets = options.configuration.targets(name)
     // One config.json no longer defines falls back to the default. While the
     // file is invalid the default only stands in, and the choice stays.
     const provisional = !known && state === 'invalid'
@@ -190,7 +212,7 @@ export function useSessionProfile(options: SessionProfileOptions) {
       if (switching) await options.setProfile(want.name, want.mode)
       else if (want.targets || sameSession) {
         try {
-          await options.configure(sessionConfiguration(want.name))
+          await options.configure(options.configuration.forProfile(want.name))
         } catch (cause) {
           options.onConfigureError(cause, want.targets !== null)
           throw cause
@@ -239,19 +261,6 @@ export function useSessionProfile(options: SessionProfileOptions) {
     }
   )
 
-  /**
-   * The session configuration for `profile`: its own targets, or with the
-   * server added while it is in use. Profile switches apply this one.
-   */
-  function sessionConfiguration(profile: string): SessionConfiguration {
-    return untrack(() => {
-      const targets = options.serverInUse()
-        ? withServerTarget(findProfile(options.profiles(), profile).targets)
-        : null
-      return targets ? { profile, targets } : { profile }
-    })
-  }
-
   return {
     /** Choose `profile` for the open project and apply it. */
     choose(profile: string): Promise<void> {
@@ -272,14 +281,6 @@ export function useSessionProfile(options: SessionProfileOptions) {
       const want = untrack(() => resolve(project, profile, { pick }))
       if (want) applyWanted(want).catch(() => {})
       return pick.settled
-    },
-    configuration: sessionConfiguration,
-    /** `configuration` with the profile's targets, and the server, unless it names its own. */
-    withServer(configuration: SessionConfiguration): SessionConfiguration {
-      if (configuration.targets) return configuration
-      const profile =
-        configuration.profile ?? untrack(options.current)?.buildProfile ?? DEFAULT_PROFILE
-      return { ...configuration, ...sessionConfiguration(profile) }
     }
   }
 }

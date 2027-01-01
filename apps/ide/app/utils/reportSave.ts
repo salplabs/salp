@@ -1,13 +1,36 @@
+import { isOperationRetired } from '@salplabs/ide-core/workspace'
 import type { NotificationSink } from '~/utils/notifications'
 
-/** A save that failed after its owner told the user why. */
-export class ReportedSaveError extends Error {}
+/** What to tell the user about a failure. The build session can reject with a map or an object. */
+export function describeError(error: unknown): string {
+  if (error instanceof Error) return error.message
+  if (typeof error === 'string') return error
+  if (error instanceof Map) {
+    const entries = [...error.entries()].map(
+      ([key, value]) => `${String(key)}: ${describeError(value)}`
+    )
+    return entries.length > 0
+      ? entries.join('; ')
+      : 'The workspace session returned an empty error map.'
+  }
+  if (error && typeof error === 'object') {
+    const message = (error as { message?: unknown }).message
+    if (typeof message === 'string' && message.length > 0) return message
+    try {
+      const serialized = JSON.stringify(error)
+      if (serialized && serialized !== '{}') return serialized
+    } catch {
+      // Fall through to a stable user-facing message for non-serializable errors.
+    }
+  }
+  return 'The workspace session returned an unknown error.'
+}
 
-/** What failed without anyone saying so yet. */
-const unreported = (cause: unknown): unknown[] =>
+/** The single failures. A save of a project that is closed by now has nobody to tell. */
+const failuresOf = (cause: unknown): unknown[] =>
   cause instanceof AggregateError
-    ? cause.errors.flatMap(unreported)
-    : cause instanceof ReportedSaveError
+    ? cause.errors.flatMap(failuresOf)
+    : isOperationRetired(cause)
       ? []
       : [cause]
 
@@ -20,12 +43,12 @@ export async function reportSave(
     await save()
     return true
   } catch (cause) {
-    const [failure] = unreported(cause)
+    const [failure] = failuresOf(cause)
     if (failure !== undefined)
       toast.add({
         id: 'save-failed',
         title: 'Save failed',
-        description: failure instanceof Error ? failure.message : String(failure),
+        description: describeError(failure),
         color: 'error',
         icon: 'i-lucide-alert-triangle'
       })

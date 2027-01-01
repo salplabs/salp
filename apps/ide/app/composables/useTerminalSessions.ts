@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup, type Accessor } from '@solidjs/signals'
+import { createSignal, onCleanup } from '@solidjs/signals'
 import type {
   NativeTerminalEvent,
   NativeTerminalSession,
@@ -10,6 +10,7 @@ import {
   phaseAllows,
   type GenerationGate
 } from '@salplabs/task-queue'
+import type { ProjectSelection } from '~/utils/projectOperation'
 
 type TerminalSessionState = 'starting' | 'running' | 'exited' | 'error'
 export type TerminalSessionTab = {
@@ -107,13 +108,7 @@ function sameProjectOwner(previous: OpenedProject | null, next: OpenedProject | 
 }
 
 /** Terminal commands own immediate session membership; Solid publishes immutable rows. */
-export function useTerminalSessions(options: {
-  project: Accessor<OpenedProject | null>
-  currentProject?: () => OpenedProject | null
-  subscribeProjectChange?: (
-    listener: (previous: OpenedProject | null, next: OpenedProject | null) => void
-  ) => () => void
-}) {
+export function useTerminalSessions({ projectNow, subscribeProjectChange }: ProjectSelection) {
   const [sessions, setSessions] = createSignal<TerminalSessionTab[]>([])
   const [activeSessionId, setActiveSessionId] = createSignal<string | null>(null)
   const [creating, setCreating] = createSignal(false)
@@ -122,7 +117,6 @@ export function useTerminalSessions(options: {
   let currentSessions: TerminalSessionTab[] = [],
     selected: string | null = null
   let controller: TerminalControllerState = initialTerminalController()
-  const currentProject = options.currentProject ?? options.project
   const publishSessions = (next: TerminalSessionTab[]) => {
     currentSessions = next
     setSessions(next)
@@ -131,7 +125,7 @@ export function useTerminalSessions(options: {
     selected = id
     setActiveSessionId(id)
   }
-  const currentSession = () => currentSessions.find(session => session.id === selected) ?? null
+  const sessionNow = () => currentSessions.find(session => session.id === selected) ?? null
   const updateSession = (
     id: string,
     update: (session: TerminalSessionTab) => TerminalSessionTab
@@ -195,17 +189,13 @@ export function useTerminalSessions(options: {
     }
   }
   /** Open owns the controller token — callers never hold generation across await. */
-  async function withOpen<T>(
-    project: NonNullable<ReturnType<typeof currentProject>>,
-    work: (isCurrent: () => boolean) => Promise<T>
-  ): Promise<T | null> {
+  async function withOpen<T>(work: (isCurrent: () => boolean) => Promise<T>): Promise<T | null> {
     if (!terminalControllerAcceptsWork(controller)) return null
     const opened = beginTerminalOpen(controller)
     controller = opened.state
     setCreating(true)
     setError(null)
-    const isCurrent = () =>
-      controller.gate.isCurrent(opened.token) && sameProjectOwner(project, currentProject())
+    const isCurrent = () => controller.gate.isCurrent(opened.token)
     try {
       return await work(isCurrent)
     } finally {
@@ -217,9 +207,9 @@ export function useTerminalSessions(options: {
   }
 
   async function createSession() {
-    const project = currentProject()
+    const project = projectNow()
     if (!project || project.origin !== 'native') return null
-    return withOpen(project, async isCurrent => {
+    return withOpen(async isCurrent => {
       try {
         const { openNativeTerminalSession } = await import('@salplabs/ide-runtime/desktop')
         if (!isCurrent()) return null
@@ -250,7 +240,7 @@ export function useTerminalSessions(options: {
       }
     })
   }
-  const ensureSession = async () => currentSession() ?? (await createSession())
+  const ensureSession = async () => sessionNow() ?? (await createSession())
   const selectSession = (id: string) => {
     if (currentSessions.some(session => session.id === id)) select(id)
   }
@@ -278,7 +268,7 @@ export function useTerminalSessions(options: {
   }
   /** Write bytes straight to the native shell stdin (no local `$` echo). */
   async function writeRaw(input: string) {
-    const session = currentSession()
+    const session = sessionNow()
     const native = session ? nativeSessions.get(session.id) : null
     if (!session || !native || session.state !== 'running' || !input) return
     try {
@@ -296,7 +286,7 @@ export function useTerminalSessions(options: {
   }
   /** Ctrl+C: the host signals what the shell is running; a pipe-backed shell has no PTY to do it. */
   async function interruptSession() {
-    const session = currentSession()
+    const session = sessionNow()
     const native = session ? nativeSessions.get(session.id) : null
     if (!session || !native || session.state !== 'running') return
     try {
@@ -310,7 +300,7 @@ export function useTerminalSessions(options: {
     }
   }
   async function sendCommand(command: string) {
-    const session = currentSession(),
+    const session = sessionNow(),
       input = command.trim()
     const native = session ? nativeSessions.get(session.id) : null
     if (!session || !native || session.state !== 'running' || !input) return
@@ -345,14 +335,8 @@ export function useTerminalSessions(options: {
     if (sameProjectOwner(previous, next)) return
     void disposeSessions()
   }
-  const stopProject = options.subscribeProjectChange?.(onProjectChange)
-  createEffect(options.project, (next, previous) => {
-    if (previous !== undefined && !stopProject) onProjectChange(previous, next)
-  })
-  onCleanup(() => {
-    stopProject?.()
-    void disposeSessions(true)
-  })
+  onCleanup(subscribeProjectChange(onProjectChange))
+  onCleanup(() => void disposeSessions(true))
   return {
     sessions,
     activeSessionId,

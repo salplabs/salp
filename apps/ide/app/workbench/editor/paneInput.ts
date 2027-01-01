@@ -1,26 +1,38 @@
 import type { Accessor } from '@solidjs/signals'
-import type { EditorPaneHandle, EditorPaneRenderContext } from './editorRegistry'
+import type { EditorPaneEvent, EditorPaneHandle, EditorPaneRenderContext } from './editorRegistry'
+import type { IdeTab } from './ideTabs'
 import type { EditorSession } from './editorDefinitions'
-import type { EditorPane } from './editorPane'
+import type { EditorPane, PaneModel, PaneStatus } from './editorPane'
 import type { MenuItem } from '@salplabs/ui'
 import type { CodeEditorSnapshot } from '../codeEditor/types'
 
-/** What an editor group passes to the adapter that creates the pane of its active tab. */
-export type PaneAdapterInput = {
-  kind?: Accessor<string | null>
-  key: Accessor<string>
-  session: Accessor<EditorSession | null>
-  context: Accessor<EditorPaneRenderContext | null>
-  props: Accessor<Record<string, unknown>>
-  loading: Accessor<boolean>
-  error: Accessor<string | null>
+/** A session as it shows in an editor group, until the group shows another one or closes it. */
+export type SessionPane<Tab extends IdeTab = IdeTab> = {
+  /** Names the tab and what it edits. */
+  key: string
+  session: EditorSession & { tab: Tab }
+  /** The tab, its view state and what the workbench lends it. Keeps the last value once closed. */
+  context: Accessor<EditorPaneRenderContext<Tab>>
+  /** Whether the group still shows it. Commands ask, because what is published follows later. */
+  isCurrentNow(): boolean
+  /** Tells the workbench what happened in the editor. Does nothing once the pane is closed. */
+  emit(event: EditorPaneEvent): void
+  /** Does nothing once the pane is closed. */
+  updateViewState(edit: (draft: Record<string, unknown>) => void): void
+  /** Gives the workbench the commands of the component. Returns what takes them back. */
+  connect(handle: EditorPaneHandle, panels?: EditorSession['panels']): () => void
+  showCode: EditorPaneBinding['showCode']
+}
+
+/** What an editor shows for a session. */
+export type PaneContent<Model extends PaneModel = PaneModel> = {
+  /** As long as this is not true, the pane shows the status, or nothing. */
+  isReady?(): boolean | PaneStatus
   /**
-   * Whether the group still shows this session. Commands call this, because memos may not have
-   * updated yet.
+   * Makes the model of the component. What it creates lasts until the pane closes. It runs in an
+   * effect, so memos belong in the pane function around it.
    */
-  isCurrent(session: EditorSession, key: string): boolean
-  retry(): void
-  binding: EditorPaneBinding
+  open(): Model
 }
 
 export type EditorGroupElements = {
@@ -40,8 +52,4 @@ export type EditorPaneBinding = {
   elements(): EditorGroupElements | null
   showPane(pane: EditorPane | null): void
   showCode(code: EditorCode | null): void
-}
-export type PaneAdapter = (input: PaneAdapterInput) => {
-  pane: Accessor<EditorPane | null>
-  handle: Accessor<EditorPaneHandle | null>
 }

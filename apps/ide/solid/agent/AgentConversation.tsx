@@ -41,7 +41,7 @@ export function AgentConversation(props: { threadId: string }) {
   let focus: (() => void) | undefined
   const thread = () => ui.thread(props.threadId)
   const status = () => {
-    if (ui.state.hostError) return 'Host unavailable'
+    if (ui.agent.providers.error.value) return 'Host unavailable'
     if (!ui.connected(thread()?.settings.provider)) return 'Not connected'
     return thread()
       ? `${providerLabel(thread()!.settings.provider)} · ${modelLabel(thread()!.settings.provider, thread()!.settings.model) || thread()!.settings.model}`
@@ -99,7 +99,7 @@ export function AgentConversation(props: { threadId: string }) {
                         icon={current().side ? 'message-circle' : 'corner-left-up'}
                         class="max-w-48"
                         aria-label={`Open ${parent().title}`}
-                        onClick={() => ui.agent.openThread(parent().id)}
+                        onClick={() => ui.agent.actions.open(parent().id)}
                       >
                         <span class="truncate">
                           {current().side ? `Side chat of ${parent().title}` : parent().title}
@@ -112,7 +112,7 @@ export function AgentConversation(props: { threadId: string }) {
                       size="xs"
                       variant="soft"
                       icon="alarm-clock-off"
-                      onClick={() => ui.agent.wake(props.threadId)}
+                      onClick={() => ui.agent.actions.wake(props.threadId)}
                     >
                       {current().waiting ? 'Start now' : 'Wake up'}
                     </Button>
@@ -121,7 +121,7 @@ export function AgentConversation(props: { threadId: string }) {
                     size="xs"
                     variant="ghost"
                     icon="plus"
-                    onClick={() => ui.agent.newThread()}
+                    onClick={() => ui.agent.actions.create()}
                   >
                     New thread
                   </Button>

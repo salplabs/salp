@@ -13,6 +13,7 @@ import {
   untrack
 } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
+import { heldWhileHidden } from '@salplabs/ui/view-shown'
 import type { ReadonlyPort } from '~/runtime/ports'
 import { createProjectBinaryResource } from '~/workbench/resources/binaryResource'
 import type { BinaryResource, DocumentResource } from '~/workbench/resources/editorResources'
@@ -27,6 +28,7 @@ import {
 } from '@salplabs/ide-core/workspace'
 import { createResourceCollection } from '~/workbench/resources/resourceCollection'
 import { missingFileError } from '~/workbench/resources/resourceAccess'
+import { resourcePort } from '~/workbench/resources/resourcePort'
 import { createPixelPatchHistory } from './pixelHistory'
 import {
   type PixelRect,
@@ -745,11 +747,7 @@ export function acquireTextureSetResource(
         for (const handle of handles) textures.set(remap(handle.resource.sourcePaths![0]!), handle)
         void (draft.mapRevision++, publish(), draft.mapRevision)
       },
-      value: {
-        get value() {
-          return valueRead()
-        }
-      },
+      value: resourcePort(valueRead),
       read: () =>
         readActiveResource()?.read() ?? {
           value: null,
@@ -771,27 +769,15 @@ export function acquireTextureSetResource(
           bytes: null,
           externalBytes: null,
           revision: draft.mapRevision,
-          dirty: collection.hasUnsavedChanges(),
+          dirty: collection.hasUnsavedChangesNow(),
           loading: false,
           error: draft.textureSetParseError,
           recovered: false,
           conflict: false
         },
-      revision: {
-        get value() {
-          return revisionRead()
-        }
-      },
-      bytes: {
-        get value() {
-          return bytesRead()
-        }
-      },
-      externalBytes: {
-        get value() {
-          return externalBytesRead()
-        }
-      },
+      revision: resourcePort(revisionRead),
+      bytes: resourcePort(bytesRead),
+      externalBytes: resourcePort(externalBytesRead),
       observeExternalBytes: (bytes: Uint8Array | null, expectedRevision?: number) =>
         activeResource()?.observeExternalBytes(bytes, expectedRevision) ?? false,
       load: (bytes: Uint8Array) => activeResource()?.load(bytes) ?? Promise.resolve(false),
@@ -812,38 +798,14 @@ export function acquireTextureSetResource(
         disk: Uint8Array | null | undefined
       ) => activeResource()?.restoreDraft(bytes, baseline, disk) ?? Promise.resolve(false),
       isTextureSet: true as const,
-      textureSetDocument: {
-        get value() {
-          return read().textureSetDocument
-        }
-      },
-      sourceError: {
-        get value() {
-          return sourceErrorRead()
-        }
-      },
-      activeLayer: {
-        get value() {
-          return read().activeLayer
-        }
-      },
-      activeTexture: {
-        get value() {
-          return readActiveResource()
-        }
-      },
-      mapRevision: {
-        get value() {
-          return revisionRead()
-        }
-      },
+      textureSetDocument: resourcePort(() => read().textureSetDocument),
+      sourceError: resourcePort(sourceErrorRead),
+      activeLayer: resourcePort(() => read().activeLayer),
+      activeTexture: resourcePort(readActiveResource),
+      mapRevision: resourcePort(revisionRead),
       flipbookDocument,
       setFlipbookDocument: flipbook.set,
-      layerNames: {
-        get value() {
-          return layerNamesRead()
-        }
-      },
+      layerNames: resourcePort(layerNamesRead),
       sourceDocument: { value: sourceHandle.resource },
       ensureLoaded,
       selectLayer,
@@ -902,7 +864,8 @@ export function acquireTextureResource(
         history,
         additionalChanges: {
           read: () => sidecars.some(owner => Boolean(owner.read()?.dirty.value)),
-          snapshot: () => sidecars.some(owner => Boolean(owner.snapshot()?.hasUnsavedChanges?.()))
+          snapshot: () =>
+            sidecars.some(owner => Boolean(owner.snapshot()?.hasUnsavedChangesNow?.()))
         },
         decode: async bytes => ({
           imageData: await decodeImageBytes(baseResource.sourcePaths![0]!, bytes)
@@ -915,7 +878,7 @@ export function acquireTextureResource(
           await flushLayerSyncs()
           for (const owner of sidecars) {
             const document = owner.snapshot()
-            if (document?.hasUnsavedChanges?.()) await document.save()
+            if (document?.hasUnsavedChangesNow?.()) await document.save()
           }
         },
         heldPaths: () => sidecars.flatMap(owner => owner.snapshot()?.path ?? []),
@@ -924,7 +887,7 @@ export function acquireTextureResource(
           let reverted = true
           for (const owner of sidecars) {
             const document = owner.snapshot()
-            if (!document?.hasUnsavedChanges?.() || kept?.has(document)) continue
+            if (!document?.hasUnsavedChangesNow?.() || kept?.has(document)) continue
             if (!(await (kept ? discardChanges(document) : document.revert()))) reverted = false
           }
           // A kept sidecar draft keeps the texture dirty; fail the discard visibly.
@@ -974,7 +937,7 @@ export function acquireTextureResource(
       layerDocument: layers.document,
       setLayerDocument: layers.set,
       discardUndoBefore: (revision: number) => history.discardBefore(revision),
-      rejectedLayers,
+      rejectedLayers: heldWhileHidden(rejectedLayers),
       setRejectedLayers,
       async trashRejectedLayers(issue: RejectedLayers) {
         const current = () => layerFilePathFor(baseResource.sourcePaths![0]!) === issue.path
@@ -1039,11 +1002,7 @@ function createFlipbookOwner(store: EditorResourceRegistry) {
   let flipbookHandle: EditorResourceHandle<DocumentResource> | undefined
   let currentDocument: DocumentResource | null = null
   const [read, setDocument] = createSignal(currentDocument as DocumentResource | null)
-  const flipbookDocument = {
-    get value() {
-      return read()
-    }
-  }
+  const flipbookDocument = resourcePort(read)
   const publishDocument = (next: DocumentResource | null) => {
     currentDocument = next
     runWithOwner(null, () => setDocument(next))

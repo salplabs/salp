@@ -1,4 +1,4 @@
-import { particleFileOpeners } from './particleFileOpeners'
+import { particleEditFileOpener, particlePreviewFileOpener } from './particleFileOpeners'
 import type { EditorActionGroup } from '~/workbench/editor/editorActions'
 
 export function particlePreviewActions(reload?: () => void | Promise<void>): EditorActionGroup[] {
@@ -25,7 +25,7 @@ export function particlePreviewActions(reload?: () => void | Promise<void>): Edi
 export function particlePreviewSettingsActions(): EditorActionGroup[] {
   const groups = particlePreviewActions()
   groups[0]!.actions.unshift(
-    ...particleFileOpeners.flatMap(opener =>
+    ...[particlePreviewFileOpener, particleEditFileOpener].flatMap(opener =>
       opener.sourceAction
         ? [
             {

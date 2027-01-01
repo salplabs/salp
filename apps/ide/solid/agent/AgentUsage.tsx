@@ -38,7 +38,7 @@ export function AgentUsage(props: {
 }) {
   const ui = useAgent()
   const provider = () => props.thread.settings.provider
-  const limits = () => ui.state.limits[provider()]
+  const limits = () => ui.agent.providers.limits.value[provider()]
   /** Share of the context window in use; null until the provider has said. */
   const filled = () => {
     const use = props.thread.context
@@ -64,7 +64,7 @@ export function AgentUsage(props: {
     <Popover
       open={props.open}
       onOpenChange={open => {
-        if (open) ui.run(ui.agent.refreshLimits)
+        if (open) ui.run(ui.agent.providers.refreshLimits)
         props.onOpenChange(open)
       }}
       placement="top-end"

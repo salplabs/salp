@@ -1,14 +1,16 @@
 //! How [`Facts`] take over changes of files.
 //!
 //! [`Facts::apply`] goes through the tables in the order in which they read
-//! each other. For each it finds what changes, drops the facts that makes
-//! stale, changes the table, and carries over what is still right.
+//! each other. For each it finds what changes, lets [`Derived::forget`] drop
+//! the results made from that, and changes the table.
+//!
+//! [`Derived::forget`]: crate::derived::Derived::forget
 
-use super::{runtime_script, Facts, Pack, SchemaContexts, Words};
-use crate::derived::Effect;
+use super::inputs::{file_effects, row_effects};
+use super::{runtime_script, Effect, Effects, Facts, Pack, Words};
 use crate::file_facts;
 use crate::index_facts::{
-    custom_components, indexing_catalog, inventory_need, is_lang_path, is_language_catalog_path,
+    custom_components, inventory_need, is_lang_path, is_language_catalog_path,
 };
 use crate::index_queries::SourceFile;
 use crate::lightning_cache::{
@@ -17,10 +19,7 @@ use crate::lightning_cache::{
 use crate::lightning_entry::import_probe;
 use crate::pack_spider::{is_resolution_catalog_type, SharedLightningEntry};
 use crate::project_index::ends_with_ignore_ascii_case;
-use crate::reads::Effects;
-use crate::translation_uses::ContentKind;
-use crate::{LightningFileEntry, PackRoots, WorldBlockSources};
-use salp_bedrock_catalog::{FileClassification, TRANSFORMED_KEY};
+use crate::LightningFileEntry;
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::BTreeSet;
@@ -33,36 +32,29 @@ pub(crate) struct Change {
     pub before: Option<SourceFile>,
 }
 
-/// The rows that changes replace, and for whom that matters.
+/// The rows that changes replace, and what that changes.
 #[derive(Default)]
 struct Found<'c> {
     rows: Vec<(Cow<'c, str>, Option<SharedLightningEntry>)>,
-    stale: Effects,
-    reads: RowReaders,
-}
-
-/// What `Facts` keeps of rows and must bring up to date.
-#[derive(Default)]
-struct RowReaders {
+    effects: Effects,
+    /// Whether the texture catalogs and the custom components, which `Facts`
+    /// keeps of the rows, must be read again.
     textures: bool,
     components: bool,
-    /// Files name something else now, not only somewhere else.
-    schemas: bool,
 }
 
-impl Found<'_> {
-    fn compare(&mut self, old: Option<&LightningFileEntry>, next: Option<&LightningFileEntry>) {
-        let either = |reads: fn(&str) -> bool| {
-            let mut entries = old.into_iter().chain(next);
-            entries.any(|entry| reads(&entry.file_type))
-        };
-        self.stale |= Effect::Rows.bit();
-        if marks_differ(old, next) || identifiers_differ(old, next) {
-            self.stale |= Effect::Content.bit();
-        }
-        self.reads.textures |= either(is_resolution_catalog_type);
-        self.reads.components |= either(|kind| kind == "script");
-        self.reads.schemas |= !same_names(old, next);
+impl<'c> Found<'c> {
+    fn replace(
+        &mut self,
+        path: Cow<'c, str>,
+        old: Option<&LightningFileEntry>,
+        next: Option<SharedLightningEntry>,
+    ) {
+        let entries = || old.into_iter().chain(next.as_deref());
+        self.effects |= row_effects(old, next.as_deref());
+        self.textures |= entries().any(|entry| is_resolution_catalog_type(&entry.file_type));
+        self.components |= entries().any(|entry| &*entry.file_type == "script");
+        self.rows.push((path, next));
     }
 }
 
@@ -78,11 +70,11 @@ impl Facts {
         if !relisted.is_empty() {
             self.read_dependents(pack, changes, &relisted, &mut found);
         }
-        self.derived.forget(found.stale);
+        self.derived.forget(found.effects);
         if !found.rows.is_empty() {
             Arc::make_mut(&mut self.store).set_all(found.rows);
         }
-        self.follow_rows(pack, &relisted, found.reads);
+        self.follow_rows(pack, &relisted, found.textures, found.components);
     }
 
     /// Returns the paths that were added or removed.
@@ -99,10 +91,10 @@ impl Facts {
                 let script = usize::from(runtime_script(&change.path, pack.roots));
                 if change.before.is_some() {
                     paths.remove(&change.path);
-                    *self.scripts -= script;
+                    self.scripts -= script;
                 } else {
                     paths.insert(change.path.clone());
-                    *self.scripts += script;
+                    self.scripts += script;
                 }
             }
         }
@@ -121,7 +113,7 @@ impl Facts {
         }
         if lang {
             self.collect_translations();
-            let namespace = pack.settings().namespace.as_deref();
+            let namespace = pack.settings.namespace.as_deref();
             if self.authored_keys(namespace).next().is_none() {
                 self.words.take();
             }
@@ -133,9 +125,6 @@ impl Facts {
         if changed(self.words.get_mut()) {
             // Text can mention a translation without emitting a lightning row.
             self.derived.forget(Effect::Words.bit());
-            if let Some(index) = self.derived.index.take() {
-                self.derived.reworded_index = Some(index);
-            }
         }
         if changed(self.mentions.get_mut()) {
             self.derived.forget(Effect::Mentions.bit());
@@ -173,16 +162,9 @@ impl Facts {
                 self.edited = Some((path.to_owned(), document));
             }
             let old = held.map(SharedLightningEntry::value);
-            if feeds_jigsaw(path, pack.roots) {
-                found.stale |= Effect::Jigsaw.bit();
-            }
-            let mut either = old.into_iter().chain(next.as_deref());
-            if either.any(|entry| WorldBlockSources::reads_file_type(&entry.file_type)) {
-                found.stale |= Effect::Blocks.bit();
-            }
+            found.effects |= file_effects(path, pack.roots, old, next.as_deref());
             if !same && old != next.as_deref() {
-                found.compare(old, next.as_deref());
-                found.rows.push((Cow::Borrowed(path), next));
+                found.replace(Cow::Borrowed(path), old, next);
             }
         }
         found
@@ -227,20 +209,24 @@ impl Facts {
                 };
                 self.resolve(&mut entry, pack.roots);
                 if entry.value() != old {
-                    found.compare(Some(old), Some(&entry));
-                    found.rows.push((Cow::Owned(path.to_owned()), Some(entry)));
+                    found.replace(Cow::Owned(path.to_owned()), Some(old), Some(entry));
                 }
             }
         }
     }
 
-    /// Bring what is made of the rows up to date: the tables beside them, and
-    /// the schema contexts, whose answers mostly still hold.
-    fn follow_rows(&mut self, pack: &Pack<'_>, relisted: &[&str], reads: RowReaders) {
-        if reads.textures {
+    /// Bring the tables that are made of the rows up to date.
+    fn follow_rows(
+        &mut self,
+        pack: &Pack<'_>,
+        relisted: &[&str],
+        textures: bool,
+        components: bool,
+    ) {
+        if textures {
             self.catalogs = Arc::new(self.store.texture_catalogs());
         }
-        if reads.textures
+        if textures
             || relisted
                 .iter()
                 .any(|path| affects_textures(path, &self.paths))
@@ -248,19 +234,11 @@ impl Facts {
             let store = Arc::make_mut(&mut self.store);
             store.refresh_textures(&self.catalogs, pack.roots, &self.paths);
         }
-        if reads.components {
+        if components {
             let components = custom_components(&self.store);
-            if **self.components != components {
-                *self.components = Arc::new(components);
+            if *self.components != components {
+                self.components = Arc::new(components);
             }
-        }
-        if reads.schemas || reads.textures {
-            let store = Arc::clone(&self.store);
-            let components = Arc::clone(&self.components);
-            self.derived.schema_contexts.update(|last| {
-                let last = &last.project.context;
-                SchemaContexts::new(last.with_references(Some(store), components))
-            });
         }
     }
 }
@@ -275,48 +253,4 @@ fn affects_textures(path: &str, known: &BTreeSet<String>) -> bool {
         || IMAGE_SUFFIXES.iter().any(|suffix| {
             ends_with_ignore_ascii_case(path, suffix) || known.contains(&format!("{path}{suffix}"))
         })
-}
-
-/// Whether schemas can read nothing else from `next`. Positions are not names.
-fn same_names(old: Option<&LightningFileEntry>, next: Option<&LightningFileEntry>) -> bool {
-    match (old, next) {
-        (Some(old), Some(next)) => old.same_references(next),
-        (old, next) => old.is_none() && next.is_none(),
-    }
-}
-
-/// Whether a build may change another kind of file now.
-fn marks_differ(old: Option<&LightningFileEntry>, next: Option<&LightningFileEntry>) -> bool {
-    let [old, next] = [old, next]
-        .map(|entry| entry.map(|entry| (&entry.file_type, entry.data(TRANSFORMED_KEY).is_some())));
-    old != next
-}
-
-/// Whether translation keys are looked up in something else in `next`.
-fn identifiers_differ(old: Option<&LightningFileEntry>, next: Option<&LightningFileEntry>) -> bool {
-    let content = |entry: &&LightningFileEntry| {
-        [ContentKind::Entity, ContentKind::Item, ContentKind::Block]
-            .iter()
-            .any(|kind| kind.file_types().contains(&&*entry.file_type))
-    };
-    let [old, next] = [old, next].map(|entry| entry.filter(content));
-    let names = |entry: Option<&LightningFileEntry>| {
-        let entry = entry?;
-        let names = entry.data("identifier");
-        Some((
-            entry.file_type.clone(),
-            names.map(|names| names.iter().map(str::to_owned).collect::<Vec<_>>()),
-        ))
-    };
-    names(old) != names(next)
-}
-
-/// Whether the file at `path` can be one that jigsaw structures are made of.
-fn feeds_jigsaw(path: &str, roots: &PackRoots) -> bool {
-    indexing_catalog().is_some_and(|catalog| match catalog.classify_pack_path(path, roots) {
-        FileClassification::Definition(kind) => crate::jigsaw::reads_file_type(kind),
-        // Its content decides, so either side of an edit may have been one.
-        FileClassification::JsonContent { .. } => true,
-        FileClassification::Unknown => false,
-    })
 }

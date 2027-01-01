@@ -244,6 +244,34 @@ describe('world studio commits', () => {
     expect(message()?.title).toContain('editable area')
   })
 
+  it('puts a pasted or clicked placement under the pointer', async () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    )
+    const { studio, source } = mountStudio()
+    const canvas = document.createElement('canvas')
+    studio.setCanvas(canvas)
+    studio.setViewport(document.createElement('div'))
+    await vi.waitFor(() => expect(studio.ready(), message()?.title).toBe(true))
+    const block = { name: 'minecraft:stone', states: {}, version: 1 }
+    source.readBox = async () => [{ x: 1, y: 1, z: 1, block }]
+    await studio.copySelection()
+    canvas.dispatchEvent(new MouseEvent('pointermove', { clientX: 6 }))
+    await studio.pasteClipboard()
+    await whenSettled()
+    expect(studio.placement()).toMatchObject({ follow: true, anchor: { x: 6, y: 0, z: 1 } })
+
+    studio.setPlacement({ ...studio.placement()!, follow: false })
+    await whenSettled()
+    canvas.dispatchEvent(new MouseEvent('pointerdown', { clientX: 8 }))
+    await whenSettled()
+    expect(studio.placement()).toMatchObject({ follow: true, anchor: { x: 8, y: 0, z: 1 } })
+  })
+
   it('moves a disjoint selection without shifting earlier edits for every cleared cell', async () => {
     const { studio, source } = mountStudio()
     const count = 4000

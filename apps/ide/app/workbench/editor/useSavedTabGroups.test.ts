@@ -7,8 +7,10 @@ import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import { useIdeWorkspace } from './useIdeWorkspace'
 import type { IdeFileTab } from './ideTabs'
 import { TabHost } from './tabHost'
-import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
-import { workbenchEditorDefinitions } from './builtinEditorDefinitions'
+import {
+  createEditorDefinitionRegistry,
+  workbenchSessionDefinitions
+} from '../../../test/editorRegistry'
 import { useSavedTabGroups } from './useSavedTabGroups'
 import {
   createFeatureCompositeProbe,
@@ -35,7 +37,7 @@ function setup(
   const documents = useIdeWorkspace([], {
     tabHost: new TabHost({
       registry: createEditorDefinitionRegistry([
-        ...workbenchEditorDefinitions,
+        ...workbenchSessionDefinitions,
         featureCompositeProbeDefinition
       ])
     })
@@ -89,10 +91,10 @@ function setup(
     useSavedTabGroups({
       documents,
       owner,
-      currentOwner: () => currentOwner,
+      ownerNow: () => currentOwner,
       projectKey: () => currentKey,
       syncMode,
-      currentSyncMode: () => currentMode,
+      syncModeNow: () => currentMode,
       subscribeOwnerChange: listener => {
         ownerListeners.add(listener)
         return () => ownerListeners.delete(listener)
@@ -805,7 +807,7 @@ describe('saved tab group workflow', () => {
         .filter((tab): tab is IdeFileTab => tab.kind === 'file' && tab.path === 'a.ts')
       expect(shared).toHaveLength(2)
       expect(new Set(shared.map(tab => tab.id)).size).toBe(2)
-      expect(new Set(shared.map(tab => tab.documentId)).size).toBe(1)
+      expect(test.documents.resources.forPath('a.ts')).toEqual([resource])
       expect(test.documents.getResource('a.ts')).toBe(resource)
       expect(resource.source.value).toBe('shared unsaved source')
       expect(resource.dirty.value).toBe(true)
@@ -866,7 +868,7 @@ describe('saved tab group workflow', () => {
     expect(openedId).not.toBe(a.id)
     expect(test.documents.tabGroups.get(custom.id)?.tabIds).toEqual(members)
     expect(test.documents.tabGroups.groupForTab(openedId!)).toBeNull()
-    expect(test.documents.files()).toHaveLength(2)
+    expect(test.documents.resources.documents()).toHaveLength(2)
     expect(test.documents.tabs()).toHaveLength(3)
   })
 
@@ -1027,7 +1029,7 @@ describe('saved tab group workflow', () => {
         .map(id => test.documents.groupStore.getTab(id)!)
         .find(tab => tab.path === original.path) as IdeFileTab
       expect(copy.id).not.toBe(original.id)
-      expect(copy.documentId).toBe(original.documentId)
+      expect(copy.sourceDocument).toBe(true)
     }
     const sections = test.documents.tabGroups.renderSections(pane)
     expect(
@@ -1038,7 +1040,7 @@ describe('saved tab group workflow', () => {
     ).toEqual([a.id, b.id].sort())
     expect(sections.find(section => section.group?.id === record.id)?.collapsed).toBe(true)
     expect(test.documents.tabs()).toHaveLength(4)
-    expect(test.documents.files()).toHaveLength(2)
+    expect(test.documents.resources.documents()).toHaveLength(2)
     expect(test.documents.getResource(a.path)).toBe(resource)
     expect(resource.source.value).toBe('retained standalone draft')
     expect(resource.dirty.value).toBe(true)
@@ -1220,7 +1222,7 @@ describe('saved tab group workflow', () => {
         .map(tab => tab.id)
         .sort()
     ).toEqual([a.id, duplicate.id].sort())
-    expect(first.documents.files()).toHaveLength(1)
+    expect(first.documents.resources.documents()).toHaveLength(1)
     expect(first.documents.getResource(a.path)).toBe(resource)
     expect(resource.source.value).toBe('unsaved canonical copy')
     const restarted = setup(first.disk)
@@ -1230,7 +1232,7 @@ describe('saved tab group workflow', () => {
     expect(restored.tabIds).toHaveLength(2)
     expect(new Set(restored.tabIds).size).toBe(2)
     expect(restarted.documents.tabs().map(tab => tab.path)).toEqual([a.path, a.path])
-    expect(restarted.documents.files()).toHaveLength(1)
+    expect(restarted.documents.resources.documents()).toHaveLength(1)
     expect(restarted.documents.getResource(a.path)?.source.value).toBe('saved a')
     expect(restarted.documents.getResource(a.path)?.dirty.value).toBe(false)
     const reopenedIds = [...restored.tabIds]
@@ -1241,7 +1243,7 @@ describe('saved tab group workflow', () => {
         .map(tab => tab.id)
         .sort()
     ).toEqual(reopenedIds.sort())
-    expect(restarted.documents.files()).toHaveLength(1)
+    expect(restarted.documents.resources.documents()).toHaveLength(1)
   })
   it('renames a newly saved custom group and its project bookmark together from the tab bar', async () => {
     const test = setup()
@@ -1359,7 +1361,10 @@ describe('saved group file-open routing', () => {
     expect(test.documents.tabGroups.groupForTab(b.id)).toBeNull()
     expect(test.documents.getResource(b.path)).toBe(resource)
     expect(resource.source.value).toBe('dirty shared b')
-    expect(test.documents.groupStore.getTab(id!)).toMatchObject({ documentId: b.documentId })
+    expect(test.documents.groupStore.getTab(id!)).toMatchObject({
+      path: b.path,
+      sourceDocument: true
+    })
     expect(await test.provider.openForFile(a.path)).toBe(
       restored.tabIds.find(member => test.documents.tabGroups.memberPath(member) === a.path)
     )

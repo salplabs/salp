@@ -24,7 +24,7 @@ import { ModelViewport } from '../model/ModelViewport'
 import type { DocumentStudioModel } from '../studio/documentStudio'
 import { useDocumentStudio } from '../studio/useDocumentStudio'
 
-type ServerCoordinateProps = Omit<ModelPreviewPanelInput, 'previewResource'> & {
+export type ServerCoordinateProps = Omit<ModelPreviewPanelInput, 'previewResource'> & {
   previewResource: PreviewResource<ServerCoordinatePreviewData>
   extractor: ServerCoordinatePreviewExtractor
   onSelectionChange?(selection: ModelPreviewSelection | null): void

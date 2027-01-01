@@ -253,6 +253,38 @@ test('a signal is taken apart where it is made', () => {
   ])
 })
 
+test('memos, effects and components do not read current values', () => {
+  const hook = code =>
+    `import { createEffect, createMemo, untrack } from '@solidjs/signals'; export function useProbe(busy, docs, list) { ${code} }`
+  const view = jsx => `export const Probe = props => ${jsx}`
+  const probes = {
+    'app/callback.ts': hook('return createMemo(() => list().filter(id => docs.isDirtyNow(id)))'),
+    'app/effect.ts': hook('createEffect(() => busy.now, () => {})'),
+    'app/memo.ts': hook('return createMemo(() => docs.isDirtyNow("a"))'),
+    'solid/attribute.tsx': view('<button disabled={props.busy.now}>Save</button>'),
+    'solid/content.tsx': view('<p>{props.draftsNow().length}</p>'),
+    'solid/render.tsx': view('<props.List each={() => props.list.now} />'),
+    'app/valid.ts': hook(`
+      createEffect(() => busy.value, () => docs.save(busy.now))
+      createMemo(() => untrack(() => busy.now))
+      createMemo(() => list().then(() => busy.now))
+      createMemo(() => Date.now() + performance.now())
+      return () => docs.isDirtyNow('a')
+    `),
+    'solid/valid.tsx': view(
+      '<button ref={node => props.show(node, props.busy.now)} onClick={() => props.list().forEach(id => props.isDirtyNow(id))}>{props.busy.value}</button>'
+    )
+  }
+  assert.deepEqual(breaking('salp/no-tracked-now', probes), [
+    'app/callback.ts',
+    'app/effect.ts',
+    'app/memo.ts',
+    'solid/attribute.tsx',
+    'solid/content.tsx',
+    'solid/render.tsx'
+  ])
+})
+
 test('editor groups call typed actions and keep pane events structured', () => {
   const probes = {
     'app/workbench/editor/commands.ts': 'export const __exposed = {}',

@@ -2,16 +2,14 @@ import { Blob as NodeBlob } from 'node:buffer'
 import { expectNoReactiveWarnings } from '../../../test/reactiveWarnings'
 import { makeFsb } from '../../../app/workbench/audio/fsbTestFixtures'
 import { parseFsb, decodeFsbSample } from '../../../app/workbench/audio/fsb'
-import { createLifetime as createOwnerScope } from '~/runtime/owner'
 import { whenSettled as settledTick } from '~/runtime/settled'
 import { createReadonlyResource } from '../../../app/workbench/resources/editorResources'
-import { useDocumentStudioPane } from '../../runtime/editor/remainders/useDocumentStudioPane'
-import type { PaneAdapterInput } from '~/workbench/editor/paneInput'
+import { showSession } from '../../runtime/editor/sessionPane.fixture'
+import { documentStudioPane } from '../studio/documentStudioPane'
 import type { EditorSession } from '~/workbench/editor/editorDefinitions'
-import type { EditorPaneRenderContext } from '~/workbench/editor/editorRegistry'
 import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { screen } from '@testing-library/dom'
-import { createMemo, createSignal, flush, OBSERVE, type ComponentProps } from 'solid-js'
+import { createSignal, flush, OBSERVE, type ComponentProps } from 'solid-js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AudioEditor } from './AudioEditor'
 import type { DocumentStudioModel } from '../studio/documentStudio'
@@ -128,34 +126,19 @@ it('admits readonly resource changes without reloading itself and clears stale p
   const [objectUrl, setObjectUrl] = createSignal('blob:canonical-bank')
   const viewState: Record<string, unknown> = {}
   const retainedSession = {
-    tab: { id: 'audio-view', kind: 'audio' },
+    tab: { id: 'audio-view', kind: 'audio', path: 'bank.fsb' },
     resources: [resource],
     viewState,
     snapshotViewState: () => viewState,
     updateViewState: (edit: (draft: Record<string, unknown>) => void) => edit(viewState)
   } as unknown as EditorSession
-  const context = { session: retainedSession, tab: retainedSession.tab } as EditorPaneRenderContext
-  const scope = createOwnerScope()
-  const adapter = scope.run(() =>
-    useDocumentStudioPane(
-      {
-        key: () => 'audio-view',
-        session: () => retainedSession,
-        isCurrent: (value, key) =>
-          scope.active && value === retainedSession && key === 'audio-view',
-        context: () => context,
-        props: createMemo(() => ({ path: 'bank.fsb', objectUrl: objectUrl(), resource })),
-        loading: () => false,
-        error: () => null,
-        retry() {},
-        binding: {} as PaneAdapterInput['binding']
-      },
-      ['audio'],
-      'audio'
-    )
-  )!
+  const props = () => ({ path: 'bank.fsb', objectUrl: objectUrl(), resource })
+  const shown = showSession(
+    { createPane: pane => documentStudioPane(pane, props) },
+    retainedSession
+  )
   await settledTick()
-  const model = adapter.pane()!.model as DocumentStudioModel<Props>
+  const model = shown.model<DocumentStudioModel<Props>>()
   const capture = OBSERVE!.diagnostics.capture()
   const view = render(() => <AudioEditor model={model} />)
   try {
@@ -185,7 +168,7 @@ it('admits readonly resource changes without reloading itself and clears stale p
     expectNoReactiveWarnings(capture)
   } finally {
     view.unmount()
-    scope.dispose()
+    shown.dispose()
     resource.dispose()
     capture.stop()
   }

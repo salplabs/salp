@@ -10,25 +10,22 @@ vi.mock('@salplabs/ide-runtime/desktop', () => ({
     throw new Error('Minecraft is unavailable')
   }
 }))
-vi.mock('~/utils/projectOperation', () => ({
-  captureProjectOperation: () => ({ isCurrent: () => true, fs: {} })
-}))
 
 const lifetime = trackLifetimes()
 function discovery(runtimeKind: 'web' | 'tauri') {
   vi.mocked(listConfiguredWorlds).mockClear()
   const project = { locationKey: 'demo' }
-  const options = {
+  const session = {
     workspace: {
-      currentProject: () => project,
+      projectNow: () => project,
       project: () => project,
       runtimeKind: () => runtimeKind,
       snapshot: () => ({ runtimeKind })
     },
     documents: { activationRevision: () => 1 },
-    allowed: () => false
+    lifetime: { capture: () => ({ isCurrent: () => true, fs: {} }) }
   } as unknown as Parameters<typeof createWorldDiscovery>[0]
-  return lifetime().run(() => createWorldDiscovery(options))
+  return lifetime().run(() => createWorldDiscovery(session, () => false))
 }
 
 it('keeps the configured worlds without reading them twice when Minecraft fails', async () => {

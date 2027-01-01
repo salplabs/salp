@@ -1,3 +1,4 @@
+import { savesBytes, savesWith } from '../../../test/savedFiles'
 import {
   resourceOwnershipContract,
   type ResourceOwnershipFixture
@@ -62,9 +63,7 @@ resourceOwnershipContract('Text resource/session conformance', async () => {
         identity: 'document:text:RP/test.txt',
         path: 'RP/test.txt',
         initialSource: '0',
-        save: async () => {
-          writes.push(Number(document.snapshot().source))
-        }
+        save: savesWith(text => writes.push(Number(text)))
       })
       return document
     })
@@ -98,9 +97,9 @@ resourceOwnershipContract('Texture resource/session conformance', async () => {
   const initial = await encodeImageBytes(path, textureState(0).imageData)
   store.bindServices({
     readBytes: async () => initial,
-    saveBytes: async (_path, bytes) => {
+    saveBytes: savesBytes(async (_path, bytes) => {
       writes.push((await decodeImageBytes(path, bytes)).data[0]!)
-    }
+    })
   })
   const acquire = () => acquireTextureResource(path, store)
   const handle = acquire(),
@@ -141,9 +140,7 @@ resourceOwnershipContract('Model collection/session conformance', async () => {
         identity: `document:text:${path}`,
         path,
         initialSource: '0',
-        save: async () => {
-          writes.push(Number(source.snapshot().source))
-        }
+        save: savesWith(text => writes.push(Number(text)))
       })
       return source
     }) as EditorResourceHandle<DocumentResource>

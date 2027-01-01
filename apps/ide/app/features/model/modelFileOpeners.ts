@@ -63,7 +63,7 @@ function publishModelEdit(
       input.animationPath !== undefined && (tab.animationPath ?? null) !== input.animationPath
     // A different animation needs another view while this composite owns edits;
     // its history and sidecar state must keep a real owner until saved or closed.
-    if (reassociating && opening.documents.tabHost.isDirty(tab.id)) return false
+    if (reassociating && opening.documents.tabHost.isDirtyNow(tab.id)) return false
     reuseModelEditTab(tab, input)
   })
 }
@@ -185,7 +185,6 @@ async function openAnimationEdit(host: FileOpenerHost, request: FileOpenRequest)
 
 const modelEditOpener: FileOpenerDefinition = {
   id: 'model-edit',
-  editorKinds: ['model-edit'],
   matchesView: (tab, target) =>
     tab.kind === 'model-edit' &&
     sameDocumentPath(tab.path, target.path) &&
@@ -209,7 +208,6 @@ export const modelFileOpeners: readonly FileOpenerDefinition[] = [
   modelEditOpener,
   {
     id: 'animation',
-    editorKinds: ['model-edit'],
     matchesView: (tab, target) =>
       tab.kind === 'model-edit' &&
       !!tab.animationPath &&

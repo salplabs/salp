@@ -1555,12 +1555,11 @@ fn an_unchanged_export_keeps_its_archive_and_version() {
     }
 
     // An edit builds and publishes the next version.
-    fs::write(
-        cwd.join("packs/BP/functions/main.mcfunction"),
-        "say edited\n",
-    )
-    .unwrap();
-    age_tree(&cwd.join("packs"));
+    let edit = |text: &str| {
+        fs::write(cwd.join("packs/BP/functions/main.mcfunction"), text).unwrap();
+        age_tree(&cwd.join("packs"));
+    };
+    edit("say edited\n");
     let (edited, _, _) = export();
     assert_ne!(edited, first);
     let entries = salp_export::extract_zip_entries(&fs::read(&archive).unwrap()).unwrap();
@@ -1574,12 +1573,18 @@ fn an_unchanged_export_keeps_its_archive_and_version() {
     assert_eq!(restored, edited);
     assert!(archive.is_file());
 
-    // Once another export versions the same packs, this archive is no longer the newest.
+    // The same packs keep it in another archive, too.
+    assert_eq!(export_to("target/other.mcaddon").0, edited);
+    assert_eq!(export().1, 0);
+
+    // Once the packs have a newer version, this archive isn't the newest.
+    edit("say other\n");
     let (other, _, _) = export_to("target/other.mcaddon");
     assert_ne!(other, edited);
+    edit("say edited\n");
     let (after, rebuilt, _) = export();
     assert_ne!(rebuilt, 0);
-    assert_ne!(after, edited);
+    assert!(after != edited && after != other);
     fs::remove_dir_all(cwd).unwrap();
 }
 
@@ -1795,12 +1800,18 @@ fn exports_on_one_channel_share_a_version_and_are_kept_or_made_together() {
     assert_eq!(versions(&world), ["[1,0,2]"; 4]);
     assert!(!built(&export(&[])));
 
-    // One of them alone is kept while nothing changed. Made anew, it is newer
-    // than the others, so the next full run brings all to one version again.
+    // One of them alone keeps its version while nothing changed, also made anew.
     let kept = export(&["--format", "mcpack"]);
     assert!(!built(&kept));
     assert_eq!(versions(&kept), ["[1,0,2]"]);
     let alone = export(&["--format", "mcpack", "--no-cache"]);
+    assert!(built(&alone));
+    assert_eq!(versions(&alone), ["[1,0,2]"]);
+    // Changed, it is newer than the others, so the next full run brings all to
+    // one version again.
+    fs::write(cwd.join("RP/textures/readme.txt"), "changed").unwrap();
+    age_tree(&cwd.join("RP"));
+    let alone = export(&["--format", "mcpack"]);
     assert_eq!(versions(&alone), ["[1,0,3]"]);
     assert_eq!(versions(&export(&[])), ["[1,0,4]"; 4]);
     assert!(!built(&export(&[])));

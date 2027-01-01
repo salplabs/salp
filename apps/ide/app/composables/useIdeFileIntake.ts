@@ -2,10 +2,7 @@ import { onCleanup, onSettled } from '@solidjs/signals'
 
 import { classifyBedrockFile } from '@salplabs/ide-runtime/browser'
 import { fileImportDirectory } from '@salplabs/ide-runtime/browser/shell'
-import {
-  captureProjectOperation,
-  type CaptureFileChangeNotifications
-} from '~/utils/projectOperation'
+import type { CaptureFileChangeNotifications, ProjectLifetime } from '~/utils/projectOperation'
 import { fileEvents, writeEntries } from '~/utils/projectFiles'
 import { nextAvailableCopyPath } from '~/utils/explorerClipboard'
 import { PROJECT_ARCHIVE, type OpenedFile, type OpenedFileStore } from '~/utils/openedFiles'
@@ -35,6 +32,7 @@ type IntakeContext = {
 
 export function useIdeFileIntake(options: {
   workspace: ReturnType<typeof useProjectWorkspace>
+  lifetime: ProjectLifetime
   documents: IdeDocuments
   files: OpenedFileStore
   toast: NotificationSink
@@ -46,7 +44,7 @@ export function useIdeFileIntake(options: {
   captureFileChangeNotifications: CaptureFileChangeNotifications
   refresh(): Promise<void>
 }) {
-  const { workspace, documents, files } = options
+  const { workspace, lifetime, documents, files } = options
   let active = true
   let stopLaunch: (() => void) | undefined
   let tail = Promise.resolve()
@@ -60,10 +58,10 @@ export function useIdeFileIntake(options: {
   }
 
   function captureContext(intent: IntakeIntent, destination?: string): IntakeContext {
-    const project = workspace.currentProject()
+    const project = workspace.projectNow()
     const controller = documents.controller
     const context: IntakeContext = controller.captureOperation(
-      () => active && workspace.currentProject() === project && documents.controller === controller
+      () => active && workspace.projectNow() === project && documents.controller === controller
     )
     if (intent === 'import' && destination === undefined) context.roots = options.packRoots()
     return context
@@ -101,13 +99,13 @@ export function useIdeFileIntake(options: {
         const bytes = await file.read()
         if (!context.isCurrent()) return
         const activated = await workspace.importArchive(file.name, bytes)
-        if (active && activated && workspace.currentProject() === activated)
+        if (active && activated && workspace.projectNow() === activated)
           handoff = captureContext(intent, destination)
       })
       return handoff
     }
-    const operation = captureProjectOperation(workspace.currentProject, documents, () => active)
-    if (!workspace.currentProject()) {
+    const operation = lifetime.capture(() => active)
+    if (!workspace.projectNow()) {
       await openOriginal(file, context)
       return
     }
@@ -195,7 +193,7 @@ export function useIdeFileIntake(options: {
     // Deliberate imports stay tied to the project that opened the picker.
     // Open-files rebinds after the dialog so empty-library restores cannot skip archives.
     const pinContext = destination !== undefined || intent === 'import'
-    const projectAtClick = pinContext ? workspace.currentProject() : undefined
+    const projectAtClick = pinContext ? workspace.projectNow() : undefined
     const pinned = pinContext ? captureContext(intent, destination) : undefined
     let entries: OpenedFile[] = []
     try {
@@ -212,7 +210,7 @@ export function useIdeFileIntake(options: {
         return
       }
       // Controller rebinds during restore keep the same project; project switches cancel.
-      if (workspace.currentProject() === projectAtClick) {
+      if (workspace.projectNow() === projectAtClick) {
         await acceptInContext(entries, destination, intent, captureContext(intent, destination))
       }
     } catch (error) {
@@ -380,7 +378,7 @@ export function useIdeFileIntake(options: {
     importOpened(path: string): Promise<void> {
       const file = files.get(path)
       if (!file) return Promise.reject(new Error(`File is not open: ${path}`))
-      if (!workspace.currentProject())
+      if (!workspace.projectNow())
         return Promise.reject(new Error('Open a project before importing files'))
       const context = captureContext('import')
       context.adoptFrom = path

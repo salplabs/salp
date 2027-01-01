@@ -568,7 +568,7 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
     setExpandedBones(expanded ? Object.fromEntries(bones().map(bone => [bone.name, true])) : {})
   }
 
-  function persistModelViewState() {
+  function writeModelViewState() {
     const extras = options.getViewPersistExtras()
     options.writeSessionModelView({
       tool: tool(),
@@ -584,6 +584,20 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
       selectedAnimation: extras.selectedAnimation,
       animateTime: extras.animateTime
     })
+  }
+
+  let isPersisting = false
+  /** Stores the view after the flush, when everything the command set can be read. */
+  function persistModelViewState() {
+    if (isPersisting) return
+    isPersisting = true
+    void whenSettled(
+      () => {
+        isPersisting = false
+        writeModelViewState()
+      },
+      { owner: null }
+    )
   }
 
   function setSnap(next: boolean) {
@@ -698,6 +712,7 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
     revealBone,
     setAllBonesExpanded,
     setAllBonesVisible,
+    writeModelViewState,
     persistModelViewState,
     setSnap,
     snapModelValue,

@@ -29,7 +29,7 @@ type Context = {
   writeCameraView: Setter<PreviewCameraView>
   texturePath: string | null
   assetChangeUnsubscribe: (() => void) | undefined
-  onAssetChange: (change: AssetChange) => Promise<void>
+  onAssetChange: (change: AssetChange) => void
   renderer: ParticleViewport | null
   canvasSize: () => { width: number; height: number }
   projection: Accessor<'perspective' | 'orthographic'>
@@ -42,7 +42,7 @@ type Context = {
   previewSettings: StudioReadCell<ParticlePreviewSettings>
   attachmentGroup: Group | null
   requestFrame: () => void
-  drawNow: () => void
+  drawImmediately: () => void
 }
 /** Shared particle preview camera algorithms, retaining the controller's single state owner. */
 export function createParticlePreviewCamera(bindings: Context) {
@@ -75,16 +75,14 @@ export function createParticlePreviewCamera(bindings: Context) {
     const context = bindings.props.context
     if (!context) return
     if (context.subscribeAssetChanges) {
-      bindings.assetChangeUnsubscribe = context.subscribeAssetChanges(
-        change => void bindings.onAssetChange(change)
-      )
+      bindings.assetChangeUnsubscribe = context.subscribeAssetChanges(bindings.onAssetChange)
       return
     }
     if (context.assetStore) {
       const paths = [bindings.props.path, ...(path ? [path] : [])]
       bindings.assetChangeUnsubscribe = context.assetStore.subscribeAsset(
         paths,
-        change => void bindings.onAssetChange(change)
+        bindings.onAssetChange
       )
     }
   }
@@ -101,7 +99,7 @@ export function createParticlePreviewCamera(bindings: Context) {
     }
     bindings.camera.updateProjectionMatrix()
     // Resizing clears the canvas, so draw before this frame is shown.
-    bindings.drawNow()
+    bindings.drawImmediately()
   }
 
   function setProjection(value: 'perspective' | 'orthographic') {

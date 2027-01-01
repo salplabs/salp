@@ -98,9 +98,9 @@ function disposeSavedTabGroups(state: SavedTabGroupsMachine): SavedTabGroupsMach
 
 type SavedTabGroupsOptions = {
   owner(): object | null
-  currentOwner?(): object | null
+  ownerNow?(): object | null
   subscribeOwnerChange?(listener: () => void): () => void
-  currentSyncMode?(): 'live' | 'manual'
+  syncModeNow?(): 'live' | 'manual'
   projectKey(): string | null
   documents: ReturnType<typeof useIdeWorkspace>
   io(): SavedTabGroupIo | null
@@ -123,9 +123,8 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
   let disposed = false
   const syncing = new Set<Promise<void>>()
   const syncMode = createMemo(() => options.syncMode?.() ?? 'live')
-  const currentOwner = options.currentOwner ?? (() => untrack(options.owner))
-  const currentMode =
-    options.currentSyncMode ?? (() => untrack(() => options.syncMode?.() ?? 'live'))
+  const ownerNow = options.ownerNow ?? (() => untrack(options.owner))
+  const syncModeNow = options.syncModeNow ?? (() => untrack(() => options.syncMode?.() ?? 'live'))
   type Layout = Pick<
     SavedTabGroup,
     'label' | 'featureKey' | 'expanded' | 'members' | 'activeMember' | 'recentMembers'
@@ -182,7 +181,7 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
   }
   /** Project/store admission without exposing generation tokens. */
   function scope(): SavedScope | null {
-    const owner = currentOwner()
+    const owner = ownerNow()
     const key = options.projectKey()
     const token = machine.gate.generation
     const controller = options.documents.controller
@@ -194,7 +193,7 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
           current: () =>
             !disposed &&
             machine.gate.isCurrent(token) &&
-            currentOwner() === owner &&
+            ownerNow() === owner &&
             options.projectKey() === key &&
             options.documents.controller === controller &&
             store === selected
@@ -207,7 +206,7 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
     return work(admitted)
   }
   async function reload(): Promise<void> {
-    const owner = currentOwner()
+    const owner = ownerNow()
     const selected = store
     const started = beginSavedGroupsReload(machine)
     machine = started.state
@@ -219,7 +218,7 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
         !disposed &&
         machine.gate.isCurrent(token) &&
         request === machine.reloading &&
-        currentOwner() === owner &&
+        ownerNow() === owner &&
         store === selected
       ) {
         machine = finishSavedGroupsReload(machine, token, request)
@@ -260,7 +259,7 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
   }
   let boundOwner: object | null | undefined, boundKey: string | null | undefined
   function configureOwner() {
-    const owner = currentOwner(),
+    const owner = ownerNow(),
       key = untrack(options.projectKey)
     if (owner === boundOwner && key === boundKey) return
     boundOwner = owner
@@ -350,7 +349,7 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
     entry.ready = prepare(entry)
     track(
       entry.ready.then(async () => {
-        if (entry.current() && currentMode() === 'live') await syncSaved(id, true)
+        if (entry.current() && syncModeNow() === 'live') await syncSaved(id, true)
       })
     )
     return entry
@@ -368,7 +367,7 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
             entry = latest
             continue
           }
-          if (!entry.current() || (automatic && currentMode() !== 'live')) return false
+          if (!entry.current() || (automatic && syncModeNow() !== 'live')) return false
           if (!entry.layout) {
             entry.ready = prepare(entry)
             await entry.ready
@@ -379,7 +378,7 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
             return !automatic && !changed && entry.current() ? syncSaved(id) : changed
           }
           const selected = entry
-          const current = () => selected.current() && (!automatic || currentMode() === 'live')
+          const current = () => selected.current() && (!automatic || syncModeNow() === 'live')
           writingCounts.set(id, (writingCounts.get(id) ?? 0) + 1)
           setSyncingIds(new Set(writingCounts.keys()))
           if (machine.phase !== 'syncing') machine = beginSavedGroupsSync(machine)
@@ -480,7 +479,7 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
   })
   /** Wait for in-flight serialization/writes; manual layouts remain unpublished. */
   async function flushSync(): Promise<void> {
-    if (currentMode() === 'live') for (const id of pendingChanges.keys()) track(syncSaved(id, true))
+    if (syncModeNow() === 'live') for (const id of pendingChanges.keys()) track(syncSaved(id, true))
     while (syncing.size) await Promise.all([...syncing])
   }
   async function save(groupId: string, name?: string): Promise<string | null> {
@@ -630,7 +629,7 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
       )
         return null
       const existing = options.documents.tabGroups.list().find(group => group.savedGroupId === id)
-      if (currentMode() === 'manual' && hasPendingChange(id) && existing) {
+      if (syncModeNow() === 'manual' && hasPendingChange(id) && existing) {
         const active = requestOptions.path
           ? existing.tabIds.find(id =>
               sameDocumentPath(options.documents.tabGroups.memberPath(id), requestOptions.path!)
@@ -762,7 +761,7 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
   }
   if (getOwner()) onCleanup(dispose)
   return {
-    currentGroups: () => savedGroups,
+    listNow: () => savedGroups,
     list,
     loading,
     error,

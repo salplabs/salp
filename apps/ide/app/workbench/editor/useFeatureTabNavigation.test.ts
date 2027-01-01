@@ -44,9 +44,7 @@ afterEach(() => {
   for (const wrapper of wrappers.splice(0)) wrapper.unmount()
 })
 function setup(path = shared, currentId?: string) {
-  const [tabs, setTabs] = createSignal<IdeTab[]>([
-    createFileTab({ id: 'tab', path, documentId: path })
-  ])
+  const [tabs, setTabs] = createSignal<IdeTab[]>([createFileTab({ id: 'tab', path })])
   const [foreignTabs] = createSignal<IdeTab[]>([])
   const [owner, setOwner] = createSignal<object | null>({})
   const [groupId, setGroupId] = createSignal('left')
@@ -370,7 +368,7 @@ describe('feature-tab navigation', () => {
       'BP/entities/cow.json',
       'idle'
     )
-    tabs().push(createFileTab({ id: 'idle', path: 'RP/animations/idle.json', documentId: 'idle' }))
+    tabs().push(createFileTab({ id: 'idle', path: 'RP/animations/idle.json' }))
     const cow = project.groups().find(group => group.label === 'demo:cow')!
     const record: TabGroupRecord = {
       id: 'cow',
@@ -421,7 +419,7 @@ describe('feature-tab navigation', () => {
 
   it('selects an exact retained view from Add Files without reopening a same-path sibling', async () => {
     const { navigation, tabs, project, slots, setRegistryGroup } = setup('notes/a.txt')
-    tabs().push(createFileTab({ id: 'preview', path: 'notes/a.txt', documentId: 'preview' }))
+    tabs().push(createFileTab({ id: 'preview', path: 'notes/a.txt' }))
     const record: TabGroupRecord = {
       id: 'custom',
       paneId: 'left',
@@ -485,7 +483,6 @@ describe('feature-tab navigation', () => {
     const composite = createFileTab({
       id: 'composite',
       path: 'RP/models/entity/shared.geo.json',
-      documentId: 'geometry',
       preview: false
     })
     composite.lifecycle = {
@@ -532,7 +529,7 @@ describe('feature-tab navigation', () => {
 
   it('keeps a named custom group intact when an expanded member chooses a feature and adds its file', async () => {
     const { navigation, tabs, project, slots, setRegistryGroup } = setup()
-    tabs().push(createFileTab({ id: 'notes', path: 'notes.txt', documentId: 'notes' }))
+    tabs().push(createFileTab({ id: 'notes', path: 'notes.txt' }))
     const record: TabGroupRecord = {
       id: 'custom',
       paneId: 'left',
@@ -569,7 +566,7 @@ describe('feature-tab navigation', () => {
 
   it('lists and activates custom-group members without requiring a PackSpider connection', async () => {
     const { navigation, tabs, project, slots, setRegistryGroup } = setup('notes/a.txt')
-    tabs().push(createFileTab({ id: 'second', path: 'notes/b.txt', documentId: 'second' }))
+    tabs().push(createFileTab({ id: 'second', path: 'notes/b.txt' }))
     const record: TabGroupRecord = {
       id: 'custom',
       paneId: 'left',
@@ -593,7 +590,7 @@ describe('feature-tab navigation', () => {
 
   it('keeps distinct canonical views of the same source as exact open-tab choices', async () => {
     const { navigation, tabs, project, slots, setRegistryGroup } = setup('BP/entities/cow.json')
-    tabs().push(createFileTab({ id: 'second', path: 'BP/entities/cow.json', documentId: 'second' }))
+    tabs().push(createFileTab({ id: 'second', path: 'BP/entities/cow.json' }))
     const cow = project.groups().find(group => group.label === 'demo:cow')!
     const record: TabGroupRecord = {
       id: 'cow',
@@ -619,7 +616,7 @@ describe('feature-tab navigation', () => {
 
   it('activates a retained selected view before resolving an ambiguous feature chooser', async () => {
     const { navigation, tabs, project, slots, setRegistryGroup } = setup(shared)
-    const other = createFileTab({ id: 'other', path: 'notes/other.txt', documentId: 'other' })
+    const other = createFileTab({ id: 'other', path: 'notes/other.txt' })
     tabs().push(other)
     const record: TabGroupRecord = {
       id: 'working',
@@ -645,7 +642,7 @@ describe('feature-tab navigation', () => {
   it('requests an independent group-owned view when a connected file is open in another pane', async () => {
     const { navigation, tabs, foreignTabs, project, slots, setRegistryGroup } =
       setup('BP/entities/cow.json')
-    foreignTabs().push(createFileTab({ id: 'foreign', path: shared, documentId: 'foreign' }))
+    foreignTabs().push(createFileTab({ id: 'foreign', path: shared }))
     setRegistryGroup('foreign', {
       id: 'other',
       paneId: 'right',
@@ -680,7 +677,7 @@ describe('feature-tab navigation', () => {
 
   it('focuses a foreign canonical view only through the explicit Focus tab action', async () => {
     const { navigation, tabs, foreignTabs, project, slots } = setup('BP/entities/cow.json')
-    foreignTabs().push(createFileTab({ id: 'foreign', path: shared, documentId: 'foreign' }))
+    foreignTabs().push(createFileTab({ id: 'foreign', path: shared }))
     await navigation.open(tabs()[0]!)
     navigation.focusFile(shared, 'foreign')
     expect(slots.activateMember).toHaveBeenCalledExactlyOnceWith('tab', 'foreign')
@@ -691,9 +688,7 @@ describe('feature-tab navigation', () => {
 
   it('does not focus a stale or unrelated target from a previously rendered picker row', async () => {
     const { navigation, tabs, foreignTabs, slots } = setup('BP/entities/cow.json')
-    foreignTabs().push(
-      createFileTab({ id: 'foreign', path: 'different.png', documentId: 'foreign' })
-    )
+    foreignTabs().push(createFileTab({ id: 'foreign', path: 'different.png' }))
     await navigation.open(tabs()[0]!)
     navigation.focusFile(shared, 'foreign')
     expect(slots.activateMember).not.toHaveBeenCalled()
@@ -702,7 +697,7 @@ describe('feature-tab navigation', () => {
 
   it('routes an ungrouped view through the guarded opener to preserve pane ownership', async () => {
     const { navigation, tabs, project, slots } = setup('BP/entities/cow.json')
-    tabs().push(createFileTab({ id: 'ungrouped', path: shared, documentId: 'ungrouped' }))
+    tabs().push(createFileTab({ id: 'ungrouped', path: shared }))
     await navigation.open(tabs()[0]!)
     await navigation.selectFile(shared)
     expect(slots.switchMember).toHaveBeenCalledOnce()
@@ -741,9 +736,7 @@ describe('feature-tab navigation', () => {
       if (mutation === 'owner') setOwner(() => ({}))
       if (mutation === 'group') setGroupId(() => 'right')
       if (mutation === 'replace')
-        setTabs(() => [
-          createFileTab({ id: 'tab', path: 'BP/entities/cow.json', documentId: 'different' })
-        ])
+        setTabs(() => [createFileTab({ id: 'tab', path: 'BP/entities/cow.json' })])
       if (mutation === 'unmount') wrapper.unmount()
       if (mutation === 'dismiss') navigation.setOpen(tabs()[0]!, false)
       await flushPromises()
@@ -778,7 +771,7 @@ describe('feature-tab navigation', () => {
     project.refresh.mockReturnValueOnce(pending.promise)
     const opening = navigation.open(first)
     navigation.setOpen(first, false)
-    tabs().push(createFileTab({ id: 'second', path: 'unrelated.txt', documentId: 'second' }))
+    tabs().push(createFileTab({ id: 'second', path: 'unrelated.txt' }))
     await navigation.open(tabs()[1]!)
     pending.resolve(undefined)
     await opening
@@ -810,8 +803,7 @@ it('reserves foreground navigation for a retained member while keeping additions
   const { navigation, tabs, project, setRegistryGroup } = setup('BP/entities/cow.json')
   const retained = createFileTab({
     id: 'retained',
-    path: 'RP/animations/idle.json',
-    documentId: 'retained'
+    path: 'RP/animations/idle.json'
   })
   tabs().push(retained)
   const record: TabGroupRecord = {

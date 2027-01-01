@@ -14,7 +14,7 @@ import type { IdeMenuItem, IdeMenuSections } from '~/utils/contextMenu'
 import { displayKeybindParts, type ActionKeybind } from '~/utils/actions'
 import { bedrockFileType } from '~/utils/bedrockFileTypes'
 import { createFileOpenActions } from '~/shared/fileOpeners'
-import { listIdeFileOpeners } from '~/workbench/editor/ideComposition'
+import { editorCatalog } from '~/workbench/editor/editorCatalog'
 import {
   extensionFileActions,
   extensionFileOpeners,
@@ -774,7 +774,7 @@ export function useExplorerCommands(options: {
         fileType: bedrockFileType(entry.path),
         behaviorPackRoot: host.packRoots.behaviorPack
       },
-      listIdeFileOpeners(),
+      editorCatalog().openers,
       (opener, path) => host.openWith(opener.id, path)
     )
     return [

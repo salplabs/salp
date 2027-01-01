@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { configureIdeFeatureEditors } from '~/workbench/editor/ideComposition'
+import { editorCatalog } from '~/workbench/editor/editorCatalog'
 import { TabHost } from '~/workbench/editor/tabHost'
 import type {
   EditorTabRecoveryContext,
@@ -11,17 +11,17 @@ describe('feature-owned recovery tabs', () => {
     const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:restored')
     const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
     const host = new TabHost()
-    const registration = configureIdeFeatureEditors(host)
+    host.configureRegistry(editorCatalog())
     const context: EditorTabRecoveryContext = {
       projectPath: '/current-project',
       readBytes: async () => new Uint8Array([1]),
       isCurrent: () => true
     }
     const records: SerializedEditorTab[] = [
-      { kind: 'file', path: 'BP/source.json', documentId: 'source' },
-      { kind: 'flow', path: 'BP/source.json', documentId: 'source' },
-      { kind: 'dialogue', path: 'BP/source.json', documentId: 'source' },
-      { kind: 'json-form', path: 'BP/source.json', documentId: 'source' },
+      { kind: 'file', path: 'BP/source.json', sourceDocument: true },
+      { kind: 'flow', path: 'BP/source.json', sourceDocument: true },
+      { kind: 'dialogue', path: 'BP/source.json', sourceDocument: true },
+      { kind: 'json-form', path: 'BP/source.json', sourceDocument: true },
       { kind: 'structure', path: 'BP/a.mcstructure', mode: 'edit' },
       { kind: 'world', path: 'worlds/demo', projectPath: '/previous-project' },
       { kind: 'image', path: 'RP/a.png', textureSetPath: 'RP/a.texture_set.json' },
@@ -78,7 +78,7 @@ describe('feature-owned recovery tabs', () => {
       expect(createUrl).toHaveBeenCalledTimes(2)
       expect(revokeUrl).toHaveBeenCalledTimes(2)
     } finally {
-      await registration.close()
+      await host.clear()
       createUrl.mockRestore()
       revokeUrl.mockRestore()
     }
@@ -86,7 +86,7 @@ describe('feature-owned recovery tabs', () => {
 
   it('lets features open orphaned asset drafts and cancels stale preview allocations', async () => {
     const host = new TabHost()
-    const registration = configureIdeFeatureEditors(host)
+    host.configureRegistry(editorCatalog())
     const context: EditorTabRecoveryContext = {
       projectPath: '/current-project',
       readBytes: async () => null,
@@ -130,7 +130,7 @@ describe('feature-owned recovery tabs', () => {
       ).toBeNull()
       expect(revokeUrl).toHaveBeenCalledWith('blob:cancelled')
     } finally {
-      await registration.close()
+      await host.clear()
       createUrl.mockRestore()
       revokeUrl.mockRestore()
     }

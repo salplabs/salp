@@ -91,11 +91,11 @@ export function useBdsServer(options: {
   const pendingEdits = new Map<string, { next: BdsSettings }>()
   let timer: ReturnType<typeof setTimeout> | undefined
 
-  const trackedProjectPath = () => {
+  const projectPath = () => {
     const project = options.project()
     return project && project.origin === 'native' && options.native() ? project.locationKey : null
   }
-  const projectPath = () => untrack(trackedProjectPath)
+  const projectPathNow = () => untrack(projectPath)
   const client = async () => (await import('@salplabs/ide-runtime/desktop')).nativeBdsServer
 
   function appendLines(lines: { seq: number; text: string }[]) {
@@ -108,7 +108,7 @@ export function useBdsServer(options: {
   }
 
   async function poll(current: number, polling = pollGeneration) {
-    const path = projectPath()
+    const path = projectPathNow()
     if (!path || current !== generation || polling !== pollGeneration) return
     let nextState = untrack(() => status()?.state)
     try {
@@ -145,7 +145,7 @@ export function useBdsServer(options: {
     action: (server: Awaited<ReturnType<typeof client>>, path: string) => Promise<T>,
     queue?: SerialQueue
   ): Promise<T | undefined> {
-    const path = projectPath()
+    const path = projectPathNow()
     if (!path) return undefined
     const current = generation
     setPending(label)
@@ -173,7 +173,7 @@ export function useBdsServer(options: {
   }
 
   async function refreshDetails() {
-    const path = projectPath()
+    const path = projectPathNow()
     if (!path || pendingEdits.has(path)) return
     const current = generation
     const revision = settingsRevision
@@ -206,7 +206,7 @@ export function useBdsServer(options: {
   createEffect(
     () => isEnabled(),
     enabled => {
-      if (enabled && projectPath() && pollingStartedForGeneration !== generation) {
+      if (enabled && projectPathNow() && pollingStartedForGeneration !== generation) {
         pollingStartedForGeneration = generation
         void poll(generation)
         void refreshDetails()
@@ -214,7 +214,7 @@ export function useBdsServer(options: {
     },
     { defer: true }
   )
-  createEffect(trackedProjectPath, path => {
+  createEffect(projectPath, path => {
     generation++
     if (timer) clearTimeout(timer)
     timer = undefined
@@ -226,7 +226,7 @@ export function useBdsServer(options: {
     setLog([])
     setError(null)
     setPending(null)
-    if (projectPath() && untrack(isEnabled)) {
+    if (projectPathNow() && untrack(isEnabled)) {
       pollingStartedForGeneration = generation
       void poll(generation)
       void refreshDetails()
@@ -246,7 +246,7 @@ export function useBdsServer(options: {
     log,
     pending,
     error,
-    available: () => trackedProjectPath() !== null,
+    available: () => projectPath() !== null,
     running: () => status()?.state === 'running',
     active: () => isBdsActive(status()?.state),
     eulaAccepted: () => status()?.eulaAccepted ?? false,
@@ -261,7 +261,7 @@ export function useBdsServer(options: {
     refreshDetails,
     loadVersions,
     updateSettings: async (next: BdsSettings) => {
-      const path = projectPath()
+      const path = projectPathNow()
       if (!path) return
       const edit = { next }
       pendingEdits.set(path, edit)
@@ -274,7 +274,7 @@ export function useBdsServer(options: {
       )
       if (pendingEdits.get(path) !== edit) return saved
       pendingEdits.delete(path)
-      if (projectPath() === path) {
+      if (projectPathNow() === path) {
         if (saved) {
           setSettings(saved)
           if (saved.edition !== versions()?.edition) void loadVersions(saved.edition)
@@ -288,7 +288,7 @@ export function useBdsServer(options: {
      * reloads or restarts it; poll soon so the console shows the result.
      */
     afterBuild: () => {
-      if (projectPath() && status()?.state === 'running') restartPolling()
+      if (projectPathNow() && status()?.state === 'running') restartPolling()
     }
   }
 }

@@ -1,19 +1,18 @@
 import { createEffect, createMemo, runWithOwner, untrack } from '@solidjs/signals'
 import { openExternalUri } from '@salplabs/ide-runtime/browser/shell'
 import { useIdePanelHost } from '~/composables/useIdePanelHost'
-import type { useIdePreviewServices } from '~/composables/useIdePreviewServices'
-import type { useIdeSidebarHost } from '~/composables/useIdeSidebarHost'
-import type { useIdeProjectCommands } from '~/composables/useIdeProjectCommands'
+import type { ProjectFiles } from '~/composables/useProjectFiles'
+import type { SidebarRequests } from '~/composables/useSidebarRequests'
+import type { ProjectConfig } from '~/composables/useProjectConfig'
 import type { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
 import { scriptDebugging } from '#host/debugger'
 import { debuggerPath } from '~/workbench/debugger/scriptModules'
-import { captureProjectOperation, StaleProjectOperation } from '~/utils/projectOperation'
-import { whenSettled } from '~/runtime/settled'
+import { StaleProjectOperation } from '~/utils/projectOperation'
 import type { BottomPanelDescriptor } from '~/utils/bottomPanels'
 import type { NotificationSink } from '~/utils/notifications'
 import type { Project } from './project'
 import type { createPanelLayout } from './layout'
-import type { createBuild, createBuildTargets } from './build'
+import type { Build, Builds, BuildTargets } from './build'
 import type { createFileCommands } from './files'
 
 type PanelLayout = ReturnType<typeof createPanelLayout>
@@ -21,28 +20,28 @@ type OpenProblem = ReturnType<typeof createFileCommands>['openProblem']
 
 export function createDebugger(options: {
   project: Project
-  previewServices: ReturnType<typeof useIdePreviewServices>
+  projectFiles: ProjectFiles
   bottomPanel: PanelLayout['bottomPanel']
-  openProblem: OpenProblem
-  ensureDevelopmentProfile(): Promise<unknown>
-  build(): ReturnType<typeof createBuild>['build']
+  files: ReturnType<typeof createFileCommands>
+  builds: Builds
 }) {
   const {
-    project: { workspace, documents },
-    previewServices,
+    project: { workspace, lifetime },
+    projectFiles,
     bottomPanel,
-    openProblem,
-    ensureDevelopmentProfile
+    files: { openProblem },
+    builds: {
+      build,
+      profile: { ensureDevelopmentProfile }
+    }
   } = options
   const scriptDebugger = scriptDebugging?.provide(
     createMemo(() => workspace.runtimeKind() === 'tauri'),
     workspace.project,
     async (path, line, column) => {
-      const operation = captureProjectOperation(workspace.currentProject, documents)
+      const operation = lifetime.capture()
       if (!operation) throw new StaleProjectOperation()
-      const files = await operation.run(() =>
-        previewServices.listProjectFilesCached(operation.project)
-      )
+      const files = await operation.run(() => projectFiles.list(operation.project))
       const matches = files.includes(path)
         ? [path]
         : files.filter(file => debuggerPath(file) === debuggerPath(path))
@@ -66,7 +65,7 @@ export function createDebugger(options: {
             }
           : null,
       revealOutput: async path => {
-        const operation = captureProjectOperation(workspace.currentProject, documents)
+        const operation = lifetime.capture()
         if (!operation) return
         const absolute = /^(?:\/|[a-zA-Z]:[\\/])/.test(path)
           ? path
@@ -75,14 +74,13 @@ export function createDebugger(options: {
         await operation.run(() => native.revealNativePath(absolute))
       },
       build: async () => {
-        const owner = captureProjectOperation(workspace.currentProject, documents)
+        const owner = lifetime.capture()
         if (!owner) throw new StaleProjectOperation()
         await ensureDevelopmentProfile()
         // Changing the profile replaces the build session, so only check that the project is still
         // the same.
         owner.assertAuthoredCurrent()
-        const operation = captureProjectOperation(workspace.currentProject, documents)!
-        const build = options.build()
+        const operation = lifetime.capture()!
         await operation.run(() => build.runBuild())
         if (build.state().phase !== 'success')
           throw new Error('Development build failed. Check the Build panel before debugging.')
@@ -101,17 +99,15 @@ export function createDebugger(options: {
     },
     { defer: true }
   )
-  function watchBuild(build: ReturnType<typeof createBuild>['build']) {
-    createEffect(
-      () => build.state().phase,
-      (phase, previous) => {
-        if (phase === 'success' && previous !== 'success')
-          untrack(() => scriptDebugger?.onBuildSucceeded())
-      },
-      { defer: true }
-    )
-  }
-  return { scriptDebugger, showDebugger, watchBuild }
+  createEffect(
+    () => build.state().phase,
+    (phase, previous) => {
+      if (phase === 'success' && previous !== 'success')
+        untrack(() => scriptDebugger?.onBuildSucceeded())
+    },
+    { defer: true }
+  )
+  return { scriptDebugger, showDebugger }
 }
 
 type PanelOptions = Parameters<typeof useIdePanelHost>[0]
@@ -130,12 +126,13 @@ export function createOutputPanel(
     | 'copyLanguageServerReport'
   > & {
     workspace: Project['workspace']
-    targets: ReturnType<typeof createBuildTargets>
+    builds: Builds
+    targets: BuildTargets
     build: PanelOptions['build']
-    projectCommands: ReturnType<typeof useIdeProjectCommands>
+    config: ProjectConfig
     fileOpeners: ReturnType<typeof useIdeFileOpeners>
     openProblem: OpenProblem
-    sidebarHostApi: ReturnType<typeof useIdeSidebarHost>
+    sidebarRequests: SidebarRequests
     panelLayout: PanelLayout
     scriptDebugger: ReturnType<typeof createDebugger>['scriptDebugger']
   }
@@ -143,9 +140,9 @@ export function createOutputPanel(
   const {
     workspace,
     targets,
-    projectCommands,
+    config,
     fileOpeners,
-    sidebarHostApi,
+    sidebarRequests,
     panelLayout,
     dirtyCount,
     build,
@@ -160,13 +157,11 @@ export function createOutputPanel(
     copyLanguageServerReport
   } = options
   const { bottomPanel, openConsole, toggleConsole, panelMaximized, setPanelMaximized } = panelLayout
-  const { bdsServer, buildMethod, selectProfile, userBuild } = targets
+  const { bdsServer } = options.builds.server
+  const { selectProfile } = options.builds.profile
+  const { buildMethod, userBuild } = targets
   const { openExplorerFile, openDiagnostic } = fileOpeners
-  const sidebarHost = sidebarHostApi.host
-  function manageServerWorlds() {
-    sidebarHost.showPane('worlds')
-    void whenSettled(() => sidebarHostApi.requestFocus('worlds', 'server'))
-  }
+  const manageServerWorlds = () => sidebarRequests.showPane('worlds', 'server')
   async function openMinecraftEula() {
     await openExternalUri('https://www.minecraft.net/eula')
   }
@@ -260,7 +255,7 @@ export function createOutputPanel(
     ),
     dirtyCount,
     buildProfile: workspace.buildProfile,
-    buildProfiles: projectCommands.buildProfiles,
+    buildProfiles: config.buildProfiles,
     buildDownloads: buildMethod.exports,
     setBuildProfile: name => selectProfile(name),
     build,
@@ -273,12 +268,12 @@ export function createOutputPanel(
     openLocalNetworkSettings,
     openServerSettings,
     manageServerWorlds,
-    resolveFileIcon: projectCommands.resolveProjectFileIcon,
+    resolveFileIcon: config.resolveProjectFileIcon,
     openFile: (path, line, column) =>
       line == null
         ? openExplorerFile(path, { preview: false })
         : openProblem(path, line, column ?? 1),
-    revealInExplorer: path => sidebarHost.revealInExplorer(path),
+    revealInExplorer: sidebarRequests.revealInExplorer,
     applyLintFix: options.applyLintFix,
     openDiagnostic,
     restartLanguageServer,
@@ -302,10 +297,7 @@ export function createOutputPanel(
   }
 }
 
-export function reportBuilds(
-  build: ReturnType<typeof createBuild>['build'],
-  toast: NotificationSink
-) {
+export function reportBuilds(build: Build['build'], toast: NotificationSink) {
   createEffect(
     () => build.state().phase,
     phase => {

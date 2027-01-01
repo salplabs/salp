@@ -133,7 +133,9 @@ export function AgentTranscript(props: {
                 variant="ghost"
                 icon="message-circle"
                 onClick={() =>
-                  usePassage(text => ui.agent.sideChat(props.thread.id, { draft: quoted(text) }))
+                  usePassage(text =>
+                    ui.agent.actions.sideChat(props.thread.id, { draft: quoted(text) })
+                  )
                 }
               >
                 Side chat
@@ -254,7 +256,7 @@ function Prompt(props: { thread: AgentThreadView; message: AgentMessageView }) {
   const text = () => textOf(props.message, '')
   const long = () => text().length > LONG_PROMPT || text().split('\n').length > LONG_PROMPT_LINES
   const rewind = (files: boolean) =>
-    ui.run(() => ui.agent.rewind(props.thread.id, props.message.id, files))
+    ui.run(() => ui.agent.actions.rewind(props.thread.id, props.message.id, files))
   return (
     <div class="salp-hover-scope flex min-w-0 max-w-[80%] flex-col items-end gap-1">
       <AgentPrompt
@@ -349,7 +351,7 @@ function Reply(props: {
                 icon="git-fork"
                 label="Fork from here"
                 tooltip="Fork"
-                onClick={() => ui.agent.forkThread(props.thread.id, props.message.id)}
+                onClick={() => ui.agent.actions.fork(props.thread.id, props.message.id)}
               />
             </Show>
             <Show when={props.last}>
@@ -357,7 +359,7 @@ function Reply(props: {
                 size="xs"
                 icon="rotate-ccw"
                 label="Try again"
-                onClick={() => ui.agent.retry(props.thread.id)}
+                onClick={() => ui.agent.turns.retry(props.thread.id)}
               />
             </Show>
           </>
@@ -396,7 +398,7 @@ function Parts(props: {
   last: boolean
 }) {
   const ui = useAgent()
-  const open = (path: string) => ui.run(() => ui.agent.openProjectFile(path))
+  const open = (path: string) => ui.run(() => ui.agent.files.open(path))
   return (
     <For each={props.parts} keyed={false}>
       {part => {
@@ -471,7 +473,7 @@ function LimitActions(props: { thread: AgentThreadView; resetsAt: number | null 
                   size="xs"
                   variant="soft"
                   icon="alarm-clock"
-                  onClick={() => ui.agent.resumeAtReset(props.thread.id)}
+                  onClick={() => ui.agent.actions.resumeAtReset(props.thread.id)}
                 >
                   {`Continue at ${formatDeadline(at())}`}
                 </Button>
@@ -479,7 +481,7 @@ function LimitActions(props: { thread: AgentThreadView; resetsAt: number | null 
                   size="xs"
                   variant="ghost"
                   icon="moon"
-                  onClick={() => ui.agent.snooze(props.thread.id, at())}
+                  onClick={() => ui.agent.actions.snooze(props.thread.id, at())}
                 >
                   Snooze until then
                 </Button>
@@ -491,7 +493,11 @@ function LimitActions(props: { thread: AgentThreadView; resetsAt: number | null 
                 <span class="text-xs text-[var(--salp-text-muted)]">
                   {`Continues by itself at ${formatDeadline(resume())}, while Salp is open.`}
                 </span>
-                <Button size="xs" variant="link" onClick={() => ui.agent.wake(props.thread.id)}>
+                <Button
+                  size="xs"
+                  variant="link"
+                  onClick={() => ui.agent.actions.wake(props.thread.id)}
+                >
                   Cancel
                 </Button>
               </>

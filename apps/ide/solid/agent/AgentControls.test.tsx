@@ -68,10 +68,9 @@ function fixture(threadId: string | null, content: () => ReturnType<typeof Agent
     visible: false
   }
   const initial = {
-    projectGeneration: 1,
+    project: { key: 'a' },
     canEdit: true,
     deskId: 'thread',
-    panelId: null as string | null,
     summonSignal: 0,
     threads: [thread],
     drafts: { thread: 'Steer toward the simpler option' } as Record<string, string>,
@@ -81,17 +80,9 @@ function fixture(threadId: string | null, content: () => ReturnType<typeof Agent
       AgentView['providers']
     >,
     hostError: null as string | null,
-    signingIn: null as string | null,
+    signingIn: null as { provider: string; url: string; acceptsCode: boolean } | null,
     signInError: '',
-    signInUrl: null as string | null,
-    signInAcceptsCode: false,
-    includeActiveFile: false,
-    activeFileName: null,
-    selection: null,
-    webSearch: false,
-    limits: {},
-    reviewLoading: false,
-    reviewStorageError: null
+    webSearch: false
   }
   let accepted = initial
   const live = testState(initial)
@@ -116,11 +107,11 @@ function fixture(threadId: string | null, content: () => ReturnType<typeof Agent
         }
       }))
     })
-  /** Everything the agent is told to do, by the name of its function. */
+  /** Everything the agent is told to do, by the name of its function, such as `runs.stop`. */
   const actions = vi.fn((name: string, ...args: unknown[]): unknown => {
     if (name === 'setDraft')
       update({ drafts: { ...accepted.drafts, [args[0] as string]: args[1] as string } })
-    if (name === 'setQuestionAnswers')
+    if (name === 'runs.setAnswers')
       update({ questionDrafts: { [args[0] as string]: args[1] as Record<string, string> } })
     if (name === 'setEffort')
       update({
@@ -131,24 +122,62 @@ function fixture(threadId: string | null, content: () => ReturnType<typeof Agent
       })
     return undefined
   })
-  const recorded = <T extends object>(known: T) =>
+  const recorded = (known: object, module = '') =>
     new Proxy(known, {
       get: (own, key) =>
         typeof key === 'symbol' || key === 'then'
           ? undefined
-          : (Reflect.get(own, key) ?? ((...args: unknown[]) => actions(key, ...args)))
+          : (Reflect.get(own, key) ?? ((...args: unknown[]) => actions(module + key, ...args)))
     })
+  const cell = (read: () => unknown) => ({
+    get value() {
+      return read()
+    }
+  })
   const find = (id: string | null) => live.state.threads.find(thread => thread.id === id)
-  const model = recorded({
-    agent: recorded({
-      nativeAgent: true,
-      testing: () => null,
-      fileIcon: () => null,
-      readAttachment: async () => null
-    }),
-    get state() {
-      return live.state
+  const agent = {
+    providers: recorded(
+      {
+        native: true,
+        error: cell(() => live.state.hostError),
+        signingIn: cell(() => live.state.signingIn),
+        signInError: cell(() => live.state.signInError),
+        defaults: cell(() => ({ includeActiveFile: false, webSearch: live.state.webSearch })),
+        limits: cell(() => ({}))
+      },
+      'providers.'
+    ),
+    threads: {
+      project: {
+        get value() {
+          return live.state.project
+        },
+        get now() {
+          return accepted.project
+        }
+      }
     },
+    next: recorded({ selection: cell(() => null), readAttachment: async () => null }, 'next.'),
+    runs: recorded({ answers: cell(() => live.state.questionDrafts) }, 'runs.'),
+    changes: { loading: cell(() => false) },
+    review: recorded({}, 'review.'),
+    test: recorded({ shown: () => null }, 'test.'),
+    turns: recorded({}, 'turns.'),
+    desk: recorded(
+      { threadId: () => live.state.deskId, summons: cell(() => live.state.summonSignal) },
+      'desk.'
+    ),
+    actions: recorded({}, 'actions.'),
+    files: {
+      canEdit: () => live.state.canEdit,
+      activeName: () => null,
+      list: () => [],
+      icon: () => null
+    },
+    loadError: () => null
+  }
+  const model = recorded({
+    agent,
     run: async (work: () => unknown) => void (await work()),
     threads: () => live.state.threads,
     thread: find,
@@ -186,12 +215,12 @@ describe('shared Agent controls', () => {
     await whenSettled()
     fireEvent.keyDown(prompt, { key: 'Enter', metaKey: true })
     expect(f.actions).toHaveBeenLastCalledWith(
-      'submitNow',
+      'turns.submitAndSteer',
       'thread',
       'Steer toward the simpler option'
     )
     fireEvent.keyDown(prompt, { key: 'Escape' })
-    expect(f.actions).toHaveBeenLastCalledWith('stop', 'thread')
+    expect(f.actions).toHaveBeenLastCalledWith('runs.stop', 'thread')
     const said = (id: string, text: string) => ({
       id,
       role: 'user' as const,
@@ -210,7 +239,7 @@ describe('shared Agent controls', () => {
     })
     await whenSettled()
     fireEvent.keyDown(prompt, { key: 'Tab' })
-    expect(f.actions).toHaveBeenLastCalledWith('useSuggestion', 'thread')
+    expect(f.actions).toHaveBeenLastCalledWith('next.useSuggestion', 'thread')
     for (const text of ['Second', 'First']) {
       fireEvent.keyDown(prompt, { key: 'ArrowUp' })
       await whenSettled()
@@ -324,7 +353,7 @@ describe('shared Agent controls', () => {
       })
     )
     fireEvent.drop(prompt, { dataTransfer: { types: ['Files'] } })
-    f.update({ projectGeneration: 2 })
+    f.update({ project: { key: 'a' } })
     await whenSettled()
     finish([file])
     await whenSettled()
@@ -381,11 +410,11 @@ describe('shared Agent controls', () => {
       fireEvent.keyDown(prompt, { key: 'Enter' })
       expect(f.actions).toHaveBeenLastCalledWith(
         ...(variant === 'bar'
-          ? ['summon', 'Steer toward the simpler option']
-          : ['submit', 'thread', 'Steer toward the simpler option', { fromDraft: true }])
+          ? ['desk.send', 'Steer toward the simpler option']
+          : ['turns.submit', 'thread', 'Steer toward the simpler option', { fromDraft: true }])
       )
       expect(screen.getByRole('button', { name: 'Queue message' })).toBeTruthy()
-      expect(f.actions.mock.calls.some(([name]) => name === 'steer')).toBe(false)
+      expect(f.actions.mock.calls.some(([name]) => name === 'runs.steer')).toBe(false)
     }
   )
 
@@ -399,12 +428,14 @@ describe('shared Agent controls', () => {
     await whenSettled()
     expect(screen.getByText('Sign in to Claude Code')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
-    expect(f.actions).toHaveBeenCalledWith('signIn', 'claude')
+    expect(f.actions).toHaveBeenCalledWith('providers.signIn', 'claude')
 
     f.update({
-      signingIn: 'claude',
-      signInUrl: 'https://claude.example.test/oauth',
-      signInAcceptsCode: true
+      signingIn: {
+        provider: 'claude',
+        url: 'https://claude.example.test/oauth',
+        acceptsCode: true
+      }
     })
     await whenSettled()
     expect(screen.getByText('Finish signing in in your browser')).toBeTruthy()
@@ -415,12 +446,10 @@ describe('shared Agent controls', () => {
     })
     await whenSettled()
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    expect(f.actions).toHaveBeenCalledWith('submitSignInCode', 'abc#123')
+    expect(f.actions).toHaveBeenCalledWith('providers.submitSignInCode', 'abc#123')
 
     f.update({
       signingIn: null,
-      signInUrl: null,
-      signInAcceptsCode: false,
       signInError: 'OAuth error: Invalid code'
     })
     await whenSettled()
@@ -463,7 +492,7 @@ describe('shared Agent controls', () => {
       fireEvent.keyDown(document.body, { key: 'i', ctrlKey: true })
       await whenSettled()
       expect(run).toHaveBeenCalledOnce()
-      expect(f.actions.mock.calls.some(([name]) => name === 'captureSelection')).toBe(false)
+      expect(f.actions.mock.calls.some(([name]) => name === 'next.captureSelection')).toBe(false)
       expect(screen.queryByRole('dialog', { name: 'Ask the agent' })).toBeNull()
     } finally {
       stop()
@@ -481,7 +510,7 @@ describe('shared Agent controls', () => {
     fireEvent.input(prompt, { target: { value: 'Keep my active draft' } })
     await whenSettled()
     const focusCaptures = f.actions.mock.calls.filter(
-      ([name]) => name === 'captureSelection'
+      ([name]) => name === 'next.captureSelection'
     ).length
     f.run()
     f.update({
@@ -500,10 +529,10 @@ describe('shared Agent controls', () => {
     await whenSettled()
     expect(screen.getByRole('textbox', { name: 'Ask the agent' })).toBe(prompt)
     expect(prompt.value).toBe('Keep my active draft')
-    expect(f.actions.mock.calls.filter(([name]) => name === 'captureSelection')).toHaveLength(
+    expect(f.actions.mock.calls.filter(([name]) => name === 'next.captureSelection')).toHaveLength(
       focusCaptures
     )
-    f.update({ projectGeneration: 2 })
+    f.update({ project: { key: 'a' } })
     await whenSettled()
     expect(screen.queryByRole('textbox', { name: 'Ask the agent' })).toBeNull()
   })
@@ -520,8 +549,8 @@ describe('shared Agent controls', () => {
       fireEvent.keyDown(prompt, { key: 'Enter' })
       expect(f.actions).toHaveBeenLastCalledWith(
         ...(variant === 'bar'
-          ? ['summon', 'Use this newly typed request']
-          : ['submit', 'thread', 'Use this newly typed request', { fromDraft: true }])
+          ? ['desk.send', 'Use this newly typed request']
+          : ['turns.submit', 'thread', 'Use this newly typed request', { fromDraft: true }])
       )
     }
   )
@@ -534,7 +563,7 @@ describe('shared Agent controls', () => {
     const prompt = screen.getByRole('textbox', { name: 'Agent prompt' }) as HTMLTextAreaElement
     expect(prompt.getAttribute('aria-haspopup')).toBe('listbox')
     expect(fireEvent.keyDown(prompt, { key: 'Enter', shiftKey: true })).toBe(true)
-    expect(f.actions.mock.calls.some(([name]) => name === 'submit')).toBe(false)
+    expect(f.actions.mock.calls.some(([name]) => name === 'turns.submit')).toBe(false)
   })
 
   it('preserves a pending answer while unrelated snapshots publish', async () => {
@@ -637,7 +666,7 @@ describe('shared Agent controls', () => {
       target: { value: 'Blue' }
     })
     await whenSettled()
-    expect(f.actions).toHaveBeenLastCalledWith('setQuestionAnswers', 'question', { color: 'Blue' })
+    expect(f.actions).toHaveBeenLastCalledWith('runs.setAnswers', 'question', { color: 'Blue' })
     setShown(false)
     await whenSettled()
     setShown(true)
@@ -675,7 +704,7 @@ describe('shared Agent controls', () => {
     const f = fixture('thread', () => <AgentSummon />)
     const handle = f.actions.getMockImplementation()!
     f.actions.mockImplementation((name, ...args) =>
-      name === 'refreshStatus' ? new Promise<void>(() => {}) : handle(name, ...args)
+      name === 'providers.refresh' ? new Promise<void>(() => {}) : handle(name, ...args)
     )
     f.update({ providers: [] })
     await whenSettled()
@@ -701,7 +730,7 @@ describe('shared Agent controls', () => {
     let connected!: () => void
     const handle = f.actions.getMockImplementation()!
     f.actions.mockImplementation((name, ...args) =>
-      name === 'refreshStatus'
+      name === 'providers.refresh'
         ? new Promise<void>(resolve => (connected = resolve))
         : handle(name, ...args)
     )
@@ -823,7 +852,7 @@ describe('shared Agent controls', () => {
     expect(screen.getByText('Next: Then update the animation')).toBeTruthy()
     expect(screen.getByText('fox.json')).toBeTruthy()
     fireEvent.click(send)
-    expect(f.actions).toHaveBeenCalledExactlyOnceWith('steer', 'thread', 'queued-intent')
+    expect(f.actions).toHaveBeenCalledExactlyOnceWith('runs.steer', 'thread', 'queued-intent')
     f.run({ steeringId: 'queued-intent' })
     await whenSettled()
     expect(screen.getByRole('button', { name: 'Send now' })).toBe(send)
@@ -880,9 +909,9 @@ describe('shared Agent controls', () => {
     expect(screen.getByText('Starts 02:00')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Show Quiet' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Start Sounds now' }))
-    expect(f.actions).toHaveBeenLastCalledWith('wake', 'Sounds')
+    expect(f.actions).toHaveBeenLastCalledWith('actions.wake', 'Sounds')
     fireEvent.click(screen.getByRole('button', { name: 'Show Sounds' }))
-    expect(f.actions).toHaveBeenLastCalledWith('showInPanel', 'Sounds')
+    expect(f.actions).toHaveBeenLastCalledWith('desk.show', 'Sounds')
   })
 
   it('mixes takes kind by kind', async () => {
@@ -938,6 +967,6 @@ describe('shared Agent controls', () => {
       screen.getByRole('button', { name }).getAttribute('aria-pressed')
     expect(pressed('Use the model of take A')).toBe('true')
     fireEvent.click(screen.getByRole('button', { name: 'Use the texture of take B' }))
-    expect(f.actions).toHaveBeenLastCalledWith('useTake', 'B', ['RP/ghost.png'])
+    expect(f.actions).toHaveBeenLastCalledWith('review.useTake', 'B', ['RP/ghost.png'])
   })
 })

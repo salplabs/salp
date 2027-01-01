@@ -12,7 +12,7 @@ import {
   createDocumentResource,
   createPreviewResource
 } from '../../../app/workbench/resources/editorResources'
-import { documentStudioFixture } from '../../runtime/editor/remainders/documentStudioFixture'
+import { documentStudioFixture } from '../studio/documentStudioFixture'
 import { opens } from '../studio/opens.fixture'
 import { ParticleEditor } from './ParticleEditor'
 
@@ -429,6 +429,15 @@ it('enables Edit Texture from the actual preview resolution before texture index
   expect(typeof action.disabled === 'function' ? action.disabled() : action.disabled).toBe(false)
   action.run?.()
   expect(onOpenTexture).toHaveBeenCalledWith('RP/textures/smoke.png')
+})
+
+it('reports the camera view that was just chosen', async () => {
+  const onStateChange = vi.fn<(state: ParticleEditorActionState) => void>()
+  const { f } = await mounted(source, { props: { onStateChange } })
+  await vi.waitFor(() => expect(onStateChange.mock.lastCall?.[0].ready).toBe(true))
+  f.adapter.handle()!.capabilities!.viewport!.setCameraView!('top')
+  await settle(f)
+  expect(onStateChange.mock.lastCall![0].cameraView).toBe('top')
 })
 
 it('shows and resolves external source conflicts without leaving the inspector', async () => {

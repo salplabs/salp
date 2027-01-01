@@ -13,7 +13,7 @@ interface RenameProbeTab extends IdeTabBase {
 
 declare module './ideTabs' {
   interface ContributedEditorTabs {
-    'rename-probe': RenameProbeTab
+    'rename-probe'?: RenameProbeTab
   }
 }
 
@@ -21,9 +21,8 @@ it('recreates a session with captured source paths when its resource has not opt
   const writes: string[] = []
   const registry = createEditorDefinitionRegistry([])
   registry.register({
-    type: 'rename-probe',
+    kind: 'rename-probe',
     createViewState: () => ({}),
-    getProps: () => ({}),
     actionAdapter: { getState: () => null, writeState: () => {}, createGroups: () => [] },
     createSession: ({ tab, resources }) => {
       // An unmigrated editor captures its source path when its session starts.

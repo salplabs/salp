@@ -29,11 +29,11 @@ describe('TabHost', () => {
     const registry = createEditorDefinitionRegistry()
     registry.register({ ...registry.get('file'), createSession: () => ({ resources: [] }) })
     const host = new TabHost({ registry })
-    const first = createFileTab({ id: 'reused', path: 'first.ts', documentId: 'first' })
+    const first = createFileTab({ id: 'reused', path: 'first.ts' })
     host.acquire(first)
     await host.close(first.id)
     expect(host.get(first.id)).toBeUndefined()
-    const second = createFileTab({ id: 'reused', path: 'second.ts', documentId: 'second' })
+    const second = createFileTab({ id: 'reused', path: 'second.ts' })
     host.acquire(second)
     await host.close(second.id)
     expect(host.get(second.id)).toBeUndefined()
@@ -50,7 +50,7 @@ describe('TabHost', () => {
       }
     })
     const host = new TabHost({ registry })
-    const tab = createFileTab({ id: 'retained-context', path: 'file.json', documentId: 'file' })
+    const tab = createFileTab({ id: 'retained-context', path: 'file.json' })
     const originalPane = createLifetime(),
       reopenedPane = createLifetime()
     const first = originalPane.run(() => host.acquire(tab))!
@@ -132,8 +132,8 @@ describe('TabHost', () => {
   it('replaces an instance when the same id receives new tab metadata', () => {
     const registry = createEditorDefinitionRegistry()
     const host = new TabHost({ registry })
-    const first = createFileTab({ id: 'shared', path: 'BP/one.json', documentId: 'one' })
-    const second = createFileTab({ id: 'shared', path: 'BP/two.json', documentId: 'two' })
+    const first = createFileTab({ id: 'shared', path: 'BP/one.json' })
+    const second = createFileTab({ id: 'shared', path: 'BP/two.json' })
 
     const firstInstance = host.acquire(first)
     const secondInstance = host.acquire(second)
@@ -145,8 +145,8 @@ describe('TabHost', () => {
   it('resets tab state when an id is reused for different content', () => {
     const state = new TabStateStore()
     const host = new TabHost({ state, registry: createEditorDefinitionRegistry() })
-    const first = createFileTab({ id: 'stateful', path: 'BP/one.json', documentId: 'one' })
-    const second = createFileTab({ id: 'stateful', path: 'BP/two.json', documentId: 'two' })
+    const first = createFileTab({ id: 'stateful', path: 'BP/one.json' })
+    const second = createFileTab({ id: 'stateful', path: 'BP/two.json' })
 
     const firstInstance = host.acquire(first)
     ;(firstInstance.viewState as { cursor?: unknown }).cursor = { line: 9, column: 4 }
@@ -161,7 +161,7 @@ describe('TabHost', () => {
 
   it('keeps the runtime instance for equivalent tab proxies', () => {
     const host = new TabHost({ registry: createEditorDefinitionRegistry() })
-    const first = createFileTab({ id: 'stable', path: 'BP/demo.json', documentId: 'demo' })
+    const first = createFileTab({ id: 'stable', path: 'BP/demo.json' })
     const second = { ...first }
 
     expect(host.acquire(second)).toBe(host.acquire(first))
@@ -169,7 +169,7 @@ describe('TabHost', () => {
 
   it('keeps the runtime instance for equivalent document paths', () => {
     const host = new TabHost({ registry: createEditorDefinitionRegistry() })
-    const first = createFileTab({ id: 'normalized', path: 'BP/demo.json', documentId: 'demo' })
+    const first = createFileTab({ id: 'normalized', path: 'BP/demo.json' })
     const equivalent = { ...first, path: './BP\\demo.json' }
 
     expect(host.acquire(equivalent)).toBe(host.acquire(first))
@@ -177,7 +177,7 @@ describe('TabHost', () => {
 
   it('keeps tab panel state when the pane remounts for the same tab', async () => {
     const host = new TabHost({ registry: createEditorDefinitionRegistry() })
-    const tab = createFileTab({ id: 'panel-state', path: 'BP/demo.json', documentId: 'demo' })
+    const tab = createFileTab({ id: 'panel-state', path: 'BP/demo.json' })
     const first = host.acquire(tab)
     first.updateViewState!(state => {
       state.panels = { outline: true }
@@ -196,8 +196,8 @@ describe('TabHost', () => {
 
   it('invalidates a stale session when a tab id is reused for another path', () => {
     const host = new TabHost({ registry: createEditorDefinitionRegistry() })
-    const first = createFileTab({ id: 'reused', path: 'BP/first.json', documentId: 'first' })
-    const second = createFileTab({ id: 'reused', path: 'BP/second.json', documentId: 'second' })
+    const first = createFileTab({ id: 'reused', path: 'BP/first.json' })
+    const second = createFileTab({ id: 'reused', path: 'BP/second.json' })
 
     const firstInstance = host.acquire(first)
     expect(host.get(second.id, second)).toBeUndefined()
@@ -228,8 +228,8 @@ describe('TabHost', () => {
       })
     })
     const host = new TabHost({ registry, resources })
-    const first = createFileTab({ id: 'one', path: 'BP/one.json', documentId: 'one' })
-    const second = createFileTab({ id: 'two', path: 'BP/two.json', documentId: 'two' })
+    const first = createFileTab({ id: 'one', path: 'BP/one.json' })
+    const second = createFileTab({ id: 'two', path: 'BP/two.json' })
 
     const firstInstance = host.acquire(first)
     const secondInstance = host.acquire(second)
@@ -263,20 +263,26 @@ describe('TabHost', () => {
       })
     })
     const host = new TabHost({ registry, resources })
-    const first = createFileTab({ id: 'one', path: 'BP/shared.json', documentId: 'shared' })
-    const second = createFileTab({ id: 'two', path: 'BP/shared.json', documentId: 'shared' })
+    const first = createFileTab({ id: 'one', path: 'BP/shared.json' })
+    const second = createFileTab({ id: 'two', path: 'BP/shared.json' })
+    const tabs = [first, second]
+    host.configureTabs(() => tabs)
+    const close = (tab: typeof first) => {
+      tabs.splice(tabs.indexOf(tab), 1)
+      return host.close(tab.id)
+    }
     const firstInstance = host.acquire(first)
     const secondInstance = host.acquire(second)
     const document = firstInstance.resources[0] as DocumentResource
-    return { resources, host, first, second, secondInstance, document }
+    return { resources, host, close, first, second, secondInstance, document }
   }
   it('does not close a document resource while another tab still shares it', async () => {
-    const { resources, host, first, second, secondInstance, document } = sharedDocumentTabs()
+    const { resources, close, first, second, secondInstance, document } = sharedDocumentTabs()
     expect(document).toBe(secondInstance.resources[0])
     await document.flush()
     await document.commit('{"edited":true}')
 
-    await host.close(first.id)
+    await close(first)
 
     expect(resources.list()).toHaveLength(1)
     expect(document.dirty.value).toBe(true)
@@ -284,7 +290,7 @@ describe('TabHost', () => {
     expect(await document.commit('{"still":"alive"}')).toBe(true)
     expect(secondInstance.resources[0]?.dirty.value).toBe(true)
 
-    await host.close(second.id)
+    await close(second)
     expect(resources.list()).toHaveLength(0)
   })
 
@@ -317,7 +323,7 @@ describe('TabHost', () => {
       })
     })
     const host = new TabHost({ registry })
-    const tab = createFileTab({ id: 'drained', path: 'BP/drained.json', documentId: 'drained' })
+    const tab = createFileTab({ id: 'drained', path: 'BP/drained.json' })
     host.acquire(tab)
     const closing = host.close(tab.id)
     await vi.waitFor(() => expect(events).toEqual(['flush']))
@@ -327,31 +333,31 @@ describe('TabHost', () => {
   })
 
   it('preserves shared edits on close-discard but allows explicit revert', async () => {
-    const { host, first, second, document } = sharedDocumentTabs(async () => '{"ok":true}')
+    const { host, close, first, second, document } = sharedDocumentTabs(async () => '{"ok":true}')
     await document.flush()
     await document.commit('{"edited":true}')
     expect(document.dirty.value).toBe(true)
-    expect(host.hasExclusiveDirtyResources(first.id)).toBe(false)
-    expect(host.hasExclusiveDirtyResources(second.id)).toBe(false)
+    expect(host.dirtyCloseFiles([first.id])).toEqual([])
+    expect(host.dirtyCloseFiles([second.id])).toEqual([])
 
-    expect(await host.discard(first.id)).toBe(true)
+    expect(await host.discardTabs([first.id])).toBe(true)
     expect(document.dirty.value).toBe(true)
     expect(document.source.value).toBe('{"edited":true}')
 
-    expect(document.detectDiskConflict('external')).toBe(true)
+    expect(await document.applyExternal('external')).toBe('conflict')
     expect(await host.revert(first.id)).toBe(true)
     expect(document.source.value).toBe('{"ok":true}')
     expect(document.sourceConflict.value).toBe(false)
     expect(document.dirty.value).toBe(false)
     await document.commit('{"edited":"again"}')
 
-    await host.close(first.id)
-    expect(host.hasExclusiveDirtyResources(second.id)).toBe(true)
-    expect(await host.discard(second.id)).toBe(true)
+    await close(first)
+    expect(host.dirtyCloseFiles([second.id])).not.toEqual([])
+    expect(await host.discardTabs([second.id])).toBe(true)
     expect(document.dirty.value).toBe(false)
   })
 
-  it('treats a dirty document whose only other holder is the background retainer as exclusive', async () => {
+  it('treats a dirty document that was also opened without a tab as exclusive', async () => {
     const registry = createEditorDefinitionRegistry()
     registry.register({
       ...fileEditorStub(),
@@ -361,18 +367,19 @@ describe('TabHost', () => {
       registry,
       resources: new EditorResourceRegistry({ readExternalText: async () => '{"ok":true}' })
     })
-    // The workspace retains every open text document in the background.
-    const document = host.retainDocumentResource('retained', 'BP/retained.json')
+    const opened = host.resources.acquireDocument('BP/retained.json')
+    const document = opened.resource
+    host.resources.keep(document)
+    opened.release()
     const tab = createFileTab({
       id: 'retained-tab',
-      path: 'BP/retained.json',
-      documentId: 'retained'
+      path: 'BP/retained.json'
     })
     host.acquire(tab)
     await document.flush()
     await document.commit('{"edited":true}')
-    expect(host.hasExclusiveDirtyResources(tab.id)).toBe(true)
-    expect(await host.discard(tab.id)).toBe(true)
+    expect(host.dirtyCloseFiles([tab.id])).not.toEqual([])
+    expect(await host.discardTabs([tab.id])).toBe(true)
     expect(document.dirty.value).toBe(false)
     await host.clear()
   })
@@ -403,9 +410,9 @@ describe('TabHost', () => {
       })
     })
     const host = new TabHost({ registry, resources: new EditorResourceRegistry() })
-    const tab = createFileTab({ id: 'both', path: 'both.json', documentId: 'both' })
+    const tab = createFileTab({ id: 'both', path: 'both.json' })
     host.acquire(tab)
-    expect(await host.discard(tab.id)).toBe(false)
+    expect(await host.discardTabs([tab.id])).toBe(false)
     expect(first.dirty.value).toBe(false)
     expect(second.source.value).toBe('3')
     await host.clear()
@@ -437,12 +444,12 @@ describe('TabHost', () => {
         })
       })
       const host = new TabHost({ registry, resources })
-      const tab = createFileTab({ id: 'mixed', path: 'mixed.json', documentId: 'mixed' })
+      const tab = createFileTab({ id: 'mixed', path: 'mixed.json' })
       host.acquire(tab)
-      expect(await host.discard(tab.id)).toBe(false)
+      expect(await host.discardTabs([tab.id])).toBe(false)
       expect(missing.dirty.value).toBe(true)
       expect(missing.source.value).toBe('2')
-      expect(host.hasExclusiveDirtyResources(tab.id)).toBe(true)
+      expect(host.dirtyCloseFiles([tab.id])).not.toEqual([])
       await host.clear()
     }
   )
@@ -465,14 +472,14 @@ describe('TabHost', () => {
       })
     })
     const host = new TabHost({ registry, resources })
-    const first = createFileTab({ id: 'reused', path: 'BP/first.json', documentId: 'first' })
+    const first = createFileTab({ id: 'reused', path: 'BP/first.json' })
     const session = host.acquire(first)
     const document = session.resources[0] as DocumentResource
     await document.flush()
     await document.commit('{"dirty":true}')
     expect(document.dirty.value).toBe(true)
 
-    const second = createFileTab({ id: 'reused', path: 'BP/second.json', documentId: 'second' })
+    const second = createFileTab({ id: 'reused', path: 'BP/second.json' })
     expect(host.get(second.id, second)).toBeUndefined()
     await vi.waitFor(() => expect(resources.list()).toHaveLength(0))
     host.acquire(second)
@@ -498,7 +505,7 @@ describe('TabHost', () => {
       })
     })
     const host = new TabHost({ registry, resources })
-    const tab = createFileTab({ id: 'alone', path: 'BP/alone.json', documentId: 'alone' })
+    const tab = createFileTab({ id: 'alone', path: 'BP/alone.json' })
     const session = host.acquire(tab)
     const document = session.resources[0] as DocumentResource
     await document.flush()
@@ -507,9 +514,7 @@ describe('TabHost', () => {
     expect(await document.commit('{"nope":true}')).toBe(false)
   })
 
-  it.each([
-    createFileTab({ id: 'dirty-file', path: 'BP/demo.json', documentId: 'demo', preview: true })
-  ])(
+  it.each([createFileTab({ id: 'dirty-file', path: 'BP/demo.json', preview: true })])(
     'makes an editable temporary $kind tab permanent when its resource becomes dirty',
     async tab => {
       const registry = createEditorDefinitionRegistry()
@@ -535,21 +540,23 @@ describe('TabHost', () => {
       expect(tab.preview).toBe(true)
       await document.commit('{"edited":true}')
 
-      expect(host.isDirty(tab.id)).toBe(true)
+      expect(host.isDirtyNow(tab.id)).toBe(true)
       expect(tab.preview).toBe(false)
       await host.clear()
     }
   )
 
-  it('owns background document references independently from pane sessions', () => {
+  it('keeps a document that was opened without a tab until it is dropped', () => {
     const resources = new EditorResourceRegistry()
-    const host = new TabHost({ registry: createEditorDefinitionRegistry(), resources })
-    const background = host.retainDocumentResource('document-one', 'a.txt', { initialSource: 'a' })
+    const opened = resources.acquireDocument('a.txt', { initialSource: 'a' })
+    const background = opened.resource
+    resources.keep(background)
+    opened.release()
     const dispose = vi.spyOn(background, 'dispose')
     const pane = resources.acquireDocument('a.txt')
     expect(pane.resource).toBe(background)
 
-    host.releaseDocumentResource('document-one')
+    resources.drop('a.txt')
     expect(resources.list()).toContain(background)
     expect(dispose).not.toHaveBeenCalled()
 
@@ -596,7 +603,7 @@ describe('TabHost', () => {
       })
     })
     const host = new TabHost({ registry, resources })
-    const tab = createFileTab({ id: 'cleanup', path: 'old.json', documentId: 'same' })
+    const tab = createFileTab({ id: 'cleanup', path: 'old.json' })
     host.acquire(tab)
     expect(() => host.acquire({ ...tab, path: 'new.json' })).toThrow('old cleanup failed')
     expect(replacementDisposed).toHaveBeenCalledOnce()
@@ -611,7 +618,7 @@ it('captures authored workspace scope on the canonical session independently of 
     registry,
     resources: new EditorResourceRegistry({ authoredProject: { id: 'panel-project', fs: {} } })
   })
-  const tab = createFileTab({ id: 'panel-view', path: 'BP/one.json', documentId: 'one' })
+  const tab = createFileTab({ id: 'panel-view', path: 'BP/one.json' })
   const instance = host.acquire(tab)
   expect(instance.workspaceKey).toBe('project:panel-project')
   host.resources.services.authoredProject = { id: 'replacement', fs: {} }
@@ -620,15 +627,11 @@ it('captures authored workspace scope on the canonical session independently of 
 
 it('keeps departing native snapshots bound to their original identity when a tab id is reused', () => {
   const host = new TabHost({ registry: createEditorDefinitionRegistry() })
-  const first = host.acquire(
-    createFileTab({ id: 'reused-state', path: 'first.txt', documentId: 'first' })
-  )
+  const first = host.acquire(createFileTab({ id: 'reused-state', path: 'first.txt' }))
   first.updateViewState!(draft => {
     draft.textSelection = { anchor: 7 }
   })
-  const second = host.acquire(
-    createFileTab({ id: 'reused-state', path: 'second.txt', documentId: 'second' })
-  )
+  const second = host.acquire(createFileTab({ id: 'reused-state', path: 'second.txt' }))
   second.updateViewState!(draft => {
     draft.textSelection = { anchor: 19 }
   })

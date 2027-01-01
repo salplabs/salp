@@ -1,3 +1,4 @@
+import { savesBytes, savesText } from '../../../test/savedFiles'
 import { StudioDelta, StudioSnapshot, textureEdit, type EditedImage } from './model/texturePixels'
 import { createRoot, flush as flushSignals } from '@solidjs/signals'
 import { Tape } from '@salplabs/json-source/tape'
@@ -322,10 +323,10 @@ describe('Texture Studio resource', () => {
     const path = 'RP/textures/cow.tga'
     let disk = await bytes(1)
     store.bindServices({
-      saveBytes: async (_, next) => {
+      saveBytes: savesBytes(async (_, next) => {
         disk = next.slice()
         return true
-      }
+      })
     })
     const handle = acquireTextureResource(path, store)
     try {
@@ -364,10 +365,10 @@ describe('Texture Studio resource', () => {
       publishBinaryOverlay: (_, data) => {
         overlays.push(data)
       },
-      saveBytes: async (_, data) => {
+      saveBytes: savesBytes(async (_, data) => {
         disk = data.slice()
         return true
-      }
+      })
     })
     const handle = acquireTextureResource(path, store)
     try {
@@ -521,7 +522,7 @@ describe('Texture Studio resource', () => {
     store.bindServices({
       readText: async path => (path === sidecarPath ? '{"frames":[]}' : ''),
       parseJsonc: async source => JSON.parse(source),
-      saveText: async () => true
+      saveText: savesText(async () => true)
     })
     const texture = acquireTextureResource('RP/textures/cow.tga', store)
     await texture.resource.load(await bytes(1))
@@ -546,7 +547,7 @@ describe('Texture Studio resource', () => {
     const saveText = vi.fn(async () => true)
     const services = Object.assign(resources.services, {
       readText: async () => '{}',
-      saveText
+      saveText: savesText(saveText)
     })
     resources.bindServices(services)
     const texture = acquireTextureResource('RP/textures/stone.tga', resources)
@@ -585,9 +586,9 @@ describe('Texture Studio resource', () => {
       readExternalText,
       readText: readExternalText,
       parseJsonc: async source => JSON.parse(source),
-      saveText: async () => true,
+      saveText: savesText(async () => true),
       readBytes: async () => original.slice(),
-      saveBytes: async () => true
+      saveBytes: savesBytes(async () => true)
     })
     const texture = acquireTextureResource(texturePath, store)
     await texture.resource.load(original.slice())
@@ -632,9 +633,7 @@ describe('Texture Studio resource', () => {
       })
     })
     const host = new TabHost({ registry, resources })
-    const tabs = [texturePath, sidecarPath].map(path =>
-      createFileTab({ id: path, path, documentId: path })
-    )
+    const tabs = [texturePath, sidecarPath].map(path => createFileTab({ id: path, path }))
     host.configureTabs(() => tabs)
     const texture = host.acquire(tabs[0]!)!.resources[0] as TextureResource
     await texture.ensureLoaded()
@@ -664,9 +663,9 @@ describe('Texture Studio resource', () => {
     store.bindServices({
       readExternalText,
       parseJsonc: async source => JSON.parse(source),
-      saveText: async () => true,
+      saveText: savesText(async () => true),
       readBytes: async () => original.slice(),
-      saveBytes: async () => true
+      saveBytes: savesBytes(async () => true)
     })
     const texture = acquireTextureResource(texturePath, store)
     await texture.resource.load(original.slice())
@@ -697,9 +696,9 @@ describe('Texture Studio resource', () => {
     store.bindServices({
       readExternalText,
       parseJsonc: async source => JSON.parse(source),
-      saveText: async () => true,
+      saveText: savesText(async () => true),
       readBytes: async () => original.slice(),
-      saveBytes: async () => true
+      saveBytes: savesBytes(async () => true)
     })
     const texture = acquireTextureResource(texturePath, store)
     await texture.resource.load(original.slice())
@@ -739,11 +738,11 @@ describe('Texture Studio resource', () => {
         textureSetFixture(source, { isReference: value => typeof value === 'string' }),
       parseJsonc: async source => JSON.parse(source),
       readBytes: async () => await bytes(1),
-      saveBytes: async () => true,
-      saveText: async (path, source) => {
+      saveBytes: savesBytes(async () => true),
+      saveText: savesText(async (path, source) => {
         savedText.push([path, source])
         return true
-      },
+      }),
       assetStore: {
         resolveAssetReference: vi.fn(async () => ({ resolvedPath: colorPath, release: vi.fn() }))
       } as unknown as PreviewAssetStore
@@ -816,10 +815,10 @@ describe('Texture Studio resource', () => {
         if (!value) throw new Error(`missing map: ${path}`)
         return value
       },
-      saveBytes: async (path, value) => {
+      saveBytes: savesBytes(async (path, value) => {
         mapBytes.set(path, value)
-      },
-      saveText: async () => true
+      }),
+      saveText: savesText(async () => true)
     })
     const resourceHandle = acquireTextureSetResource(sourcePath, store)
 
@@ -1071,13 +1070,13 @@ describe('Texture Studio resource', () => {
         })
       } as unknown as PreviewAssetStore,
       readBytes: async path => mapBytes.get(path)!,
-      saveBytes: async (path, value) => {
+      saveBytes: savesBytes(async (path, value) => {
         mapBytes.set(path, value)
-      },
+      }),
       publishBinaryOverlay: path => {
         overlays.push(path)
       },
-      saveText: async () => true
+      saveText: savesText(async () => true)
     })
     const resourceHandle = acquireTextureSetResource(sourcePath, store)
     const resource = resourceHandle.resource
@@ -1187,7 +1186,7 @@ describe('Texture Studio resource', () => {
       publishOverlay: (_path, value) => {
         overlays.push(value.toString())
       },
-      saveText,
+      saveText: savesText(saveText),
       readBytes: async () => await bytes(1)
     })
     const handle = acquireTextureSetResource('RP/stone.texture_set.json', store)

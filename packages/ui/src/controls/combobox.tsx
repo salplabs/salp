@@ -21,7 +21,13 @@ import { onViewHidden } from '../view-shown'
 
 export type ComboboxEntry = SelectOption & { keywords: string[] }
 
-/** ui-sdk's list-autocomplete combobox. The query is only a search; the value is an option. */
+/** With `keepTyped`, only these replace the query. Every other reason is the list closing. */
+const QUERY_REASONS = new Set(['input-change', 'item-press', 'clear-press', 'escape-key', 'reset'])
+
+/**
+ * ui-sdk's list-autocomplete combobox. The value is an option. The query is only a search, unless
+ * `keepTyped` is set.
+ */
 export function Combobox(source: ComboboxProps) {
   const props = resolveControlSlots(source)
   const controller = createComboboxController<string>()
@@ -105,6 +111,7 @@ export function Combobox(source: ComboboxProps) {
         query={props.query}
         onQueryChange={(query, details) => {
           if (props.disabled || props.readOnly) return details.cancel()
+          if (props.keepTyped && !QUERY_REASONS.has(details.reason)) return details.cancel()
           if (query !== props.query) props.onQueryChange(query)
         }}
         open={props.open}

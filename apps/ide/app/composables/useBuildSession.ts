@@ -19,6 +19,7 @@ import {
   type BuildStateSnapshot
 } from '../utils/buildState'
 import { createBuildSessionControl } from './buildSessionControl'
+import type { ProjectSelection } from '~/utils/projectOperation'
 
 export type BuildState = BuildStateSnapshot & {
   stats: BuildStats | null
@@ -49,11 +50,7 @@ function parseDiagnosticMessage(message: string): SalpDiagnostic {
 }
 
 export function useBuildSession(options: {
-  project: Accessor<OpenedProject | null>
-  currentProject?: () => OpenedProject | null
-  subscribeProjectChange?: (
-    listener: (previous: OpenedProject | null, next: OpenedProject | null) => void
-  ) => () => void
+  workspace: ProjectSelection
   buildMode: Accessor<SalpBuildMode>
   /** Switch the open session, which keeps its sources, to `mode`. */
   setBuildMode?: (mode: SalpBuildMode) => Promise<void>
@@ -77,7 +74,7 @@ export function useBuildSession(options: {
     accepted = update(accepted)
     setState(accepted)
   }
-  const currentProject = options.currentProject ?? options.project
+  const { projectNow, subscribeProjectChange } = options.workspace
   let acceptedWatch = false
   const [watchEnabled, writeWatchEnabled] = createSignal(false)
   let watchTimer: ReturnType<typeof setTimeout> | null = null
@@ -137,10 +134,7 @@ export function useBuildSession(options: {
   }
 
   async function executeBuild(opened: OpenedProject, generation: number) {
-    const isSessionCurrent = () =>
-      control.isSessionCurrent(generation) &&
-      currentProject()?.session === opened.session &&
-      currentProject()?.id === opened.id
+    const isSessionCurrent = () => control.isSessionCurrent(generation)
     if (!isSessionCurrent()) return
     let revision = sourceRevision
     const cancelledBefore = cancelled
@@ -241,7 +235,7 @@ export function useBuildSession(options: {
    * `full` build starts over instead of building what changed.
    */
   async function runBuild(trigger: BuildTrigger = 'manual', full = false) {
-    const opened = currentProject()
+    const opened = projectNow()
     if (!opened) return
     if (trigger === 'manual') manualPending = true
     if (full) fullPending = true
@@ -263,7 +257,7 @@ export function useBuildSession(options: {
     fullPending = false
     scheduler?.cancelPending()
     cancelled++
-    const session = currentProject()?.session
+    const session = projectNow()?.session
     session?.cancel()
     if (building !== session) building?.cancel()
   }
@@ -279,7 +273,7 @@ export function useBuildSession(options: {
         trigger: accepted.trigger
       }))
     }
-    if (!acceptedWatch || !currentProject()) {
+    if (!acceptedWatch || !projectNow()) {
       return
     }
     if (watchTimer) {
@@ -315,22 +309,22 @@ export function useBuildSession(options: {
     if (
       options.buildProfile?.() === profile &&
       options.buildMode() === mode &&
-      currentProject()?.buildMode === mode &&
+      projectNow()?.buildMode === mode &&
       // Another project, or this one reopened, has a session of its own to configure.
-      currentProject()?.buildProfile === profile
+      projectNow()?.buildProfile === profile
     )
       return
     await options.setBuildProfile?.(profile, mode)
-    if (control.isModeCurrent(request) && currentProject()) forgetLastBuild()
+    if (control.isModeCurrent(request) && projectNow()) forgetLastBuild()
   }
 
   async function setMode(mode: SalpBuildMode) {
     const request = control.bumpMode()
-    if (options.buildMode() === mode && currentProject()?.buildMode === mode) {
+    if (options.buildMode() === mode && projectNow()?.buildMode === mode) {
       return
     }
     await options.setBuildMode?.(mode)
-    if (control.isModeCurrent(request) && currentProject()) forgetLastBuild()
+    if (control.isModeCurrent(request) && projectNow()) forgetLastBuild()
   }
 
   /**
@@ -343,10 +337,7 @@ export function useBuildSession(options: {
     clear()
   }
 
-  let boundProject = currentProject()
-  function retireProject(next: OpenedProject | null) {
-    if (next === boundProject) return
-    boundProject = next
+  function retireProject() {
     control.bumpSession()
     void scheduler?.close()
     scheduler = null
@@ -366,12 +357,7 @@ export function useBuildSession(options: {
       trigger: accepted.trigger
     }))
   }
-  const stopProject = options.subscribeProjectChange?.((_previous, next) => retireProject(next))
-  createEffect(
-    () => options.project(),
-    next => retireProject(next),
-    { defer: true }
-  )
+  onCleanup(subscribeProjectChange(retireProject))
 
   function clear() {
     if (!isBusy(accepted.phase))
@@ -385,7 +371,6 @@ export function useBuildSession(options: {
   }
 
   onCleanup(() => {
-    stopProject?.()
     unfollow()
     control.bumpSession()
     control.dispose()

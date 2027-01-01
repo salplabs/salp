@@ -310,16 +310,16 @@ describe('jigsaw edits', () => {
     await editor.updateStructure(['max_depth'], 5)
     expect(depth(await live(PATH))).toBe(5)
     expect(depth(disk.get(PATH) as string)).toBe(3)
-    expect(files.hasUnsavedChanges()).toBe(true)
+    expect(files.hasUnsavedChangesNow()).toBe(true)
     await editor.undo()
     expect(notify).toHaveBeenLastCalledWith('Undid structure setting')
     await editor.undo()
-    expect(files.hasUnsavedChanges()).toBe(false)
+    expect(files.hasUnsavedChangesNow()).toBe(false)
     await editor.redo()
     expect(depth(await live(PATH))).toBe(4)
     await files.save()
     expect(depth(disk.get(PATH) as string)).toBe(4)
-    expect(files.hasUnsavedChanges()).toBe(false)
+    expect(files.hasUnsavedChangesNow()).toBe(false)
   })
 
   it('shares undo with the text editor instead of overwriting its edits', async () => {
@@ -349,7 +349,7 @@ describe('jigsaw edits', () => {
     expect(await editor.createPool('demo:yard')).toBeUndefined()
     expect(notify).toHaveBeenLastCalledWith(`${taken} already exists.`, 'error')
     expect(editor.selection()).toEqual({ kind: 'pool', identifier: 'demo:wings' })
-    expect(files.hasUnsavedChanges()).toBe(false)
+    expect(files.hasUnsavedChangesNow()).toBe(false)
   })
 
   it('removes a new pool on undo, in order with the edits around it', async () => {
@@ -665,7 +665,7 @@ describe('jigsaw edits', () => {
     void editor.updateStructure(['max_depth'], 4)
     expect(hasPendingResourceWork(resource)).toBe(true)
     await flushResourceWork(resource)
-    expect(files.hasUnsavedChanges()).toBe(true)
+    expect(files.hasUnsavedChangesNow()).toBe(true)
     expect(hasPendingResourceWork(resource)).toBe(false)
   })
 
@@ -739,7 +739,7 @@ describe('jigsaw edits', () => {
     expect(sessions.patches).toEqual([{ targetPool: 'demo:new' }, { target: 'demo:new_door' }])
     const saved = () => decodeConnector(disk.get(ROOM) as Uint8Array).data
     expect(saved()).toEqual(connection.data)
-    expect(files.hasUnsavedChanges()).toBe(true)
+    expect(files.hasUnsavedChangesNow()).toBe(true)
 
     await editor.undo()
     expect(notify).toHaveBeenLastCalledWith('Undid connector')

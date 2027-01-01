@@ -7,6 +7,7 @@ import {
   type Accessor
 } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
+import { heldWhileHidden } from '@salplabs/ui/view-shown'
 import { documentPathSuffix } from '~/workbench/editor/documentIdentity'
 import { isReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
 import { MAX_WORLD_EDITS_PER_REQUEST } from '@salplabs/protocol'
@@ -25,6 +26,7 @@ import type {
 } from '@salplabs/ide-runtime/protocol'
 import { openWorldSession } from '@salplabs/ide-runtime/browser/world'
 import type { EditorResourceBase } from '~/workbench/resources/editorResources'
+import { resourcePort } from '~/workbench/resources/resourcePort'
 import { updateWorldChunkCache, type WorldLoadedChunk } from './model'
 import {
   WorldDraftJournal,
@@ -517,37 +519,17 @@ export function createWorldPreviewResource(
       }
       return undefined
     },
-    restoredGeneration: fields.restoredGeneration,
+    restoredGeneration: heldWhileHidden(fields.restoredGeneration),
     takeRecoveredEdits: dimension => {
       const cells = recoveredEdits.get(dimension) ?? []
       recoveredEdits.delete(dimension)
       return cells
     },
-    value: {
-      get value() {
-        return read().value
-      }
-    },
-    revision: {
-      get value() {
-        return fields.revision()
-      }
-    },
-    loading: {
-      get value() {
-        return fields.loading()
-      }
-    },
-    error: {
-      get value() {
-        return fields.error()
-      }
-    },
-    dirty: {
-      get value() {
-        return fields.dirty()
-      }
-    },
+    value: resourcePort(() => read().value),
+    revision: resourcePort(fields.revision),
+    loading: resourcePort(fields.loading),
+    error: resourcePort(fields.error),
+    dirty: resourcePort(fields.dirty),
     open,
     close,
     admitLoads,

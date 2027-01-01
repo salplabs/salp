@@ -1,9 +1,10 @@
+import { createDocumentServices } from '../../test/documentServices'
+import { savesText } from '../../test/savedFiles'
+import { createProjectLifetime } from '~/utils/projectOperation'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { Lifetime, createLifetime } from '~/runtime/owner'
-import { createSignal } from '@solidjs/signals'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { useIdeDocumentPersistence } from '~/composables/useIdeDocumentPersistence'
 import { createOpenedFileStore } from '~/utils/openedFiles'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 
@@ -35,10 +36,10 @@ function setup(count = 1) {
   })
   documents.resources.bindServices({
     readExternalText: files.readText,
-    saveText: async (path, content) => {
+    saveText: savesText(async (path, content) => {
       await files.writeText(path, content)
       return true
-    }
+    })
   })
   const tabs = hosts.map(
     host => documents.open({ path: host.path, content: host.source(), preview: false }).tab
@@ -50,24 +51,21 @@ function setup(count = 1) {
   })
   const saveTabs = vi.fn((ids: readonly string[]) => documents.tabHost.saveTabs(ids))
   const discardTabs = vi.fn((ids: readonly string[]) => documents.tabHost.discardTabs(ids))
-  const afterCloseDecision = vi.fn(async () => {})
-  const persistence = scope.run(() =>
-    useIdeDocumentPersistence({
-      writeFile: (_path, operation) => operation(),
-      workspace: createTestProjectWorkspace(null) as never,
+  const workspace = createTestProjectWorkspace(null)
+  const afterAnswer = vi.fn(async () => {})
+  const editor = {
+    closeFile,
+    saveTabs,
+    discardTabs,
+    flushTab: async () => {},
+    formatForSave: async () => false
+  }
+  const { closing } = scope.run(() =>
+    createDocumentServices({
+      lifetime: createProjectLifetime(workspace, documents as never),
       documents: documents as never,
-      editor: createSignal({
-        closeFile,
-        saveTabs,
-        discardTabs,
-        dirtyCloseFiles: (ids: readonly string[]) => documents.tabHost.dirtyCloseFiles(ids)
-      })[0],
-      captureFileChangeNotifications: () => vi.fn(async () => {}),
-      emitAssetChange: vi.fn(),
-      scheduleWatchBuild: vi.fn(),
-      markProjectIndexDirty: vi.fn(),
-      refreshProjectContext: vi.fn(async () => {}),
-      afterCloseDecision
+      editor: () => editor,
+      afterAnswer
     })
   )!
   const dirty = async () => {
@@ -75,8 +73,7 @@ function setup(count = 1) {
       await documents.getResource(host.path)!.commit(JSON.stringify({ draft: index }))
     }
   }
-  const request = () =>
-    persistence.onRequestCloseMany(tabs.map(tab => ({ id: tab.id, path: tab.path, dirty: true })))
+  const request = () => closing.request(tabs.map(tab => tab.id))
   return {
     documents,
     hosts,
@@ -84,8 +81,8 @@ function setup(count = 1) {
     closeFile,
     saveTabs,
     discardTabs,
-    afterCloseDecision,
-    persistence,
+    afterAnswer,
+    closing,
     dirty,
     request
   }
@@ -103,17 +100,14 @@ describe('standalone unsaved file close', () => {
       const f = setup(count)
       await f.dirty()
       f.request()
-      await vi.waitFor(() => expect(f.persistence.closeConfirmCount()).toBe(count))
-      expect(f.persistence.closeConfirmOpen()).toBe(true)
-      if (decision === 'save') await f.persistence.saveAndCloseConfirm()
-      else await f.persistence.discardAndCloseConfirm()
+      await vi.waitFor(() => expect(f.closing.question()?.files).toHaveLength(count))
+      expect(f.closing.question()).not.toBeNull()
+      if (decision === 'save') await f.closing.answer('save')
+      else await f.closing.answer('discard')
       expect(f.closeFile).toHaveBeenCalledTimes(count)
       expect(f.documents.tabs()).toHaveLength(0)
-      expect(f.persistence.closeConfirmOpen()).toBe(false)
-      expect(f.persistence.closeConfirmPayload()).toBeNull()
-      expect(f.persistence.closeConfirmBusy()).toBe(false)
-      expect(f.persistence.closeConfirmFiles()).toEqual([])
-      expect(f.afterCloseDecision).toHaveBeenCalledOnce()
+      expect(f.closing.question()).toBeNull()
+      expect(f.afterAnswer).toHaveBeenCalledOnce()
       for (const [index, host] of f.hosts.entries()) {
         expect(host.source()).toBe(
           JSON.stringify({ [decision === 'save' ? 'draft' : 'saved']: index })
@@ -135,10 +129,10 @@ describe('standalone unsaved file close', () => {
     expect(deleted.dirty.value).toBe(true)
 
     f.request()
-    await vi.waitFor(() => expect(f.persistence.closeConfirmOpen()).toBe(true))
-    await f.persistence.discardAndCloseConfirm()
+    await vi.waitFor(() => expect(f.closing.question()).not.toBeNull())
+    await f.closing.answer('discard')
     expect(f.documents.tabs()).toHaveLength(0)
-    expect(f.persistence.closeConfirmOpen()).toBe(false)
+    expect(f.closing.question()).toBeNull()
     expect(resources.forPath(f.hosts[0]!.path)).toEqual([])
     expect(f.hosts[0]!.write).not.toHaveBeenCalled()
   })
@@ -150,18 +144,18 @@ describe('standalone unsaved file close', () => {
     )
     await f.dirty()
     f.request()
-    await vi.waitFor(() => expect(f.persistence.closeConfirmOpen()).toBe(true))
-    await f.persistence.saveAndCloseConfirm()
+    await vi.waitFor(() => expect(f.closing.question()).not.toBeNull())
+    await f.closing.answer('save')
     expect(f.closeFile).not.toHaveBeenCalled()
     expect(f.documents.getResource(f.hosts[0]!.path)?.dirty.value).toBe(true)
     expect(f.hosts[0]!.source()).toBe('{"saved":0}')
-    expect(f.persistence.closeConfirmOpen()).toBe(true)
-    expect(f.persistence.closeConfirmBusy()).toBe(false)
-    expect(f.afterCloseDecision).not.toHaveBeenCalled()
-    await f.persistence.saveAndCloseConfirm()
+    expect(f.closing.question()).not.toBeNull()
+    expect(f.closing.question()?.name).not.toBe('applying')
+    expect(f.afterAnswer).not.toHaveBeenCalled()
+    await f.closing.answer('save')
     expect(f.hosts[0]!.source()).toBe('{"draft":0}')
     expect(f.closeFile).toHaveBeenCalledOnce()
-    expect(f.persistence.closeConfirmOpen()).toBe(false)
+    expect(f.closing.question()).toBeNull()
   })
 
   it.each(['save', 'discard'] as const)(
@@ -176,11 +170,8 @@ describe('standalone unsaved file close', () => {
       persist.mockReturnValueOnce(gate)
       await f.dirty()
       f.request()
-      await vi.waitFor(() => expect(f.persistence.closeConfirmOpen()).toBe(true))
-      const closing =
-        decision === 'save'
-          ? f.persistence.saveAndCloseConfirm()
-          : f.persistence.discardAndCloseConfirm()
+      await vi.waitFor(() => expect(f.closing.question()).not.toBeNull())
+      const closing = decision === 'save' ? f.closing.answer('save') : f.closing.answer('discard')
       await vi.waitFor(() => expect(persist).toHaveBeenCalledOnce())
       // The operation must capture controller generation, not only project or tab identity.
       f.documents.controller.reset()
@@ -188,8 +179,8 @@ describe('standalone unsaved file close', () => {
       await closing
       expect(f.closeFile).not.toHaveBeenCalled()
       expect(f.documents.tabs()).toHaveLength(1)
-      expect(f.afterCloseDecision).not.toHaveBeenCalled()
-      expect(f.persistence.closeConfirmBusy()).toBe(false)
+      expect(f.afterAnswer).not.toHaveBeenCalled()
+      expect(f.closing.question()?.name).not.toBe('applying')
       expect(toastAdd).not.toHaveBeenCalled()
     }
   )

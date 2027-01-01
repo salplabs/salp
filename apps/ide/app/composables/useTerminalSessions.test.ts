@@ -61,11 +61,7 @@ describe('useTerminalSessions', () => {
     'does not open a terminal after %s during native host loading',
     async action => {
       const opened = project()
-      const state = useTerminalSessions({
-        project: opened.project,
-        currentProject: opened.currentProject,
-        subscribeProjectChange: opened.subscribeProjectChange
-      })
+      const state = useTerminalSessions(opened)
       const pending = state.createSession()
       if (action === 'dispose') await state.disposeSessions(true)
       else opened.select(previous => ({ ...previous!, id: 'replacement' }))
@@ -75,61 +71,52 @@ describe('useTerminalSessions', () => {
     }
   )
 
-  it.each(['subscription', 'reactive'] as const)(
-    'preserves running terminal output and selection on project rename with %s ownership',
-    async ownership => {
-      const opened = project()
-      const native = nativeSession('running', 'printf CWD')
-      let onEvent!: (event: NativeTerminalEvent) => void
-      openTerminal.mockImplementation(async (_root, listener) => {
-        onEvent = listener
-        return native
-      })
-      const state = useTerminalSessions({
-        project: opened.project,
-        currentProject: opened.currentProject,
-        ...(ownership === 'subscription'
-          ? { subscribeProjectChange: opened.subscribeProjectChange }
-          : {})
-      })
-      await state.createSession()
-      onEvent({
-        sessionId: native.sessionId,
-        kind: 'output',
-        stream: 'stdout',
-        data: 'before rename\n',
-        exitCode: null
-      })
-      await whenSettled()
+  it('preserves running terminal output and selection on project rename', async () => {
+    const opened = project()
+    const native = nativeSession('running', 'printf CWD')
+    let onEvent!: (event: NativeTerminalEvent) => void
+    openTerminal.mockImplementation(async (_root, listener) => {
+      onEvent = listener
+      return native
+    })
+    const state = useTerminalSessions(opened)
+    await state.createSession()
+    onEvent({
+      sessionId: native.sessionId,
+      kind: 'output',
+      stream: 'stdout',
+      data: 'before rename\n',
+      exitCode: null
+    })
+    await whenSettled()
 
-      opened.select(previous => ({ ...previous, name: 'Renamed project' }))
-      await whenSettled()
-      onEvent({
-        sessionId: native.sessionId,
-        kind: 'output',
-        stream: 'stdout',
-        data: 'after rename\n',
-        exitCode: null
-      })
-      await state.sendCommand('pwd')
+    opened.select(previous => ({ ...previous, name: 'Renamed project' }))
+    await whenSettled()
+    onEvent({
+      sessionId: native.sessionId,
+      kind: 'output',
+      stream: 'stdout',
+      data: 'after rename\n',
+      exitCode: null
+    })
+    await state.sendCommand('pwd')
 
-      expect(native.close).not.toHaveBeenCalled()
-      expect(state.sessions()).toHaveLength(1)
-      expect(state.activeSessionId()).toBe(native.sessionId)
-      expect(state.sessions()[0]?.output).toContain('before rename\nafter rename\n')
-      expect(native.write).toHaveBeenCalledWith('pwd\nprintf CWD\n')
+    expect(native.close).not.toHaveBeenCalled()
+    expect(state.sessions()).toHaveLength(1)
+    expect(state.activeSessionId()).toBe(native.sessionId)
+    expect(state.sessions()[0]?.output).toContain('before rename\nafter rename\n')
+    expect(native.write).toHaveBeenCalledWith('pwd\nprintf CWD\n')
 
-      // A new authored owner still retires terminals even if its catalog ID matches.
-      opened.select(previous => ({
-        ...previous,
-        fs: {} as OpenedProject['fs'],
-        session: {} as OpenedProject['session']
-      }))
-      await whenSettled()
-      expect(native.close).toHaveBeenCalledOnce()
-      expect(state.sessions()).toEqual([])
-    }
-  )
+    // A new authored owner still retires terminals even if its catalog ID matches.
+    opened.select(previous => ({
+      ...previous,
+      fs: {} as OpenedProject['fs'],
+      session: {} as OpenedProject['session']
+    }))
+    await whenSettled()
+    expect(native.close).toHaveBeenCalledOnce()
+    expect(state.sessions()).toEqual([])
+  })
 
   it.each(['module', 'native'] as const)(
     'keeps a pending terminal open across a rename during %s loading',
@@ -218,11 +205,7 @@ describe('useTerminalSessions', () => {
       return nativeSession('early', 'printf CWD')
     })
     const owner = project()
-    const state = useTerminalSessions({
-      project: owner.project,
-      currentProject: owner.currentProject,
-      subscribeProjectChange: owner.subscribeProjectChange
-    })
+    const state = useTerminalSessions(owner)
     await state.createSession()
     const send = (data: string) =>
       onEvent({ sessionId: 'early', kind: 'output', stream: 'stdout', data, exitCode: null })

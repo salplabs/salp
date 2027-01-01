@@ -3,16 +3,27 @@ import { createSignal, untrack, type Accessor } from '@solidjs/signals'
 type ExportedResource = {
   readonly revision: { readonly value: number }
   readonly dirty: { readonly value: boolean }
-  hasUnsavedChanges?(): boolean
+  hasUnsavedChangesNow?(): boolean
   /** The accepted state, which the signals above may not have published yet. */
   snapshot?(): { revision: number }
 }
 
 /** The last delivered export, and whether a save changed the project since. */
-type ExportStatus = { at: number; outdated: boolean }
+type DeliveredExport = { at: number; outdated: boolean }
 
 const revisionOf = (resource: ExportedResource) =>
   resource.snapshot?.().revision ?? resource.revision.value
+
+/** The export that is being made. */
+type RunningExport = {
+  scope: string | null
+  /** The open editors' revisions it contains; empty until `takeProject`. */
+  contained: Map<ExportedResource, number>
+  /** Whether a save changed the project after `takeProject`. */
+  outdated: boolean
+}
+
+export type ExportStatus = ReturnType<typeof useExportStatus>
 
 /**
  * Follows the export itself rather than the last build, which can fail, be
@@ -23,11 +34,11 @@ export function useExportStatus(options: {
   scope: Accessor<string | null>
   resources: { list(): ExportedResource[]; forPath(path: string): ExportedResource[] }
 }) {
-  const [last, setLast] = createSignal<(ExportStatus & { scope: string }) | null>(null)
+  const [last, setLast] = createSignal<(DeliveredExport & { scope: string }) | null>(null)
+  const [busy, setBusy] = createSignal(false)
   /** The open editors' revisions the last export contains. */
   let contained = new Map<ExportedResource, number>()
-  /** Exports being made, which a save meanwhile makes outdated on delivery. */
-  const running = new Set<{ contained: typeof contained; outdated: boolean }>()
+  let running: RunningExport | null = null
 
   /** Whether an export with `revisions` already holds what was saved to `path`. */
   const holds = (revisions: typeof contained, path?: string) => {
@@ -38,40 +49,49 @@ export function useExportStatus(options: {
   }
 
   return {
-    status: (): ExportStatus | null => {
+    status: (): DeliveredExport | null => {
       const current = last()
       return current && current.scope === options.scope() ? current : null
     },
-    /**
-     * An export starts from the project as it is now, with unsaved edits when
-     * `unsaved`. Returns what to call when it was `delivered`, and when it ended.
-     */
-    start(unsaved: boolean) {
-      const scope = untrack(options.scope)
-      const export_ = {
-        contained: new Map(
-          options.resources
-            .list()
-            .filter(
-              resource => unsaved || !(resource.hasUnsavedChanges?.() ?? resource.dirty.value)
-            )
-            .map(resource => [resource, revisionOf(resource)] as const)
-        ),
-        outdated: false
-      }
-      running.add(export_)
+    /** Whether an export is being made, also while it still waits for saves. */
+    busy,
+    /** The same as `busy`, for commands that need the answer at once. */
+    busyNow: () => running !== null,
+    /** Starts an export. Only one can run, so this returns null while another one does. */
+    start() {
+      if (running) return null
+      const export_: RunningExport = { scope: null, contained: new Map(), outdated: false }
+      running = export_
+      setBusy(true)
       return {
+        /** The export contains the project as it is now, with unsaved edits when `unsaved`. */
+        takeProject(unsaved: boolean) {
+          export_.scope = untrack(options.scope)
+          export_.outdated = false
+          export_.contained = new Map(
+            options.resources
+              .list()
+              .filter(
+                resource => unsaved || !(resource.hasUnsavedChangesNow?.() ?? resource.dirty.value)
+              )
+              .map(resource => [resource, revisionOf(resource)] as const)
+          )
+        },
         delivered() {
+          const { scope, outdated } = export_
           if (!scope) return
           contained = export_.contained
-          setLast({ scope, at: Date.now(), outdated: export_.outdated })
+          setLast({ scope, at: Date.now(), outdated })
         },
-        end: () => void running.delete(export_)
+        end() {
+          running = null
+          setBusy(false)
+        }
       }
     },
     /** Project files changed; `path` when a single one was saved. */
     changed(path?: string) {
-      for (const export_ of running) if (!holds(export_.contained, path)) export_.outdated = true
+      if (running && !holds(running.contained, path)) running.outdated = true
       if (!holds(contained, path))
         setLast(current =>
           current && !current.outdated ? { ...current, outdated: true } : current

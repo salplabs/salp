@@ -1,13 +1,5 @@
 import type { DraftSource } from '@salplabs/ide-runtime/protocol'
-import {
-  Accessor,
-  onCleanup,
-  untrack,
-  runWithOwner,
-  createEffect,
-  createMemo,
-  createSignal
-} from '@solidjs/signals'
+import { onCleanup, runWithOwner, createMemo, createSignal } from '@solidjs/signals'
 
 import type { Diagnostic as LspDiagnostic } from 'vscode-languageserver-protocol'
 import type { PeekLease } from '@salplabs/pegea/extensions/peek'
@@ -29,6 +21,7 @@ import { isProjectTypesPath } from '@salplabs/ide-runtime/protocol'
 import { parseVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import { readVanillaFile } from '~/shared/vanillaSource'
 import { releaseFor } from '~/shared/preview/layeredFiles'
+import type { ProjectSelection } from '~/utils/projectOperation'
 
 /**
  * Explicit LSP connection lifecycle. Index readiness nests under `ready`.
@@ -112,14 +105,8 @@ export type LanguageOperationOwner = {
   isCurrent(): boolean
 }
 
-export type UseLanguageServiceOptions = {
-  project: Accessor<OpenedProject | null>
-  currentProject?: () => OpenedProject | null
-  subscribeProjectChange?: (
-    listener: (previous: OpenedProject | null, next: OpenedProject | null) => void
-  ) => () => void
-  /** Other programs changed files of the current project, and the index knows. */
-  onOutsideChanges?: (changes: OutsideChanges) => void
+/** What the editor and the language server ask of the workbench while they are connected. */
+export type LanguageRequests = {
   loadFile: (
     path: string,
     owner: LanguageOperationOwner
@@ -167,9 +154,9 @@ export type UseLanguageServiceOptions = {
 /**
  * Connects Salp LSP after project activation and tears it down on dispose/switch.
  */
-export function useLanguageService(options: UseLanguageServiceOptions) {
-  const currentProject = () =>
-    options.currentProject ? options.currentProject() : untrack(options.project)
+export function useLanguageService({ projectNow, subscribeProjectChange }: ProjectSelection) {
+  let requests: LanguageRequests | undefined
+  const outsideListeners = new Set<(changes: OutsideChanges) => void>()
 
   const [status, setStatus] = createSignal<LanguageServiceStatus>('idle')
   const [error, setError] = createSignal<string | null>(null)
@@ -364,7 +351,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
   function scheduleRecovery(project: OpenedProject, generation: number, cause: unknown) {
     if (
       !connectGate.isCurrent(generation) ||
-      currentProject()?.id !== project.id ||
+      projectNow()?.id !== project.id ||
       recoveryTimer !== null
     ) {
       return
@@ -383,10 +370,9 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     const recoveryGeneration = connectGate.bump()
     if (recoveryAttempt >= LANGUAGE_SERVICE_MAX_RECOVERY_ATTEMPTS) {
       setPhase('error', 'recovery-exhausted')
-      setError(
-        () => `Language server stopped after ${recoveryAttempt} reconnect attempts (${detail}).`
-      )
-      appendLog('error', `${error()} Restart it from the status bar.`)
+      const problem = `Language server stopped after ${recoveryAttempt} reconnect attempts (${detail}).`
+      setError(problem)
+      appendLog('error', `${problem} Restart it from the status bar.`)
       void disposeCurrent().catch(cause => {
         appendLog(
           'error',
@@ -415,7 +401,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     )
     recoveryTimer = setTimeout(() => {
       recoveryTimer = null
-      if (!connectGate.isCurrent(recoveryGeneration) || currentProject()?.id !== project.id) return
+      if (!connectGate.isCurrent(recoveryGeneration) || projectNow()?.id !== project.id) return
       void reconnect(project)
     }, delay)
   }
@@ -463,7 +449,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
           if (!connectGate.isCurrent(generation)) return
           ownedClient?.storedOutside(changes)
           setIndexRevision(++indexVersion)
-          options.onOutsideChanges?.(changes)
+          for (const listener of outsideListeners) listener(changes)
         },
         onBusy: isBusy => {
           if (connectGate.isCurrent(generation)) setBusy(isBusy)
@@ -531,6 +517,8 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
       const lsp = await openServer(project, generation, clientModule)
       const { IdeLanguageClient } = await clientModule
       if (!connectGate.isCurrent(generation)) return
+      const answers = requests
+      if (!answers) throw new Error('Nothing answers the requests of the language server.')
 
       // Do not wait for the workspace seed here: the editor connects as soon
       // as the protocol handshake completes so bundled-schema completions and
@@ -539,9 +527,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
       const owner: LanguageOperationOwner = {
         project,
         isCurrent: () =>
-          currentProject() === project &&
-          connectGate.isCurrent(generation) &&
-          ownedConnection === lsp
+          projectNow() === project && connectGate.isCurrent(generation) && ownedConnection === lsp
       }
       const created = new IdeLanguageClient({
         rootUri: lsp.rootUri,
@@ -568,44 +554,44 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
               ? { path, content: result.source }
               : null
           }
-          const result = await options.loadFile(path, owner)
+          const result = await answers.loadFile(path, owner)
           return owner.isCurrent() ? result : null
         },
-        documentOf: path => (owner.isCurrent() ? options.documentOf(path) : undefined),
-        workspaceDocuments: () => (owner.isCurrent() ? options.workspaceDocuments() : []),
+        documentOf: path => (owner.isCurrent() ? answers.documentOf(path) : undefined),
+        workspaceDocuments: () => (owner.isCurrent() ? answers.workspaceDocuments() : []),
         acquirePeek: (path, content) =>
-          owner.isCurrent() ? (options.acquirePeek?.(path, content, owner) ?? null) : null,
+          owner.isCurrent() ? (answers.acquirePeek?.(path, content, owner) ?? null) : null,
         openDocument: async (path, text) => {
-          const document = owner.isCurrent() ? await options.openDocument(path, text, owner) : null
+          const document = owner.isCurrent() ? await answers.openDocument(path, text, owner) : null
           return owner.isCurrent() ? document : null
         },
-        applyTextEdits: options.applyTextEdits && (edits => options.applyTextEdits!(edits, owner)),
+        applyTextEdits: answers.applyTextEdits && (edits => answers.applyTextEdits!(edits, owner)),
         openLocation: (path, position, inTab) => {
-          if (owner.isCurrent()) return options.openLocation(path, position, owner, inTab)
+          if (owner.isCurrent()) return answers.openLocation(path, position, owner, inTab)
         },
         storeText: (path, source) => {
           if (owner.isCurrent())
             void lsp.applyWorkspaceFileChange({ path, source }).catch(() => undefined)
         },
         renameFile:
-          options.renameFile &&
+          answers.renameFile &&
           (async (oldPath, newPath, content) => {
             if (!owner.isCurrent()) return false
-            const applied = await options.renameFile!(oldPath, newPath, content, owner)
+            const applied = await answers.renameFile!(oldPath, newPath, content, owner)
             return owner.isCurrent() && applied
           }),
         createFile:
-          options.createFile &&
+          answers.createFile &&
           (async (path, input) => {
             if (!owner.isCurrent()) return false
-            const applied = await options.createFile!(path, input, owner)
+            const applied = await answers.createFile!(path, input, owner)
             return owner.isCurrent() && applied
           }),
         deleteFile:
-          options.deleteFile &&
+          answers.deleteFile &&
           (async (path, input) => {
             if (!owner.isCurrent()) return false
-            const applied = await options.deleteFile!(path, input, owner)
+            const applied = await answers.deleteFile!(path, input, owner)
             return owner.isCurrent() && applied
           }),
         onServerLog: (level, message) => appendLog(level, message),
@@ -704,7 +690,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
   }
 
   async function reconnect(project?: OpenedProject) {
-    const target = project ?? currentProject()
+    const target = project ?? projectNow()
     if (!target) return
     await openConnection(target, 'recover')
   }
@@ -713,25 +699,14 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     if (next) void bindProject(next)
     else void disconnect().catch(() => undefined)
   }
-  const stopProject = options.subscribeProjectChange?.((_previous, next) => applyProject(next))
-  const initialProject = currentProject()
+  onCleanup(subscribeProjectChange((_previous, next) => applyProject(next)))
+  const initialProject = projectNow()
   runWithOwner(null, () => applyProject(initialProject))
-  createEffect(
-    options.project,
-    (next, previous) => {
-      if (next === previous || (stopProject && previous !== undefined)) return
-      applyProject(next)
-    },
-    { defer: true }
-  )
-  onCleanup(() => {
-    stopProject?.()
-    void disconnect().catch(() => undefined)
-  })
+  onCleanup(() => void disconnect().catch(() => undefined))
 
   /** Reconnect on user request with a fresh recovery budget. */
   async function restart() {
-    const project = currentProject()
+    const project = projectNow()
     if (!project) return
     appendLog('info', 'Restart requested.')
     clearRecovery()
@@ -740,7 +715,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
 
   /** Plain-text summary for bug reports. */
   function diagnosticsReport(): string {
-    const project = currentProject()
+    const project = projectNow()
     const lines = [
       'Salp language service report',
       `Generated: ${new Date().toISOString()}`,
@@ -769,7 +744,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
    * Resolves with the indexed connection.
    */
   async function waitForIndex(): Promise<LanguageServerConnection> {
-    const project = currentProject(),
+    const project = projectNow(),
       generation = connectGate.generation
     if (!project) throw new Error('No project is open.')
     const connected =
@@ -779,7 +754,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     if (!connected) throw new Error('Language service is unavailable.')
     await connected.connection.ready
     if (
-      currentProject() !== project ||
+      projectNow() !== project ||
       !connectGate.isCurrent(generation) ||
       currentReady !== connected
     )
@@ -808,10 +783,10 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
 
   /** Capture both project identity and connection generation before caller IO. */
   function captureWorkspaceFileChanges() {
-    const project = currentProject()
+    const project = projectNow()
     const generation = connectGate.generation
     const ready = currentReady
-    const isCurrent = () => currentProject() === project && connectGate.isCurrent(generation)
+    const isCurrent = () => projectNow() === project && connectGate.isCurrent(generation)
     const notify = async (path: string, source: DraftSource | null, revision?: number) => {
       if (!isCurrent()) return
       // An operation admitted during handshake may publish into that same
@@ -853,7 +828,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
 
   function captureIndex() {
     const ready = currentReady,
-      project = currentProject(),
+      project = projectNow(),
       revision = indexVersion
     const indexIsReady = indexState.phase === 'ready'
     return ready && project && indexIsReady
@@ -862,7 +837,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
           revision,
           isCurrent: () =>
             currentReady === ready &&
-            currentProject() === project &&
+            projectNow() === project &&
             indexState.phase === 'ready' &&
             indexVersion === revision
         }
@@ -870,6 +845,15 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
   }
 
   return {
+    /** Sets what answers requests. Call this before a project opens. */
+    answerRequests(answers: LanguageRequests) {
+      requests = answers
+    },
+    /** Calls `listener` after other programs changed project files and the index knows. */
+    onOutsideChanges(listener: (changes: OutsideChanges) => void) {
+      outsideListeners.add(listener)
+      return () => void outsideListeners.delete(listener)
+    },
     captureIndex,
     status,
     error,

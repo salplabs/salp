@@ -9,7 +9,6 @@ const isDialogue = ({ path, fileType }: FileOpenTarget) =>
 export const dialogueFileOpeners: readonly FileOpenerDefinition[] = [
   {
     id: 'dialogue',
-    editorKinds: ['dialogue'],
     actionId: 'explorer.dialogueStudio',
     label: 'Dialogue Studio',
     icon: 'i-lucide-messages-square',
@@ -22,9 +21,7 @@ export const dialogueFileOpeners: readonly FileOpenerDefinition[] = [
         request.path,
         'Could not open Dialogue Studio',
         (input, documents) =>
-          documents.openSourceEditor(input, document =>
-            createDialogueTab({ path: document.path, documentId: document.id })
-          ),
+          documents.openSourceEditor(input, document => createDialogueTab({ path: document.path })),
         request
       )
   }

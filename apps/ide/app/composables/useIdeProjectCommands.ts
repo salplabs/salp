@@ -1,7 +1,7 @@
 import { taskProgress, updateWorkspaceTask, type ProgressTask } from '~/shared/taskProgress'
 import { Accessor, createEffect, createSignal, onCleanup, untrack } from '@solidjs/signals'
 import { whenSettled } from '~/runtime/settled'
-import { captureProjectOperation } from '~/utils/projectOperation'
+import type { ProjectLifetime } from '~/utils/projectOperation'
 import { pickBrowserFile } from '~/utils/pickBrowserFile'
 import { createProjectSearchRead } from './createProjectSearchRead'
 import { isOperationRetired } from '@salplabs/ide-core/workspace'
@@ -9,13 +9,11 @@ import type { NotificationSink } from '~/utils/notifications'
 
 import { resolveWebProjectDirectoryHandle } from '@salplabs/ide-runtime/browser/hub'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
-import { resolveFileIcon } from '~/utils/packAppearance'
 import {
   createProjectSearch,
   downloadBytes,
   exportProject,
   importProjectMcaddon,
-  parseIdeProjectConfig,
   requestDocumentSymbols,
   requestWorkspaceSymbols,
   type ExportedProject,
@@ -23,16 +21,16 @@ import {
   type ProjectSearchQuery
 } from '@salplabs/ide-runtime/browser'
 import type { CommandBarSymbol } from '../components/commandBarItems'
-import { bedrockFileType } from '~/utils/bedrockFileTypes'
 import {
-  BUILT_IN_PROFILES,
   developmentProfile,
   exportOf,
   findProfile,
   type ProfileSummary
 } from '~/shared/buildProfiles'
+import type { ExportStatus } from './useExportStatus'
 import type { useIdeDocuments } from './useIdeDocuments'
 import type { useLanguageService } from './useLanguageService'
+import type { ProjectConfig } from './useProjectConfig'
 import type { useProjectWorkspace } from './useProjectWorkspace'
 import { PACK_IMPORT_SUPPORTED, type PackArchiveFormat } from './useIdeAppActions'
 import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
@@ -61,8 +59,10 @@ type Workspace = ReturnType<typeof useProjectWorkspace>
 
 type IdeProjectCommandsOptions = {
   workspace: Workspace
+  lifetime: ProjectLifetime
   documents: Documents
   languageService: LanguageService
+  buildProfiles: ProjectConfig['buildProfiles']
   editor: Accessor<Pick<EditorCommands, 'revealPath'> | null>
   toast: NotificationSink
   commandBarOpen: Accessor<boolean>
@@ -73,8 +73,7 @@ type IdeProjectCommandsOptions = {
   beforeExport: () => Promise<void>
   /** Changes only when saved project files change; draft edits do not advance it. */
   exportSourceRevision?: () => number
-  /** An export starts, with unsaved edits when `unsaved`; see `useExportStatus`. */
-  exportStarted?: (unsaved: boolean) => { delivered(): void; end(): void }
+  exportStatus: Pick<ExportStatus, 'start' | 'busy' | 'busyNow'>
   /** Cached project-wide file listing; Rust discovery owns the ignore policy. */
   listProjectFiles: (opened: OpenedProject) => Promise<string[]>
 }
@@ -82,8 +81,10 @@ type IdeProjectCommandsOptions = {
 export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
   const {
     workspace,
+    lifetime,
     documents,
     languageService,
+    buildProfiles,
     editor,
     toast,
     commandBarOpen,
@@ -92,69 +93,9 @@ export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
     openExplorerFile,
     beforeExport,
     exportSourceRevision = () => 0,
-    exportStarted,
+    exportStatus,
     listProjectFiles
   } = options
-
-  const [packRoots, setPackRoots] = createSignal<Record<string, string>>({
-    behaviorPack: 'BP',
-    resourcePack: 'RP'
-  })
-  const [projectNamespace, setProjectNamespace] = createSignal<string | null>(null)
-  /** Spaces per level of the project's JSON (`salp.format.indent`); null for tabs. */
-  const [indentSpaces, setIndentSpaces] = createSignal<number | null>(null)
-  const [buildProfiles, setBuildProfiles] =
-    createSignal<readonly ProfileSummary[]>(BUILT_IN_PROFILES)
-  /**
-   * Whether `buildProfiles` holds the open project's own `config.json`
-   * profiles (`loaded`), or that file couldn't give them since it opened
-   * (`invalid`), so the list is still the built-ins.
-   */
-  const [profilesState, setProfilesState] = createSignal<'loading' | 'loaded' | 'invalid'>(
-    'loading'
-  )
-
-  function resolveProjectFileIcon(path: string, fileType = bedrockFileType(path)) {
-    return resolveFileIcon(path, packRoots(), fileType)
-  }
-
-  async function refreshProjectContext(savedSource?: string) {
-    const operation = captureProjectOperation(workspace.currentProject, documents)
-    if (!operation) return
-    try {
-      const source = savedSource ?? (await operation.readText('config.json'))
-      const config = await operation.run(() => parseIdeProjectConfig(source))
-      setProjectNamespace(() => config.namespace?.trim() || null)
-      setIndentSpaces(() => config.indentSpaces ?? null)
-      if (config.profiles?.length) {
-        setBuildProfiles(() => config.profiles)
-        setProfilesState('loaded')
-      } else invalidProfiles()
-      const roots: Record<string, string> = {}
-      for (const [id, root] of Object.entries(config.packs ?? {})) {
-        roots[id] = String(root).replace(/^\.\//, '').replace(/\/$/, '')
-      }
-      if (Object.keys(roots).length > 0) setPackRoots(() => roots)
-    } catch {
-      // Keep the last valid context while a project is being edited.
-      if (operation.isCurrent()) invalidProfiles()
-    }
-  }
-
-  /** Mid-edit, the last profiles stay; a project opened that way has none yet. */
-  function invalidProfiles() {
-    if (untrack(profilesState) === 'loading') setProfilesState('invalid')
-  }
-
-  const stopContext = workspace.subscribeProjectChange(() => {
-    setPackRoots(() => ({ behaviorPack: 'BP', resourcePack: 'RP' }))
-    setProjectNamespace(null)
-    setIndentSpaces(null)
-    setBuildProfiles(() => BUILT_IN_PROFILES)
-    setProfilesState('loading')
-    void refreshProjectContext()
-  })
-  onCleanup(stopContext)
 
   const [commandFiles, setCommandFiles] = createSignal<readonly string[]>([])
   const [commandFilesLoading, setCommandFilesLoading] = createSignal(false)
@@ -167,7 +108,7 @@ export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
   let listedFiles: readonly string[] | null = null
   let symbolRequest = 0
   async function collectCommandFiles() {
-    const operation = captureProjectOperation(workspace.currentProject, documents)
+    const operation = lifetime.capture()
     const request = ++fileRequest
     const isCurrent = () => request === fileRequest && operation?.isCurrent()
     if (!operation) {
@@ -199,7 +140,7 @@ export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
 
   async function collectCommandSymbols() {
     const request = ++symbolRequest
-    const operation = captureProjectOperation(workspace.currentProject, documents)
+    const operation = lifetime.capture()
     const connection = languageService.connection()
     const path = activeFilePath()
     const isCurrent = () =>
@@ -243,7 +184,7 @@ export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
   function searchWorkspaceSymbols(query: string) {
     cancelWorkspaceSymbols()
     workspaceQuery = query
-    const operation = captureProjectOperation(workspace.currentProject, documents)
+    const operation = lifetime.capture()
     const connection = languageService.connection()
     if (!operation || !connection) return cancelWorkspaceSymbols
     setWorkspaceSymbolsLoading(() => true)
@@ -291,7 +232,7 @@ export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
   )
 
   async function openCommandSymbol(symbol: CommandBarSymbol) {
-    const operation = captureProjectOperation(workspace.currentProject, documents)
+    const operation = lifetime.capture()
     if (!operation) return
     try {
       await operation.run(() => openExplorerFile(symbol.path))
@@ -303,7 +244,7 @@ export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
   }
 
   const searchRead = createProjectSearchRead({
-    capture: () => captureProjectOperation(workspace.currentProject, documents),
+    capture: lifetime.capture,
     async find(operation, query, current) {
       const search = await operation.run(() => projectSearchHandle(operation.project))
       if (!current()) return []
@@ -344,20 +285,8 @@ export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
     cancelWorkspaceSymbols()
     releaseSearch()
   }
-  const stopProject = workspace.subscribeProjectChange?.(retireProjectCommands)
-  const stopActivation = documents.subscribeActivation?.(retireProjectCommands)
-  if (!stopProject || !stopActivation)
-    createEffect(
-      () => [
-        !stopProject && workspace.project(),
-        !stopActivation && documents.activationRevision()
-      ],
-      retireProjectCommands,
-      { defer: true }
-    )
+  onCleanup(lifetime.onEnd(retireProjectCommands))
   onCleanup(() => {
-    stopProject?.()
-    stopActivation?.()
     cancelWorkspaceSymbols()
     releaseSearch()
   })
@@ -374,7 +303,7 @@ export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
   }
 
   async function createProjectSearchHandle(opened: OpenedProject) {
-    const operation = captureProjectOperation(workspace.currentProject, documents)
+    const operation = lifetime.capture()
     if (!operation || operation.project !== opened) throw new Error('Workspace operation is stale')
     const directoryHandle =
       opened.origin === 'native' ? undefined : await resolveWebProjectDirectoryHandle(opened)
@@ -388,13 +317,14 @@ export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
       async readSource(path) {
         return operation.readCanonicalText(path)
       },
-      overlayPaths: () => (operation.isCurrent() ? documents.files().map(file => file.path) : []),
+      overlayPaths: () =>
+        operation.isCurrent() ? documents.resources.documents().map(({ path }) => path) : [],
       revision: () => operation.controller.revision
     })
   }
 
   async function findProjectMatches(query: ProjectSearchQuery): Promise<ProjectSearchMatch[]> {
-    const operation = captureProjectOperation(workspace.currentProject, documents)
+    const operation = lifetime.capture()
     if (!operation) return []
     const search = await operation.run(() => projectSearchHandle(operation.project))
     return operation.run(() => search.find(query))
@@ -407,7 +337,7 @@ export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
     replacement: string,
     paths: readonly string[]
   ) {
-    const operation = captureProjectOperation(workspace.currentProject, documents)
+    const operation = lifetime.capture()
     if (!operation) return
     const opened = operation.project
     const admission = searchRead.beginReplacement(operation)
@@ -457,12 +387,10 @@ export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
     }
   }
 
-  const [exportBusy, setExportBusy] = createSignal(false)
   const [exportDialogOpen, setExportDialogOpen] = createSignal(false)
   const [exportError, setExportError] = createSignal<string | null>(null)
   type Delivered = { id: symbol; archives: Array<{ filename: string; bytes: Uint8Array }> }
   let delivered: Delivered | null = null
-  let exporting = false
   let exportTask: ProgressTask | null = null
   let resultNotice: string | null = null
   let exportActive = true
@@ -519,7 +447,7 @@ export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
    * when it lists none. Returns whether the download started.
    */
   async function exportBuildAction(profile: string): Promise<boolean> {
-    if (exporting) {
+    if (exportStatus.busyNow()) {
       toast.add({
         title: 'Another export is still running',
         description: 'Build again when it finishes to download this build.',
@@ -567,17 +495,11 @@ export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
       : [choice as ExportChoice]
     const first = choices[0]
     if (!first) return undefined
-    if (exporting) return undefined
-    const operation = captureProjectOperation(
-      workspace.currentProject,
-      documents,
-      () => exportActive
-    )
-    if (!operation) return undefined
+    const operation = lifetime.capture(() => exportActive)
+    const running = operation && exportStatus.start()
+    if (!running) return undefined
     const opened = operation.project
     const { world: target, development = false } = first
-    exporting = true
-    setExportBusy(() => true)
     const label = !first.format
       ? `Export ${first.profile ?? 'release'}`
       : choices.length > 1
@@ -593,10 +515,9 @@ export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
       detail: 'Waiting for saved project files'
     })
     exportTask = task
-    let started: { delivered(): void; end(): void } | undefined
     try {
       await operation.run(beforeExport)
-      started = exportStarted?.(choices.every(choice => choice.development))
+      running.takeProject(choices.every(choice => choice.development))
       const revision = exportSourceRevision()
       const assertRevision = () => {
         operation.assertCurrent()
@@ -686,7 +607,7 @@ export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
         detail: `Delivering ${archives.length === 1 ? archives[0]!.filename : `${archives.length} archives`}`
       })
       for (const archive of archives) downloadBytes(archive.filename, archive.bytes)
-      started?.delivered()
+      running.delivered()
       const id = Symbol('export artifact')
       delivered = { id, archives }
       const artifact = () => {
@@ -808,16 +729,14 @@ export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
       toast.add({ title: 'Export failed', description: message, color: 'error' })
       return message
     } finally {
-      started?.end()
+      running.end()
       task.finish()
       if (exportTask === task) exportTask = null
-      exporting = false
-      setExportBusy(() => false)
     }
   }
 
   async function importPackAction(format: PackArchiveFormat) {
-    const operation = captureProjectOperation(workspace.currentProject, documents)
+    const operation = lifetime.capture()
     if (!operation) return
     const opened = operation.project
     if (!PACK_IMPORT_SUPPORTED.has(format)) {
@@ -869,14 +788,6 @@ export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
   }
 
   return {
-    packRoots,
-    projectNamespace,
-    indentSpaces,
-    /** The project's build profiles, resolved by Rust from `config.json`. */
-    buildProfiles: buildProfiles,
-    profilesState,
-    resolveProjectFileIcon,
-    refreshProjectContext,
     commandFiles,
     commandFilesLoading,
     commandFilesError,
@@ -894,7 +805,7 @@ export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
     clearProjectSearch,
     onProjectSearch,
     onProjectReplace,
-    exportBusy,
+    exportBusy: exportStatus.busy,
     exportPackAction,
     exportTemplateAction,
     exportWorldAction,

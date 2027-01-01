@@ -1,3 +1,4 @@
+import { savesBytes, savesText } from '../../../test/savedFiles'
 import { whenSettled } from '~/runtime/settled'
 import { afterEach, expect, it, vi } from 'vitest'
 import {
@@ -42,13 +43,13 @@ async function fixture(aliases = false) {
       return bytes
     },
     readExternalBytes: async path => disk.get(path)!,
-    saveBytes: async (path, bytes) => {
+    saveBytes: savesBytes(async (path, bytes) => {
       writes.push(path)
       disk.set(path, bytes)
-    },
-    saveText: async (_path, value) => {
+    }),
+    saveText: savesText(async (_path, value) => {
       source = value
-    }
+    })
   }
   store.bindServices(services)
   store.bindServices(services)

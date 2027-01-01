@@ -627,7 +627,7 @@ export async function createVoxelRenderer(options: {
     orthographic.bottom = -halfHeight
     orthographic.updateProjectionMatrix()
     // Resizing clears the canvas, so draw before this frame is shown.
-    if (resized && !recovering) frames.now()
+    if (resized && !recovering) frames.drawImmediately()
     else requestRender()
   }
 
@@ -749,6 +749,17 @@ export async function createVoxelRenderer(options: {
     if (!recovering) pass.rest?.()
   }
 
+  /** About how many bytes the blocks and their textures take on the CPU and GPU. */
+  function heldBytes() {
+    // The atlas is in both, and a third larger on the GPU because of its mipmaps.
+    let bytes = voxelTerrain.heldBytes() + (atlas.data.pixels.byteLength * 7) / 3
+    for (const { upload } of regions.values()) {
+      const { quads, modelInstances } = upload.mesh
+      bytes += quads.byteLength + (modelInstances ? modelInstances.cells.byteLength * 2 : 0)
+    }
+    return bytes
+  }
+
   function dispose() {
     if (disposed) return
     disposed = true
@@ -794,6 +805,7 @@ export async function createVoxelRenderer(options: {
     nearestHandle,
     requestRender,
     rest,
+    heldBytes,
     dispose
   }
 }

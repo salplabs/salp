@@ -126,6 +126,17 @@ export class DialogueSource {
       for (const item of this.items) this.checkTargets(item)
     }
   }
+  /** Lets edits of the file wait until {@link resume}. */
+  pause() {
+    this.reader.pause()
+  }
+  get isPaused() {
+    return this.reader.isPaused
+  }
+  /** Takes in all edits since {@link pause} at once. */
+  resume() {
+    this.reader.resume()
+  }
   dispose() {
     this.reader.dispose()
     this.listeners.clear()

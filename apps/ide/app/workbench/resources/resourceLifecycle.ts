@@ -13,7 +13,6 @@ type ResourceLifecycleState = Readonly<{
 /** Shared admission and lifetime for editable resources; adapters own their content policy. */
 export function createResourceLifecycle(options: {
   readonly?(): boolean
-  revision(): number
   setError(error: string | null): void
   onStateChange?(state: ResourceLifecycleState): void
   onEditAdmission?(): void
@@ -170,19 +169,6 @@ export function createResourceLifecycle(options: {
     }
   }
 
-  async function save(
-    write: (isCurrent: () => boolean) => Promise<void>,
-    markClean: () => void
-  ): Promise<boolean> {
-    if (phase !== 'open' || options.readonly?.()) return false
-    const revision = options.revision()
-    const isCurrent = () => phase === 'open' && revision === options.revision()
-    await write(isCurrent)
-    if (!isCurrent()) return false
-    markClean()
-    return true
-  }
-
   function dispose() {
     if (phase === 'disposed') return
     setPhase('disposed')
@@ -238,7 +224,6 @@ export function createResourceLifecycle(options: {
     flush,
     flushEdits,
     flushMutations,
-    save,
     close,
     dispose
   }

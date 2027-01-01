@@ -1,8 +1,7 @@
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createMemo } from '@solidjs/signals'
 import { afterEach, expect, it, vi } from 'vite-plus/test'
-import { ideContributions } from '~/workbench/editor/ideComposition'
-import { installFeatures } from '../../test/installFeatures'
+import { openingEditor, replaceEditors } from '../../test/editors'
 import { createIdeDocuments } from './useIdeDocuments'
 import { useIdeFileOpeners } from './useIdeFileOpeners'
 import { resetPreference, updatePreference } from '~/utils/idePreferences'
@@ -23,23 +22,17 @@ it('routes plain opens through the chosen workflow while Open With still runs th
     fs: { readText: async () => '{}', readBytes: async () => new Uint8Array() }
   })
   const open = vi.fn()
-  const previous = ideContributions().listFeatures()
-  installFeatures([
-    {
-      id: 'particle-test',
-      load: async () => ({}),
-      openers: [
-        {
-          id: 'particle-edit',
-          actionId: 'particle.test',
-          label: 'Particle Studio',
-          icon: 'sparkles',
-          supports: ({ fileType }) => fileType === 'particle',
-          opensByDefault: ({ fileType }) => fileType === 'particle',
-          open
-        }
-      ]
-    }
+  const restoreEditors = replaceEditors([
+    openingEditor(
+      'particle-edit',
+      {
+        label: 'Particle Studio',
+        supports: ({ fileType }) => fileType === 'particle',
+        opensByDefault: ({ fileType }) => fileType === 'particle',
+        open
+      },
+      async () => {}
+    )
   ])
   const text = vi.spyOn(documents, 'open')
   const openers = useIdeFileOpeners({
@@ -65,7 +58,7 @@ it('routes plain opens through the chosen workflow while Open With still runs th
     expect(open).toHaveBeenCalledTimes(2)
     expect(open.mock.calls[1]![0]).toMatchObject({ intent: 'explicit' })
   } finally {
-    installFeatures(previous)
+    restoreEditors()
     await documents.dispose()
   }
 })

@@ -1,3 +1,4 @@
+import { savesText } from '../../../test/savedFiles'
 import { expect, it } from 'vitest'
 import { createProjectDocumentResource } from './documentResource'
 
@@ -7,10 +8,10 @@ it('keeps the draft and disk baseline through conflicts, undo and recovery', asy
     identity: 'document:text:notes.txt',
     path: 'notes.txt',
     services: {
-      saveText: (_, source) => {
+      saveText: savesText((_, source) => {
         saved = source
         return true
-      }
+      })
     }
   })
   const steps = [
@@ -52,11 +53,11 @@ async function pendingSave() {
     path: 'a',
     initialSource: disk.text,
     services: {
-      saveText: async (_path, source) => {
+      saveText: savesText(async (_path, source) => {
         started.resolve()
         await finish.promise
         disk.text = source
-      },
+      }),
       readExternalText: async () => disk.text
     }
   })
@@ -73,9 +74,9 @@ it('checks the requested revision after flushing queued edits, even if the text 
     path: 'config.json',
     initialSource: '{}',
     services: {
-      saveText: async (_path, source) => {
+      saveText: savesText(async (_path, source) => {
         writes.push(source)
-      }
+      })
     }
   })
   try {
@@ -148,12 +149,12 @@ it('settles accepted edits without waiting for an in-flight save', async () => {
     path: 'a',
     initialSource: 'initial',
     services: {
-      saveText: async () => {
+      saveText: savesText(async () => {
         started()
         await new Promise<void>(resolve => {
           finishSave = resolve
         })
-      }
+      })
     }
   })
   await resource.commit('saved', { allowInvalid: true })
@@ -166,8 +167,7 @@ it('settles accepted edits without waiting for an in-flight save', async () => {
   await Promise.all([save, edit])
   expect(await resource.undo()).toBe(true)
   expect(resource.source.value).toBe('saved')
-  expect(await resource.applyExternal('conflict')).toBe('conflict')
-  expect(await resource.applyExternal('saved')).toBe('ignored')
+  expect(resource.dirty.value).toBe(false)
   expect(await resource.undo()).toBe(true)
   expect(resource.source.value).toBe('initial')
   expect(resource.dirty.value).toBe(true)
@@ -186,11 +186,11 @@ it.each(['undo', 'accept', 'superseded', 'already cleared'] as const)(
       path: 'a',
       initialSource: disk,
       services: {
-        saveText: async (_path, source) => {
+        saveText: savesText(async (_path, source) => {
           started.resolve()
           await finish.promise
           disk = source
-        },
+        }),
         readExternalText: async () => disk
       }
     })
@@ -225,7 +225,7 @@ it.each(['undo', 'accept', 'superseded', 'already cleared'] as const)(
       expect(await resource.undo()).toBe(true)
     }
     expect(resource.source.value).toBe(draft)
-    expect(resource.hasUnsavedChanges!()).toBe(true)
+    expect(resource.hasUnsavedChangesNow!()).toBe(true)
     expect(await resource.applyExternal('later')).toBe('conflict')
     resource.dispose()
   }
@@ -253,7 +253,7 @@ it('starts a clean history on invalid external JSON', async () => {
     identity: 'document:text:example.json',
     path: 'example.json',
     initialSource: '{}',
-    services: { saveText: async () => true }
+    services: { saveText: savesText(async () => true) }
   })
   resource.readJson()
   await resource.flush()
@@ -284,11 +284,11 @@ it.each([false, true])(
       path: 'a',
       initialSource: disk,
       services: {
-        saveText: async (_path, source) => {
+        saveText: savesText(async (_path, source) => {
           started.resolve()
           await finish.promise
           disk = source
-        },
+        }),
         readExternalText: async () => disk
       }
     })
@@ -313,3 +313,36 @@ it.each([false, true])(
     resource.dispose()
   }
 )
+
+it('has no changes after an undo back to what was saved while somebody typed', async () => {
+  const { resource, save, finishSave } = await pendingSave()
+  await resource.commit('typed on', { allowInvalid: true })
+  finishSave()
+  expect(await save).toBe(false)
+  expect(resource.snapshot()).toMatchObject({ source: 'typed on', dirty: true })
+  await resource.undo()
+  expect(resource.snapshot()).toMatchObject({ source: 'saved', dirty: false })
+  await resource.undo()
+  expect(resource.snapshot()).toMatchObject({ source: 'initial', dirty: true })
+  resource.dispose()
+})
+
+it('has no changes once another window has saved the same text', async () => {
+  const overlays: { source: string; dirty: boolean }[] = []
+  const resource = createProjectDocumentResource({
+    identity: 'document:text:a',
+    path: 'a',
+    initialSource: 'initial',
+    services: {
+      publishOverlay: async (_path, source, dirty) => {
+        overlays.push({ source: source.toString(), dirty })
+      }
+    }
+  })
+  await resource.restoreDraft('draft', 'initial', 'initial')
+  expect(resource.snapshot()).toMatchObject({ dirty: true, recovered: true })
+  expect(await resource.applyExternal('draft')).toBe('ignored')
+  expect(resource.snapshot()).toMatchObject({ source: 'draft', dirty: false, recovered: false })
+  expect(overlays.at(-1)).toEqual({ source: 'draft', dirty: false })
+  resource.dispose()
+})

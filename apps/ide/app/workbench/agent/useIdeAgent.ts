@@ -1,10 +1,10 @@
-import { createEffect, createMemo, onCleanup, setContext } from '@solidjs/signals'
+import { createEffect, createMemo, setContext } from '@solidjs/signals'
 import { createLatePart } from '~/runtime/latePart'
 import type { SidebarHost } from '~/shared/sidebarHost'
 import type { IdeAction } from '~/utils/actions'
 import { agentActions, draftTestActions } from './agentActions'
 import { AgentControllerKey } from './agentKey'
-import type { AgentTabBridge } from './agentSession'
+import type { AgentTabBridge } from './agentController'
 import type { IdeAgentWorkspaceOptions } from './ideAgentWorkspace'
 
 /**
@@ -14,25 +14,19 @@ import type { IdeAgentWorkspaceOptions } from './ideAgentWorkspace'
 export function useIdeAgent(options: {
   /** The project shows, so there is time for what the first screen did not need. */
   ready(): boolean
-  currentProject(): unknown
+  projectNow(): unknown
   sidebarHost: SidebarHost
   workspace: IdeAgentWorkspaceOptions
   bridge: AgentTabBridge
 }) {
   const agent = createLatePart(async () => {
     const [{ createAgentController }, { createIdeAgentWorkspace }] = await Promise.all([
-      import('./useAgentSidebar'),
+      import('./agentController'),
       import('./ideAgentWorkspace')
     ])
     return () => {
       const { sidebarHost, bridge, workspace } = options
-      const controller = createAgentController(
-        sidebarHost,
-        bridge,
-        createIdeAgentWorkspace(workspace)
-      )
-      onCleanup(() => controller.stop())
-      return controller
+      return createAgentController(sidebarHost, bridge, createIdeAgentWorkspace(workspace))
     }
   })
   setContext(AgentControllerKey, agent)
@@ -40,7 +34,7 @@ export function useIdeAgent(options: {
   createEffect(createMemo(options.ready), ready => {
     if (ready) agent.load().catch(cause => console.error('[salp] The agent did not load', cause))
   })
-  const commands = agentActions(agent, options.currentProject)
+  const commands = agentActions(agent, options.projectNow)
   const tests = draftTestActions(agent)
   return { agent, actions: createMemo((): IdeAction[] => [...commands, ...tests()]) }
 }

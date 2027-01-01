@@ -165,7 +165,7 @@ async function settingsProject() {
     session: { applyChanges: async () => ({ revision: 1 }) }
   } as unknown as OpenedProject
   await vi.waitFor(() => expect(session.library.visible()).toBe(true))
-  vi.spyOn(session.library.workspace, 'currentProject').mockReturnValue(project)
+  vi.spyOn(session.library.workspace, 'projectNow').mockReturnValue(project)
   documents.resources.bindServices({ saveText: session.editor.saveText })
   return { scope, session, documents, disk: () => disk }
 }
@@ -183,11 +183,11 @@ it.each([true, false])('keeps settings saved while parsing (initially open: %s)'
     })
     const pending = session.shell.editProjectConfig(() => '{"indentSpaces":2}')
     await parsing.promise
-    const { active } = documents.open({ path, content: disk() })
+    documents.open({ path, content: disk() })
     const resource = documents.getResource(path)!
     await resource.commit('{"indentSpaces":4}')
     expect(await resource.save()).toBe(true)
-    documents.close(active.id)
+    documents.closeDeleted(path)
     expect(documents.getResource(path)).toBeUndefined()
     parsed.resolve({})
     await expect(pending).rejects.toThrow('config.json')

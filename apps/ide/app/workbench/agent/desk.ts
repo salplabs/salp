@@ -3,7 +3,7 @@ import type { AgentThread } from './threads'
 
 /*
  * The Desk is the conversation behind ⌘I. It sees every thread of the project, hands work to them
- * and is woken when that work ends. This module holds what it is told; the session runs it.
+ * and is woken when that work ends. This module holds what it is told; `teamwork.ts` runs it.
  */
 
 export const DESK_TITLE = 'Desk'

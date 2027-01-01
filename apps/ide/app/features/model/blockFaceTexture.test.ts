@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { blockFaceTexture, blockMaterialsNow } from './blockFaceTexture'
+import { blockFaceTexture, activeBlockMaterials } from './blockFaceTexture'
 
 const lantern = {
   format_version: '1.26.0',
@@ -23,7 +23,7 @@ const lantern = {
 }
 
 it("finds a face's texture through its instance, its side, and *", () => {
-  const materials = blockMaterialsNow(lantern, 'placed', () => false)
+  const materials = activeBlockMaterials(lantern, 'placed', () => false)
   expect(blockFaceTexture(materials, 'up', null)).toBe('lantern_top')
   expect(blockFaceTexture(materials, 'north', null)).toBe('lantern')
   expect(blockFaceTexture(materials, 'east', null)).toBe('lantern')
@@ -31,11 +31,11 @@ it("finds a face's texture through its instance, its side, and *", () => {
 })
 
 it('takes the materials of a permutation that holds, and the placed look for an item', () => {
-  const lit = blockMaterialsNow(lantern, 'placed', condition => condition === 'lit')
+  const lit = activeBlockMaterials(lantern, 'placed', condition => condition === 'lit')
   expect(blockFaceTexture(lit, 'up', null)).toBe('lantern_lit')
   expect(
     blockFaceTexture(
-      blockMaterialsNow(lantern, 'item', () => false),
+      activeBlockMaterials(lantern, 'item', () => false),
       'up',
       null
     )

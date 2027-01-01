@@ -1,18 +1,10 @@
 import type { ContributedFileOpenOptions } from '@salplabs/ide-core'
 import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
 import type { IdeTab } from './ideTabs'
-import type { EditorTabRecovery } from './editorTabRecovery'
 import type { EditorPanelCommandTarget } from '../panels/editorPanels'
-import type { ControlGroup } from '../panels/controls'
 import type { FooterHintApi } from '../panels/footerHints'
 import type { IdeLanguageClient } from '../lsp/ideLanguageClient'
-import type {
-  EditorActionAdapter,
-  EditorSession,
-  EditorSessionFactoryContext,
-  EditorSessionSetup,
-  EditorViewState
-} from './editorDefinitions'
+import type { EditorSession } from './editorDefinitions'
 
 /** A place in a text. Lines and characters are counted from 0. */
 export interface SourcePosition {
@@ -35,6 +27,11 @@ export type EditorPaneHandle = {
   hasPendingEdits?: () => boolean
   /** Persist pane-local transient state without writing files to disk. */
   persistTransientState?: () => void | Promise<void>
+  /**
+   * An editor with this can stay built while another tab shows. About how many bytes it holds on the
+   * CPU and GPU, without its elements and canvases, which are counted for it, and its document.
+   */
+  heldBytes?: () => number
   undo?: () => void
   redo?: () => void
   canUndo?: () => boolean
@@ -115,11 +112,12 @@ export type EditorPaneActionBridge = {
   emit: (event: EditorPaneEvent, sessionId?: string) => void
 }
 
-export type EditorPaneRenderContext = EditorPaneServices & {
-  tab: IdeTab
+export type EditorPaneRenderContext<Tab extends IdeTab = IdeTab> = EditorPaneServices & {
+  tab: Tab
   session: EditorSession
   viewState: Record<string, unknown>
-  actions: EditorPaneActionBridge
+  /** The pane itself has `emit`. */
+  actions: Omit<EditorPaneActionBridge, 'emit'>
 }
 
 /** Feature-owned select controls shown beside the active editor's actions. */
@@ -129,17 +127,4 @@ export type EditorToolbarSelect = {
   value: string | null
   items: { label: string; value: string }[]
   select(value: string): void | Promise<void>
-}
-
-export type EditorPaneDefinition = {
-  type: IdeTab['kind']
-  toolbarControls?: (session: EditorSession, pane: EditorPaneHandle | null) => EditorToolbarSelect[]
-  getProps: (context: EditorPaneRenderContext) => Record<string, unknown>
-  createViewState: (tab: IdeTab) => EditorViewState
-  createSession: (context: EditorSessionFactoryContext) => EditorSessionSetup
-  /** Restore persisted records through this feature's cold tab factory. */
-  recovery?: EditorTabRecovery
-  actionAdapter: EditorActionAdapter<unknown>
-  /** Static keyboard and mouse reference shown in the footer's controls dialog while this editor is active. */
-  controls?: () => readonly ControlGroup[]
 }

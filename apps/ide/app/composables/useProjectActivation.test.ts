@@ -36,7 +36,7 @@ function fixture() {
     useProjectActivation({
       workspace: {
         initialProjectPlan: plan.promise,
-        currentProject: () => current,
+        projectNow: () => current,
         openProject: open,
         subscribeProjectChange: listener => {
           listeners.add(listener)

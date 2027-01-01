@@ -1,13 +1,13 @@
+import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { whenSettled } from '~/runtime/settled'
 import { createLifetime } from '~/runtime/owner'
-import { createSignal } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { LintDiagnostic, LintReport } from '@salplabs/ide-runtime/protocol'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import { createProjectLintPlanApplier } from './projectLintOperations'
 import { createIdeDocuments } from './useIdeDocuments'
-import { captureProjectOperation } from '~/utils/projectOperation'
+import { createProjectLifetime } from '~/utils/projectOperation'
 import {
   createMissingFixTargets,
   lintProblems,
@@ -261,6 +261,11 @@ describe('lint fixes', () => {
   })
 })
 
+function openProject(project: OpenedProject | null, documents = createIdeDocuments()) {
+  const workspace = createTestProjectWorkspace(project)
+  return { workspace, lifetime: createProjectLifetime(workspace, documents) }
+}
+
 describe('useProjectLint', () => {
   it('settles a newer lint request and pending save before exposing its report', async () => {
     const finishes: Array<(value: LintReport) => void> = []
@@ -270,12 +275,12 @@ describe('useProjectLint', () => {
           finishes.push(resolve)
         })
     )
-    const [project] = createSignal<OpenedProject | null>({
+    const { lifetime } = openProject({
       session: { lint }
     } as unknown as OpenedProject)
     const scope = createLifetime()
     const service = scope.run(() =>
-      useProjectLint({ project, overlays: () => [], applyPlan: async () => 0 })
+      useProjectLint({ lifetime, overlays: () => [], applyPlan: async () => 0 })
     )!
     let done = false
     const waiting = service.settle().then(value => {
@@ -304,20 +309,20 @@ describe('useProjectLint', () => {
       finish = resolve
     })
     const lint = vi.fn()
-    const [project, setProject] = createSignal<OpenedProject | null>({
+    const { workspace, lifetime } = openProject({
       session: { lint }
     } as unknown as OpenedProject)
     const scope = createLifetime()
     const service = scope.run(() =>
       useProjectLint({
-        project,
+        lifetime,
         beforeLint: () => gate,
         overlays: () => [],
         applyPlan: async () => 0
       })
     )!
     const waiting = service.settle()
-    setProject(() => null)
+    workspace.select(null)
     await whenSettled()
     finish()
     expect(await waiting).toBeNull()
@@ -329,7 +334,7 @@ describe('useProjectLint', () => {
     const source = 'é😀 TODO here'
     const fix = todoFix(4, 8, 'DONE', [7, 11])
     const lint = vi.fn(async () => report([diagnostic({ fixes: [fix] })]))
-    const [project, setProject] = createSignal<OpenedProject | null>({
+    const { workspace, lifetime } = openProject({
       session: { lint }
     } as unknown as OpenedProject)
     const applyPlan = vi.fn(
@@ -347,7 +352,7 @@ describe('useProjectLint', () => {
     const scope = createLifetime()
     const state = scope.run(() =>
       useProjectLint({
-        project,
+        lifetime,
         overlays: () => [{ path: 'BP/notes.txt', text: source }],
         applyPlan
       })
@@ -363,7 +368,7 @@ describe('useProjectLint', () => {
     expect(await state.fixAll()).toBe(1)
     expect(applyPlan).toHaveBeenCalledOnce()
 
-    setProject(() => null)
+    workspace.select(null)
     await whenSettled()
     expect(state.problems().size).toBe(0)
     scope.dispose()
@@ -391,15 +396,14 @@ describe('useProjectLint', () => {
       })
       const lint = vi.fn(async () => report([])).mockReturnValueOnce(pending)
       const opened = { id: 'project', session: { lint } } as unknown as OpenedProject
-      const project = () => opened
+      const lifetime = createProjectLifetime(createTestProjectWorkspace(opened), documents)
       const scope = createLifetime()
       try {
         const state = scope.run(() =>
           useProjectLint({
-            project,
+            lifetime,
             overlays: () => [{ path, text: resource.source.value }],
-            captureOwner: () => captureProjectOperation(project, documents),
-            applyPlan: createProjectLintPlanApplier({ project, documents, create: vi.fn() })
+            applyPlan: createProjectLintPlanApplier({ lifetime, documents, create: vi.fn() })
           })
         )!
         const fixing = command === 'fixAll' ? state.fixAll() : state.applyFix(finding, 'Replace')
@@ -428,7 +432,7 @@ describe('useProjectLint', () => {
     try {
       const state = scope.run(() =>
         useProjectLint({
-          project: () => project,
+          lifetime: openProject(project).lifetime,
           overlays: () => [],
           applyPlan: async (_paths, plan) => {
             const replacements = await plan([{ path, source: 'KEEP' }])
@@ -457,12 +461,12 @@ describe('useProjectLint', () => {
       await gate
       return report([diagnostic({ fixes: [todoFix(2, 6)] })])
     })
-    const [project] = createSignal<OpenedProject | null>({
+    const { lifetime } = openProject({
       session: { lint }
     } as unknown as OpenedProject)
     const applyPlan = vi.fn(async () => 1)
     const scope = createLifetime()
-    const state = scope.run(() => useProjectLint({ project, overlays: () => [], applyPlan }))!
+    const state = scope.run(() => useProjectLint({ lifetime, overlays: () => [], applyPlan }))!
     const fixing = state.fixAll()
     const newer = state.run()
     release()
@@ -483,7 +487,7 @@ describe('useProjectLint', () => {
       fixes: [todoFix(4, 8)]
     })
     const lint = vi.fn(async () => report([fresh]))
-    const [project] = createSignal<OpenedProject | null>({
+    const { lifetime } = openProject({
       session: { lint }
     } as unknown as OpenedProject)
     let planned: unknown
@@ -497,7 +501,7 @@ describe('useProjectLint', () => {
       }
     )
     const scope = createLifetime()
-    const state = scope.run(() => useProjectLint({ project, overlays: () => [], applyPlan }))!
+    const state = scope.run(() => useProjectLint({ lifetime, overlays: () => [], applyPlan }))!
     expect(await state.applyFix(stale, 'Replace')).toBe('applied')
     expect(planned).toEqual([
       { path: 'BP/notes.txt', before: 'a b TODO', after: 'a b DONE', replacements: 1 }
@@ -518,17 +522,18 @@ it('does not read replacement overlays or start lint after a same-project docume
     finish = resolve
   })
   const lint = vi.fn(async () => report([]))
-  const [project] = createSignal({ id: 'same', session: { lint } } as unknown as OpenedProject)
+  const { lifetime } = openProject(
+    { id: 'same', session: { lint } } as unknown as OpenedProject,
+    documents
+  )
   const overlays = vi.fn(() => [])
   const scope = createLifetime()
   const state = scope.run(() =>
     useProjectLint({
-      project,
+      lifetime,
       overlays,
       beforeLint: () => ready,
-      applyPlan: vi.fn(async () => 0),
-      captureOwner: () => captureProjectOperation(() => project(), documents),
-      ownerRevision: () => documents.activationRevision()
+      applyPlan: vi.fn(async () => 0)
     })
   )!
   try {
@@ -561,10 +566,9 @@ it('does not apply a report resolved by a retired controller owner', async () =>
   const scope = createLifetime()
   const state = scope.run(() =>
     useProjectLint({
-      project: () => project,
+      lifetime: openProject(project, documents).lifetime,
       overlays: () => [],
-      applyPlan,
-      captureOwner: () => captureProjectOperation(() => project, documents)
+      applyPlan
     })
   )!
   try {

@@ -1,3 +1,4 @@
+import { savesText, savesWith } from '../../test/savedFiles'
 import { createParticleEditTab, createParticlePreviewTab } from './particle/particleContracts'
 import { createModelEditTab, createModelPreviewTab } from '~/features/model/modelContracts'
 import { createTextureTab } from '~/features/texture/textureContracts'
@@ -16,7 +17,7 @@ import {
   createParticlePreviewSession
 } from '~/features/particle/particleSessions'
 import { createModelEditSetup, createModelPreviewSession } from '~/features/model/modelSessions'
-import { createFlowSession } from '~/features/flow/flowEditorDefinition'
+import { createFlowSession } from '~/features/flow/flowSessionDefinition'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import {
   createDocumentResource,
@@ -27,8 +28,12 @@ import { TabHost } from '~/workbench/editor/tabHost'
 import { createEditorDefinitionRegistry } from '../../test/editorRegistry'
 import type { FlowResource } from '~/features/flow/flowEditorResource'
 import type { ModelResource } from '~/features/model/modelEditorResource'
-import { createDiffTab, createFileTab, createMediaTab } from '~/workbench/editor/ideTabs'
-import type { EditorSessionFactoryContext } from '~/workbench/editor/editorDefinitions'
+import {
+  createDiffTab,
+  createFileTab,
+  createMediaTab,
+  type IdeTab
+} from '~/workbench/editor/ideTabs'
 
 describe('editor session factories', () => {
   it.each([false, true])(
@@ -41,10 +46,14 @@ describe('editor session factories', () => {
           parseJsonc: JSON.parse
         })
       })
-      const file = createFileTab({ id: 'text', path: 'BP/entities/demo.json', documentId: 'demo' })
-      const flowTab = createFlowTab({ id: 'flow', path: file.path, documentId: file.documentId })
+      const file = createFileTab({ id: 'text', path: 'BP/entities/demo.json' })
+      const flowTab = createFlowTab({ id: 'flow', path: file.path })
+      const tabs: IdeTab[] = [flowTab, file]
+      host.configureTabs(() => tabs)
       if (retainBackground) {
-        host.retainDocumentResource(file.documentId, file.path, { initialSource: '{}' })
+        const opened = host.resources.acquireDocument(file.path, { initialSource: '{}' })
+        host.resources.keep(opened.resource)
+        opened.release()
       }
       try {
         const text = host.acquire(file).resources[0] as DocumentResource
@@ -55,14 +64,15 @@ describe('editor session factories', () => {
         await text.commit('{"edited":true}', { allowInvalid: true })
         expect(flow.dirty.value).toBe(true)
 
-        expect(host.hasExclusiveDirtyResources(file.id)).toBe(false)
-        expect(await host.discard(file.id)).toBe(true)
+        expect(host.dirtyCloseFiles([file.id])).toEqual([])
+        expect(await host.discardTabs([file.id])).toBe(true)
         expect(text.source.value).toBe('{"edited":true}')
         expect(flow.dirty.value).toBe(true)
 
+        tabs.shift()
         await host.close(flowTab.id)
-        expect(host.hasExclusiveDirtyResources(file.id)).toBe(true)
-        expect(await host.discard(file.id)).toBe(true)
+        expect(host.dirtyCloseFiles([file.id])).not.toEqual([])
+        expect(await host.discardTabs([file.id])).toBe(true)
         expect(text.source.value).toBe('{}')
         expect(text.dirty.value).toBe(false)
       } finally {
@@ -85,7 +95,7 @@ describe('editor session factories', () => {
     expect(structuredClone(shared.parsed.value)).toStrictEqual({ a: { b: [1] } })
     workspace.resources.bindServices({ readExternalText: async () => '{"c": 2}' })
     const own = createFileSession({
-      tab: createFileTab({ path: 'BP/own.json', documentId: 'own' }),
+      tab: createFileTab({ path: 'BP/own.json' }),
       resources
     }).resources[0]!.resource as DocumentResource
     own.readJson()
@@ -103,13 +113,13 @@ describe('editor session factories', () => {
       const saveText = vi.fn(async () => {})
       const resources = new EditorResourceRegistry({
         readExternalText: async () => '{"a":1}',
-        saveText
+        saveText: savesText(saveText)
       })
       const path = 'RP/particles/bee.json'
       const open = {
         text: () =>
           createFileSession({
-            tab: createFileTab({ path, documentId: 'bee' }),
+            tab: createFileTab({ path }),
             resources
           }),
         particle: () =>
@@ -158,12 +168,12 @@ describe('editor session factories', () => {
           if (!disk.has(path)) throw new DOMException('No such file', 'NotFoundError')
           return disk.get(path)
         },
-        saveText: async (path, source) => void disk.set(path, source)
+        saveText: savesText(async (path, source) => void disk.set(path, source))
       })
       const openText = () => resources.acquireDocument(layoutPath)
       const openFlow = () =>
         createFlowSession({
-          tab: createFlowTab({ path: 'BP/entities/cow.json', documentId: 'cow' }),
+          tab: createFlowTab({ path: 'BP/entities/cow.json' }),
           resources
         }).resources[0]!.resource as FlowResource
       const text = first === 'text' ? openText() : null
@@ -187,19 +197,14 @@ describe('editor session factories', () => {
     const workspace = useIdeWorkspace([], { tabHost: new TabHost({ resources }) })
     workspace.resources.bindServices({
       parseJsonc: source => JSON.parse(source),
-      saveText: async path => {
+      saveText: savesText(async path => {
         saves.push(path)
-      }
+      })
     })
     workspace.openInBackground({ path: 'BP/shared.json', content: '{}' })
 
-    const context = (tab: EditorSessionFactoryContext['tab']): EditorSessionFactoryContext => ({
-      tab,
-      resources
-    })
-    const file = createFileSession(
-      context(createFileTab({ path: 'BP/shared.json', documentId: 'shared' }))
-    )
+    const context = <Tab extends IdeTab>(tab: Tab) => ({ tab, resources })
+    const file = createFileSession(context(createFileTab({ path: 'BP/shared.json' })))
     const particle = createParticleEditSession(
       context(createParticleEditTab({ path: 'BP/shared.json' }))
     )
@@ -290,14 +295,9 @@ describe('editor session factories', () => {
       parseJsonc: source => JSON.parse(source),
       getContext: key => (key === 'model' ? modelContext : null)
     })
-    const context = (tab: EditorSessionFactoryContext['tab']): EditorSessionFactoryContext => ({
-      tab,
-      resources
-    })
+    const context = <Tab extends IdeTab>(tab: Tab) => ({ tab, resources })
 
-    const file = createFileSession(
-      context(createFileTab({ path: 'BP/demo.json', documentId: 'demo' }))
-    )
+    const file = createFileSession(context(createFileTab({ path: 'BP/demo.json' })))
     const particle = createParticleEditSession(
       context(createParticleEditTab({ path: 'BP/demo.json' }))
     )
@@ -364,17 +364,19 @@ describe('editor session factories', () => {
 
   it('keeps a document dirty when the persistence boundary rejects a save', async () => {
     const resources = new EditorResourceRegistry({
-      saveText: async () => false
+      saveText: async () => {
+        throw new Error('The disk is full.')
+      }
     })
     const setup = createFileSession({
-      tab: createFileTab({ path: 'BP/demo.json', documentId: 'demo' }),
+      tab: createFileTab({ path: 'BP/demo.json' }),
       resources
     })
     const resource = setup.resources[0]!.resource as DocumentResource
     await resource.load('{}', true)
     await resource.commit('{"edited":true}')
 
-    await expect(resource.save()).rejects.toThrow('Could not save BP/demo.json.')
+    await expect(resource.save()).rejects.toThrow('The disk is full.')
     expect(resource.dirty.value).toBe(true)
     resources.clear()
   })
@@ -384,7 +386,7 @@ describe('editor session factories', () => {
       readExternalText: async () => '{"disk":true}'
     })
     const setup = createFileSession({
-      tab: createFileTab({ path: 'BP/demo.json', documentId: 'demo' }),
+      tab: createFileTab({ path: 'BP/demo.json' }),
       resources
     })
     const resource = setup.resources[0]!.resource as DocumentResource
@@ -416,7 +418,7 @@ describe('editor session factories', () => {
       }
     })
     const setup = createFlowSession({
-      tab: createFlowTab({ path: 'BP/entities/demo.json', documentId: 'demo' }),
+      tab: createFlowTab({ path: 'BP/entities/demo.json' }),
       resources
     })
     const flow = setup.resources[0]!
@@ -474,7 +476,7 @@ describe('editor session factories', () => {
       }
     })
     const setup = createFlowSession({
-      tab: createFlowTab({ path: 'BP/entities/demo.json', documentId: 'demo' }),
+      tab: createFlowTab({ path: 'BP/entities/demo.json' }),
       resources
     })
     const flow = setup.resources[0]!
@@ -503,7 +505,7 @@ describe('editor session factories', () => {
       }
     })
     const setup = createFlowSession({
-      tab: createFlowTab({ path: 'BP/entities/demo.json', documentId: 'demo' }),
+      tab: createFlowTab({ path: 'BP/entities/demo.json' }),
       resources
     })
     const flow = setup.resources[0]!
@@ -521,10 +523,10 @@ describe('editor session factories', () => {
   it('keeps a multi-file model dirty when the second write fails', async () => {
     const writes: string[] = []
     const resources = new EditorResourceRegistry({
-      saveText: async path => {
+      saveText: savesText(async path => {
         writes.push(path)
         if (path.includes('animation')) throw new Error('disk full')
-      }
+      })
     })
     const setup = createModelEditSetup({
       tab: createModelEditTab({
@@ -553,9 +555,9 @@ describe('editor session factories', () => {
   it('saves an externally dirty animation document through the model session', async () => {
     const writes: string[] = []
     const resources = new EditorResourceRegistry({
-      saveText: async path => {
+      saveText: savesText(async path => {
         writes.push(path)
-      }
+      })
     })
     const animationDocument = resources.acquire(
       'document:json:RP/animations/cow.animation.json',
@@ -565,9 +567,7 @@ describe('editor session factories', () => {
           initialSource: 'animation edited',
           initialDirty: true,
           path: 'RP/animations/cow.animation.json',
-          save: async () => {
-            writes.push('RP/animations/cow.animation.json')
-          }
+          save: savesWith(() => writes.push('RP/animations/cow.animation.json'))
         })
     )
     const setup = createModelEditSetup({

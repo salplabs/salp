@@ -167,14 +167,14 @@ async fn export(project: &Project, pipeline: &salp_std::BuiltinPipeline) -> usiz
     let files = mcaddon_files(output.as_ref(), Utf8Path::new("target/export"))
         .await
         .unwrap();
-    let (allocation, _) = salp_export::Channel {
+    let assigned = salp_export::Channel {
         label: "bench",
         history: salp_export::History::State(None),
         minimum: None,
     }
-    .assign_one(&files)
+    .assign(&[&files])
     .unwrap();
-    let sealed = salp_export::finalize_files(files, &allocation, None).unwrap();
+    let sealed = salp_export::finalize_files(files, &assigned.allocations[0], None).unwrap();
     salp_export::write_zip(&sealed, salp_export::ZipOptions::default())
         .unwrap()
         .len()

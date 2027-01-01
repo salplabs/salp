@@ -2,13 +2,12 @@ import { createEffect, createMemo, createSignal, untrack, type Accessor } from '
 
 import { providerLabel } from '~/workbench/agent/models'
 import type { TurnChangeset } from '~/workbench/agent/changeset'
-import { activityLine } from '~/workbench/agent/outcomes'
 import { runThreadMenu, threadMenu } from '~/workbench/agent/threadMenu'
 import { restLabel } from '~/workbench/agent/threadStatus'
 import type { AgentThread } from '~/workbench/agent/threads'
 import { threadList } from '~/workbench/agent/threadTree'
-import type { AgentController } from '~/workbench/agent/useAgentSidebar'
-import { createTranscript, projectReview } from '../agent/projection'
+import type { AgentController } from '~/workbench/agent/agentController'
+import { createActivityLine, onFirstRead, projectReview } from '../agent/projection'
 import { createPanelDraft } from './draft'
 import { usePanelOwner, type PanelDependencies } from './owner'
 
@@ -33,14 +32,14 @@ function outcomeOf(messages: AgentThread['messages']): string {
 /** What a thread's row says about it. It follows only its own thread, run and changes. */
 export function createThreadSummary(
   source: {
-    state: Pick<AgentController['state'], 'runs'>
+    agent: Pick<AgentController, 'runs' | 'threads'>
     changesOf: (id: string) => TurnChangeset | undefined
     titleOf: (id: string) => string | undefined
   },
   thread: Accessor<AgentThread>
 ) {
   const id = createMemo(() => thread().id)
-  const run = createMemo(() => source.state.runs[id()])
+  const run = createMemo(() => source.agent.runs.view(id()))
   const changes = createMemo(() => source.changesOf(id()))
   const review = createMemo(() => {
     const change = changes()
@@ -56,16 +55,21 @@ export function createThreadSummary(
   })
   /** When it comes back, while it is put aside. */
   const aside = createMemo(() => restLabel(thread(), source.titleOf))
-  const transcript = createMemo(() => (id(), createTranscript()))
+  const activity = onFirstRead(() =>
+    createActivityLine(
+      createMemo(() => thread().messages),
+      createMemo(() => source.agent.threads.growing.value[id()] ?? [])
+    )
+  )
   /** What it does now, waits for, or said last. */
   const detail = createMemo(() => {
     const now = run()
     if (now?.approval) return 'Waiting for your approval'
     if (now?.question) return 'Waiting for your answer'
-    if (now) return activityLine(transcript()(thread().messages).at(-1)?.parts ?? []) ?? 'Thinking'
+    if (now) return activity() ?? 'Thinking'
     return aside() ?? review()?.label ?? outcomeOf(thread().messages)
   })
-  return { changes, review, aside, detail }
+  return { review, aside, detail }
 }
 
 export type AgentThreads = ReturnType<typeof createAgentThreads>
@@ -75,11 +79,10 @@ export function createAgentThreads(options: PanelDependencies & { agent: AgentCo
   const { host, agent } = options
   const owner = usePanelOwner(options)
   const revision = owner.revision
-  const { state } = agent
   const [draft, update] = createPanelDraft(host, 'agent', { filter: '' })
   const [collapsed, setCollapsed] = createSignal<ReadonlySet<string>>(new Set())
   // The Desk lives in the ⌘I panel.
-  const threads = createMemo(() => state.threads.filter(thread => !thread.desk))
+  const threads = createMemo(() => agent.threads.list.value.filter(thread => !thread.desk))
   const sections = createMemo(() => {
     const query = draft.filter.toLowerCase()
     // A search looks through every thread, also those that are folded away.
@@ -89,22 +92,22 @@ export function createAgentThreads(options: PanelDependencies & { agent: AgentCo
             `${thread.title} ${providerLabel(thread.provider)}`.toLowerCase().includes(query)
           )
         : threads(),
-      thread => state.sections[thread.id] ?? 'done',
+      thread => agent.states.sections()[thread.id] ?? 'done',
       query ? undefined : collapsed()
     )
   })
   const reviews = createMemo(
-    () => new Map(state.changesets.map(change => [change.threadId, change]))
+    () => new Map(agent.changes.list.value.map(change => [change.threadId, change]))
   )
 
-  createEffect(revision, () => agent.cancelRename(), { defer: true })
+  createEffect(revision, () => agent.actions.cancelRename(), { defer: true })
   createEffect(
     () => (host.focusRequest?.pane === 'agent' ? host.focusRequest.serial : undefined),
     serial => {
       if (serial === undefined) return
-      const { activeId, threads } = agent.snapshot()
-      const id = activeId ?? threads.find(thread => !thread.desk)?.id
-      if (id) agent.openThread(id)
+      const { activeId, list } = agent.threads
+      const id = activeId.now ?? list.now.find(thread => !thread.desk)?.id
+      if (id) agent.actions.open(id)
     }
   )
 
@@ -114,18 +117,17 @@ export function createAgentThreads(options: PanelDependencies & { agent: AgentCo
   let menuThread = ''
   return {
     agent,
-    state,
     revision,
     filter: () => draft.filter,
     setFilter: (filter: string) => update({ filter }),
     sections,
     count: () => threads().length,
     running: createMemo(() =>
-      threads().reduce((count, thread) => count + (state.runs[thread.id] ? 1 : 0), 0)
+      threads().reduce((count, { id }) => count + Number(agent.runs.all.value.has(id)), 0)
     ),
     /** Called by a row, which owns the memos it makes. */
     summary: (thread: Accessor<AgentThread>) =>
-      createThreadSummary({ state, changesOf, titleOf }, thread),
+      createThreadSummary({ agent, changesOf, titleOf }, thread),
     expanded: (id: string) => !collapsed().has(id),
     expand: (id: string, open: boolean) =>
       setCollapsed(collapsed => {

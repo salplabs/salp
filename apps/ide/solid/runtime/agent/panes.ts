@@ -1,6 +1,6 @@
 import { createEffect, createMemo, getContext } from '@solidjs/signals'
-import type { EditorPane } from '~/workbench/editor/editorPane'
-import type { PaneAdapterInput } from '~/workbench/editor/paneInput'
+import type { IdeAgentReviewTab, IdeAgentTab } from '~/workbench/agent/agentContracts'
+import type { PaneContent, SessionPane } from '~/workbench/editor/paneInput'
 import { agentSettled } from './agentSettled'
 import type { AgentView } from './agentView'
 import { AgentViewKey } from './agentViewKey'
@@ -12,14 +12,19 @@ export type AgentPaneModel = {
   file(): string
 }
 
-/** A thread's tab or its change review, over the session's one agent. */
-const agentPane = (kind: 'agent' | 'agent-review') => (input: PaneAdapterInput) => {
+/** The tab of a thread or the review of its changes. All of them show the one agent of the session. */
+export function agentPane({
+  session: { tab },
+  key,
+  context,
+  connect
+}: SessionPane<IdeAgentTab | IdeAgentReviewTab>): PaneContent<AgentPaneModel> {
   const part = getContext(AgentViewKey)
   part?.show()
   createEffect(
     () => part?.(),
     view => {
-      if (view && !view.agent.snapshot().hostStatus) void view.run(view.agent.refreshStatus)
+      if (view && !view.agent.providers.status.now) void view.run(view.agent.providers.refresh)
     }
   )
   // It opens in its final shape, and stays when it loads its changes again later.
@@ -27,26 +32,19 @@ const agentPane = (kind: 'agent' | 'agent-review') => (input: PaneAdapterInput) 
     const view = part?.() ?? null
     return view && (shown === view || agentSettled(view.agent)) ? view : null
   })
-  const file = createMemo(() => String(input.props().file ?? ''))
-  // The toolbar reads the handle and the context reads the toolbar, so neither may read the context.
-  const pane = createMemo((): EditorPane | null => {
-    const agent = settled()
-    const tab = input.session()?.tab
-    if (!tab || !('threadId' in tab) || tab.kind !== kind) return null
-    if (!agent) {
+  return {
+    isReady() {
+      if (settled()) return true
       const message = part?.error()
-      return message ? { type: 'error', key: input.key(), message, retry: part?.show } : null
+      return message ? { type: 'error', key, message, retry: part?.show } : false
+    },
+    open() {
+      connect({})
+      const file = createMemo(() => {
+        const { tab } = context()
+        return tab.kind === 'agent-review' ? tab.file : ''
+      })
+      return { agent: settled()!, threadId: tab.threadId, file }
     }
-    return {
-      type: 'feature',
-      renderer: kind,
-      key: input.key(),
-      connectionId: Symbol(kind),
-      model: { agent, threadId: tab.threadId, file } satisfies AgentPaneModel
-    }
-  })
-  const handle = createMemo(() => (pane()?.type === 'feature' ? {} : null))
-  return { pane, handle }
+  }
 }
-export const useAgentPane = agentPane('agent')
-export const useAgentReviewPane = agentPane('agent-review')

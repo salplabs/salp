@@ -1,8 +1,9 @@
+import { savesText } from '../../../test/savedFiles'
 import { describe, expect, it } from 'vitest'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { createProjectDocumentResource } from '~/workbench/resources/editorResources'
 import { acquireFlowResource, type FlowResource } from './flowEditorResource'
-import { createFlowSession } from './flowEditorDefinition'
+import { createFlowSession } from './flowSessionDefinition'
 import { createFlowTab } from './flowContracts'
 import { FLOW_LAYOUT_FILE } from '@salplabs/editor-flow'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
@@ -20,9 +21,7 @@ describe('flowEditorResource', () => {
           identity: `document:json:${normalizeDocumentPath(path)}`,
           path,
           services: {
-            async saveText(nextPath, content) {
-              sources.set(nextPath, content)
-            },
+            saveText: savesText((path, content) => sources.set(path, content)),
             async readExternalText(nextPath) {
               return sources.get(nextPath)
             }
@@ -67,7 +66,7 @@ describe('flowEditorResource', () => {
     const store = new EditorResourceRegistry(services)
     store.bindServices(services)
     const setup = createFlowSession({
-      tab: createFlowTab({ path: original, documentId: 'cow' }),
+      tab: createFlowTab({ path: original }),
       resources: store
     })
     const flow = setup.resources[0]!.resource as FlowResource
@@ -94,11 +93,11 @@ describe('flowEditorResource', () => {
     const store = new EditorResourceRegistry({
       readExternalText: async path => sources.get(path) ?? '{}'
     })
-    const open = (id: string, path: string) =>
-      createFlowSession({ tab: createFlowTab({ path, documentId: id }), resources: store })
-        .resources[0]!.resource as FlowResource
+    const open = (path: string) =>
+      createFlowSession({ tab: createFlowTab({ path }), resources: store }).resources[0]!
+        .resource as FlowResource
     try {
-      const first = open('first', path)
+      const first = open(path)
       await first.flush()
       const document = first.sourceDocuments.value.source!
       for (const resource of store.list()) resource.remapPath?.(path, renamed)
@@ -106,11 +105,11 @@ describe('flowEditorResource', () => {
       expect(store.forPath(path)).toEqual([])
       sources.set(path, '{"from":"new"}')
 
-      const second = open('second', path)
+      const second = open(path)
       await second.flush()
       expect(second).not.toBe(first)
       expect(second.sourceDocuments.value.source!.snapshot().source).toBe('{"from":"new"}')
-      const again = open('third', renamed)
+      const again = open(renamed)
       expect(again).toBe(first)
       expect(again.sourceDocuments.value.source).toBe(document)
     } finally {

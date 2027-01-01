@@ -35,7 +35,7 @@ export function AgentSummonPanel(props: {
             when={single()}
             fallback={
               <Show when={thread()?.started && !thread()?.run}>
-                <Button size="xs" variant="link" onClick={() => ui.agent.clearDesk()}>
+                <Button size="xs" variant="link" onClick={() => ui.agent.desk.clearDesk()}>
                   Start over
                 </Button>
               </Show>
@@ -47,7 +47,7 @@ export function AgentSummonPanel(props: {
                   size="xs"
                   variant="link"
                   icon="arrow-left"
-                  onClick={() => ui.agent.showInPanel(null)}
+                  onClick={() => ui.agent.desk.show(null)}
                 >
                   All threads
                 </Button>

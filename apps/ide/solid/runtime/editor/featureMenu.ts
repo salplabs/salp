@@ -30,14 +30,14 @@ export function createFeatureMenu(
   ): MenuItem[][] =>
     groups.map(group =>
       group.map(item => {
-        const now = () =>
+        const itemNow = () =>
           current()
             ?.flat()
             .find(entry => entry.id === item.id && entry.label === item.label && !entry.disabled)
         return {
           ...item,
-          children: item.children && guarded(item.children, () => now()?.children),
-          onSelect: () => now()?.onSelect?.()
+          children: item.children && guarded(item.children, () => itemNow()?.children),
+          onSelect: () => itemNow()?.onSelect?.()
         }
       })
     )
@@ -48,7 +48,7 @@ export function createFeatureMenu(
     return guarded(menuGroups(api.tabMenuItems(target, header)), () => {
       const now = tab(id)
       return now &&
-        (props.currentGroup?.() ?? props.group).tabIds.includes(id) &&
+        (props.groupNow?.() ?? props.group).tabIds.includes(id) &&
         props.tabHost.identity(now) === view &&
         api.tabGroup(now)?.id === group
         ? menuGroups(api.tabMenuItems(now, header))

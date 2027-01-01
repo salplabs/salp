@@ -1,3 +1,4 @@
+import { createProjectLifetime } from '~/utils/projectOperation'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createRoot, createSignal, flush } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
@@ -52,7 +53,7 @@ function harness(
     fs,
     session: { applyChanges: vi.fn(async () => undefined) }
   }
-  const workspace = createTestProjectWorkspace(project) as never as { currentProject(): never }
+  const workspace = createTestProjectWorkspace(project as never)
   const documents = createIdeDocuments()
   const source: VanillaImportSource = {
     catalog: vi.fn(async () => ({
@@ -92,7 +93,7 @@ function harness(
     file: vi.fn(async (_version, path: string) => vanillaFiles[path]!)
   }
   const options = {
-    currentProject: () => workspace.currentProject(),
+    lifetime: createProjectLifetime(workspace, documents),
     documents,
     packRoots: () => packRoots,
     captureFileChangeNotifications: () => vi.fn(async () => undefined),

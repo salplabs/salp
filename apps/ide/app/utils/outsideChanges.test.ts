@@ -90,9 +90,10 @@ describe('changes of other programs', () => {
   it('leaves unsaved edits alone, even those made during the read', async () => {
     const { all, text, change } = await openFile('old')
     await text.commit('mine', { allowInvalid: true })
+    all.readText.mockResolvedValueOnce('theirs')
     change()
     await vi.waitFor(() => expect(all.emitAssetChange).toHaveBeenCalledOnce())
-    expect(all.readText).not.toHaveBeenCalled()
+    expect(text.snapshot()).toMatchObject({ source: 'mine', dirty: true, sourceConflict: false })
 
     await text.undo()
     all.readText.mockImplementation(async () => {
@@ -102,6 +103,16 @@ describe('changes of other programs', () => {
     change()
     await vi.waitFor(() => expect(all.emitAssetChange).toHaveBeenCalledTimes(2))
     expect(text.snapshot()).toMatchObject({ source: 'mine again', sourceConflict: false })
+    text.dispose()
+  })
+
+  it('has nothing left to save once another program wrote the same text', async () => {
+    const { all, text, change } = await openFile('old')
+    await text.commit('same', { allowInvalid: true })
+    all.readText.mockResolvedValue('same')
+    change()
+    await vi.waitFor(() => expect(all.emitAssetChange).toHaveBeenCalledOnce())
+    expect(text.snapshot()).toMatchObject({ source: 'same', dirty: false })
     text.dispose()
   })
 

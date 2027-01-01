@@ -133,15 +133,15 @@ export class DocumentHistory
   }
 
   undo(_document: EditorDocument, selection: Selection): Selection | null {
-    return this.moveNow('undo', selection)
+    return this.moveWithSelection('undo', selection)
   }
 
   redo(_document: EditorDocument, selection: Selection): Selection | null {
-    return this.moveNow('redo', selection)
+    return this.moveWithSelection('redo', selection)
   }
 
   /** Editors need no frame without the result, so entries of a single file move right away. */
-  private moveNow(direction: 'undo' | 'redo', selection: Selection): Selection | null {
+  private moveWithSelection(direction: 'undo' | 'redo', selection: Selection): Selection | null {
     const entry = this.entries[direction === 'undo' ? this.cursor - 1 : this.cursor]
     if (!entry || !this.host.document.canEdit()) return null
     const { transaction } = entry

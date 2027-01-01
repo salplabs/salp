@@ -32,7 +32,7 @@ export function AgentInbox(props: { /** Comes first. */ threadId: string | null 
                 size="xs"
                 variant="link"
                 class="min-w-0"
-                onClick={() => ui.agent.showInPanel(thread().id)}
+                onClick={() => ui.agent.desk.show(thread().id)}
               >
                 <span class="truncate">{thread().title}</span>
               </Button>

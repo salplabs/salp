@@ -7,11 +7,13 @@ import {
   until
 } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
+import { heldWhileHidden } from '@salplabs/ui/view-shown'
 import type {
   ReadonlyResource,
   PreviewResource,
   ReadonlyResourceOptions
 } from './editorResourceTypes'
+import { resourcePort } from './resourcePort'
 
 /** Native read graph shared by byte viewers and generation-owned previews. */
 function createValueOwner<T>(disposeValue?: (value: T) => void) {
@@ -128,16 +130,9 @@ function createValueOwner<T>(disposeValue?: (value: T) => void) {
     }
     onCleanup(retire)
     const port = <K extends keyof typeof draft>(key: K) =>
-      lifetime.run(() => {
-        const value = createMemo(() => read()[key])
-        return {
-          get value() {
-            return value()
-          }
-        }
-      })
+      lifetime.run(() => resourcePort(createMemo(() => read()[key])))
     return {
-      read,
+      read: heldWhileHidden(read),
       snapshot,
       port,
       run,

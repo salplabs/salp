@@ -1,0 +1,77 @@
+import type { Accessor, Component } from 'solid-js'
+import type { FileOpenerDefinition } from '~/shared/fileOpeners'
+import type { IdeActionGroup } from '~/utils/actions'
+import type { SessionDefinition } from './editorDefinitions'
+import type { PaneModel, PaneStatus, TextPane } from './editorPane'
+import type { IdeTab } from './ideTabs'
+import type { PaneContent, SessionPane } from './paneInput'
+
+/** What the app knows about an editor from the start, and how to get the rest. */
+export type EditorDefinition<Tab extends IdeTab = IdeTab> = {
+  kind: Tab['kind']
+  /** The entries of this editor in "Open with". */
+  openers?: readonly FileOpenerDefinition[]
+  /**
+   * The category of its commands. They get a page with this title in the keybinding settings, which
+   * editors can share.
+   */
+  keybindings?: string
+  /** Commands that the settings know before the editor has loaded. */
+  commands?(): readonly IdeActionGroup[]
+} & (
+  | {
+      /**
+       * Loads the rest when the editor first opens. Such an editor can stay built while another tab
+       * shows, if the handle of its pane has `heldBytes`.
+       */
+      load(): Promise<EditorParts<Tab>>
+      parts?: undefined
+    }
+  | {
+      /** The rest, for an editor that is small enough to be there from the start. */
+      parts: EditorParts<Tab>
+      load?: undefined
+    }
+)
+
+/** The sessions of an editor and how they show. */
+export type EditorParts<Tab extends IdeTab = IdeTab> = { session: SessionDefinition<Tab> } & (
+  | {
+      /** Connects a session to what the component needs. Runs when the group shows it. */
+      createPane(pane: SessionPane<Tab>): PaneContent
+      /** Gets the model that the pane creates, see `editorParts`. */
+      component: PaneComponent<never>
+      createText?: undefined
+    }
+  | {
+      /** For the text editor. The workbench shows the text itself. */
+      createText(pane: SessionPane<Tab>): Accessor<TextPane | PaneStatus>
+      createPane?: undefined
+      component?: undefined
+    }
+)
+
+type PaneComponent<Model> = Component<{ model: Model }> & {
+  /** Fetches its code before it shows. */
+  preload?(): Promise<unknown>
+}
+
+/** Checks that the pane of an editor creates the model that its component needs. */
+export const editorParts = <Tab extends IdeTab, Model extends PaneModel>(parts: {
+  session: SessionDefinition<Tab>
+  createPane(pane: SessionPane<NoInfer<Tab>>): PaneContent<NoInfer<Model>>
+  component: PaneComponent<Model>
+}): EditorParts<Tab> => parts
+
+type TabOf<Kind extends IdeTab['kind']> = Extract<IdeTab, { kind: Kind }>
+
+/** Describes an editor for the list in `solid/features/editors.ts`. */
+export function defineEditor<Kind extends IdeTab['kind']>(
+  definition: { kind: Kind } & EditorDefinition<TabOf<NoInfer<Kind>>>
+): EditorDefinition<TabOf<NoInfer<Kind>>> {
+  return definition
+}
+
+/** The component as the workbench shows it, with the model that its own pane made. */
+export const shownComponent = (component: PaneComponent<never>) =>
+  component as Component<{ model: PaneModel }>

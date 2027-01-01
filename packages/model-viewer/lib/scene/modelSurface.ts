@@ -84,7 +84,7 @@ export class ModelSurface {
     this.canvas.width = w
     this.canvas.height = h
     this.movement = true
-    if (this.pass) this.frames.now()
+    if (this.pass) this.frames.drawImmediately()
   }
   get reach() {
     return this.controls.state.radius

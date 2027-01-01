@@ -1,3 +1,4 @@
+import { savesBytes, savesText } from '../../../test/savedFiles'
 import { createLifetime } from '~/runtime/owner'
 import { whenSettled } from '~/runtime/settled'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -15,12 +16,12 @@ import { projectRelativeDocumentPath } from '~/workbench/editor/documentIdentity
 import { flattenActionGroups } from '~/workbench/editor/editorActions'
 import { createStructureTab, reuseStructureTab } from './structureContracts'
 import { linkedFilesOf } from '~/workbench/editor/linkedFiles'
-import { structureEditorDefinition, structureActionAdapter } from './structureEditorDefinition'
+import { structureSessionDefinition, structureActionAdapter } from './structureSessionDefinition'
 import type { StructureResource } from './structureResource'
 import { createJigsawEditor } from './jigsaw/createJigsawEditor'
 import { acquireJigsawPreviewResource } from './structureResource'
 import { createWorldTab, reuseWorldTab } from '../world/worldContracts'
-import { worldEditorDefinition, worldActionAdapter } from '../world/worldEditorDefinition'
+import { worldSessionDefinition, worldActionAdapter } from '../world/worldSessionDefinition'
 import type { WorldPreviewResource } from '../world/worldResource'
 
 vi.mock('@salplabs/ide-runtime/browser/world', async importOriginal => {
@@ -64,7 +65,7 @@ afterEach(async () => {
 
 function fixture(services: EditorServices = {}) {
   const host = new TabHost({
-    registry: createEditorDefinitionRegistry([structureEditorDefinition, worldEditorDefinition]),
+    registry: createEditorDefinitionRegistry([structureSessionDefinition, worldSessionDefinition]),
     resources: new EditorResourceRegistry(services)
   })
   const workspace = useIdeWorkspace([], { tabHost: host })
@@ -161,7 +162,6 @@ describe('Spatial feature ownership', () => {
     )
     await whenSettled()
     expect(workspace.activeTab()?.path).toBe('BP/test.mcstructure')
-    expect(workspace.groupStore.getActiveDocument()?.path).toBe('BP/a.json')
     workspace.openInBackground({ path: 'BP/hidden.json', content: '{}' })
     await whenSettled()
     expect(workspace.activeTab()?.id).toBe(visual.tab.id)
@@ -191,7 +191,7 @@ describe('Spatial feature ownership', () => {
     expect(workspace.groupStore.referencesPath('BP/moved/a.mcstructure')).toBe(true)
     expect(workspace.groupStore.referencesPath('BP/structures/a.mcstructure')).toBe(false)
     expect(world.path).toBe('worlds/renamed')
-    expect(workspace.groupStore.closeTab(world.id)?.tab.id).toBe(world.id)
+    expect(workspace.groupStore.closeTab(world.id)?.id).toBe(world.id)
   })
 
   it('retains one world database and its root admission while moving and closing shared panes', async () => {
@@ -231,7 +231,7 @@ describe('Spatial feature ownership', () => {
       readBytes: async () => new Uint8Array([0]),
       parseMcstructure: async () => preview,
       openMcstructureSession: async () => retained,
-      saveBytes
+      saveBytes: savesBytes(saveBytes)
     })
     const path = 'BP/structures/room.mcstructure'
     const view = workspace.openEditorTab(
@@ -247,8 +247,8 @@ describe('Spatial feature ownership', () => {
     await resource.flush()
     expect(viewSession.resources[0]).toBe(resource)
     await resource.applyEdits([{ x: 0, y: 0, z: 0, paletteIndex: 0 }])
-    expect(host.isDirty(edit.id)).toBe(true)
-    expect(host.isDirty(view.id)).toBe(false)
+    expect(host.isDirtyNow(edit.id)).toBe(true)
+    expect(host.isDirtyNow(view.id)).toBe(false)
     expect(editSession.history).toBeDefined()
     expect(viewSession.history).toBeUndefined()
     await editSession.history?.undo()
@@ -257,7 +257,7 @@ describe('Spatial feature ownership', () => {
     expect(resource.dirty.value).toBe(true)
     expect(await host.save(edit.id)).toBe(true)
     expect(saveBytes).toHaveBeenCalledWith(path, new Uint8Array([1]))
-    expect(host.isDirty(edit.id)).toBe(false)
+    expect(host.isDirtyNow(edit.id)).toBe(false)
     await host.close(view.id)
     expect(retained.close).not.toHaveBeenCalled()
     await host.close(edit.id)
@@ -274,9 +274,9 @@ describe('Spatial feature ownership', () => {
       readBytes: async () => new Uint8Array([0]),
       parseMcstructure: async () => preview,
       openMcstructureSession: async () => structureSession(),
-      saveBytes: async path => {
+      saveBytes: savesBytes(async path => {
         writes.push(path)
-      },
+      }),
       subscribeBytes: (path, listener) => {
         subscriptions.set(path, listener)
         return () => {
@@ -341,7 +341,7 @@ describe('Spatial feature ownership', () => {
       readBytes: async () => new Uint8Array([0]),
       parseMcstructure: async () => preview,
       openMcstructureSession: async () => structureSession(),
-      saveBytes,
+      saveBytes: savesBytes(saveBytes),
       publishBinaryOverlay
     })
     const tab = workspace.openEditorTab(createStructureTab({ path: oldPath, mode: 'edit' })).tab
@@ -438,6 +438,7 @@ describe('Spatial feature ownership', () => {
       remap: workspace.remapPath
     })
     let closed = false
+    workspace.closeTab(tab.id)
     const closing = host.close(tab.id).then(() => {
       closed = true
     })
@@ -470,6 +471,7 @@ describe('Spatial feature ownership', () => {
     withdrawal.gate = new Promise<void>(resolve => {
       finishWithdrawal = resolve
     })
+    workspace.closeTab(reopened.id)
     const secondClosing = host.close(reopened.id)
     await vi.advanceTimersByTimeAsync(0)
     expect(published.at(-1)).toEqual({ path: newPath, dirty: false })
@@ -556,9 +558,9 @@ describe('Spatial feature ownership', () => {
     const { host, workspace } = fixture({
       readText: async path => disk.get(path)!,
       listFiles: () => [...disk.keys()],
-      saveText: async (path, source) => {
+      saveText: savesText(async (path, source) => {
         disk.set(path, source)
-      },
+      }),
       assembleJigsawPreview: async () => ({
         preview,
         diagnostics: [],
@@ -621,10 +623,10 @@ describe('Spatial feature ownership', () => {
       assembleJigsawPreview,
       readText: async path => (path === 'config.json' ? '{}' : documents.get(path)!),
       listFiles: () => [...documents.keys()],
-      saveText: async (path, value) => {
+      saveText: savesText(async (path, value) => {
         writes.push(path)
         documents.set(path, value)
-      }
+      })
     })
     const tab = workspace.openEditorTab(
       createStructureTab({ path: 'BP/worldgen/structures/room.json', preview: false })
@@ -672,7 +674,7 @@ describe('Spatial feature ownership', () => {
     await editor.updateStructure(['max_depth'], 4)
     expect(editor.canUndo()).toBe(true)
     expect(writes).toEqual([])
-    expect(host.isDirty(tab.id)).toBe(true)
+    expect(host.isDirtyNow(tab.id)).toBe(true)
     await workspace.saveAll()
     expect(writes).toEqual(['Behavior/worldgen/structures/room.json'])
     expect(JSON.parse(documents.get(tab.path)!)['minecraft:jigsaw'].max_depth).toBe(4)
@@ -722,6 +724,7 @@ describe('Spatial feature ownership', () => {
       publishMutation,
       remap
     })
+    workspace.closeTab(first.id)
     await host.close(first.id)
     await expect(
       workspace.controller.renamePath('worlds/demo', 'worlds/renamed', {
@@ -730,6 +733,7 @@ describe('Spatial feature ownership', () => {
         remap
       })
     ).rejects.toThrow('Close the World editor')
+    workspace.closeTab(sibling.id)
     await host.close(sibling.id)
     await expect(
       workspace.controller.renamePath('worlds/demo', 'worlds/renamed', {

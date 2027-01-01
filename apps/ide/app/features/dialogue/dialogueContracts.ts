@@ -4,13 +4,12 @@ import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 export interface IdeDialogueTab extends IdeTabBase {
   kind: 'dialogue'
   path: string
-  documentId: string
+  sourceDocument: true
 }
 
 type IdeDialogueTabInput = {
   id?: string
   path: string
-  documentId: string
   title?: string
   preview?: boolean
 }
@@ -20,7 +19,7 @@ export function createDialogueTab(input: IdeDialogueTabInput): IdeDialogueTab {
     id: input.id ?? createTabId(),
     kind: 'dialogue',
     path: input.path,
-    documentId: input.documentId,
+    sourceDocument: true,
     title: input.title ?? `Dialogue Studio · ${titleFromPath(input.path)}`,
     preview: input.preview ?? false,
     presentation: {
@@ -32,7 +31,7 @@ export function createDialogueTab(input: IdeDialogueTabInput): IdeDialogueTab {
       editable: true,
       identity: tab => {
         if (tab.kind !== 'dialogue') throw new Error('Invalid Dialogue Studio tab.')
-        return `${tab.kind}:${normalizeDocumentPath(tab.path)}:${tab.documentId}`
+        return `${tab.kind}:${normalizeDocumentPath(tab.path)}`
       }
     }
   }

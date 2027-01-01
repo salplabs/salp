@@ -12,6 +12,7 @@ import type { Changes, EditorDocument } from '@salplabs/pegea/document'
 import type { DocumentHistory } from '../editor/documentHistory'
 import type { DiscardedEdits } from './discardedEdits'
 import type { DiskRead } from './diskState'
+import type { SavedBinary, SavedDocument, SaveResult } from '~/utils/documentWriter'
 import type { HistorySelections, ReversibleHistory } from '../editor/history'
 import type { PreviewAssetStore } from '~/shared/preview/assetStore'
 import type {
@@ -40,8 +41,10 @@ export type ProjectResourceServices = {
   previewEdit?: (path: string, document: Pick<DocumentResource, 'snapshot'>) => void
   publishOverlay?: (path: string, source: DraftSource, dirty: boolean) => void | Promise<void>
   publishBinaryOverlay?: (path: string, bytes: Uint8Array, dirty: boolean) => void | Promise<void>
-  saveText?: (path: string, source: string) => undefined | boolean | Promise<unknown>
-  saveBytes?: (path: string, bytes: Uint8Array) => undefined | boolean | Promise<unknown>
+  /** Writes the text of a document, which changes its own state with the result. */
+  saveText?: (document: SavedDocument, text: string) => Promise<SaveResult>
+  /** Writes a binary file. Rejects if that fails. */
+  saveBytes?: (file: SavedBinary, bytes: Uint8Array) => Promise<void>
   /**
    * Create a new project text file as one plan: refuses a path that
    * exists on disk or is open in an editor, and writes all or nothing.
@@ -85,6 +88,8 @@ export type EditorResourceBase<T> = {
   readonly identity: string
   /** Canonical source paths represented by this resource for workspace queries. */
   readonly sourcePaths?: readonly string[]
+  /** What a collection consists of. */
+  members?(): readonly AnyEditorResource[]
   /** Files presented together by this editor, without acquiring save/history ownership. */
   navigationPaths?(): readonly string[]
   /** Files whose drafts this resource owns too, but which another editor represents. */
@@ -105,11 +110,7 @@ export type EditorResourceBase<T> = {
   /** Synchronous signal for writes that have not yet updated dirty state. */
   hasPendingWork?(): boolean
   /** Authoritative dirty/admitted-edit state for commands before reactive settlement. */
-  hasUnsavedChanges?(): boolean
-  /** Compound editors can expose each independently persisted binary source. */
-  captureRecovery?(): Promise<
-    Array<{ path: string; bytes: Uint8Array; baseline: Uint8Array | null }>
-  >
+  hasUnsavedChangesNow?(): boolean
   /** Portable drafts for retained sessions whose data is not one source file. */
   captureSessionDraft?(): Promise<{ type: string; value: unknown; editorKind?: string } | null>
   /** Return false when replay would conflict with newer project data. */
@@ -171,6 +172,7 @@ export type DocumentSnapshot = {
   readonly externalSourceText: string | null
   /** The file does not exist, and there is no unsaved text for it. */
   readonly missing: boolean
+  readonly saving: boolean
   readonly recovered: boolean
 }
 
@@ -225,6 +227,7 @@ export type DocumentResource = Omit<
     readonly sourceConflict: ReadonlyPort<boolean>
     readonly externalSourceText: ReadonlyPort<string | null>
     readonly missing: ReadonlyPort<boolean>
+    readonly saving: ReadonlyPort<boolean>
     /** Report an editor preparation error without changing source or history. */
     setEditError(message: string | null): void
     /** Refresh an existing conflict observation without replacing the working copy. */
@@ -263,12 +266,9 @@ export type DocumentResource = Omit<
     redo(options?: Pick<DocumentCommitOptions, 'isCurrent'>): Promise<boolean>
     /** Nothing to save; `null` when the file is gone, so a later save may create it. */
     markClean(disk?: string | null): void
-    /** The file was written, or deleted if `null`, even if a newer edit still needs saving. */
-    observeWrite(source: string | null): void
     observedDisk(): string | null
     /** `observedDisk`, but undefined while nobody could tell whether the file exists. */
     diskBaseline(): DiskRead
-    detectDiskConflict(diskSource: string): boolean
     /**
      * Restore a working copy without writing to project storage. `baseline` is
      * the disk text the draft was based on (`null`: the file did not exist);
@@ -315,7 +315,8 @@ export type BinaryResource<T> = EditorResourceBase<T> &
     /** Encode the current working copy without saving it. */
     captureDraft(): Promise<Uint8Array>
     /** Last canonical bytes observed by load/save, copied for durable recovery. */
-    observedDisk(): Uint8Array | null
+    /** The bytes that are known to be on disk. Every other version is another array. */
+    observedDisk(): Readonly<Uint8Array> | null
     /**
      * Restore unsaved bytes through the resource's load adapter, retaining
      * conflicts. `null` baseline: the file did not exist; `null` disk: it still
@@ -387,7 +388,7 @@ export type DocumentResourceOptions = DocumentStart & {
   ) => void | Promise<void>
   /** Optional initial project read, owned and cancelled with the document graph. */
   initialRead?: (signal: AbortSignal) => Promise<DiskRead>
-  save?: () => Promise<void>
+  save?: (text: string) => Promise<SaveResult>
   revert?: () => Promise<DiskRead>
 }
 
@@ -428,7 +429,8 @@ export type BinaryResourceOptions<T> = {
     path: string
     subscribe?: (path: string, listener: (bytes: Uint8Array) => void) => (() => void) | undefined
   }
-  save?: (bytes: Uint8Array) => Promise<void>
+  /** Calls `checkDisk` right before it writes. That throws if somebody else changed the file. */
+  save?: (bytes: Uint8Array, check: Required<Omit<SavedBinary, 'path'>>) => Promise<void>
   /** Persist related state after recording the successful binary write baseline. */
   afterSave?: () => void | Promise<void>
   /**

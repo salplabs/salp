@@ -10,9 +10,9 @@ export function AgentRequests(props: { threadId: string }) {
   const run = () => thread()?.run ?? null
   /** Side chats and the Desk ask about every command. */
   const asks = () => !!thread()?.side || !!thread()?.desk
-  const answers = () => ui.state.questionDrafts[run()?.question?.requestId ?? ''] ?? {}
+  const answers = () => ui.agent.runs.answers.value[run()?.question?.requestId ?? ''] ?? {}
   const setAnswer = (request: string, id: string, value: string) =>
-    ui.agent.setQuestionAnswers(request, { ...answers(), [id]: value })
+    ui.agent.runs.setAnswers(request, { ...answers(), [id]: value })
   return (
     <>
       <Show when={run()?.question}>
@@ -53,7 +53,11 @@ export function AgentRequests(props: { threadId: string }) {
                 )}
               </For>
               <div class="flex justify-end gap-2">
-                <Button variant="outline" size="xs" onClick={() => ui.agent.stop(props.threadId)}>
+                <Button
+                  variant="outline"
+                  size="xs"
+                  onClick={() => ui.agent.runs.stop(props.threadId)}
+                >
                   Stop
                 </Button>
                 <Button

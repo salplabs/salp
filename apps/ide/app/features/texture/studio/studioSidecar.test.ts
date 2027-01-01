@@ -1,3 +1,4 @@
+import { savesBytes, savesText } from '../../../../test/savedFiles'
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { createRoot, flush as flushSignals } from '@solidjs/signals'
@@ -31,7 +32,7 @@ async function open() {
   store.bindServices({
     readText: async path => (path === layersPath ? '{"v":1}' : ''),
     parseJsonc: async source => JSON.parse(source),
-    saveText: async () => true
+    saveText: savesText(async () => true)
   })
   const texture = acquireTextureResource('RP/textures/cow.tga', store)
   await texture.resource.load(await encodeImageBytes('RP/textures/cow.tga', image(1)))
@@ -60,10 +61,10 @@ async function openStudio(
   store.bindServices({
     readBytes: async () => savedBytes,
     readExternalBytes: async () => savedBytes,
-    saveBytes: async (_p, bytes) => {
+    saveBytes: savesBytes(async (_p, bytes) => {
       savedBytes = new Uint8Array(bytes)
       return true
-    },
+    }),
     readText: async target => {
       const value = disk.get(target)
       if (value === undefined) {
@@ -74,11 +75,11 @@ async function openStudio(
       return value
     },
     readExternalText: async target => disk.get(target),
-    saveText: async (target, source) => {
+    saveText: savesText(async (target, source) => {
       disk.set(target, source)
       savedTexts.push({ path: target, source })
       return true
-    },
+    }),
     parseJsonc: async source => JSON.parse(source)
   })
   const texture = acquireTextureResource(path, store)
@@ -454,17 +455,17 @@ describe('studio side files', () => {
       store.bindServices({
         readBytes: async () => bytes,
         readExternalBytes: async () => bytes,
-        saveBytes: async (_, next) => {
+        saveBytes: savesBytes(async (_, next) => {
           bytes = new Uint8Array(next)
           return true
-        },
+        }),
         deleteFile,
         readText,
         readExternalText: async target => disk.get(target),
-        saveText: async (target, source) => {
+        saveText: savesText(async (target, source) => {
           disk.set(target, source)
           return true
-        }
+        })
       })
       const texture = acquireTextureResource(path, store)
       const { studio, stop } = createRoot(stop => ({
@@ -606,10 +607,10 @@ describe('studio side files', () => {
         readBytes: async () => bytes,
         readExternalBytes: async () => bytes,
         readExternalText: missing,
-        saveBytes: async (_, saved) => {
+        saveBytes: savesBytes(async (_, saved) => {
           bytes = new Uint8Array(saved)
           return true
-        }
+        })
       })
       const texture = acquireTextureResource(path, store)
       let finish!: (value: string) => void

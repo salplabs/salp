@@ -5,8 +5,12 @@ import { useIdePrefs } from '~/composables/useIdePrefs'
 import { useIdeGitStatus } from '~/composables/useIdeGitStatus'
 import { useIdeExtensions } from '~/composables/useIdeExtensions'
 import { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
+import { useProjectConfig } from '~/composables/useProjectConfig'
+import { useProjectFiles } from '~/composables/useProjectFiles'
 import { useIdePreviewServices } from '~/composables/useIdePreviewServices'
 import { useIdeFileMutations } from '~/composables/useIdeFileMutations'
+import { useLanguageService } from '~/composables/useLanguageService'
+import { useSidebarRequests } from '~/composables/useSidebarRequests'
 import { useTerminalSessions } from '~/composables/useTerminalSessions'
 import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
 import { browserStorage } from '~/utils/persistentStorage'
@@ -27,11 +31,11 @@ import {
   createSidebarLayout
 } from './layout'
 import { createActions, connectAgent, commandSources } from './actions'
-import { createBuild, createBuildTargets, createExportDialog } from './build'
+import { createBuilds, createBuildTargets, createExportDialog } from './build'
 import { createCreation } from './creation'
 import { connectDesktop } from './desktop'
 import { createFeatureTabs, createSavedGroups, createProjectCommands } from './documents'
-import { createEditor, createEditorServices, provideEditorPreviews } from './editor'
+import { createEditor, createEditorServices, createPreviews, provideEditorPreviews } from './editor'
 import { createFeatures } from './features'
 import {
   createExtensionFiles,
@@ -41,7 +45,7 @@ import {
   watchGit
 } from './files'
 import {
-  connectLanguage,
+  answerLanguageRequests,
   createContentLog,
   createDiagnostics,
   createLint,
@@ -56,128 +60,137 @@ import { createWorldDiscovery, createWorldFolders } from './worlds'
 export type Session = ReturnType<typeof createSession>
 
 /**
- * Creates all parts synchronously. Callbacks may use parts that are created further down, so they
- * must not run during creation.
+ * Creates the parts of the app in order of what they need. A part only gets parts that exist
+ * already. What happens later reaches it through an event of an earlier part, or a handler that it
+ * accepts.
  */
 export function createSession() {
   const toast = useToast()
   const editorPrefs = useEditorPrefs()
   const idePrefs = useIdePrefs()
   const persistentStorage = browserStorage()
-  const project = createProject(persistentStorage, {
-    withDirtyGuard: (...args) => guard.withDirtyGuard(...args),
-    confirmReplace: () => guard.confirmReplace()
-  })
-  const { documents, openedFiles, initialProjectId, workspace } = project
-  const extensions = useIdeExtensions({
-    project: workspace.project,
-    currentProject: workspace.currentProject
-  })
+
+  // The open project and what shows on screen
+  const project = createProject(persistentStorage)
+  const { documents, openedFiles, initialProjectId, workspace, lifetime } = project
+  const hasProject = workspace.hasProject
+  const config = useProjectConfig(project)
+  const extensions = useIdeExtensions(workspace)
   const layout = createLayout(workspace, idePrefs, persistentStorage)
   const { panels, gitStatusPanelVisible, updateMobileViewport } = layout
-  const git = useIdeGitStatus({ project: workspace.project, panelVisible: gitStatusPanelVisible })
-  const { gitStatus, refreshGitStatusQuietly } = git
-  const languageService = connectLanguage(project, {
-    onOutsideChanges: changes => onOutsideChanges(changes),
-    openFileLocation: (...args) => fileOpeners.openFileLocation(...args),
-    captureFileChangeNotifications: operation =>
-      publisher.captureFileChangeNotifications(operation),
-    rename: input => applyExplorerMutation(input)
+  const panelLayout = createPanelLayout(workspace, panels)
+  const { bottomPanel, openConsole, showServerPanel, openSidebarPane } = panelLayout
+  const sidebarRequests = useSidebarRequests(openSidebarPane)
+  const sidebarLayout = createSidebarLayout(layout, panelLayout, hasProject, sidebarRequests)
+  const dialogs = createLayoutDialogs()
+  const status = trackFiles(project)
+  const { activeFilePath, dirtyCount, hasEditor, refreshExplorer } = status
+  const [editor, setEditor] = createSignal<EditorCommands | null>(null)
+  const git = useIdeGitStatus({
+    project: workspace.project,
+    projectNow: workspace.projectNow,
+    panelVisible: gitStatusPanelVisible
   })
+  const { refreshGitStatusQuietly } = git
+
+  // Connections to the language server and the builds
+  const languageService = useLanguageService(workspace)
+  const startupSettled = startupGate(languageService.diagnosticsSettled)
+  const worlds = createWorldDiscovery(
+    project,
+    () => startupSettled() || panels.isPaneVisible('worlds')
+  )
+  watchGit(workspace, panels, startupSettled, refreshGitStatusQuietly)
+  const builds = createBuilds({
+    project,
+    config,
+    idePrefs,
+    persistentStorage,
+    toast,
+    enabled: () => startupSettled() || (bottomPanel.open() && bottomPanel.activeTab() === 'server')
+  })
+  const { build } = builds
+
+  // Changes to project files, saving and recovery
+  const projectFiles = useProjectFiles({
+    project,
+    languageService,
+    scheduleWatchBuild: build.scheduleWatchBuild,
+    refreshGitStatus: refreshGitStatusQuietly
+  })
+  const { publisher } = projectFiles
+  const { applyExplorerMutation, applyUserMutation } = useIdeFileMutations({
+    lifetime,
+    documents,
+    publisher,
+    updateFileReferences: languageService.updateFileReferences,
+    toast
+  })
+  const savedTabGroups = createSavedGroups({
+    project,
+    syncMode: idePrefs.savedTabGroupSync,
+    refreshGitStatus: refreshGitStatusQuietly
+  })
+  const { projectDocuments, restorePhase, configEditor } = restoreProject({
+    project,
+    config,
+    publisher,
+    editor,
+    toast,
+    refreshExplorer
+  })
+  const { closing, recovery, activation: initialRestore } = projectDocuments
+  const guard = createProjectGuard({ workspace, documents, editor, recovery, toast })
+  const { withDirtyGuard, saveAll } = guard
+
+  // Previews, and opening files
   const previewServices = useIdePreviewServices({
     workspace,
+    lifetime,
     documents,
     languageService,
+    files: projectFiles,
     refreshGitStatus: refreshGitStatusQuietly,
-    // `build` is created further down. Editors only create files after that.
-    scheduleWatchBuild: path => build.scheduleWatchBuild(path),
-    packRoots: () => packRoots(),
-    settleEdits: () => persistence.flushOverlays(),
+    packRoots: config.packRoots,
+    settleEdits: projectDocuments.flushOverlays,
     removeFile: (path, discarded) => applyExplorerMutation({ kind: 'delete', path, discarded }),
-    projectNamespace: () => projectCommands.projectNamespace(),
-    fileCreated: () => refreshExplorer()
+    projectNamespace: config.projectNamespace,
+    fileCreated: refreshExplorer
   })
-  const { publisher, requestFeatureGroup } = previewServices
-  const services = createEditorServices({
-    project,
-    previewServices,
-    languageService,
-    refreshGitStatusQuietly,
-    importExternalFile: path =>
-      isOpenedFilePath(path) ? fileIntake.importOpened(path) : vanillaResources.importFile(path),
-    requestSetup: payload => creation.textureSetup.show(payload),
-    withDirtyGuard: (...args) => guard.withDirtyGuard(...args),
-    onGitWorktreeChanged: () => files.onGitWorktreeChanged(),
-    openSource: path => fileOpeners.openExplorerFileAsText(path, { preview: false })
-  })
-  const { modelPreviewContext, imageEditContext, openedFileServices } = services
-  const panelLayout = createPanelLayout(workspace, panels)
-  const { bottomPanel, openConsole, showServerPanel, openSidebarPane, showLanguageServerLog } =
-    panelLayout
-  const [editor, setEditor] = createSignal<EditorCommands | null>(null)
-  const debugging = createDebugger({
-    project,
-    previewServices,
-    bottomPanel,
-    openProblem: (path, line, column) => files.openProblem(path, line, column),
-    ensureDevelopmentProfile: () => targets.ensureDevelopmentProfile(),
-    build: () => build
-  })
-  const { scriptDebugger } = debugging
+  const previews = createPreviews(project, previewServices)
   const fileOpeners = useIdeFileOpeners({
     workspace,
     openedFiles,
     documents,
     panels,
     languageService,
-    modelPreviewContext,
-    textureContext: imageEditContext,
-    requestFeatureGroup,
+    modelPreviewContext: previews.model,
+    textureContext: previews.image,
+    requestFeatureGroup: previewServices.requestFeatureGroup,
     editor,
-    structureRoot: () => packRoots().behaviorPack ?? 'BP',
+    structureRoot: () => config.packRoots().behaviorPack ?? 'BP',
     savedGroups: {
       enabled: () => preferenceSnapshot().openSavedGroupForFile,
-      openForFile: (path, isCurrent) => savedTabGroups.openForFile(path, isCurrent)
+      openForFile: savedTabGroups.openForFile
     }
   })
+  const { openExplorerFile, navigation: locations } = fileOpeners
   const files = createFileCommands({
     project,
     fileOpeners,
     panels,
     toast,
-    scheduleWatchBuild: () => build.scheduleWatchBuild()
+    scheduleWatchBuild: build.scheduleWatchBuild
   })
-  const { openExplorerFile } = fileOpeners
-  const dialogs = createLayoutDialogs()
-  const status = trackFiles(project)
-  const { activeFilePath, dirtyCount, hasEditor, shownLooseFiles, refreshExplorer } = status
-  const hasProject = workspace.hasProject
-  const sidebarLayout = createSidebarLayout(layout, panelLayout, hasProject, id => {
-    sidebarHostApi.requestFocus(id)
+  answerLanguageRequests(project, languageService, {
+    openFileLocation: fileOpeners.openFileLocation,
+    captureFileChangeNotifications: publisher.captureFileChangeNotifications,
+    rename: applyExplorerMutation
   })
-  const startupSettled = startupGate(languageService.diagnosticsSettled)
-  const worlds = createWorldDiscovery({
-    workspace,
-    documents,
-    allowed: () => startupSettled() || panels.isPaneVisible('worlds')
-  })
-  watchGit(workspace, panels, startupSettled, refreshGitStatusQuietly)
-  const guard = createProjectGuard({
-    project: workspace.project,
-    documents,
-    editor,
-    dirtyCount,
-    recovery: () => recovery,
-    toast
-  })
-  const { withDirtyGuard, saveAll } = guard
-  const engine = createBuild({
-    workspace,
-    documents,
-    configuration: profile => targets.configuration(profile),
-    exportBusy: () => projectCommands.exportBusy()
-  })
-  const { build } = engine
+
+  // Commands that check, build and export the project
+  const debugging = createDebugger({ project, projectFiles, builds, bottomPanel, files })
+  const { scriptDebugger } = debugging
   const lint = createLint({
     project,
     dirtyCount,
@@ -186,196 +199,136 @@ export function createSession() {
     create: path => applyExplorerMutation({ kind: 'create', path, content: '', mode: 'ensure' }),
     showProblems: panelLayout.showProblems
   })
-  debugging.watchBuild(build)
-  const terminal = useTerminalSessions({
-    project: workspace.project,
-    currentProject: workspace.currentProject,
-    subscribeProjectChange: workspace.subscribeProjectChange
-  })
+  const terminal = useTerminalSessions(workspace)
   const projectCommands = createProjectCommands(
+    project,
     {
-      workspace,
-      documents,
       languageService,
+      buildProfiles: config.buildProfiles,
       editor,
       toast,
       activeFilePath,
       openExplorerFile,
       commandBarOpen: dialogs.commandBarOpen
     },
-    engine,
-    previewServices
+    builds,
+    projectFiles
   )
-  const projectFileList = (): Promise<string[]> | string[] => {
-    const opened = workspace.project()
-    return opened ? previewServices.listProjectFilesCached(opened) : []
-  }
-  const contentLog = createContentLog(workspace, bottomPanel, startupSettled, projectFileList)
-  const targets = createBuildTargets({
-    engine,
+  const contentLog = createContentLog(
     workspace,
-    documents,
+    bottomPanel,
+    startupSettled,
+    projectFiles.listShown
+  )
+  const targets = createBuildTargets({
+    project,
+    builds,
     idePrefs,
     projectCommands,
-    persistentStorage,
+    config,
     scriptDebugger,
     toast,
-    serverEnabled: () =>
-      startupSettled() || (bottomPanel.open() && bottomPanel.activeTab() === 'server'),
     markBuild: contentLog.markBuild,
     saveAll,
     openConsole,
     showServerPanel
   })
-  const { bdsServer, minecraftSync, deviceLink, liveReload, buildMethod, selectProfile } = targets
   const projectDiagnostics = createDiagnostics(workspace, languageService, build, contentLog, lint)
-  const { packRoots, resolveProjectFileIcon } = projectCommands
+  watchProject({ workspace, panels, persistentStorage, toast, git, status })
+  const language = reportLanguage(languageService, toast, panelLayout.showLanguageServerLog)
+  reportBuilds(build, toast)
+
+  // Creating and importing content
+  const showEditor = () => panels.showPanel('editor')
   const featureTabs = createFeatureTabs({
     project,
     languageService,
     previewServices,
+    projectFiles,
     build,
     projectCommands,
+    config,
     fileOpeners,
-    showEditor: () => panels.showPanel('editor'),
+    showEditor,
     toast
   })
-  const savedTabGroups = createSavedGroups({
-    workspace,
-    documents,
-    syncMode: idePrefs.savedTabGroupSync,
-    refreshGitStatus: refreshGitStatusQuietly
-  })
-  provideEditorPreviews(workspace, git, projectCommands)
-  const worldFolders = createWorldFolders({ workspace, documents, toast })
-  const { projectDocuments, restorePhase, config } = restoreProject({
-    project,
-    projectCommands,
-    publisher,
-    external: openedFileServices,
-    editor,
-    toast,
-    refreshExplorer
-  })
-  const { persistence, recovery, activation: initialRestore } = projectDocuments
-  targets.watchSaves()
-  watchProject({ workspace, panels, persistentStorage, toast, git, status })
-  const language = reportLanguage(languageService, toast, showLanguageServerLog)
-  reportBuilds(build, toast)
   const library = createLibrary({
     workspace,
     panels,
     openSidebarPane,
     withDirtyGuard,
-    assetChanges: previewServices.assetChanges
+    assetChanges: projectFiles.assetChanges
   })
-  const { featureStudio, vanillaImport, vanillaResources, onOutsideChanges } = createFeatures({
+  const { featureStudio, vanillaImport, vanillaResources } = createFeatures({
     project,
     previewServices,
-    projectCommands,
+    projectFiles,
+    config,
     languageService,
     fileOpeners,
     toast,
     refreshExplorer,
-    reveal: path => sidebarHostApi.host.revealInExplorer(path),
-    showEditor: () => panels.showPanel('editor')
+    reveal: sidebarRequests.revealInExplorer,
+    showEditor
   })
   const fileIntake = createFileIntake({
     project,
     fileOpeners,
-    projectCommands,
-    previewServices,
+    config,
+    publisher,
     toast,
     initialWorkspaceReady: initialRestore.ready,
     withDirtyGuard,
     refreshGitStatusQuietly,
     refreshExplorer
   })
-  const sources = { project, layout, projectCommands, targets, featureStudio }
-  const actions = createActions({
-    ...sources,
-    panelLayout,
-    sidebarLayout,
-    dialogs,
-    library,
-    worlds,
-    debugging,
-    status,
-    fileIntake,
-    editor,
-    toast,
-    withDirtyGuard,
-    navigation: fileOpeners.navigation,
-    restartLanguageServer: language.restartLanguageServer,
-    lint: lint.commands,
-    newFile: () => sidebarHostApi.requestCreate('file'),
-    focusSearch: seed => sidebarHostApi.focusSearch({ seed })
-  })
-  const { ideActions, actionContext } = actions
-  const shortcuts = createShortcuts({
-    ideActions,
-    navigation: fileOpeners.navigation,
-    focusedGroupId: documents.focusedGroupId
-  })
-  connectDesktop({
-    project,
-    guard,
-    git,
-    flushTab: id => editor()?.flushTab(id),
-    disconnect: languageService.disconnect,
-    toast,
-    shortcuts,
-    refreshWorlds: worlds.refresh,
-    updateMobileViewport
-  })
-  const libraryVisible = createMemo(
-    () => !initialRestore.pending() && (!hasEditor() || panels.activePanel() === 'library')
-  )
-  const navigation = createNavigation({
-    layout,
-    panelLayout,
-    ideActions,
-    actionContext,
-    gitStatus,
-    dirtyCount,
-    hasEditor,
-    shownLooseFiles
-  })
-  const { applyExplorerMutation, applyUserMutation } = useIdeFileMutations({
-    workspace,
-    documents,
-    publisher,
-    updateFileReferences: languageService.updateFileReferences,
-    toast
-  })
+  const worldFolders = createWorldFolders(project, toast)
   const creation = createCreation({
     project,
-    projectCommands,
+    config,
     worldFolders,
-    editProjectConfig: config.editProjectConfig,
+    editProjectConfig: configEditor.editProjectConfig,
     publisher,
     fileOpeners,
     toast,
     refreshExplorer,
-    refreshServer: bdsServer.refreshDetails
+    refreshServer: builds.server.bdsServer.refreshDetails
   })
   const extensionProjectFiles = createExtensionFiles({
     project,
-    icon: resolveProjectFileIcon,
+    icon: config.resolveProjectFileIcon,
     publisher,
     files,
     fileOpeners,
     remove: (path, isCurrent) => applyExplorerMutation({ kind: 'delete', path, isCurrent }),
     imported: refreshExplorer
   })
-  const sidebarHostApi = createSidebar({
+
+  // What the user sees: editors, sidebar, agent, menus and the bottom panel
+  provideEditorPreviews(workspace, git, config)
+  const services = createEditorServices({
     project,
+    previews,
+    languageService,
+    refreshGitStatusQuietly,
+    importExternalFile: path =>
+      isOpenedFilePath(path) ? fileIntake.importOpened(path) : vanillaResources.importFile(path),
+    requestSetup: creation.textureSetup.show,
+    withDirtyGuard,
+    onGitWorktreeChanged: files.onGitWorktreeChanged,
+    openSource: path => fileOpeners.openExplorerFileAsText(path, { preview: false })
+  })
+  const sidebarHost = createSidebar({
+    project,
+    requests: sidebarRequests,
     status,
     layout,
     panelLayout,
     languageService,
     previewServices,
+    projectFiles,
     projectCommands,
+    config,
     fileOpeners,
     fileIntake,
     files,
@@ -389,27 +342,71 @@ export function createSession() {
     worldRoots: worldFolders.roots,
     problems: projectDiagnostics.summary,
     extensionHost: extensions,
-    listProjectFiles: projectFileList,
-    setClipboardTarget: actions.setClipboardTarget,
+    setClipboardTarget: sidebarLayout.setClipboardTarget,
     revealPathInEditor: (path, line, column) => editor()?.revealPath(path, line, column),
-    requestClose: payloads => persistence.onRequestCloseMany(payloads),
+    requestClose: closing.request,
     applyMutation: applyUserMutation
   })
-  const agent = connectAgent({
+  const sources = { project, layout, projectCommands, config, targets, featureStudio }
+  const { agent, actions: agentActions } = connectAgent({
     ...sources,
     ready: () => hasProject() && !initialRestore.pending(),
-    sidebarHost: sidebarHostApi.host,
+    sidebarHost,
     languageService,
-    previewServices,
-    setAgentCommands: actions.setAgentCommands
+    projectFiles
+  })
+  const { ideActions, actionContext } = createActions({
+    ...sources,
+    builds,
+    panelLayout,
+    sidebarLayout,
+    sidebarRequests,
+    dialogs,
+    library,
+    worlds,
+    debugging,
+    status,
+    fileIntake,
+    editor,
+    toast,
+    withDirtyGuard,
+    navigation: locations,
+    restartLanguageServer: language.restartLanguageServer,
+    lint: lint.commands,
+    agentActions
+  })
+  const shortcuts = createShortcuts({
+    ideActions,
+    navigation: locations,
+    focusedGroupId: documents.focusedGroupId
+  })
+  connectDesktop({
+    project,
+    guard,
+    git,
+    flushTab: id => editor()?.flushTab(id),
+    disconnect: languageService.disconnect,
+    toast,
+    shortcuts,
+    refreshWorlds: worlds.refresh,
+    updateMobileViewport
+  })
+  const navigation = createNavigation({
+    layout,
+    panelLayout,
+    ideActions,
+    actionContext,
+    gitStatus: git.gitStatus,
+    status
   })
   const output = createOutputPanel({
     workspace,
+    builds,
     targets,
     build,
-    projectCommands,
+    config,
     fileOpeners,
-    sidebarHostApi,
+    sidebarRequests,
     panelLayout,
     scriptDebugger,
     dirtyCount,
@@ -422,11 +419,13 @@ export function createSession() {
     applyLintFix: lint.applyLintFix,
     ...language
   })
-
+  const libraryVisible = createMemo(
+    () => !initialRestore.pending() && (!hasEditor() || panels.activePanel() === 'library')
+  )
   return {
     project,
     guard,
-    persistence,
+    closing,
     shortcuts,
     worlds,
     layout,
@@ -439,29 +438,29 @@ export function createSession() {
     sidebarLayout,
     output,
     agent,
-    files: { intake: fileIntake, conflicts: openedFileServices.conflicts },
+    files: { intake: fileIntake, conflicts: project.openedFileAccess.conflicts },
     shell: {
       panels,
       extensions,
       ideActions,
       actionContext,
       withDirtyGuard,
-      minecraftSync,
-      selectProfile,
+      minecraftSync: targets.minecraftSync,
+      selectProfile: builds.profile.selectProfile,
       initialProjectId,
       hasProject,
       hasEditor,
       dirtyCount,
       restorePhase,
-      buildProfiles: projectCommands.buildProfiles,
-      indentSpaces: projectCommands.indentSpaces,
-      ...config,
-      packIds: () => Object.keys(packRoots()),
+      buildProfiles: config.buildProfiles,
+      indentSpaces: config.indentSpaces,
+      ...configEditor,
+      packIds: () => Object.keys(config.packRoots()),
       openLicenses: files.openLicenses,
       dialogs
     },
     library: { ...library, recovery, visible: libraryVisible },
-    sidebar: { savedGroups: savedTabGroups, host: sidebarHostApi.host },
+    sidebar: { savedGroups: savedTabGroups, host: sidebarHost },
     setEditor,
     editor: createEditor({
       project,
@@ -470,23 +469,23 @@ export function createSession() {
       extensions,
       services,
       previewServices,
-      projectCommands,
+      config,
       projectDocuments,
       languageService,
       fileOpeners,
       files,
       vanillaResources,
       extensionProjectFiles,
-      projectFileList,
-      revealPath: sidebarHostApi.host.revealInExplorer
+      listFiles: projectFiles.listShown,
+      revealPath: sidebarRequests.revealInExplorer
     }),
     runtime: services.runtime,
-    command: commandSources(dialogs, projectCommands, featureTabs, openExplorerFile),
+    command: commandSources(dialogs, projectCommands, config, featureTabs, openExplorerFile),
     featureStudio: featureStudio.pane,
     creation,
-    deviceLink,
-    liveReload,
-    buildMethod,
-    exportDialog: createExportDialog(workspace, projectCommands, worlds)
+    deviceLink: targets.deviceLink,
+    liveReload: targets.liveReload,
+    buildMethod: targets.buildMethod,
+    exportDialog: createExportDialog(workspace, projectCommands, config, worlds)
   }
 }

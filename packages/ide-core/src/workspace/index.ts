@@ -26,7 +26,11 @@ export {
   type HistoryDirection
 } from './resourceTransactions'
 
-export { discardChanges, hasUnsavedResourceChanges } from './workspaceResourceRegistry'
+export {
+  discardChanges,
+  hasUnsavedResourceChangesNow,
+  revisionNow
+} from './workspaceResourceRegistry'
 
 export {
   captureOwnedOperation,

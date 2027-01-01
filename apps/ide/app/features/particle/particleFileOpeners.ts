@@ -54,7 +54,7 @@ async function openParticleEdit(host: FileOpenerHost, request: FileOpenRequest):
     }
     host.placeEditor({ beside: request.beside })
     if (!isCurrent()) return
-    const existing = documents.getByPath(path)
+    const existing = documents.getResource(path)
     documents.openEditorTab(
       createParticleEditTab({
         path,
@@ -73,36 +73,33 @@ async function openParticleEdit(host: FileOpenerHost, request: FileOpenRequest):
 const isParticle = ({ fileType }: { fileType?: string | null }) =>
   supportsParticlePreviewType(fileType)
 
-export const particleFileOpeners: readonly FileOpenerDefinition[] = [
-  {
-    id: 'particle-preview',
-    editorKinds: ['particle-preview'],
-    actionId: 'explorer.particlePreview',
-    label: 'Particle Preview',
-    icon: 'i-lucide-sparkles',
-    supports: isParticle,
-    sourceAction: {
-      id: 'preview.viewParticle',
-      title: 'Preview',
-      category: 'Particle Studio',
-      keywords: ['particle', 'preview']
-    },
-    open: (request, host) => openParticlePreview(host, request)
+export const particlePreviewFileOpener: FileOpenerDefinition = {
+  id: 'particle-preview',
+  actionId: 'explorer.particlePreview',
+  label: 'Particle Preview',
+  icon: 'i-lucide-sparkles',
+  supports: isParticle,
+  sourceAction: {
+    id: 'preview.viewParticle',
+    title: 'Preview',
+    category: 'Particle Studio',
+    keywords: ['particle', 'preview']
   },
-  {
-    id: 'particle-edit',
-    editorKinds: ['particle-edit'],
-    actionId: 'explorer.particleEditor',
-    label: 'Particle Studio',
-    icon: 'i-lucide-sparkles',
-    supports: isParticle,
-    opensByDefault: isParticle,
-    sourceAction: {
-      id: 'particle.edit',
-      title: 'Edit Particle',
-      category: 'Particle Studio',
-      keywords: ['particle', 'edit', 'visual']
-    },
-    open: (request, host) => openParticleEdit(host, request)
-  }
-]
+  open: (request, host) => openParticlePreview(host, request)
+}
+
+export const particleEditFileOpener: FileOpenerDefinition = {
+  id: 'particle-edit',
+  actionId: 'explorer.particleEditor',
+  label: 'Particle Studio',
+  icon: 'i-lucide-sparkles',
+  supports: isParticle,
+  opensByDefault: isParticle,
+  sourceAction: {
+    id: 'particle.edit',
+    title: 'Edit Particle',
+    category: 'Particle Studio',
+    keywords: ['particle', 'edit', 'visual']
+  },
+  open: (request, host) => openParticleEdit(host, request)
+}

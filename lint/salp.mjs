@@ -124,6 +124,49 @@ const noSignalTuple = defineRule({
   }
 })
 
+// `Date.now()` and `performance.now()` read a clock, not shared state.
+const isCurrentValue = node =>
+  node.type === 'CallExpression'
+    ? /[a-z]Now$/.test(node.callee.property?.name ?? node.callee.name)
+    : !node.computed &&
+      node.property.name === 'now' &&
+      !/^(Date|performance)$/.test(node.object.name)
+
+/** Solid runs the first argument of these again when a value that it read changes. */
+const TRACKS =
+  /^(createMemo|createEffect|createRenderEffect|createTrackedEffect|heldWhileHidden|whileShown)$/
+/** Array methods that call their callback before they return. */
+const ITERATES = /^(every|filter|find|findLast|flatMap|forEach|map|reduce|some|toSorted)$/
+
+/** Whether Solid would run the code around `node` again if it read a signal there. */
+const isTracked = node => {
+  for (let at = node; at.parent; at = at.parent) {
+    const { parent } = at
+    if (parent.type === 'JSXExpressionContainer')
+      return !/^(on[A-Z]|ref$)/.test(parent.parent.name?.name)
+    if (!/Function/.test(at.type)) continue
+    if (parent.type !== 'CallExpression') return false
+    if (TRACKS.test(parent.callee.name)) return parent.arguments[0] === at
+    if (!ITERATES.test(parent.callee.property?.name)) return false
+  }
+  return false
+}
+
+// A current value doesn't tell its readers about changes, so the view would keep the old one.
+const noTrackedNow = defineRule({
+  meta: {
+    messages: {
+      now: 'Nothing runs this again when the current value changes. Read the reactive one: `cell.value` instead of `cell.now`, `isDirty(path)` instead of `isDirtyNow(path)`.'
+    }
+  },
+  create(context) {
+    const check = node => {
+      if (isCurrentValue(node) && isTracked(node)) context.report({ node, messageId: 'now' })
+    }
+    return { CallExpression: check, MemberExpression: check }
+  }
+})
+
 const APP = '/apps/ide/app/'
 const SOLID = '/apps/ide/solid/'
 
@@ -188,6 +231,7 @@ export default definePlugin({
     'no-row-spread': noRowSpread,
     'no-signal-tuple': noSignalTuple,
     'no-solid-in-app': noSolidInApp,
-    'no-state-copy': noStateCopy
+    'no-state-copy': noStateCopy,
+    'no-tracked-now': noTrackedNow
   }
 })

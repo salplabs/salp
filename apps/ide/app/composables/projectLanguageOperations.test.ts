@@ -1,3 +1,6 @@
+import { savesText } from '../../test/savedFiles'
+import { createTestProjectWorkspace } from '../../test/projectWorkspace'
+import { createProjectLifetime } from '~/utils/projectOperation'
 import { configuredWorldDirectories } from '@salplabs/ide-runtime/browser/shell'
 import { Text } from '@salplabs/pegea/document'
 import { createSignal } from '@solidjs/signals'
@@ -30,17 +33,17 @@ function harness() {
     },
     session: { applyChanges: vi.fn(async () => ({ revision: 5 })) }
   } as unknown as OpenedProject
-  const [project, setProject] = createSignal<OpenedProject | null>(first)
+  const workspace = createTestProjectWorkspace<OpenedProject | null>(first)
   const documents = createIdeDocuments()
   const notify = vi.fn(async () => {})
   const callbacks = createProjectLanguageOperations({
-    project,
+    lifetime: createProjectLifetime(workspace, documents),
     documents,
     captureFileChangeNotifications: () => notify,
     rename: vi.fn(async () => {})
   })
-  const owner = { project: first, isCurrent: () => project() === first }
-  return { first, setProject, documents, callbacks, owner, notify }
+  const owner = { project: first, isCurrent: () => workspace.projectNow() === first }
+  return { first, setProject: workspace.select, documents, callbacks, owner, notify }
 }
 
 /** Reads a file for an edit, which takes until the returned function is called. */
@@ -58,7 +61,7 @@ async function afterRename() {
   try {
     const host = documents.activation.tabHost
     host.configureRegistry(createEditorDefinitionRegistry())
-    documents.resources.bindServices({ saveText })
+    documents.resources.bindServices({ saveText: savesText(saveText) })
     const paths = ['en_US.lang', 'de_DE.lang'] as const
     for (const path of paths) {
       const { tab } = documents.open({ path, content: 'old=value\r\n', preview: false })
@@ -133,7 +136,7 @@ it('saves a closed file after typing in its peer drops their shared redo step', 
     await documents.saveAll()
     expect(saveText).toHaveBeenCalledWith(paths[1], 'old=value\r\n')
     expect(documents.getResource(paths[1])).toBeUndefined()
-    expect(documents.hasUnsavedChanges()).toBe(false)
+    expect(documents.hasUnsavedChangesNow()).toBe(false)
   } finally {
     await f.dispose()
   }
@@ -151,18 +154,18 @@ it('asks before quitting with a closed draft, then releases it on project switch
     const [, writeRequest] = createSignal<DirtyGuardRequest | null>(null)
     const guard = useDirtyWorkspaceGuard({
       dirtyCount: documents.dirtyCount,
-      hasUnsavedChanges: documents.hasUnsavedChanges,
+      hasUnsavedChangesNow: documents.hasUnsavedChangesNow,
       writeRequest
     })
     const quitting = guard.confirmLeave('Quit Salp IDE')
-    expect(guard.currentRequest()?.title).toBe('Quit Salp IDE')
-    guard.currentRequest()!.resolve('cancel')
+    expect(guard.requestNow()?.title).toBe('Quit Salp IDE')
+    guard.requestNow()!.resolve('cancel')
     expect(await quitting).toBe(false)
     expect(dispose).not.toHaveBeenCalled()
     await documents.disposeActivation({ id: 'next', fs: {} })
     expect(dispose).toHaveBeenCalledOnce()
     expect(documents.resources.list()).toEqual([])
-    expect(documents.hasUnsavedChanges()).toBe(false)
+    expect(documents.hasUnsavedChangesNow()).toBe(false)
   } finally {
     await f.dispose()
   }
@@ -177,7 +180,7 @@ it('frees a reopened draft when its last tab closes with Don’t save', async ()
     const { tab } = documents.open({ path: paths[1], content: 'new=value\r\n', preview: false })
     host.acquire(tab)
     expect(host.dirtyCloseFiles([tab.id])).toEqual([paths[1]])
-    expect(await host.discard(tab.id)).toBe(true)
+    expect(await host.discardTabs([tab.id])).toBe(true)
     documents.closeTab(tab.id)
     await host.close(tab.id)
     expect(documents.getResource(paths[1])).toBeUndefined()
@@ -256,7 +259,7 @@ it('does not open a file for an edit in a replacement project with the same id',
   f.setProject(() => ({ ...f.first }))
   finish('{"old":true}')
   expect(await pending).toBeNull()
-  expect(f.documents.getByPath('BP/a.json')).toBeUndefined()
+  expect(f.documents.getResource('BP/a.json')).toBeUndefined()
 })
 
 it('does not open a file for an edit once the documents are gone', async () => {
@@ -265,7 +268,7 @@ it('does not open a file for an edit once the documents are gone', async () => {
   await f.documents.dispose()
   finish('{}')
   expect(await pending).toBeNull()
-  expect(f.documents.getByPath('BP/a.json')).toBeUndefined()
+  expect(f.documents.getResource('BP/a.json')).toBeUndefined()
 })
 
 it('hands an edit the document that was opened while the file was read', async () => {
@@ -389,7 +392,7 @@ it('releases clean peek resources and retains a dirty one with its history befor
     shared.release()
     expect(documents.groupStore.listTabs()).toHaveLength(0)
     clean.release()
-    expect(documents.getByPath(path)).toBeUndefined()
+    expect(documents.getResource(path)).toBeUndefined()
     const changed = callbacks.acquirePeek!(path, '{}', owner)!
     changed.document.edit({ changes: [{ from: 1, to: 1, insert: Text.of('"x":1') }] })
     changed.retainUnsaved()

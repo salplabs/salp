@@ -140,7 +140,7 @@ export function createTabMenu(
           color: icon.color,
           added: true,
           current: item.id === props.group.activeTabId,
-          dirty: props.tabHost.readDirty(item.id)
+          dirty: props.tabHost.isDirty(item.id)
         }
       ]
     })

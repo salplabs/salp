@@ -1,3 +1,4 @@
+import { savesText, savesWith } from '../../../test/savedFiles'
 import { describe, expect, it, vi } from 'vitest'
 import { createEffect, flush, onSettled, onCleanup } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
@@ -56,7 +57,7 @@ describe('EditorResourceRegistry', () => {
       const independent = createDocumentResource({
         identity: 'independent',
         path: 'a.json',
-        save
+        save: savesWith(save)
       })
       await independent.load('old', true)
       await independent.commit('saved', { allowInvalid: true })
@@ -206,7 +207,7 @@ describe('the document of a file', () => {
   it('moves with its file, and a new file at the old path gets its own', async () => {
     const saved: string[][] = []
     const store = new EditorResourceRegistry({
-      saveText: async (path, source) => void saved.push([path, source])
+      saveText: savesText(async (path, source) => void saved.push([path, source]))
     })
     const original = store.acquireDocument('old/a.ts', { initialSource: 'original' })
     const moved = original.resource
@@ -237,10 +238,10 @@ describe('the document of a file', () => {
 
   it('keeps the services that it was opened with', async () => {
     const save = vi.fn(async () => {})
-    const store = new EditorResourceRegistry({ saveText: save })
+    const store = new EditorResourceRegistry({ saveText: savesText(save) })
     const { resource, release } = store.acquireDocument('a.txt', { initialSource: 'a' })
     store.retireServices()
-    store.bindServices({ saveText: vi.fn() })
+    store.bindServices({ saveText: savesText(vi.fn()) })
     await resource.commit('b')
     await resource.save()
     expect(save).toHaveBeenCalledExactlyOnceWith('a.txt', 'b')
@@ -251,7 +252,7 @@ describe('the document of a file', () => {
     const saveText = vi.fn(async () => {})
     const store = new EditorResourceRegistry()
     const { resource, release } = store.acquireDocument('a.txt', { initialSource: 'a' })
-    store.bindServices({ saveText })
+    store.bindServices({ saveText: savesText(saveText) })
     await resource.commit('b')
     await resource.save()
     expect(saveText).toHaveBeenCalledExactlyOnceWith('a.txt', 'b')
@@ -326,11 +327,11 @@ it('refuses to save a file that changed on disk, until the user has chosen', asy
       identity: path,
       path,
       initialSource: '{}',
-      save
+      save: savesWith(save)
     })
   )
   await resource.commit('{"mine":true}')
-  resource.detectDiskConflict!('{"theirs":true}')
+  await resource.applyExternal('{"theirs":true}')
   await expect(registry.save()).rejects.toThrow('conflict')
   expect(save).not.toHaveBeenCalled()
   await resource.resolveConflict(false)

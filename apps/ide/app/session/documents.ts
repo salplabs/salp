@@ -1,14 +1,14 @@
 import { createMemo, setContext } from '@solidjs/signals'
 import { requestFeatureView } from '@salplabs/ide-runtime/browser/shell'
-import type { IdeDocuments } from '~/composables/useIdeDocuments'
 import type { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
-import type { useIdePreviewServices } from '~/composables/useIdePreviewServices'
+import type { PreviewServices } from '~/composables/useIdePreviewServices'
+import type { ProjectFiles } from '~/composables/useProjectFiles'
 import { useIdeProjectCommands } from '~/composables/useIdeProjectCommands'
+import type { ProjectConfig } from '~/composables/useProjectConfig'
 import type { useLanguageService } from '~/composables/useLanguageService'
-import type { useProjectWorkspace } from '~/composables/useProjectWorkspace'
 import { preferenceSnapshot } from '~/utils/idePreferences'
 import type { NotificationSink } from '~/utils/notifications'
-import { captureProjectOperation, StaleProjectOperation } from '~/utils/projectOperation'
+import { StaleProjectOperation, type ProjectOperation } from '~/utils/projectOperation'
 import { FeatureTabProjectKey, useFeatureTabProject } from '~/workbench/editor/featureTabProject'
 import { useExplorerFeatureGroups } from '~/workbench/editor/useExplorerFeatureGroups'
 import { SavedTabGroupsKey, useSavedTabGroups } from '~/workbench/editor/useSavedTabGroups'
@@ -16,58 +16,48 @@ import { projectSavedTabGroupIo } from '~/workbench/editor/projectSavedTabGroups
 import { viewMatchesEditor } from '~/workbench/editor/featureViewMembership'
 import { prepareSavedTabView, openTabGroupView } from '~/workbench/editor/savedTabViews'
 import { normalizeDocumentPath, sameDocumentPath } from '~/workbench/editor/documentIdentity'
-import type { createBuild } from './build'
+import type { Build } from './build'
 import type { Project } from './project'
-
-type Workspace = ReturnType<typeof useProjectWorkspace>
 
 export function createFeatureTabs(options: {
   project: Project
   languageService: ReturnType<typeof useLanguageService>
-  previewServices: ReturnType<typeof useIdePreviewServices>
-  build: ReturnType<typeof createBuild>['build']
+  previewServices: PreviewServices
+  projectFiles: ProjectFiles
+  build: Build['build']
   projectCommands: ReturnType<typeof useIdeProjectCommands>
+  config: ProjectConfig
   fileOpeners: ReturnType<typeof useIdeFileOpeners>
   showEditor(): void
   toast: NotificationSink
 }) {
-  const { workspace, documents } = options.project
-  const { languageService, previewServices, build, projectCommands, fileOpeners, toast } = options
-  let featureCommandOwner: {
-    opened: NonNullable<ReturnType<typeof workspace.currentProject>>
-    session: unknown
-    connection: object
-    controller: typeof documents.controller
-  } | null = null
-  function currentFeatureOwner() {
-    const opened = workspace.currentProject(),
-      index = languageService.captureIndex(),
-      controller = documents.controller
-    if (!opened || !index) {
-      featureCommandOwner = null
-      return null
+  const { workspace, documents, lifetime } = options.project
+  const {
+    languageService,
+    previewServices,
+    projectFiles,
+    build,
+    projectCommands,
+    config,
+    fileOpeners,
+    toast
+  } = options
+  let featureOwner: { operation: ProjectOperation; connection: object } | null = null
+  function captureFeatureOwner() {
+    const index = languageService.captureIndex()
+    if (!index) return (featureOwner = null)
+    if (!featureOwner?.operation.isCurrent() || featureOwner.connection !== index.connection) {
+      const operation = lifetime.capture()
+      featureOwner = operation && { operation, connection: index.connection }
     }
-    if (
-      !featureCommandOwner ||
-      featureCommandOwner.opened !== opened ||
-      featureCommandOwner.connection !== index.connection ||
-      featureCommandOwner.controller !== controller
-    ) {
-      featureCommandOwner = {
-        opened,
-        session: opened.session,
-        connection: index.connection,
-        controller
-      }
-    }
-    return featureCommandOwner
+    return featureOwner
   }
   const featureTabOwner = createMemo(() => {
     workspace.project()
     languageService.connection()
     languageService.indexReady()
     documents.activationRevision()
-    return currentFeatureOwner()
+    return captureFeatureOwner()
   })
   const featureRevision = (index: number, preview: number, buildTime: number | null) =>
     JSON.stringify([index, preview, buildTime, documents.controller.storageRevision])
@@ -76,31 +66,25 @@ export function createFeatureTabs(options: {
     revision: () =>
       featureRevision(
         languageService.indexRevision(),
-        previewServices.projectIndexRevision(),
+        projectFiles.revision(),
         build.state().finishedAt
       ),
     captureRequest: () => {
-      const owner = currentFeatureOwner(),
+      const owner = captureFeatureOwner(),
         index = languageService.captureIndex()
       if (!owner || !index) return null
-      const currentRevision = () =>
-        featureRevision(
-          index.revision,
-          previewServices.currentIndexRevision(),
-          build.snapshot().finishedAt
-        )
-      const revision = currentRevision()
-      const operation = captureProjectOperation(
-        workspace.currentProject,
-        documents,
-        () => index.isCurrent() && currentFeatureOwner() === owner && currentRevision() === revision
+      const revisionNow = () =>
+        featureRevision(index.revision, projectFiles.revisionNow(), build.snapshot().finishedAt)
+      const revision = revisionNow()
+      const operation = lifetime.capture(
+        () => index.isCurrent() && captureFeatureOwner() === owner && revisionNow() === revision
       )
       return operation ? { owner, revision, isCurrent: operation.isCurrent } : null
     },
     ready: () => languageService.indexReady(),
     indexError: () => languageService.indexError(),
     importsState: () => previewServices.featureImportsState(),
-    packRoots: projectCommands.packRoots,
+    packRoots: config.packRoots,
     listGroups: () => previewServices.requestFeatureGroups(),
     loadFeatureView: requestFeatureView,
     files: projectCommands.commandFiles,
@@ -113,13 +97,11 @@ export function createFeatureTabs(options: {
     editors: fileOpeners.fileEditorChoices,
     beginNavigation: fileOpeners.beginForegroundOpen,
     openFile: async (path, groupId, isCurrent = () => true, relatedPaths, scope) => {
-      const owner = currentFeatureOwner()
+      const owner = captureFeatureOwner()
       const group = documents.groupStore.getGroup(groupId)
-      const operation = captureProjectOperation(
-        workspace.currentProject,
-        documents,
+      const operation = lifetime.capture(
         () =>
-          currentFeatureOwner() === owner &&
+          captureFeatureOwner() === owner &&
           documents.groupStore.getGroup(groupId) === group &&
           isCurrent()
       )
@@ -193,7 +175,7 @@ export function createFeatureTabs(options: {
   const explorerFeatureGroups = useExplorerFeatureGroups({
     project: featureTabProject,
     documents,
-    currentProject: workspace.currentProject,
+    lifetime,
     showEditor: options.showEditor,
     reportError: (description, retry) => {
       toast.add({
@@ -215,59 +197,30 @@ export function createFeatureTabs(options: {
 }
 
 export function createSavedGroups(options: {
-  workspace: Pick<Workspace, 'project' | 'currentProject' | 'subscribeProjectChange'>
-  documents: IdeDocuments
+  project: Pick<Project, 'workspace' | 'documents' | 'lifetime'>
   syncMode(): 'manual' | 'live'
   refreshGitStatus(): Promise<unknown>
 }) {
-  const { workspace, documents } = options
-  let savedGroupOwner: {
-    project: NonNullable<ReturnType<typeof workspace.currentProject>>
-    controller: typeof documents.controller
-    operation: NonNullable<ReturnType<typeof captureProjectOperation>>
-  } | null = null
-  const currentSavedGroupOwner = () => {
-    const project = workspace.currentProject(),
-      controller = documents.controller
-    if (!project) return null
-    if (
-      savedGroupOwner?.project === project &&
-      savedGroupOwner.controller === controller &&
-      savedGroupOwner.operation.isCurrent()
-    )
-      return savedGroupOwner
-    const operation = captureProjectOperation(workspace.currentProject, documents)
-    return (savedGroupOwner = operation ? { project, controller, operation } : null)
-  }
+  const { workspace, documents, lifetime } = options.project
+  let owner: ProjectOperation | null = null
+  const captureOwner = () => (owner = owner?.isCurrent() ? owner : lifetime.capture())
   const savedTabGroupOwner = createMemo(() => {
     workspace.project()
     documents.activationRevision()
-    return currentSavedGroupOwner()
+    return captureOwner()
   })
   const savedTabGroups = useSavedTabGroups({
     owner: savedTabGroupOwner,
-    currentOwner: currentSavedGroupOwner,
-    subscribeOwnerChange(listener) {
-      const stopProject = workspace.subscribeProjectChange(listener),
-        stopActivation = documents.subscribeActivation(listener)
-      return () => {
-        stopProject()
-        stopActivation()
-      }
-    },
-    currentSyncMode: () => preferenceSnapshot().savedTabGroupSync,
-    projectKey: () => workspace.currentProject()?.locationKey ?? null,
+    ownerNow: captureOwner,
+    subscribeOwnerChange: lifetime.onEnd,
+    syncModeNow: () => preferenceSnapshot().savedTabGroupSync,
+    projectKey: () => workspace.projectNow()?.locationKey ?? null,
     syncMode: options.syncMode,
     documents,
     io: () => {
-      const owner = currentSavedGroupOwner()
-      const operation = captureProjectOperation(
-        workspace.currentProject,
-        documents,
-        () => currentSavedGroupOwner() === owner
-      )
-      if (!owner || !operation) return null
-      return projectSavedTabGroupIo(operation, options.refreshGitStatus)
+      const owner = captureOwner()
+      const operation = lifetime.capture(() => captureOwner() === owner)
+      return operation && projectSavedTabGroupIo(operation, options.refreshGitStatus)
     },
     prepareView: (view, isCurrent, usedTabIds, savedGroupId) => {
       const project = workspace.project()
@@ -281,36 +234,36 @@ export function createSavedGroups(options: {
 }
 
 export function createProjectCommands(
+  project: Project,
   options: Pick<
     Parameters<typeof useIdeProjectCommands>[0],
-    | 'workspace'
-    | 'documents'
     | 'languageService'
+    | 'buildProfiles'
     | 'editor'
     | 'toast'
     | 'commandBarOpen'
     | 'activeFilePath'
     | 'openExplorerFile'
   >,
-  { build, exportStatus }: ReturnType<typeof createBuild>,
-  previewServices: ReturnType<typeof useIdePreviewServices>
+  { build, exportStatus }: Build,
+  projectFiles: ProjectFiles
 ) {
-  const { workspace, documents } = options
+  const { workspace, documents, lifetime } = project
   return useIdeProjectCommands({
     ...options,
-    markProjectIndexDirty: previewServices.publisher.markProjectIndexDirty,
+    workspace,
+    documents,
+    lifetime,
+    markProjectIndexDirty: projectFiles.publisher.markProjectIndexDirty,
     beforeExport: async () => {
-      const operation = captureProjectOperation(workspace.currentProject, documents)
+      const operation = lifetime.capture()
       if (!operation) throw new StaleProjectOperation()
       if (build.isBuilding())
         throw new Error('Wait for the current build to finish before exporting.')
       await operation.run(() => operation.controller.waitForWrites())
     },
     exportSourceRevision: () => documents.controller.storageRevision,
-    exportStarted: exportStatus.start,
-    listProjectFiles: opened => {
-      if (!opened) return Promise.resolve([])
-      return previewServices.listProjectFilesCached(opened)
-    }
+    exportStatus,
+    listProjectFiles: projectFiles.list
   })
 }

@@ -3,10 +3,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { TabHost } from '~/workbench/editor/tabHost'
-import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
-import { workbenchEditorDefinitions } from '~/workbench/editor/builtinEditorDefinitions'
+import {
+  createEditorDefinitionRegistry,
+  workbenchSessionDefinitions
+} from '../../../test/editorRegistry'
 import { openTabGroupView } from '~/workbench/editor/savedTabViews'
-import { textureEditorDefinitions } from './textureEditorDefinitions'
+import { textureSessionDefinition } from './textureSessionDefinition'
 import { createTextureTab } from './textureContracts'
 
 const cleanups: Array<() => Promise<void>> = []
@@ -18,8 +20,8 @@ function setup() {
   const documents = useIdeWorkspace([], {
     tabHost: new TabHost({
       registry: createEditorDefinitionRegistry([
-        ...workbenchEditorDefinitions,
-        ...textureEditorDefinitions
+        ...workbenchSessionDefinitions,
+        textureSessionDefinition
       ])
     })
   })

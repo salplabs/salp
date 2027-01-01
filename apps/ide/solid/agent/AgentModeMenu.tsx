@@ -56,7 +56,7 @@ export function AgentModeMenu(props: { threadId: string; mode: AgentThreadMode }
         value={props.mode}
         options={MODES}
         onValueChange={value => {
-          ui.agent.setMode(props.threadId, value as AgentThreadMode)
+          ui.agent.actions.setMode(props.threadId, value as AgentThreadMode)
           setOpen(false)
         }}
       />

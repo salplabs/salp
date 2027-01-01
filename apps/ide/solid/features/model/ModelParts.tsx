@@ -783,7 +783,11 @@ const entityDescription = (preview: ModelPreviewController) => {
 }
 
 /** The Parts panel's header: the entity (or bare geometry) and its file. */
-export function ModelPartsTitle(props: { api: ModelController; preview: ModelPreviewController }) {
+export function ModelPartsTitle(props: {
+  api: ModelController
+  preview: ModelPreviewController
+  isUnsaved: boolean
+}) {
   const exposed = () => props.preview.exposed
   const description = () => entityDescription(props.preview)
   // A block names itself; its file is the one the studio opened.
@@ -815,7 +819,7 @@ export function ModelPartsTitle(props: { api: ModelController; preview: ModelPre
       subtitle={subtitle()}
       hint={owner() ?? undefined}
       status={
-        <Show when={props.api.exposed.hasPendingEdits()}>
+        <Show when={props.isUnsaved}>
           <Badge shape="dot" tone="warning" aria-label="Unsaved changes" />
         </Show>
       }

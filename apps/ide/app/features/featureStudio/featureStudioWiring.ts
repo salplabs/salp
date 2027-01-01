@@ -86,7 +86,7 @@ export function useFeatureStudioWiring(
 
   /** The pins store of the current project activation: one write queue per activation. */
   let pinScope: {
-    project: NonNullable<ReturnType<typeof options.workspace.currentProject>>
+    project: NonNullable<ReturnType<typeof options.workspace.projectNow>>
     controller: typeof documents.controller
     operation: NonNullable<ReturnType<typeof captureProjectOperation>>
     store: ReturnType<typeof createFeaturePinStore>
@@ -97,7 +97,7 @@ export function useFeatureStudioWiring(
    * cross projects.
    */
   function pinStore(projectId: string) {
-    const opened = options.workspace.currentProject()
+    const opened = options.workspace.projectNow()
     if (opened?.id !== projectId)
       throw new Error('The project changed. Its pinned features were not touched.')
     const controller = documents.controller
@@ -107,7 +107,7 @@ export function useFeatureStudioWiring(
       pinScope.operation.isCurrent()
     )
       return pinScope.store
-    const operation = captureProjectOperation(options.workspace.currentProject, documents)
+    const operation = captureProjectOperation(options.workspace.projectNow, documents)
     if (!operation) throw new Error('The project is not ready for pinned features yet.')
     const io = projectMetadataIo(
       operation,
@@ -127,7 +127,7 @@ export function useFeatureStudioWiring(
 
   const duplicate = createFeatureDuplicate({
     project: options.workspace.project,
-    capture: () => captureProjectOperation(options.workspace.currentProject, documents),
+    capture: () => captureProjectOperation(options.workspace.projectNow, documents),
     fileType: options.fileType,
     planner: studio.planner,
     duplicate: studio.duplicate,
@@ -153,7 +153,7 @@ export function useFeatureStudioWiring(
       indexRevision: options.indexRevision ?? (() => 0),
       listFiles: options.listFiles,
       fileType: options.fileType,
-      project: options.workspace.currentProject,
+      project: options.workspace.projectNow,
       packRoots: options.packRoots,
       pins
     }

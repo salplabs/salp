@@ -9,13 +9,13 @@ mod cell;
 mod files;
 mod workspace;
 
-use crate::derived::Effect;
+use crate::derived::{Derive, Fact};
+use crate::facts::{Builds, JigsawFiles, Mentions, Rows, SchemaContexts, Settings};
 use crate::file_facts;
 use crate::index_facts::indexing_catalog;
 use crate::jigsaw_assembly::JigsawTemplate;
 use crate::name_words::NameWords;
 use crate::pack_spider::SharedLightningEntry;
-use crate::reads::{narrowed, TEXTS};
 use crate::{BedrockProjectIndex, PackRoots};
 use files::{FileTable, Node};
 use salp_bedrock_catalog::FileClassification;
@@ -361,7 +361,7 @@ pub fn lang_analysis(db: &IndexDatabase, file: SourceFile) -> &Arc<crate::LangDo
 }
 
 /// The names `file`'s text writes.
-fn name_words(db: &IndexDatabase, file: SourceFile) -> &Arc<NameWords> {
+pub(crate) fn name_words(db: &IndexDatabase, file: SourceFile) -> &Arc<NameWords> {
     let read = || Arc::new(NameWords::of(file_facts::text(db, file)));
     db.node(file).words.get_or_init(read)
 }
@@ -388,7 +388,7 @@ pub fn warm_index_stage(db: &IndexDatabase, workspace: IndexWorkspace, stage: us
 /// The project index. An edit that changes nothing other files read keeps
 /// the same allocation.
 pub fn index_snapshot(db: &IndexDatabase, workspace: IndexWorkspace) -> &Arc<BedrockProjectIndex> {
-    workspace.state(db).index(db)
+    workspace.state(db).fact(db)
 }
 
 /// Whether the project has behavior pack scripts, which can name files and
@@ -399,34 +399,30 @@ pub fn project_has_scripts(db: &IndexDatabase, workspace: IndexWorkspace) -> boo
     workspace.state(db).facts.has_scripts()
 }
 
-fn member_kind(db: &IndexDatabase, state: &workspace::State, path: &str) -> String {
-    match state.file(db, path) {
-        Some(file) => file_definition(db, file, state.roots())
-            .unwrap_or("file")
-            .to_owned(),
-        None => crate::pack_spider::classify_member_kind(path),
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FeatureGroups {
     pub groups: Vec<crate::FeatureGroup>,
 }
 
-pub fn pack_feature_groups(db: &IndexDatabase, workspace: IndexWorkspace) -> &FeatureGroups {
-    let state = workspace.state(db);
-    state.facts.derived.feature_groups.get_or_init(|| {
-        Arc::new(FeatureGroups {
+impl Derive for FeatureGroups {
+    type From<'a> = (Rows<'a>, Fact<'a, crate::PackSpiderGraph>);
+
+    fn derive((rows, graph): Self::From<'_>) -> Self {
+        Self {
             groups: crate::pack_spider::feature_groups_with_graph_and_classification(
-                &state.facts.store,
-                pack_spider_graph(state),
+                rows.store(),
+                graph.get(),
                 &indexing_catalog()
                     .map(|catalog| catalog.pack_spider_seed_types())
                     .unwrap_or_default(),
-                &|path| member_kind(db, state, path),
+                &|path| rows.member_kind(path),
             ),
-        })
-    })
+        }
+    }
+}
+
+pub fn pack_feature_groups(db: &IndexDatabase, workspace: IndexWorkspace) -> &FeatureGroups {
+    workspace.state(db).fact::<FeatureGroups>(db)
 }
 
 pub fn pack_feature_group(
@@ -438,9 +434,9 @@ pub fn pack_feature_group(
     FeatureGroups {
         groups: vec![
             crate::pack_spider::feature_group_for_path_with_classification(
-                &**state.facts.store,
+                &*state.facts.store,
                 path,
-                &|path| member_kind(db, state, path),
+                &|path| state.pack(db).member_kind(path),
             ),
         ],
     }
@@ -462,34 +458,34 @@ impl PartialEq for JigsawPackView {
     }
 }
 impl Eq for JigsawPackView {}
-pub(crate) fn jigsaw_pack(db: &IndexDatabase, workspace: IndexWorkspace) -> &JigsawPackView {
-    let state = workspace.state(db);
-    state.facts.derived.jigsaw.get_or_init(|| {
-        let roots = state.roots();
-        let typed = state
-            .files()
-            .iter()
-            .map(|file| (file.path(db).clone(), file_definition(db, *file, roots)));
+
+impl Derive for JigsawPackView {
+    type From<'a> = (&'a PackRoots, JigsawFiles<'a>);
+
+    fn derive((roots, files): Self::From<'_>) -> Self {
+        let typed = files.kinds().map(|(path, kind)| (path.to_owned(), kind));
         let behavior_pack = roots.behavior_pack.as_deref().unwrap_or_default();
         let pack = crate::JigsawPackIndex::from_typed_files(roots, behavior_pack, typed, |path| {
-            let file = state.file(db, path).ok_or_else(String::new)?;
-            let read = || file_facts::json(db, file);
-            let document = narrowed(TEXTS, Effect::Jigsaw.bit(), read);
+            let document = files.document(path).ok_or_else(String::new)?;
             // Like `JsonDocument::parse_tolerant`, so a broken source is
             // reported instead of indexed from its recovered parts.
             if !document.is_tolerant() {
                 return Err(
-                    salp_json::JsonParseError::from_document(document, Some(path))
+                    salp_json::JsonParseError::from_document(&document, Some(path))
                         .map(|error| error.to_string())
                         .unwrap_or_default(),
                 );
             }
-            Ok(Arc::clone(document))
+            Ok(document)
         });
-        Arc::new(JigsawPackView {
+        Self {
             pack: pack.map(Arc::new),
-        })
-    })
+        }
+    }
+}
+
+pub(crate) fn jigsaw_pack(db: &IndexDatabase, workspace: IndexWorkspace) -> &JigsawPackView {
+    workspace.state(db).fact::<JigsawPackView>(db)
 }
 
 /// One structure template, decoded once per revision of its bytes.
@@ -580,53 +576,60 @@ pub fn jigsaw_preview_sources(
 }
 
 /// PackSpider's one-hop edges, for feature groups and the reference graph.
-fn pack_spider_graph(state: &workspace::State) -> &Arc<crate::PackSpiderGraph> {
-    let graph = &state.facts.derived.graph;
-    graph.get_or_init(|| Arc::new(crate::PackSpiderGraph::build(&state.facts.store)))
+impl Derive for crate::PackSpiderGraph {
+    type From<'a> = Rows<'a>;
+
+    fn derive(rows: Self::From<'_>) -> Self {
+        Self::build(rows.store())
+    }
 }
 
 /// Who uses each file and what it uses.
-pub(crate) fn pack_reference_graph(
-    db: &IndexDatabase,
-    workspace: IndexWorkspace,
-) -> &Arc<crate::ReferenceGraph> {
-    let state = workspace.state(db);
-    state.facts.derived.references.get_or_init(|| {
-        Arc::new(crate::ReferenceGraph::new(
-            &state.facts.store,
-            Arc::clone(pack_spider_graph(state)),
-        ))
-    })
+impl Derive for crate::ReferenceGraph {
+    type From<'a> = (Rows<'a>, Fact<'a, crate::PackSpiderGraph>);
+
+    fn derive((rows, graph): Self::From<'_>) -> Self {
+        Self::new(rows.store(), Arc::clone(graph.get()))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct UnusedFilesView {
     pub files: Vec<crate::UnusedFile>,
 }
+
+impl Derive for UnusedFilesView {
+    type From<'a> = (
+        &'a PackRoots,
+        Rows<'a>,
+        Settings<'a>,
+        Builds<'a>,
+        Mentions<'a>,
+        Fact<'a, crate::ReferenceGraph>,
+    );
+
+    fn derive((roots, rows, settings, builds, mentions, graph): Self::From<'_>) -> Self {
+        if builds.unbuilt().may_use(None) {
+            return Self { files: Vec::new() };
+        }
+        let files = rows.kinds().filter_map(|(path, kind)| Some((path, kind?)));
+        let mut files = crate::unused_files::unused_files(
+            files,
+            rows.store(),
+            graph.get(),
+            roots,
+            mentions.counts(),
+            settings.keep(),
+        );
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        Self { files }
+    }
+}
+
 /// Project files nothing is known to use; see [`crate::unused_files`]. None
 /// while a build may still add uses: any kind of file can name some asset.
 pub fn pack_unused_files(db: &IndexDatabase, workspace: IndexWorkspace) -> &UnusedFilesView {
-    let state = workspace.state(db);
-    state.facts.derived.unused_files.get_or_init(|| {
-        if state.facts.unbuilt(&state.pack(db)).may_use(None) {
-            return Arc::new(UnusedFilesView { files: Vec::new() });
-        }
-        let roots = state.roots();
-        let files = state
-            .files()
-            .iter()
-            .filter_map(|file| Some((file.path(db).as_str(), file_definition(db, *file, roots)?)));
-        let mut files = crate::unused_files::unused_files(
-            files,
-            &state.facts.store,
-            pack_reference_graph(db, workspace),
-            roots,
-            state.facts.mentions(&state.pack(db)),
-            state.keep(),
-        );
-        files.sort_by(|a, b| a.path.cmp(&b.path));
-        Arc::new(UnusedFilesView { files })
-    })
+    workspace.state(db).fact::<UnusedFilesView>(db)
 }
 
 pub fn pack_file_references(
@@ -636,7 +639,7 @@ pub fn pack_file_references(
 ) -> crate::FileReferences {
     let state = workspace.state(db);
     crate::reference_graph::single_file_references(&state.facts.store, path, &|path| {
-        member_kind(db, state, path)
+        state.pack(db).member_kind(path)
     })
 }
 
@@ -677,7 +680,7 @@ struct Answers<'db> {
 }
 impl Answers<'_> {
     fn layers(&self) -> crate::Layers<'_> {
-        crate::Layers::project(self.workspace.state(self.db).layer(self.db), self)
+        crate::Layers::project(self.workspace.state(self.db).fact(self.db), self)
     }
 }
 impl crate::layers::TrackedQueries for Answers<'_> {
@@ -700,7 +703,7 @@ pub struct PackLayerView {
 /// under it.
 pub fn pack_layer(db: &IndexDatabase, workspace: IndexWorkspace) -> PackLayerView {
     PackLayerView {
-        layer: workspace.state(db).layer(db).clone(),
+        layer: crate::PackLayer::clone(workspace.state(db).fact(db)),
     }
 }
 
@@ -759,9 +762,7 @@ pub fn file_definition(
     file: SourceFile,
     roots: &PackRoots,
 ) -> Option<&'static str> {
-    // A file that becomes another kind counts as changed for every fact.
-    let json = || narrowed(TEXTS, 0, || file_facts::json(db, file));
-    file_facts::kind_with(file.path(db), roots, json)
+    file_facts::kind_with(file.path(db), roots, || file_facts::json(db, file))
 }
 
 /// A schema context, compared by identity. An edit that changes none of what
@@ -778,8 +779,8 @@ impl PartialEq for SchemaContextView {
 impl Eq for SchemaContextView {}
 
 pub fn schema_context(db: &IndexDatabase, workspace: IndexWorkspace) -> &SchemaContextView {
-    let state = workspace.state(db);
-    &state.facts.schema_contexts(&state.pack(db)).project
+    let contexts: &SchemaContexts = workspace.state(db).fact(db);
+    &contexts.project
 }
 
 /// A context of one active file with everything it was made from. Comparing
@@ -874,7 +875,7 @@ pub fn active_schema_context(
     active: SourceFile,
 ) -> SchemaContextView {
     let state = workspace.state(db);
-    let contexts = state.facts.schema_contexts(&state.pack(db));
+    let contexts: &SchemaContexts = state.fact(db);
     let base = &contexts.project.context;
     // The active file's build output holds what its transforms (`@import`,
     // `@extend`) added. Its facts join the authored ones, which stay current

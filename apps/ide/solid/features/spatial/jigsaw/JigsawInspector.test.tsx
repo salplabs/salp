@@ -3,6 +3,7 @@ import { screen } from '@testing-library/dom'
 import { flush, OBSERVE } from 'solid-js'
 import { expect, it, vi } from 'vitest'
 import { JigsawInspector } from './JigsawInspector'
+import { JigsawPartsTitle } from './JigsawPanels'
 import { inspectorFixture } from './inspectorFixture'
 import { connectorName, keepSelection } from './inspectorModel'
 
@@ -17,9 +18,9 @@ it('edits structure drafts once through canonical file history, preserves DOM an
     input.focus()
     fireEvent.input(input, { target: { value: '9' } })
     flush()
-    expect(f.files.hasUnsavedChanges()).toBe(false)
+    expect(f.files.hasUnsavedChangesNow()).toBe(false)
     fireEvent.keyDown(input, { key: 'Enter' })
-    await waitFor(() => expect(f.files.hasUnsavedChanges()).toBe(true))
+    await waitFor(() => expect(f.files.hasUnsavedChangesNow()).toBe(true))
     flush()
     expect(JSON.parse(f.source(f.structurePath))['minecraft:jigsaw'].max_depth).toBe(9)
     expect(f.files.history.undoSize).toBe(1)
@@ -360,6 +361,26 @@ it('removes both biomes in a row, also before the graph follows', async () => {
     fireEvent.click(view.getByRole('button', { name: 'Remove plains' }))
     await waitFor(() => expect(JSON.stringify(biomes() ?? null)).not.toContain('plains'))
     expect(JSON.stringify(biomes() ?? null)).not.toContain('forest')
+  } finally {
+    view.unmount()
+    f.dispose()
+  }
+})
+
+it('marks unsaved files in the title until they are saved', async () => {
+  const f = inspectorFixture()
+  const panel = {
+    runtime: { props: { files: f.files, path: f.structurePath } },
+    jigsaw: { editor: f.editor }
+  } as unknown as Parameters<typeof JigsawPartsTitle>[0]
+  const view = render(() => <JigsawPartsTitle {...panel} />)
+  const mark = () => view.queryByLabelText('Unsaved changes')
+  try {
+    expect(mark()).toBeNull()
+    await f.editor.updateStructure(['max_depth'], 9)
+    await waitFor(() => expect(mark()).toBeTruthy())
+    await f.files.save()
+    await waitFor(() => expect(mark()).toBeNull())
   } finally {
     view.unmount()
     f.dispose()

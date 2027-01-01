@@ -47,14 +47,13 @@ export function createModelControllerState(bindings: Context) {
       )
   )
   async function resolveModelSourceConflict(useExternal: boolean) {
-    const modelResourceValue1 = modelResource()
-    const resource = modelResourceValue1
+    const resource = modelResource()
     if (!resource) return
     for (const source of Object.values(resource.sourceDocuments.value)) {
       if (source?.sourceConflict.value) await source.resolveConflict(useExternal)
     }
     await resource.flush()
-    if (resource !== modelResourceValue1) return
+    if (resource !== modelResource()) return
     if (resource.value.value) bindings.restoreResourceState(resource.value.value)
     bindings.emitState()
   }
@@ -170,6 +169,7 @@ export function createModelControllerState(bindings: Context) {
     revealBone,
     setAllBonesExpanded,
     setAllBonesVisible,
+    writeModelViewState,
     persistModelViewState,
     setSnap,
     snapModelValue,
@@ -334,6 +334,7 @@ export function createModelControllerState(bindings: Context) {
     revealBone,
     setAllBonesExpanded,
     setAllBonesVisible,
+    writeModelViewState,
     persistModelViewState,
     setSnap,
     snapModelValue,

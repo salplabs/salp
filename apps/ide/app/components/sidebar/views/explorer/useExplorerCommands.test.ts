@@ -74,16 +74,15 @@ function fixture(seedMembers?: NonNullable<SidebarHost['featureGroups']>['seedMe
   const host = {
     featureGroups: seedMembers ? { seedMembers } : undefined,
     get fs() {
-      return project.currentProject()?.fs ?? null
+      return project.projectNow()?.fs ?? null
     },
     get projectKey() {
-      return project.currentProject()?.id
+      return project.projectNow()?.id
     },
-    captureProjectOperation: () =>
-      captureProjectOperation(() => project.currentProject(), documents),
+    captureProjectOperation: () => captureProjectOperation(() => project.projectNow(), documents),
     applyMutation(change: Parameters<SidebarHost['applyMutation']>[0]) {
       if (change.kind === 'rename' || change.kind === 'delete') return applied(change)
-      const operation = captureProjectOperation(project.currentProject, documents)!
+      const operation = captureProjectOperation(project.projectNow, documents)!
       return writeEntries(operation, documents, change, notify)
     },
     openFile,

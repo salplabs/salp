@@ -20,6 +20,7 @@ import {
 import { createVoxelStudio } from '../../../app/features/voxel-studio/engine/createVoxelStudio'
 import { createVoxelClipboardBinding } from '../../../app/shared/voxelClipboardModel'
 import { loadWorldBlockLibrary } from '../../../app/features/shared/worldBlocks'
+import { viewAssetListener } from '../../../app/shared/preview/assetListener'
 import { previewReleaseRevision } from '../../../app/shared/preview/previewReleaseRevision'
 import { jsonEquals } from '@salplabs/json-source/jsonEquals'
 import type { StructureResource } from '../../../app/features/structure/structureResource'
@@ -78,23 +79,21 @@ function createSpatialRuntime(model: SpatialPaneModel) {
   // A block texture or definition appearing (saved, or as an unsaved buffer)
   // replaces what the library and textures fell back to, so reload both.
   const [assetRevision, setAssetRevision] = createSignal(0)
+  let assetTimer: ReturnType<typeof setTimeout> | undefined
+  const onAssetChange = viewAssetListener(change => {
+    if (!BLOCK_ASSET.test(change.path)) return
+    clearTimeout(assetTimer)
+    assetTimer = setTimeout(() => setAssetRevision(revision => revision + 1), 150)
+  })
   createEffect(
     () => props.context?.assetStore,
     store => {
-      if (!store) return
-      let timer: ReturnType<typeof setTimeout> | undefined
-      const stop = store.subscribeAsset(
-        [],
-        change => {
-          if (!BLOCK_ASSET.test(change.path)) return
-          clearTimeout(timer)
-          timer = setTimeout(() => setAssetRevision(revision => revision + 1), 150)
-        },
-        { match: path => BLOCK_ASSET.test(path) }
-      )
+      const stop = store?.subscribeAsset([], onAssetChange, {
+        match: path => BLOCK_ASSET.test(path)
+      })
       return () => {
-        clearTimeout(timer)
-        stop()
+        clearTimeout(assetTimer)
+        stop?.()
       }
     }
   )
@@ -227,6 +226,7 @@ function createSpatialRuntime(model: SpatialPaneModel) {
       if (jigsaw) await props.files?.flush()
     },
     hasPendingEdits: () => studio.busy() || !!jigsaw?.editor.busy(),
+    heldBytes: studio.heldBytes,
     revert: () => revert(),
     reload: async () => {
       await revert(!jigsaw)

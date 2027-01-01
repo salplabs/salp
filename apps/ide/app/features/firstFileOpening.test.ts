@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { modelFileOpeners } from './model/modelFileOpeners'
-import { particleFileOpeners } from './particle/particleFileOpeners'
-import { serverPreviewFileOpeners } from './serverPreview/serverPreviewFileOpeners'
+import { particleEditFileOpener, particlePreviewFileOpener } from './particle/particleFileOpeners'
+import { serverEntityFileOpener } from './serverPreview/serverPreviewFileOpeners'
 import { WorkspaceSources } from '@salplabs/ide-core/workspace'
 import type { FileOpenerHost } from '~/shared/fileOpeners'
 
@@ -18,7 +18,7 @@ function host() {
     project: () => opened,
     requestFeatureGroup: vi.fn(() => new Promise(() => {})),
     documents: {
-      getByPath: () => undefined,
+      getResource: () => undefined,
       controller: { sources: new WorkspaceSources() },
       openEditorTab: vi.fn()
     },
@@ -32,9 +32,9 @@ function host() {
 describe('first visual file opening', () => {
   it.each([
     [modelFileOpeners, 'model-edit', 'RP/models/test.geo.json', 'openEditorTab'],
-    [particleFileOpeners, 'particle-edit', 'RP/particles/test.json', 'openEditorTab'],
-    [particleFileOpeners, 'particle-preview', 'RP/particles/test.json', 'openEditorTab'],
-    [serverPreviewFileOpeners, 'server-entity-preview', 'BP/entities/test.json', 'openEditorTab']
+    [[particleEditFileOpener], 'particle-edit', 'RP/particles/test.json', 'openEditorTab'],
+    [[particlePreviewFileOpener], 'particle-preview', 'RP/particles/test.json', 'openEditorTab'],
+    [[serverEntityFileOpener], 'server-entity-preview', 'BP/entities/test.json', 'openEditorTab']
   ] as const)(
     'publishes %s / %s without waiting on LSP or duplicate source reads',
     async (openers, id, path, method) => {

@@ -1,4 +1,5 @@
-import { createEffect } from '@solidjs/signals'
+import { createEffect, getContext } from '@solidjs/signals'
+import { ViewShown } from '@salplabs/ui/view-shown'
 import { EditorDocument } from '@salplabs/pegea/document'
 import { Edits } from '@salplabs/json-source/tape'
 import { DialogueSource, type RowPatch } from './dialogueSource'
@@ -7,6 +8,7 @@ import { createSignal, createMemo, onCleanup, untrack } from '@solidjs/signals'
 import { requestTranslationFiles } from '@salplabs/ide-runtime/browser'
 import { loadScaffoldCatalog } from '@salplabs/ide-runtime/browser/hub'
 import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
+import { whenSettled } from '~/runtime/settled'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 
 import type { FeatureRuntime } from '../../studio/runtime/featureRuntime'
@@ -531,10 +533,30 @@ export function createDialogueStudio({
     }
   }
 
+  const isShown = getContext(ViewShown)
+  /** The file is read again when the studio shows. A tag that is still being written comes first. */
+  async function commitAndRest() {
+    await commitTag()
+    if (!untrack(isShown)) untrack(file).pause()
+  }
+  createEffect(isShown, shown => {
+    if (shown) untrack(file).resume()
+    else void commitAndRest()
+  })
+  async function flush() {
+    const source = untrack(file)
+    if (source.isPaused) {
+      source.resume()
+      await whenSettled()
+    }
+    await commitAndRest()
+  }
+
   const exposed = {
-    flush: () => commitTag(),
+    flush,
     persistTransientState: () => commitTag(),
     hasPendingEdits: () => tag() !== currentTag(),
+    heldBytes: () => 0,
     panels: layout,
     capabilities: {
       dialogue: {

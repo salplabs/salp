@@ -33,7 +33,8 @@ export class DiskState {
     return this.compared.same
   }
 
-  private report(external: string | null): void {
+  /** The file has other contents than the draft is based on, or is gone. */
+  report(external: string | null): void {
     if (this.conflict) this.conflict.external = external
     else this.conflict = { external }
   }
@@ -55,20 +56,6 @@ export class DiskState {
     if (!dirty()) return 'apply'
     this.report(text)
     return 'conflict'
-  }
-
-  /**
-   * Checks for a conflict before a save. Without a known disk text, an existing file is a conflict
-   * too.
-   */
-  detectConflict(text: string, draft: SourceText, dirty: () => boolean): boolean {
-    if (text === this.source) return false
-    if (text === draft.toString() && !dirty()) {
-      this.observe(text)
-      return false
-    }
-    this.report(text)
-    return true
   }
 
   keepDraft(): void {

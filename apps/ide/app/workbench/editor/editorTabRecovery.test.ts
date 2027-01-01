@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { IdeTabBase, EditorTabLifecycle } from './ideTabs'
-import type { EditorPaneDefinition } from './editorRegistry'
-import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
+import type { SessionDefinition } from './editorDefinitions'
+import {
+  createEditorDefinitionRegistry,
+  workbenchSessionDefinitions
+} from '../../../test/editorRegistry'
 import { TabHost } from './tabHost'
 import { documentPathSuffix } from './documentIdentity'
 import { createReadonlyResource } from '../resources/editorResources'
-import { workbenchEditorDefinitions } from './builtinEditorDefinitions'
 import {
   isRecoveryPath,
   recoveryTabInput,
@@ -20,7 +22,7 @@ interface RecoveryProbeTab extends IdeTabBase {
 
 declare module './ideTabs' {
   interface ContributedEditorTabs {
-    'recovery-probe': RecoveryProbeTab
+    'recovery-probe'?: RecoveryProbeTab
   }
 }
 
@@ -30,7 +32,7 @@ function context(isCurrent: () => boolean = () => true): EditorTabRecoveryContex
   return { projectPath: '/current/project', readBytes: async () => null, isCurrent }
 }
 
-function probeDefinition(release = vi.fn()): EditorPaneDefinition {
+function probeDefinition(release = vi.fn()): SessionDefinition {
   const lifecycle: EditorTabLifecycle = {
     editable: true,
     identity: tab => {
@@ -59,8 +61,7 @@ function probeDefinition(release = vi.fn()): EditorPaneDefinition {
     presentation: { icon: 'i-lucide-test-tube' }
   })
   return {
-    type: 'recovery-probe',
-    getProps: () => ({}),
+    kind: 'recovery-probe',
     createViewState: () => ({}),
     actionAdapter: { getState: () => null, writeState: () => {}, createGroups: () => [] },
     createSession: ({ tab, resources }) => ({
@@ -100,15 +101,15 @@ describe('feature-owned tab recovery', () => {
     const host = new TabHost({ registry })
     const restored = await host.restoreTab(
       {
-        kind: definition.type,
+        kind: definition.kind,
         id: 'cold',
         path: 'assets/scene.probe',
         metadataPath: 'metadata/index.json'
       },
       context()
     )
-    expect(restored).toMatchObject({ id: 'cold', kind: definition.type })
-    expect(ensure).toHaveBeenCalledExactlyOnceWith(definition.type)
+    expect(restored).toMatchObject({ id: 'cold', kind: definition.kind })
+    expect(ensure).toHaveBeenCalledExactlyOnceWith(definition.kind)
     expect(createSession).not.toHaveBeenCalled()
     expect(host.resources.list()).toEqual([])
     host.releaseRecoveryTab(restored!)
@@ -128,7 +129,7 @@ describe('feature-owned tab recovery', () => {
     const host = new TabHost({ registry })
     const pending = host.restoreTab(
       {
-        kind: definition.type,
+        kind: definition.kind,
         id: 'cold',
         path: 'assets/scene.probe',
         metadataPath: 'metadata/index.json'
@@ -199,7 +200,7 @@ describe('feature-owned tab recovery', () => {
 
   it('skips unavailable definitions and opt-out tabs without acquiring resources', async () => {
     const host = new TabHost({
-      registry: createEditorDefinitionRegistry(workbenchEditorDefinitions)
+      registry: createEditorDefinitionRegistry(workbenchSessionDefinitions)
     })
     expect(await host.restoreTab({ kind: 'uninstalled-feature' }, context())).toBeNull()
     expect(await host.restoreTab({ kind: 'diff', id: 'diff', path: 'a.txt' }, context())).toBeNull()
@@ -254,7 +255,7 @@ describe('feature-owned tab recovery', () => {
       const pending =
         operation === 'restore'
           ? host.restoreTab(
-              { kind: definition.type },
+              { kind: definition.kind },
               context(() => current)
             )
           : host.openDraft(
@@ -284,7 +285,7 @@ describe('feature-owned tab recovery', () => {
       }
     }
     const host = new TabHost({ registry: createEditorDefinitionRegistry([definition]) })
-    await expect(host.restoreTab({ kind: definition.type }, context())).rejects.toBe(failure)
+    await expect(host.restoreTab({ kind: definition.kind }, context())).rejects.toBe(failure)
   })
 
   it('retains the original feature cleanup when a later layout restore is abandoned', async () => {
@@ -295,7 +296,7 @@ describe('feature-owned tab recovery', () => {
     const host = new TabHost({ registry })
     const tab = await host.restoreTab(
       {
-        kind: definition.type,
+        kind: definition.kind,
         id: 'kept',
         path: 'assets/scene.probe',
         metadataPath: 'metadata/index.json'
@@ -315,16 +316,16 @@ describe('feature-owned tab recovery', () => {
 })
 
 describe('builtin tab recovery', () => {
-  it('restores a file through its factory using the remapped source document ID', async () => {
+  it('restores a file through its factory as a tab that edits its document', async () => {
     const host = new TabHost({
-      registry: createEditorDefinitionRegistry(workbenchEditorDefinitions)
+      registry: createEditorDefinitionRegistry(workbenchSessionDefinitions)
     })
     const restored = await host.restoreTab(
       {
         kind: 'file',
         id: 'saved',
         path: 'BP/demo.json',
-        documentId: 'current-document',
+        sourceDocument: true,
         preview: false,
         lifecycle: { identity: 'old' }
       },
@@ -334,20 +335,17 @@ describe('builtin tab recovery', () => {
       kind: 'file',
       id: 'saved',
       path: 'BP/demo.json',
-      documentId: 'current-document',
+      sourceDocument: true,
       title: 'demo.json',
       preview: false
     })
-    expect(
-      await host.restoreTab({ kind: 'file', id: 'missing-source', path: 'BP/demo.json' }, context())
-    ).toBeNull()
   })
 
   it('regenerates audio ownership and releases an abandoned preview URL', async () => {
     const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:fresh-audio')
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
     const host = new TabHost({
-      registry: createEditorDefinitionRegistry(workbenchEditorDefinitions)
+      registry: createEditorDefinitionRegistry(workbenchSessionDefinitions)
     })
     const readBytes = vi.fn(async () => new Uint8Array([1, 2]))
     const restored = await host.restoreTab(
@@ -375,7 +373,7 @@ describe('builtin tab recovery', () => {
     const create = vi.spyOn(URL, 'createObjectURL')
     let current = true
     const host = new TabHost({
-      registry: createEditorDefinitionRegistry(workbenchEditorDefinitions)
+      registry: createEditorDefinitionRegistry(workbenchSessionDefinitions)
     })
     const restored = await host.restoreTab(
       { kind: 'audio', id: 'audio', path: 'RP/sounds/test.ogg' },

@@ -4,6 +4,7 @@ import {
   type ResourceTransaction,
   type TransactionResource
 } from './resourceTransactions'
+import { isPathInside } from './workspaceSources'
 /** Structural resource contract: concrete values and reactive primitives stay in adapters. */
 export type WorkspaceResource = {
   readonly kind: string
@@ -14,7 +15,7 @@ export type WorkspaceResource = {
   readonly revision: { readonly value: number }
   readonly dirty: { readonly value: boolean }
   /** Authoritative command query; a reactive projection may not have settled yet. */
-  hasUnsavedChanges?(): boolean
+  hasUnsavedChangesNow?(): boolean
   readonly sourceConflict?: { readonly value: boolean }
   readonly conflict?: { readonly value: boolean }
   /**
@@ -37,6 +38,8 @@ type WorkspaceResourceRegistryPorts = {
   normalizePath(path: string): string
   /** Publish membership after canonical inventory changes; values stay opaque. */
   inventoryChanged?(): void
+  /** The files of tabs without a session, whose resources stay open for them. */
+  openPaths?(): Iterable<string>
 }
 
 type EditorResourceFactory<T extends WorkspaceResource> = () => T
@@ -45,6 +48,8 @@ type ResourceEntry<TResource extends WorkspaceResource> = {
   identity: string
   resource: TResource
   references: number
+  /** Opened without a tab. It stays until `drop`. */
+  kept: boolean
   /** What `indexedPaths` was made of. */
   sourcePaths: readonly string[]
   indexedPaths: Set<string>
@@ -56,19 +61,23 @@ export type EditorResourceHandle<T extends WorkspaceResource> = {
   readonly resource: T
   /** Live reference count for the shared registry entry (includes this handle). */
   references(): number
+  /** Whether the resource closes with this handle, because nothing else needs it. */
+  isLast(): boolean
   release(): void
 }
 
 const SAVE_ALL_CONCURRENCY = 8
 
 /**
- * Workspace-wide owner of editable resource sharing and lifetime. Views
- * can release a file while unsaved changes or shared history still need it.
+ * Knows every open file of the workspace, text and binary. A resource stays open while something
+ * has a handle of it, a tab without a session shows one of its files, it was opened with `keep`,
+ * or its unsaved changes or shared undo steps are still needed.
  */
 export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = WorkspaceResource> {
   transactions = new ResourceTransactions(() => this.scheduleCollection())
   private persisting = 0
   private collecting = false
+  private readonly released = new Set<ResourceEntry<TResource>>()
   private collectionQueued = false
   private readonly entries = new Map<string, ResourceEntry<TResource>>()
   private readonly pathIndex = new Map<string, Set<ResourceEntry<TResource>>>()
@@ -86,16 +95,54 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
     return {
       resource: entry.resource as T,
       references: () => entry.references,
+      isLast: () =>
+        !released &&
+        entry.references === 1 &&
+        !entry.kept &&
+        !this.shownEntries().has(entry) &&
+        !sharesUndo(entry),
       release: () => {
         if (released) return
         released = true
         if (entry.disposed) return
         entry.references--
-        if (entry.references > 0) return
-        if (!entry.resource.transactionEntries) this.disposeEntry(entry)
-        this.collectUnreferenced(entry)
+        if (entry.references === 0) this.collectUnreferenced(entry)
       }
     }
+  }
+
+  /** Keeps a resource open that no tab shows yet, until `drop`. */
+  keep(resource: TResource): void {
+    const entry = this.entries.get(resource.identity)
+    if (entry) entry.kept = true
+  }
+
+  /**
+   * The last tab with this file closed, or the file was deleted. Closes its resource with unsaved
+   * changes, unless something else still uses it. Ask the user before.
+   */
+  drop(path: string): void {
+    const dropped = this.entriesAt(path)
+    for (const entry of dropped) entry.kept = false
+    if (dropped.length) this.collectUnreferenced(...dropped)
+  }
+
+  /**
+   * What tabs without a session keep open: documents, and everything with unsaved changes. Their
+   * sessions read clean binary files again, and collections are only open along with a session.
+   */
+  private shownEntries(): Set<ResourceEntry<TResource>> {
+    const shown = new Set<ResourceEntry<TResource>>()
+    for (const path of this.ports.openPaths?.() ?? [])
+      for (const entry of this.entriesAt(path)) {
+        const { resource } = entry
+        if (
+          resource.kind === 'document' ||
+          (resource.kind !== 'collection' && hasUnsavedResourceChangesNow(resource))
+        )
+          shown.add(entry)
+      }
+    return shown
   }
 
   list(): TResource[] {
@@ -103,11 +150,22 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
   }
 
   forPath(path: string | null | undefined): TResource[] {
-    const normalized = path ? this.ports.normalizePath(path) : ''
+    return path ? this.entriesAt(path).map(entry => entry.resource) : []
+  }
+
+  /** Everything open from a file, or from a folder and the folders in it. */
+  within(path: string): TResource[] {
+    this.refreshDynamicEntries()
+    return [...this.entries.values()]
+      .filter(entry => [...entry.indexedPaths].some(file => isPathInside(file, path)))
+      .map(entry => entry.resource)
+  }
+
+  private entriesAt(path: string): ResourceEntry<TResource>[] {
+    const normalized = this.ports.normalizePath(path)
     if (!normalized) return []
     this.refreshDynamicEntries()
-    const entries = this.pathIndex.get(normalized)
-    return entries ? [...entries].map(entry => entry.resource) : []
+    return [...(this.pathIndex.get(normalized) ?? [])]
   }
 
   /** Save All calls save for each file. Collect once, including after a partial failure. */
@@ -139,11 +197,13 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
       const resources = this.list().filter(resource => resource.kind !== 'collection')
       const failures = await mapConcurrent(resources, SAVE_ALL_CONCURRENCY, async resource => {
         assertCurrent()
-        if (!isEditableResource(resource) || !hasUnsavedResourceChanges(resource)) return null
+        if (!isEditableResource(resource) || !hasUnsavedResourceChangesNow(resource)) return null
         let failure: { error: unknown } | null = null
         try {
+          const revision = revisionNow(resource)
           await this.save([resource])
-          if (hasUnsavedResourceChanges(resource))
+          // Edits made during the save stay unsaved, as after saving a single file.
+          if (hasUnsavedResourceChangesNow(resource) && revisionNow(resource) === revision)
             throw new Error(
               `Unsaved changes remain: ${resource.sourcePaths?.[0] ?? resource.identity}`
             )
@@ -219,39 +279,49 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
   /**
    * A closed file stays while a file that is still used can undo or redo a step with it, or while
    * it has changes to save. Shared undo can make them after the close, when no tab asks any more.
-   * Closing settles the changes of the `released` file itself.
+   * Closing settles the changes of the `released` files themselves.
    */
-  private collectUnreferenced(released?: ResourceEntry<TResource>): void {
+  private collectUnreferenced(...released: ResourceEntry<TResource>[]): void {
+    for (const entry of released) this.released.add(entry)
     if (this.collecting) return
     this.collecting = true
     try {
-      const byResource = new Map([...this.entries.values()].map(entry => [entry.resource, entry]))
-      const retained = new Set(
-        [...byResource.values()].filter(
-          entry =>
-            entry.references > 0 ||
-            (entry !== released && hasUnsavedResourceChanges(entry.resource))
-        )
-      )
-      const visited = new Set<ResourceTransaction>()
-      for (const entry of retained) {
-        const steps = [
-          ...(entry.resource.transactionEntries?.('undo') ?? []),
-          ...(entry.resource.transactionEntries?.('redo') ?? [])
-        ]
-        for (const step of steps) {
-          if (step.isForgotten || step.members.size < 2 || visited.has(step)) continue
-          visited.add(step)
-          for (const member of step.members) {
-            const peer = byResource.get(member as unknown as TResource)
-            if (peer) retained.add(peer)
-          }
-        }
-      }
-      for (const entry of byResource.values()) if (!retained.has(entry)) this.disposeEntry(entry)
+      // Closing a collection releases its files.
+      do {
+        const settled = new Set(this.released)
+        this.released.clear()
+        this.disposeUnused(settled)
+      } while (this.released.size)
     } finally {
+      this.released.clear()
       this.collecting = false
     }
+  }
+
+  private disposeUnused(settled: ReadonlySet<ResourceEntry<TResource>>): void {
+    const byResource = new Map([...this.entries.values()].map(entry => [entry.resource, entry]))
+    const shown = this.shownEntries()
+    const retained = new Set(
+      [...byResource.values()].filter(
+        entry =>
+          entry.references > 0 ||
+          entry.kept ||
+          shown.has(entry) ||
+          (!settled.has(entry) && hasUnsavedResourceChangesNow(entry.resource))
+      )
+    )
+    const visited = new Set<ResourceTransaction>()
+    for (const entry of retained) {
+      for (const step of sharedSteps(entry.resource)) {
+        if (step.isForgotten || visited.has(step)) continue
+        visited.add(step)
+        for (const member of step.members) {
+          const peer = byResource.get(member as unknown as TResource)
+          if (peer) retained.add(peer)
+        }
+      }
+    }
+    for (const entry of byResource.values()) if (!retained.has(entry)) this.disposeEntry(entry)
   }
 
   private disposeEntry(entry: ResourceEntry<TResource>): void {
@@ -269,6 +339,7 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
       identity,
       resource,
       references: 0,
+      kept: false,
       disposed: false,
       sourcePaths: [],
       indexedPaths: new Set(),
@@ -321,6 +392,17 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
   }
 }
 
+/** The undo steps of a resource that changed other files too. */
+function sharedSteps(resource: WorkspaceResource): ResourceTransaction[] {
+  return (['undo', 'redo'] as const)
+    .flatMap(direction => resource.transactionEntries?.(direction) ?? [])
+    .filter(({ members }) => members.size > 1)
+}
+
+function sharesUndo({ resource }: { resource: WorkspaceResource }): boolean {
+  return sharedSteps(resource).length > 0
+}
+
 function samePaths(left: readonly string[], right: readonly string[]): boolean {
   if (left.length !== right.length) return false
   for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return false
@@ -340,17 +422,26 @@ function isEditableResource<T extends WorkspaceResource>(
 
 /** Drops the edits of a resource that is about to close. Returns whether none are left. */
 export async function discardChanges(
-  resource: Pick<EditableWorkspaceResource, 'discard' | 'revert' | 'dirty' | 'hasUnsavedChanges'>,
+  resource: Pick<
+    EditableWorkspaceResource,
+    'discard' | 'revert' | 'dirty' | 'hasUnsavedChangesNow'
+  >,
   kept?: ReadonlySet<WorkspaceResource>
 ): Promise<boolean> {
   if (resource.discard) return resource.discard(kept)
   await resource.revert()
-  return !hasUnsavedResourceChanges(resource)
+  return !hasUnsavedResourceChangesNow(resource)
+}
+
+/** The current revision. The signal of a resource can still have the one before it. */
+export function revisionNow(resource: Pick<WorkspaceResource, 'revision'>): number {
+  const { snapshot } = resource as { snapshot?(): { revision?: number } }
+  return snapshot?.().revision ?? resource.revision.value
 }
 
 /** Prefer canonical command state over an asynchronously settled presentation. */
-export function hasUnsavedResourceChanges(
-  resource: Pick<WorkspaceResource, 'hasUnsavedChanges' | 'dirty'>
+export function hasUnsavedResourceChangesNow(
+  resource: Pick<WorkspaceResource, 'hasUnsavedChangesNow' | 'dirty'>
 ): boolean {
-  return resource.hasUnsavedChanges?.() ?? resource.dirty.value
+  return resource.hasUnsavedChangesNow?.() ?? resource.dirty.value
 }

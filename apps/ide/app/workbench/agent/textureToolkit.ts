@@ -2,8 +2,8 @@ import type { TextureOperation } from '@salplabs/agent-host/textureContracts'
 
 /**
  * What the agent's texture tools need from the texture feature: pixel operations from the texture
- * editor and UV faces from the model preview's mapping. The feature contributes the implementation
- * (`agentToolkits` in its contribution), so workbench code never imports editor packages itself.
+ * editor and UV faces from the model preview's mapping. `app/features/agentToolkits.ts` loads the
+ * implementation, so workbench code never imports editor packages itself.
  */
 
 export type Rgba = [number, number, number, number]

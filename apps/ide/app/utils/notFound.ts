@@ -8,3 +8,22 @@ export function isNotFound(cause: unknown): boolean {
   }
   return hostErrorFromUnknown(cause).code === 'not-found'
 }
+
+/** What `read` finds, or `null` if the file doesn't exist. */
+export async function nullIfMissing<T>(read: () => Promise<T>): Promise<T | null> {
+  try {
+    return await read()
+  } catch (cause) {
+    if (isNotFound(cause)) return null
+    throw cause
+  }
+}
+
+/** What `read` finds: `null` if the file doesn't exist, `undefined` if it can't be read. */
+export async function onDisk<T>(read: () => Promise<T>): Promise<T | null | undefined> {
+  try {
+    return await read()
+  } catch (cause) {
+    return isNotFound(cause) ? null : undefined
+  }
+}

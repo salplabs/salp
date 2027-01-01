@@ -279,7 +279,7 @@ export function createTextureStudio(options: TextureStudioOptions) {
   }
   const tools = new ToolSession(host)
   /** The document's sprite right now; the `sprite` signal publishes after settling. */
-  const live = () => untrack(studioDocument.document)?.sprite ?? null
+  const spriteNow = () => untrack(studioDocument.document)?.sprite ?? null
 
   const image = createStudioImageCommands({
     document: () => untrack(studioDocument.document),
@@ -293,7 +293,7 @@ export function createTextureStudio(options: TextureStudioOptions) {
       studioDocument.commit(change)
     },
     preview: dirty => {
-      const current = live()
+      const current = spriteNow()
       if (current) publish(current, dirty)
     }
   })
@@ -364,7 +364,7 @@ export function createTextureStudio(options: TextureStudioOptions) {
     if (!preview) return
     layerPreview = null
     preview.gesture.cancel()
-    const current = live()
+    const current = spriteNow()
     if (current) publish(current, undefined)
   }
 
@@ -496,7 +496,7 @@ export function createTextureStudio(options: TextureStudioOptions) {
     // A selection tool's release changes no pixels but its outline still redraws.
     const dirty = tools.takeDirty()
     if (!change) {
-      const current = live()
+      const current = spriteNow()
       if (dirty && current) publish(current, dirty, true)
       return false
     }
@@ -516,7 +516,7 @@ export function createTextureStudio(options: TextureStudioOptions) {
   function settle() {
     tools.cancel()
     const dirty = tools.takeDirty()
-    const current = live()
+    const current = spriteNow()
     if (dirty && current) publish(current, dirty, true)
     cancelLayerPreview()
     if (image.adjusting) {
@@ -526,7 +526,7 @@ export function createTextureStudio(options: TextureStudioOptions) {
   }
 
   function stepFrame(delta: number) {
-    const current = live()
+    const current = spriteNow()
     if (!current) return
     const index = current.frames.findIndex(frame => frame.id === untrack(frameId))
     const count = current.frames.length
@@ -626,7 +626,7 @@ export function createTextureStudio(options: TextureStudioOptions) {
       cancelGesture() {
         tools.cancel()
         const dirty = tools.takeDirty()
-        const current = live()
+        const current = spriteNow()
         if (dirty && current) publish(current, dirty, true)
       },
       setting<K extends keyof ToolSettings>(key: K, value: ToolSettings[K]) {
@@ -673,7 +673,7 @@ export function createTextureStudio(options: TextureStudioOptions) {
       previewLayer,
       commitLayer,
       addLayer() {
-        const current = live()
+        const current = spriteNow()
         if (!current) return
         const index = current.layers.findIndex(layer => layer.id === untrack(layerId)) + 1
         // Signals publish after settling; the document holds the new sprite now.
@@ -681,7 +681,7 @@ export function createTextureStudio(options: TextureStudioOptions) {
           setLayerId(untrack(studioDocument.document)!.sprite.layers[index]!.id)
       },
       addFrame(mode: 'empty' | 'copy' | 'linked') {
-        const current = live()
+        const current = spriteNow()
         if (!current) return
         const index = current.frames.findIndex(frame => frame.id === untrack(frameId)) + 1
         const done = edit(
@@ -703,13 +703,13 @@ export function createTextureStudio(options: TextureStudioOptions) {
         if (dirty && current) publish(current.sprite, dirty, true)
       },
       selectAll() {
-        const current = live()
+        const current = spriteNow()
         if (current) host.setSelection(Selection.all(current.width, current.height))
       },
       deselect: () => host.setSelection(null),
       invertSelection() {
         const current = untrack(selection)
-        const all = live()
+        const all = spriteNow()
         if (all)
           host.setSelection(current ? current.invert() : Selection.all(all.width, all.height))
       },

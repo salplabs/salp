@@ -17,9 +17,9 @@ it('discards the edits of every member, also of a deleted file', async () => {
   await Promise.all([deleted.commit('edited'), kept.commit('edited')])
 
   await collection.revert()
-  expect(collection.hasUnsavedChanges()).toBe(true)
+  expect(collection.hasUnsavedChangesNow()).toBe(true)
   expect(await collection.discard()).toBe(true)
-  expect(collection.hasUnsavedChanges()).toBe(false)
+  expect(collection.hasUnsavedChangesNow()).toBe(false)
   expect(kept.source.value).toBe('saved')
   collection.dispose()
 })

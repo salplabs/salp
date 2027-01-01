@@ -4,7 +4,7 @@ import type { SalpBuildMode } from '@salplabs/ide-runtime/browser/hub'
 import { trackLifetimes } from '../../test/lifetimes'
 import { settle } from '../../test/settle'
 import { BUILT_IN_PROFILES, type ProfileSummary } from '~/shared/buildProfiles'
-import { useSessionProfile } from './useSessionProfile'
+import { createBuildConfiguration, useSessionProfile } from './useSessionProfile'
 
 const newLifetime = trackLifetimes()
 
@@ -25,13 +25,14 @@ function setup(stored: Record<string, string> = {}) {
   const onConfigureError = vi.fn()
   const saved = { ...stored }
   const scope = newLifetime()
+  const configuration = createBuildConfiguration({ profiles, serverInUse: server })
   const sessionProfile = scope.run(() =>
     useSessionProfile({
       project,
       current: () => (project() ? current : null),
       profiles,
       profilesState: loaded,
-      serverInUse: server,
+      configuration,
       defaultProfile: () => 'dev',
       stored: { read: id => saved[id] ?? null, write: (id, name) => (saved[id] = name) },
       setProfile,
@@ -42,6 +43,7 @@ function setup(stored: Record<string, string> = {}) {
   )
   return {
     sessionProfile,
+    configuration,
     open(id: string) {
       current = {}
       setProject({ id, session: {} })
@@ -108,7 +110,7 @@ describe('useSessionProfile', () => {
     await view.sessionProfile.choose('release')
     await settle()
     expect(view.setProfile.mock.calls.at(-1)).toEqual(['release', 'production'])
-    expect(view.sessionProfile.configuration('release')).toEqual({
+    expect(view.configuration.forProfile('release')).toEqual({
       profile: 'release',
       targets: ['target/release', 'server']
     })

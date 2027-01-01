@@ -19,8 +19,7 @@ async function findTextureSetForTexture(
   if (!opened || !IMAGE_PATH.test(path)) return null
   const setPath = textureSetPathForTexture(path)
   try {
-    if (host.documents.getByPath(setPath) || host.documents.getResource(setPath)?.dirty.value)
-      return setPath
+    if (host.documents.getResource(setPath)) return setPath
     return (await opened.fs.exists(setPath)) ? setPath : null
   } catch {
     return null
@@ -88,7 +87,6 @@ const isImage = ({ path }: { path: string }) => mediaKindForPath(path) === 'imag
 export const textureFileOpeners: readonly FileOpenerDefinition[] = [
   {
     id: 'image',
-    editorKinds: ['image'],
     actionId: 'explorer.imageEditor',
     label: 'Image Editor',
     icon: 'i-lucide-image',

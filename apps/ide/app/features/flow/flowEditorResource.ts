@@ -1,4 +1,5 @@
 import type { ReadonlyPort } from '~/runtime/ports'
+import type { EditorSession } from '~/workbench/editor/editorDefinitions'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import { createResourceCollection } from '~/workbench/resources/resourceCollection'
 import type {
@@ -9,10 +10,7 @@ import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 import { FLOW_LAYOUT_FILE } from '@salplabs/editor-flow'
 
 export type FlowResource = ReturnType<typeof createResourceCollection<never>> & {
-  readonly sourceDocuments: ReadonlyPort<{
-    source: DocumentResource | null
-    layout: DocumentResource | null
-  }>
+  readonly sourceDocuments: ReadonlyPort<{ source: DocumentResource; layout: DocumentResource }>
 }
 
 /** Flow owns handles; source and shared sidecar own persistence and history. */
@@ -41,4 +39,10 @@ export function acquireFlowResource(
       source.release()
     }
   }
+}
+
+/** The entity of a session, and where its cards are. */
+export function flowDocumentsOf({ resources }: EditorSession) {
+  const flow = resources.find(({ identity }) => identity.startsWith('flow:')) as FlowResource
+  return flow.sourceDocuments.value
 }

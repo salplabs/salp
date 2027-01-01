@@ -533,7 +533,7 @@ pub struct DeviceExport {
     #[cfg_attr(feature = "typescript", ts(optional))]
     pub version: Option<String>,
     pub files: Vec<DeviceFile>,
-    /// Rises with every export the page offers.
+    /// Rises when the page offers other files.
     pub revision: u32,
     /// The build it packages, as [`DeviceBuild::sequence`] counts them.
     #[serde(default, skip_serializing_if = "Option::is_none")]

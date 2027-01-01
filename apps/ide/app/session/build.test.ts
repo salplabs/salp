@@ -1,6 +1,7 @@
 import { flush } from '@solidjs/signals'
 import { expect, it } from 'vitest'
 import { createLifetime } from '~/runtime/owner'
+import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createBuild } from './build'
 
 it('marks a delivered export outdated on a project save even when watching is off', () => {
@@ -9,18 +10,19 @@ it('marks a delivered export outdated on a project save even when watching is of
   try {
     const { build, exportStatus } = scope.run(() =>
       createBuild({
-        workspace: {
-          project: () => project,
-          currentProject: () => project,
-          buildMode: () => 'debug',
-          buildProfile: () => 'dev'
+        project: {
+          workspace: {
+            ...createTestProjectWorkspace(project),
+            buildMode: () => 'debug',
+            buildProfile: () => 'dev'
+          },
+          documents: { resources: { list: () => [], forPath: () => [] } }
         },
-        documents: { resources: { list: () => [], forPath: () => [] } },
-        exportBusy: () => false,
-        configuration: () => ({})
+        configuration: { targets: () => null, forProfile: () => ({}) }
       } as unknown as Parameters<typeof createBuild>[0])
     )
-    const job = exportStatus.start(true)
+    const job = exportStatus.start()!
+    job.takeProject(true)
     job.delivered()
     job.end()
     flush()

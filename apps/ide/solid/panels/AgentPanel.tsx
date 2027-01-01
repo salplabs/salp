@@ -1,3 +1,4 @@
+import { modelLabel, providerLabel } from '~/workbench/agent/models'
 import { For, Show } from 'solid-js'
 import {
   Button,
@@ -24,19 +25,26 @@ const SECTIONS = [
 
 export function AgentPanel(props: { threads: AgentThreads }) {
   let filter: HTMLInputElement | undefined
-  const state = () => props.threads.state
   const agent = () => props.threads.agent
   const actions: SidebarAction[] = [
-    { id: 'new', label: 'New thread', icon: 'plus', run: () => agent().newThread() }
+    { id: 'new', label: 'New thread', icon: 'plus', run: () => agent().actions.create() }
   ]
-  const storageError = () => state().reviewStorageError ?? state().threadStorageError
+  const storageError = () => agent().loadError() ?? agent().threads.saveError.value
+  const description = () => {
+    const { providers, threads } = agent()
+    if (providers.error.value) return 'Host unavailable'
+    const { provider, model } =
+      threads.list.value.find(thread => thread.id === threads.activeId.value) ??
+      providers.defaults.value
+    return `${providerLabel(provider)} · ${modelLabel(provider, model)}`
+  }
   useSidebarPanelFocus('agent', () => filter?.focus({ preventScroll: true }))
   return (
     <SidebarView
       title="Agent"
       icon="bot"
       eyebrow="Salp"
-      description={state().description}
+      description={description()}
       meta={
         <Show
           when={props.threads.running()}
@@ -62,23 +70,23 @@ export function AgentPanel(props: { threads: AgentThreads }) {
           icon="sparkles"
           label="Ask the agent…"
           trailing={<Kbd keys={['mod', 'I']} />}
-          disabled={!state().canEdit}
-          onClick={() => agent().requestSummon()}
+          disabled={!agent().files.canEdit()}
+          onClick={() => agent().desk.summon()}
         />
       }
     >
-      <Show when={state().reviewLoading}>
+      <Show when={agent().changes.loading.value}>
         <SidebarNotice icon="loader-circle">Restoring changes to review…</SidebarNotice>
       </Show>
-      <Show when={state().hostError}>
+      <Show when={agent().providers.error.value}>
         <SidebarNotice
           tone="danger"
           actions={
             <Button
               size="xs"
               variant="link"
-              disabled={state().reviewLoading}
-              onClick={() => props.threads.run(agent().refreshStatus)}
+              disabled={agent().changes.loading.value}
+              onClick={() => props.threads.run(agent().providers.refresh)}
             >
               Check connection
             </Button>
@@ -88,7 +96,7 @@ export function AgentPanel(props: { threads: AgentThreads }) {
             <span class="font-medium text-[var(--salp-text-highlighted)]">
               Agent host unavailable
             </span>
-            <span>{state().hostError}</span>
+            <span>{agent().providers.error.value}</span>
           </span>
         </SidebarNotice>
       </Show>
@@ -99,7 +107,7 @@ export function AgentPanel(props: { threads: AgentThreads }) {
             <Button
               size="xs"
               variant="link"
-              disabled={state().reviewLoading}
+              disabled={agent().changes.loading.value}
               onClick={() => props.threads.run(agent().retryStorage)}
             >
               Retry
@@ -109,12 +117,12 @@ export function AgentPanel(props: { threads: AgentThreads }) {
           {storageError()}
         </SidebarNotice>
       </Show>
-      <Show when={state().undoText}>
+      <Show when={agent().threads.undoable.value?.text}>
         {text => (
           <SidebarNotice
             icon="undo-2"
             actions={
-              <Button size="xs" variant="link" onClick={() => agent().undo()}>
+              <Button size="xs" variant="link" onClick={() => agent().threads.undo()}>
                 Undo
               </Button>
             }

@@ -1,12 +1,32 @@
 import { STORAGE_AREAS } from '@salplabs/ide-runtime/protocol'
 import { SourceText, type SourceChange } from './sourceText'
-import type { WorkspaceRecoveryStorage } from './workspaceRecovery'
+import type {
+  CapturedDraft,
+  DraftId,
+  RecoveryDraft,
+  WindowCopy,
+  WorkspaceRecoveryStorage
+} from './workspaceRecovery'
 
 const DATABASE = STORAGE_AREAS.workspaceRecovery.path
-const STORE = 'workspaces'
-/** What drafts hold, apart from the records, which every checkpoint reads and writes. */
-const CONTENTS = 'contents'
-/** Shorter values stay in the record. */
+/**
+ * One store for everything. The keys are `[project, window, part, id]`, so a range of keys has the
+ * copies of a project or one of them.
+ */
+const PARTS = 'parts'
+type Part =
+  /** When the window saved last. */
+  | 'head'
+  | 'layout'
+  /** By the ID of the tab. */
+  | 'view'
+  /** By `DraftId`. Numbers come before paths. */
+  | 'draft'
+  /** What is large in a draft, by an ID that the draft has. */
+  | 'content'
+type PartKey = [projectKey: string, windowId: string, part: Part, id: DraftId]
+type Row = { key: PartKey; value: unknown }
+/** Shorter values stay in the draft. */
 const SMALL = 1024
 /**
  * Texts are stored in pieces of about this many characters. An edit only writes those that it
@@ -16,8 +36,7 @@ const PIECE = 1 << 17
 const CONTENT_FIELDS = ['source', 'bytes', 'baseline', 'value'] as const
 
 type ContentField = (typeof CONTENT_FIELDS)[number]
-type StoredDraft = Partial<Record<ContentField, unknown>> & {
-  path?: string
+type DraftRow = Partial<Record<ContentField, unknown>> & {
   /** Where the fields are that this one lacks. A text has a list of pieces. */
   contents?: Partial<Record<ContentField, string | string[]>>
 }
@@ -27,15 +46,14 @@ interface Piece {
   readonly id: string
   readonly length: number
 }
-/** A text that this window has written, and where. */
-interface WrittenText {
-  readonly path: string | undefined
-  readonly field: ContentField
-  readonly text: StoredText
+/** A content that this window has stored, and where. Only texts are compared with the next one. */
+interface StoredContent {
+  readonly text?: StoredText
   readonly pieces: readonly Piece[]
 }
+type StoredContents = Partial<Record<ContentField, StoredContent>>
 
-export function uniqueRevision(): string {
+export function uniqueId(): string {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID()
   const bytes = new Uint8Array(16)
   globalThis.crypto.getRandomValues(bytes)
@@ -49,26 +67,9 @@ function isSmall(value: unknown): boolean {
   return value === null || typeof value !== 'object'
 }
 
-function draftsOf(record: unknown): StoredDraft[] {
-  const { writers } = (record ?? {}) as { writers?: unknown }
-  if (!Array.isArray(writers)) return []
-  return writers.flatMap(writer => {
-    const held = (writer as { snapshot?: { drafts?: unknown } } | null)?.snapshot?.drafts
-    return Array.isArray(held) ? held : []
-  })
-}
-
-function contentIds(record: unknown): Set<string> {
-  const ids = new Set<string>()
-  for (const draft of draftsOf(record))
-    if (draft?.contents) for (const id of Object.values(draft.contents).flat()) ids.add(id)
-  return ids
-}
-
-/** Gives a record strings in place of texts, for a storage that takes it as a whole. */
-export function joinTexts(record: unknown): void {
-  for (const draft of draftsOf(record))
-    if (draft.source instanceof SourceText) draft.source = draft.source.toString()
+/** Gives a draft a string in place of a text, for a storage that takes it as a whole. */
+export function joinText(draft: CapturedDraft): RecoveryDraft {
+  return draft.kind === 'text' ? { ...draft, source: draft.source.toString() } : draft
 }
 
 /** What became of the text that was written, or undefined if all of it has to be written again. */
@@ -83,11 +84,11 @@ function changeOf(text: StoredText, written: StoredText): SourceChange | undefin
  */
 async function storeText(
   text: StoredText,
-  known: WrittenText | undefined,
-  contents: IDBObjectStore
+  known: StoredContent | undefined,
+  put: (id: string, value: string) => Promise<unknown>
 ): Promise<readonly Piece[]> {
   const length = text instanceof SourceText ? text.text.length : text.length
-  const change = known && changeOf(text, known.text)
+  const change = known?.text === undefined ? undefined : changeOf(text, known.text)
   if (known && change && change.from === change.to && change.from === change.end)
     return known.pieces
   const before: Piece[] = []
@@ -113,8 +114,8 @@ async function storeText(
   const added: Piece[] = []
   for (let index = 0, from = start; index < count; index++) {
     const to = start + Math.round(((index + 1) * (end - start)) / count)
-    const id = uniqueRevision()
-    await settled(contents.put(text.slice(from, to), id))
+    const id = uniqueId()
+    await put(id, text.slice(from, to))
     added.push({ id, length: to - from })
     from = to
   }
@@ -128,51 +129,62 @@ function settled<T>(request: IDBRequest<T>): Promise<T> {
   })
 }
 
-/** Puts the contents back into the drafts of a record that was just read. */
-async function attachContents(record: unknown, contents: IDBObjectStore): Promise<void> {
-  await Promise.all(
-    draftsOf(record).map(async draft => {
-      if (!draft?.contents) return
-      const read = async (id: string): Promise<unknown> => {
-        const value: unknown = await settled(contents.get(id))
-        if (value === undefined)
-          throw new Error('This workspace recovery snapshot is incomplete. It has been retained.')
-        return value
-      }
-      const fields = Object.entries(draft.contents) as [ContentField, string | string[]][]
-      await Promise.all(
-        fields.map(async ([field, stored]) => {
-          draft[field] = Array.isArray(stored)
-            ? (await Promise.all(stored.map(read))).join('')
-            : await read(stored)
-        })
-      )
-      delete draft.contents
-    })
-  )
+/** All rows of a project, or of one window in it. */
+const rowsOf = (...start: string[]) => IDBKeyRange.bound(start, [...start, []])
+
+const incomplete = () =>
+  new Error('This workspace recovery snapshot is incomplete. It has been retained.')
+
+/** Puts the contents back into a draft that was just read. */
+function joinDraft({ contents, ...draft }: DraftRow, stored: ReadonlyMap<DraftId, unknown>) {
+  const read = (id: string) => {
+    if (!stored.has(id)) throw incomplete()
+    return stored.get(id)
+  }
+  for (const [field, ids] of Object.entries(contents ?? {}) as [ContentField, string | string[]][])
+    draft[field] = Array.isArray(ids) ? ids.map(read).join('') : read(ids)
+  return draft as RecoveryDraft
+}
+
+function readCopies(rows: readonly Row[]): WindowCopy[] {
+  const windows = Map.groupBy(rows, row => row.key[1])
+  return Array.from(windows, ([windowId, ownRows]) => {
+    const parts = Map.groupBy(ownRows, row => row.key[2])
+    const byId = (part: Part) =>
+      new Map((parts.get(part) ?? []).map(({ key, value }) => [key[3], value]))
+    const contents = byId('content')
+    const [head, layout] = [parts.get('head'), parts.get('layout')]
+    if (!head || !layout) throw incomplete()
+    return {
+      windowId,
+      updatedAt: head[0]!.value as number,
+      layout: layout[0]!.value as WindowCopy['layout'],
+      viewStates: Object.fromEntries(byId('view')) as WindowCopy['viewStates'],
+      drafts: [...byId('draft').values()].map(draft => joinDraft(draft as DraftRow, contents))
+    }
+  })
 }
 
 /** A separate database keeps draft upgrades independent of project catalogs. */
 export function createIndexedRecoveryStorage(): WorkspaceRecoveryStorage {
   const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined
   /**
-   * The texts of the last checkpoint, which the next one is compared with. They share their
-   * characters with the editor. All other contents can change in place.
+   * The contents of each draft that this window has stored for its project. The texts share their
+   * characters with the editor.
    */
-  let written: Map<string | undefined, WrittenText[]> | undefined
+  let stored = new Map<DraftId, StoredContents>()
   let cachedDb: Promise<IDBDatabase> | null = null
   function open(): Promise<IDBDatabase> {
     if (typeof indexedDB === 'undefined')
       return Promise.reject(new Error('Draft recovery storage is unavailable.'))
     if (cachedDb) return cachedDb
     const pending = new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open(DATABASE, 4)
+      const request = indexedDB.open(DATABASE, 5)
       let abandoned = false
       request.onupgradeneeded = () => {
         const db = request.result
         for (const name of Array.from(db.objectStoreNames)) db.deleteObjectStore(name)
-        db.createObjectStore(STORE, { keyPath: 'projectKey' })
-        db.createObjectStore(CONTENTS)
+        db.createObjectStore(PARTS, { keyPath: 'key' })
       }
       request.onerror = () =>
         reject(request.error ?? new Error('Could not open draft recovery storage.'))
@@ -207,18 +219,18 @@ export function createIndexedRecoveryStorage(): WorkspaceRecoveryStorage {
   async function transact<T>(
     mode: IDBTransactionMode,
     failed: string,
-    work: (records: IDBObjectStore, contents: IDBObjectStore) => Promise<T>
+    work: (parts: IDBObjectStore) => Promise<T>
   ): Promise<T> {
     const database = await open()
     return await new Promise<T>((resolve, reject) => {
-      const transaction = database.transaction([STORE, CONTENTS], mode)
+      const transaction = database.transaction(PARTS, mode)
       let result: T
       let failure: unknown
       const fail = () => reject(failure ?? transaction.error ?? new Error(failed))
       transaction.oncomplete = () => (failure === undefined ? resolve(result) : fail())
       transaction.onerror = fail
       transaction.onabort = fail
-      work(transaction.objectStore(STORE), transaction.objectStore(CONTENTS)).then(
+      work(transaction.objectStore(PARTS)).then(
         value => {
           result = value
         },
@@ -234,115 +246,122 @@ export function createIndexedRecoveryStorage(): WorkspaceRecoveryStorage {
       )
     })
   }
-  /** Writes the contents of drafts that are not stored yet and takes them out of the record. */
-  async function detachContents(
-    record: unknown,
-    stored: ReadonlySet<string>,
-    contents: IDBObjectStore
-  ): Promise<{ record: unknown; held: WrittenText[] }> {
-    const held: WrittenText[] = []
-    const store = async (draft: StoredDraft, field: ContentField): Promise<string | string[]> => {
-      const value = draft[field]
-      const { path } = draft
-      if (typeof value !== 'string' && !(value instanceof SourceText)) {
-        const id = uniqueRevision()
-        await settled(contents.put(value, id))
-        return id
+  /** Stores the contents of a draft apart from it, except for those that did not change. */
+  async function splitDraft(
+    draft: CapturedDraft,
+    known: StoredContents,
+    put: (id: string, value: unknown) => Promise<unknown>
+  ): Promise<{ row: DraftRow; contents: StoredContents }> {
+    const row: DraftRow = { ...draft }
+    const contents: StoredContents = {}
+    for (const field of CONTENT_FIELDS) {
+      const value = row[field]
+      if (isSmall(value)) {
+        if (value instanceof SourceText) row[field] = value.toString()
+        continue
       }
-      const known = written
-        ?.get(path)
-        ?.find(
-          entry =>
-            entry.field === field &&
-            entry.pieces.every(piece => stored.has(piece.id)) &&
-            changeOf(value, entry.text)
-        )
-      const pieces = await storeText(value, known, contents)
-      held.push({ path, field, text: value, pieces })
-      return pieces.map(piece => piece.id)
-    }
-    const detach = async (draft: StoredDraft): Promise<StoredDraft> => {
-      if (draft.contents) return draft
-      const next = { ...draft }
-      for (const field of CONTENT_FIELDS) {
-        if (isSmall(draft[field])) {
-          if (draft[field] instanceof SourceText) next[field] = draft[field].toString()
-          continue
-        }
-        next.contents = { ...next.contents, [field]: await store(draft, field) }
-        delete next[field]
+      delete row[field]
+      if (typeof value === 'string' || value instanceof SourceText) {
+        const pieces = await storeText(value, known[field], put)
+        contents[field] = { text: value, pieces }
+        row.contents = { ...row.contents, [field]: pieces.map(piece => piece.id) }
+      } else {
+        const id = uniqueId()
+        await put(id, value)
+        contents[field] = { pieces: [{ id, length: 1 }] }
+        row.contents = { ...row.contents, [field]: id }
       }
-      return next
     }
-    const { writers } = record as { writers: { snapshot: { drafts: StoredDraft[] } }[] }
-    const detached: unknown[] = []
-    for (const writer of writers) {
-      const drafts: StoredDraft[] = []
-      for (const draft of writer.snapshot.drafts) drafts.push(await detach(draft))
-      detached.push({ ...writer, snapshot: { ...writer.snapshot, drafts } })
-    }
-    return { record: { ...(record as object), writers: detached }, held }
+    return { row, contents }
   }
+  const contentIds = (contents: StoredContents) =>
+    Object.values(contents).flatMap(({ pieces }) => pieces.map(piece => piece.id))
+
   return {
-    read: projectKey =>
-      transact('readonly', 'Could not read workspace recovery.', async (records, contents) => {
-        const record: unknown = await settled(records.get(projectKey))
-        await attachContents(record, contents)
-        return record
-      }),
-    async update(projectKey, change, options) {
-      const held = await transact(
+    async read(projectKey) {
+      const rows = await transact('readonly', 'Could not read workspace recovery.', parts =>
+        settled(parts.getAll(rowsOf(projectKey)) as IDBRequest<Row[]>)
+      )
+      return readCopies(rows)
+    },
+    async save({ projectKey, windowId, updatedAt, change, replaces }) {
+      const next = new Map(replaces ? [] : stored)
+      const isStored = await transact(
         'readwrite',
         'Could not save workspace recovery.',
-        async (records, contents) => {
-          const record: unknown = await settled(records.get(projectKey))
-          const stored = contentIds(record)
-          if (options?.withContents) await attachContents(record, contents)
-          const next = change(record)
-          if (next === undefined) return undefined
-          const detached = await detachContents(next, stored, contents)
-          records.put(detached.record)
-          const kept = contentIds(detached.record)
-          for (const id of stored) if (!kept.has(id)) contents.delete(id)
-          return detached.held
+        async parts => {
+          const key = (part: Part, id: DraftId = ''): PartKey => [projectKey, windowId, part, id]
+          const put = (part: Part, id: DraftId, value: unknown) =>
+            parts.put({ key: key(part, id), value } satisfies Row)
+          if (replaces)
+            for (const id of [windowId, ...replaces]) parts.delete(rowsOf(projectKey, id))
+          else if ((await settled(parts.getKey(key('head')))) === undefined) return false
+          put('head', '', updatedAt)
+          if (change.layout) put('layout', '', change.layout)
+          for (const [id, state] of change.viewStates)
+            if (state) put('view', id, state)
+            else parts.delete(key('view', id))
+          for (const [id, draft] of change.drafts) {
+            const known = next.get(id) ?? {}
+            let kept: StoredContents = {}
+            if (draft) {
+              const { row, contents } = await splitDraft(draft, known, (content, value) =>
+                settled(put('content', content, value))
+              )
+              put('draft', id, row)
+              next.set(id, (kept = contents))
+            } else {
+              parts.delete(key('draft', id))
+              next.delete(id)
+            }
+            const keptIds = new Set(contentIds(kept))
+            for (const content of contentIds(known))
+              if (!keptIds.has(content)) parts.delete(key('content', content))
+          }
+          return true
         }
       )
-      if (held) written = Map.groupBy(held, entry => entry.path)
+      if (isStored) stored = next
+      return isStored
     },
-    async retainWriter(writerId) {
+    async lockWindow(windowId) {
       if (!locks) return () => {}
       return await new Promise<() => void | Promise<void>>((resolve, reject) => {
         // The browser releases this lock when its window closes or crashes.
         // A fresh store always gets a fresh UUID, including duplicated tabs.
         void locks
-          .request(`salp-recovery-writer:${writerId}`, async () => {
-            await new Promise<void>(release => {
-              resolve(release)
-            })
-          })
+          .request(lockName(windowId), () => new Promise<void>(release => resolve(release)))
           .catch(reject)
       })
     },
-    async claimWriter(writerId, claim) {
-      // Without a liveness primitive, preserving an old copy is safer than
-      // claiming a journal that another window might still need.
-      if (!locks) return false
-      let acquired = false
+    async takeOver(projectKey, { windowId, updatedAt }) {
+      // Without locks nobody knows whether the window is open, so its copy stays.
+      if (!locks) return null
+      const release = await new Promise<(() => void) | null>(resolve => {
+        void locks
+          .request(lockName(windowId), { ifAvailable: true }, lock =>
+            lock ? new Promise<void>(release => resolve(release)) : resolve(null)
+          )
+          .catch(() => resolve(null))
+      })
+      if (!release) return null
       try {
-        return await locks.request(
-          `salp-recovery-writer:${writerId}`,
-          { ifAvailable: true },
-          async lock => {
-            if (lock === null) return false
-            acquired = true
-            await claim()
-            return true
-          }
+        const head = await transact('readonly', 'Could not read workspace recovery.', parts =>
+          settled(
+            parts.get([projectKey, windowId, 'head', ''] satisfies PartKey) as IDBRequest<
+              Row | undefined
+            >
+          )
         )
+        if (head?.value === updatedAt) return release
       } catch (cause) {
-        if (acquired) throw cause
-        return false
+        release()
+        throw cause
       }
+      release()
+      return null
     }
   }
 }
+
+const lockName = (windowId: string) => `salp-recovery-writer:${windowId}`

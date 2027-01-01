@@ -8,6 +8,7 @@ import {
   particleUvRectFromDrag,
   type ParticleUvRect
 } from '@salplabs/editor-particle'
+import { viewAssetListener } from '~/shared/preview/assetListener'
 import { assetPathsMatch, resolvePreviewTextureSource } from '~/shared/preview/assetStore'
 import { studioLiteralNumber } from '~/utils/studioInteractions'
 import type { ParticleEffectEdit } from '@salplabs/editor-particle'
@@ -81,19 +82,14 @@ export function createParticleUvController(studio: ParticleStudio) {
   createEffect(imageUrl, () => {
     setImageSize(null)
   })
+  const onAssetChange = viewAssetListener(change => {
+    const current = untrack(texturePath)
+    if (change.kind === 'texture' && current && assetPathsMatch(change.path, current))
+      refresh(texture)
+  })
   createEffect(
     () => ctx.context,
-    context =>
-      context?.subscribeAssetChanges?.(change => {
-        if (
-          change.kind === 'texture' &&
-          untrack(() => {
-            const current = texturePath()
-            return current && assetPathsMatch(change.path, current)
-          })
-        )
-          refresh(texture)
-      })
+    context => context?.subscribeAssetChanges?.(onAssetChange)
   )
 
   function onImageLoad(event: Event) {

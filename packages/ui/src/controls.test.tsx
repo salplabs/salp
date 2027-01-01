@@ -901,6 +901,43 @@ describe('choice controls', () => {
     expect(create).toHaveBeenCalledWith('New texture')
   })
 
+  it('keeps typed text that counts when it is left, and drops it on Escape', async () => {
+    const [query, setQuery] = createSignal('')
+    const result = render(() => (
+      <>
+        <button type="button">Other field</button>
+        <Combobox
+          label="Identifier"
+          options={[{ value: 'demo:crab', label: 'demo:crab' }]}
+          value={null}
+          onValueChange={() => {}}
+          query={query()}
+          onQueryChange={setQuery}
+          keepTyped
+        />
+      </>
+    ))
+    flush()
+    const input = result.getByRole<HTMLInputElement>('combobox', { name: 'Identifier' })
+    const type = async (text: string) => {
+      input.focus()
+      fireEvent.input(input, { target: { value: text } })
+      flush()
+      await screen.findByRole('listbox')
+    }
+    const closed = () => waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
+    await type('demo:new')
+    result.getByRole('button', { name: 'Other field' }).focus()
+    await closed()
+    expect(input.value).toBe('demo:new')
+    expect(query()).toBe('demo:new')
+    await type('demo:newer')
+    fireEvent.keyDown(input, { key: 'Escape' })
+    await closed()
+    expect(input.value).toBe('')
+    expect(query()).toBe('')
+  })
+
   it('bounds virtual option DOM and mounts the keyboard-highlighted result with its full collection position', async () => {
     const changed = vi.fn()
     const result = render(() => (

@@ -3,12 +3,12 @@ import { createUiExtensionHost, useTabs } from '@salplabs/ide-extension-api'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { TabHost } from '~/workbench/editor/tabHost'
 import { createEditorDefinitionRegistry } from '../../test/editorRegistry'
-import { createExtensionTabs, extensionTabDefinition } from './uiExtensionTabs'
+import { createExtensionTabs, extensionSessionDefinition } from './uiExtensionTabs'
 
 it('reuses a file view per contribution and closes only the owning extension’s tabs', async () => {
   const path = 'BP/entities/beetle.json'
   const tabHost = new TabHost({
-    registry: createEditorDefinitionRegistry([extensionTabDefinition])
+    registry: createEditorDefinitionRegistry([extensionSessionDefinition])
   })
   const documents = useIdeWorkspace([], { tabHost })
   const runtime = createUiExtensionHost()
@@ -42,7 +42,7 @@ it('reuses a file view per contribution and closes only the owning extension’s
   const initialTab = documents.groupStore.getActiveTab()!
   const initial = initialTab.id
   const onReloadPreview = vi.fn()
-  const localActions = extensionTabDefinition.actionAdapter
+  const localActions = extensionSessionDefinition.actionAdapter
     .createGroups({ session: tabHost.acquire(initialTab), onReloadPreview }, null)
     .flatMap(group => group.actions)
   expect(localActions.map(action => action.title)).toEqual(['Reload'])
@@ -54,7 +54,7 @@ it('reuses a file view per contribution and closes only the owning extension’s
   expect(second()).toBe(true)
   expect(documents.groupStore.listTabs()).toHaveLength(2)
   expect(
-    extensionTabDefinition.actionAdapter.createGroups(
+    extensionSessionDefinition.actionAdapter.createGroups(
       {
         session: tabHost.acquire(documents.groupStore.getActiveTab()!)
       },

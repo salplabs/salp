@@ -24,7 +24,7 @@ function createEditableResource(
     identity,
     revision: { value: 0 },
     dirty,
-    hasUnsavedChanges: () => dirty.value,
+    hasUnsavedChangesNow: () => dirty.value,
     markClean() {
       dirty.value = false
     },
@@ -175,5 +175,24 @@ it('collects only the closed files that Save All wrote successfully', async () =
   expect(registry.list()).toEqual([second!.resource, handles[2]!.resource])
   await registry.saveAll()
   expect(registry.list()).toEqual([handles[2]!.resource])
+  registry.clear()
+})
+
+it('leaves edits made during Save All unsaved without an error', async () => {
+  const registry = new WorkspaceResourceRegistry({ normalizePath: path => path })
+  const revision = { value: 0 }
+  const typing = createEditableResource('typing', {
+    save: async () => {
+      revision.value++
+      return false
+    }
+  })
+  registry.acquire('typing', () => ({ ...typing, revision }))
+  await registry.saveAll()
+  const refusing = createEditableResource('refusing', { save: async () => false })
+  registry.acquire('refusing', () => refusing)
+  await expect(registry.saveAll()).rejects.toMatchObject({
+    errors: [new Error('Unsaved changes remain: refusing')]
+  })
   registry.clear()
 })
