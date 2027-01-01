@@ -294,7 +294,12 @@ function areaCommands(mode, area, offline) {
           'warnings'
         ],
         // One run reports the failures of every crate, not only of the first.
-        ['cargo', 'test', '--workspace', '--exclude', 'salp_desktop', '--no-fail-fast', ...flags]
+        // Clippy has checked the examples, which have no tests and take long to build.
+        [
+          ...['cargo', 'test', '--workspace', '--exclude', 'salp_desktop', '--no-fail-fast'],
+          ...['--lib', '--bins', '--tests', ...flags]
+        ],
+        ['cargo', 'test', '--workspace', '--exclude', 'salp_desktop', '--doc', ...flags]
       )
       if (mode === 'release') {
         result.push([node, '.github/scripts/cli-size.mjs', ...(offline ? ['--offline'] : [])])

@@ -38,6 +38,29 @@ jobs:
           web="$(node .github/scripts/release.mjs is-on-web)"
           echo "web=$web" >> "$GITHUB_OUTPUT"
 
+  # CI has run every test for this commit, so the release runs none. It builds
+  # while CI still runs, and publishes nothing before that has passed.
+  tested:
+    if: ${{ !github.event.repository.private && github.repository == 'salplabs/salp' }}
+    name: Check that CI passed
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      actions: read
+    steps:
+      # Pull requests only test on Linux, so their runs don't count.
+      - run: |
+          run="$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --json databaseId,event \
+            --jq 'map(select(.event != "pull_request"))[0].databaseId // empty')"
+          if [ -z "$run" ]; then
+            echo "::error::CI has not run for $GITHUB_SHA. Run it, then restart this job."
+            exit 1
+          fi
+          gh run watch "$run" --interval 60 --exit-status > /dev/null
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+
   cli:
     if: ${{ !github.event.repository.private }}
     needs: verify-tag
@@ -60,10 +83,10 @@ jobs:
     with:
       data: ${{ needs.verify-tag.outputs.data }}
 
-  # Only once everything is built and tested, so a failed release leaves no tag.
+  # Only once everything is built and CI has passed, so a failed release leaves no tag.
   tag-data:
     if: ${{ !github.event.repository.private && github.repository == 'salplabs/salp' }}
-    needs: [verify-tag, cli, desktop, vscode]
+    needs: [verify-tag, tested, cli, desktop, vscode]
     name: Tag salplabs/data
     runs-on: ubuntu-22.04
     timeout-minutes: 10
@@ -231,7 +254,6 @@ jobs:
         run: node .github/scripts/data.mjs set --commit ${{ needs.verify-tag.outputs.data }}
       - name: Install the pinned Rust toolchain
         run: rustup show
-      - uses: Swatinem/rust-cache@v2
       - run: pnpm -C ${{ matrix.package }} ${{ matrix.build }}
         # Anonymous requests for license texts run into GitHub's limit.
         env:
@@ -270,7 +292,6 @@ jobs:
         run: node .github/scripts/data.mjs set --commit ${{ needs.verify-tag.outputs.data }}
       - name: Install the pinned Rust toolchain
         run: rustup show
-      - uses: Swatinem/rust-cache@v2
       - run: pnpm -C packages/actions build
       - uses: actions/checkout@v7
         with:

@@ -105,7 +105,7 @@ before searching PATH.
 
 Run `pnpm package:platform` in `apps/vscode` on each target host. It
 builds the release CLI and Bedrock bundle, checks version alignment, installs
-locked dependencies, runs tests and verifies a platform-specific VSIX.
+locked dependencies and verifies a platform-specific VSIX.
 `pnpm package` creates a portable client for users with an external CLI.
 Neither command publishes anything.
 
