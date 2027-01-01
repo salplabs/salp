@@ -91,10 +91,10 @@ impl Split {
     }
 
     /// A whole text with free space at both ends.
-    pub(crate) fn editable(text: &str) -> Self {
-        let piece = Piece::padded(text.len(), std::iter::once(text));
+    pub(crate) fn editable<'a>(len: usize, parts: impl Iterator<Item = &'a str>) -> Self {
+        let piece = Piece::padded(len, parts);
         Self {
-            len: text.len(),
+            len,
             editable: true,
             syntax: Syntax::default(),
             pieces: Mutex::new(None),

@@ -96,11 +96,17 @@ impl Revision {
     /// A text someone types in. A large one gets free space at both ends, so
     /// that most edits move only the shorter side of the text.
     pub fn editable(text: String) -> Self {
-        let len = text.len();
+        Self::editable_from_parts(&[&text])
+    }
+
+    /// Like [`Self::editable`], copying the parts straight into the new buffer.
+    pub fn editable_from_parts(parts: &[&str]) -> Self {
+        let len = parts.iter().map(|part| part.len()).sum();
+        let parts = parts.iter().copied();
         if len < 64 * 1024 {
-            return text.into();
+            return Self(Storage::Flat(Text::join(len, parts)));
         }
-        Self(Storage::Split(Arc::new(Split::editable(&text))))
+        Self(Storage::Split(Arc::new(Split::editable(len, parts))))
     }
 
     /// The whole text if it is in one piece already. Use it to take a shortcut,
