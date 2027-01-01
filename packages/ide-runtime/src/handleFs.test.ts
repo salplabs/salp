@@ -183,24 +183,36 @@ describe('File System Access filesystem copy', () => {
     expect(await fs.readText('from/sub/added.txt')).toBe('added')
   })
 
-  it('never replaces a file that another program makes where a folder moves to', async () => {
-    const sub = directory({ 'b.txt': file('ours') })
+  it.each(['before', 'during'])('never replaces a file made %s its move', async moment => {
+    const ours = file('ours')
+    const sub = directory({ 'b.txt': ours })
     const root = directory({ from: directory({ sub, 'a.txt': file('a') }) })
     const fs = createHandleFileSystem(testRoot(root))
+    const appear = () => {
+      const to = root.children.get('to') as typeof root
+      const { children } = to.children.get('sub') as typeof sub
+      const there = children.get('b.txt') as typeof ours | undefined
+      if (there) there.bytes = file('theirs').bytes
+      else children.set('b.txt', file('theirs'))
+    }
     const lookup = TestDirectoryHandle.prototype.getFileHandle
-    const appear = vi
+    const looked = vi
       .spyOn(TestDirectoryHandle.prototype, 'getFileHandle')
       .mockImplementation(async function (this: TestDirectoryHandle, name, options) {
-        if (options?.create && name === 'b.txt') {
-          const to = root.children.get('to') as typeof root
-          ;(to.children.get('sub') as typeof sub).children.set(name, file('theirs'))
-        }
+        if (moment === 'before' && options?.create && name === 'b.txt') appear()
         return lookup.call(this, name, options)
       })
+    const { bytes } = ours
+    Object.defineProperty(ours, 'bytes', {
+      get() {
+        if (moment === 'during') appear()
+        return bytes
+      }
+    })
     try {
       await expect(fs.rename('from', 'to')).rejects.toThrow('existing destination')
     } finally {
-      appear.mockRestore()
+      looked.mockRestore()
     }
     expect(await fs.readText('to/sub/b.txt')).toBe('theirs')
     expect(await fs.readText('from/sub/b.txt')).toBe('ours')

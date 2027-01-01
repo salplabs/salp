@@ -335,34 +335,52 @@ async function digestFile(file: File, writable?: FileSystemWritableFileStream) {
   return digest
 }
 
-/**
- * Browsers can't create a file only if it's new, so one that another program made meanwhile
- * shows by what is in it.
- */
-async function createEmptyFile(parent: FileSystemDirectoryHandle, name: string, path = name) {
-  const handle = await parent.getFileHandle(name, { create: true })
-  if ((await handle.getFile()).size > 0)
-    throw new Error(`Cannot write to an existing destination: ${path}`)
-  return handle
-}
+type Write<T> = (writable: FileSystemWritableFileStream) => Promise<T>
 
-async function copyFile(
-  source: FileSystemFileHandle,
+/** `confirm` runs once everything is written, but before it replaces what the file has. */
+async function writeFile<T>(
   target: FileSystemFileHandle,
-  move: boolean
-): Promise<string> {
-  const file = await source.getFile()
+  write: Write<T>,
+  confirm?: () => Promise<void>
+): Promise<T> {
   const writable = await target.createWritable()
   try {
-    const digest = move ? await digestFile(file, writable) : ''
-    if (!move) await writable.write(file)
+    const result = await write(writable)
+    await confirm?.()
     await writable.close()
-    return digest
+    return result
   } catch (cause) {
     await writable.abort?.().catch(() => {})
     throw cause
   }
 }
+
+/**
+ * Browsers can't create a file only if it's new, so one that another program made meanwhile
+ * shows by what is in it.
+ */
+async function writeNewFile<T>(
+  parent: FileSystemDirectoryHandle,
+  name: string,
+  write: Write<T>,
+  path = name
+): Promise<T> {
+  const target = await parent.getFileHandle(name, { create: true })
+  return writeFile(target, write, async () => {
+    if ((await target.getFile()).size > 0)
+      throw new Error(`Cannot write to an existing destination: ${path}`)
+  })
+}
+
+/** Writes what `source` has. A move gets to know what that was. */
+const contentsOf =
+  (source: FileSystemFileHandle, move: boolean): Write<string> =>
+  async writable => {
+    const file = await source.getFile()
+    if (move) return digestFile(file, writable)
+    await writable.write(file)
+    return ''
+  }
 
 /** Returns the files it copied, and the folders below `source` with each one behind its parent. */
 async function copyDirectoryRecursive(
@@ -388,7 +406,7 @@ async function copyDirectoryRecursive(
     // One directory queue and bounded file workers, rather than unbounded
     // recursive concurrency or sequential reads/writes per file.
     await mapConcurrent(files, 8, async ([name, handle]) => {
-      const copy = await copyFile(handle, await createEmptyFile(target, name), move)
+      const copy = await writeNewFile(target, name, contentsOf(handle, move))
       if (move) copied.push({ source: handle, sourceParent: directory, parent: target, name, copy })
     })
   }
@@ -405,7 +423,7 @@ async function removeCopied({ source, sourceParent, parent, name, copy }: Copied
     if (original === destination) return sourceParent.removeEntry(source.name)
     if (destination !== copy)
       throw new Error(`“${name}” changed in both places while it moved, so both files were kept.`)
-    copy = await copyFile(source, target, true)
+    copy = await writeFile(target, contentsOf(source, true))
   }
   // Something keeps writing to it, so it stays where it is.
 }
@@ -488,7 +506,7 @@ async function transferEntry(
   await assertDestinationMissing(parent, name, to)
   if (move && (await tryNativeMove(source, parent, name))) return
   if (source.kind === 'file') {
-    const copy = await copyFile(source, await createEmptyFile(parent, name, to), move)
+    const copy = await writeNewFile(parent, name, contentsOf(source, move), to)
     if (move) await removeCopied({ source, sourceParent: fromParent, parent, name, copy })
     return
   }
@@ -593,11 +611,7 @@ export function createHandleFileSystem(root: FileSystemDirectoryHandle): Project
       await mutate([path], async () => {
         const { parent, name } = await resolveParent(root, path, true, directories)
         await assertDestinationMissing(parent, name, path)
-        const handle = await createEmptyFile(parent, name, path)
-        if (!content) return
-        const writable = await handle.createWritable()
-        await writable.write(content)
-        await writable.close()
+        await writeNewFile(parent, name, writable => writable.write(content), path)
       })
     },
 
