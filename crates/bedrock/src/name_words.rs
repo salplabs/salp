@@ -161,16 +161,24 @@ impl WordCounts {
     fn has_word(&self, text: &str, word: &str, prefix: bool) -> bool {
         #[cfg(test)]
         tests::SEARCHES.set(tests::SEARCHES.get() + 1);
-        memchr::memmem::find_iter(text.as_bytes(), word).any(|at| {
-            let start = word_start(text, at);
-            if !text[start..at].trim_start_matches(['/', '.']).is_empty() {
-                return false; // Inside another word, as most places of a short one are.
+        let finder = memchr::memmem::Finder::new(word);
+        let mut rest = text;
+        while let Some(at) = finder.find(rest.as_bytes()) {
+            #[cfg(test)]
+            tests::CHECKED_WORDS.set(tests::CHECKED_WORDS.get() + 1);
+            let start = word_start(rest, at);
+            let end = word_end(rest, at + word.len());
+            let next = rest[end..].chars().next().map_or(0, char::len_utf8);
+            let leading = &rest[start..at];
+            let around = &rest[start..end + next];
+            rest = &rest[end + next..];
+            if leading.trim_start_matches(['/', '.']).is_empty()
+                && self.named.words(around).contains(&(word, prefix))
+            {
+                return true;
             }
-            let end = word_end(text, at + word.len());
-            let next = text[end..].chars().next().map_or(0, char::len_utf8);
-            let around = self.named.words(&text[start..end + next]);
-            around.contains(&(word, prefix))
-        })
+        }
+        false
     }
 
     pub(crate) fn named(&self) -> Named {
@@ -331,6 +339,20 @@ mod tests {
 
     thread_local! {
         pub(super) static SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        pub(super) static CHECKED_WORDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn a_search_checks_a_long_word_only_once() {
+        let before = Revision::from(format!("say a\nsay {}", "a".repeat(50_000)));
+        let after = before.replace(4..5, "b").unwrap();
+        let mut counts = WordCounts::new(Named::Files);
+        counts.change(None, Some(&before));
+        CHECKED_WORDS.set(0);
+        assert!(counts.change(Some(&before), Some(&after)));
+        assert!(!counts.writes("a") && counts.writes("b"));
+        // The two occurrences of "say" and the long word contain an "a".
+        assert!(CHECKED_WORDS.get() <= 3, "{}", CHECKED_WORDS.get());
     }
 
     #[test]
