@@ -1,14 +1,15 @@
-# Snapshot fixtures include byte-for-byte passthrough output. Keep their source
-# bytes identical on Windows checkouts with core.autocrlf enabled.
-crates/cli/tests/testdata/** text=auto eol=lf
+# The same bytes on every system. Git for Windows otherwise writes CRLF, which changes what is
+# compared with generated files, and what goes into packages.
+* text=auto eol=lf
+# These have CRLF of their own.
+apps/ide/test/fixtures/bedrock-mobile-content-log.txt -text
+crates/dash/js/vendor/LICENSE.molang -text
+crates/typescript/licenses/LICENSE.tsrs -text
 
 # Unified diffs prefix source tabs with a context space.
 patches/*.patch whitespace=-space-before-tab
 
-# The generated Dash module and its bundled sources are compared byte for byte.
-crates/dash/js/**/*.ts text eol=lf
-crates/dash/js/**/*.js text eol=lf
-crates/dash/dash.js text eol=lf linguist-generated=true
+crates/dash/dash.js linguist-generated=true
 
 # Recorded by `node .github/scripts/cli-order.mjs`; nobody reviews it line by line.
-.github/scripts/cli-order.txt text eol=lf linguist-generated=true
+.github/scripts/cli-order.txt linguist-generated=true

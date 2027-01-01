@@ -277,7 +277,7 @@ function harness(item, { files = [], available = [] } = {}) {
   }
   const context = {
     repo: { owner: 'solvedDev', repo: 'salp' },
-    eventName: item.pull_request ? 'pull_request_target' : 'issues',
+    eventName: item.pull_request ? 'pull_request' : 'issues',
     payload: item.pull_request ? { pull_request: { number: 42 } } : { issue: { number: 42 } }
   }
   const core = {

@@ -15,6 +15,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  # Anonymous requests for license texts run into GitHub's limit.
+  GITHUB_TOKEN: ${{ github.token }}
   # The engines of the IDE, and the data that the packages read next to them.
   ENGINE_PATHS: |
     packages/salp-wasm/generated
@@ -166,6 +168,13 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           engines: ${{ needs.changes.outputs.engines }}
+      # Texts of a version never change, so an older cache only misses the new ones.
+      - if: ${{ matrix.part == 'build' }}
+        uses: actions/cache@v6
+        with:
+          path: target/legal/cache
+          key: licenses-${{ hashFiles('pnpm-lock.yaml', 'Cargo.lock') }}
+          restore-keys: licenses-
       - run: node .github/scripts/verify.mjs full --area ide --part ${{ matrix.part }}
 
   desktop:

@@ -237,6 +237,9 @@ jobs:
         run: rustup show
       - uses: Swatinem/rust-cache@v2
       - run: pnpm -C ${{ matrix.package }} ${{ matrix.build }}
+        # Anonymous requests for license texts run into GitHub's limit.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       # Checked last, so rerunning an old release can't bring its version back.
       - id: release
         run: |
