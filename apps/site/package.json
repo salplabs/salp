@@ -24,7 +24,7 @@
     "@salplabs/pyrosome": "workspace:*",
     "@salplabs/scene": "workspace:*",
     "@salplabs/ui": "workspace:*",
-    "@solidjs/signals": "2.0.4",
+    "@solidjs/signals": "2.0.6",
     "@solidjs/web": "2.0.4",
     "@tailwindcss/vite": "4.3.5",
     "@ui-sdk/core": "0.1.0-beta.26",
