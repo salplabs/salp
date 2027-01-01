@@ -264,6 +264,18 @@ describe('OPFS project discovery', () => {
     }
   )
 
+  it('never opens or deletes a folder by handle without a valid OPFS location', async () => {
+    const folder = fakeDirectory('existing', { 'config.json': fakeFile('config.json') })
+    testState.opfsRoot = opfsRoot(folder)
+    const entry = catalogEntry({ locationKey: 'opfs:existing' })
+    testState.metadata.projects = [entry]
+    testState.handles.set(entry.id, folder)
+    await expect(removeCatalogProject(entry.id, true)).rejects.toThrow('Cannot verify')
+    expect((await checkWebCatalogProject(entry)).entry.valid).toBe(false)
+    const projects = await testState.opfsRoot.getDirectoryHandle('projects')
+    expect(projects.children.get('existing')).toBe(folder)
+  })
+
   it('still reads a saved handle if access to the OPFS root fails temporarily', async () => {
     const entry = catalogEntry()
     testState.metadata.projects = [entry]
@@ -505,7 +517,7 @@ describe('OPFS project discovery', () => {
     expect(testState.sessionCalls[0]?.[0]).toBe(project)
   })
 
-  it('skips unrelated OPFS handles but verifies legacy and matching locations', async () => {
+  it('only checks OPFS handles whose current location matches', async () => {
     testState.opfsRoot = opfsRoot()
     // A scan can discover the new directory between scaffolding and opening.
     vi.mocked(scaffoldWebProject).mockImplementationOnce(async handle => {
@@ -521,7 +533,7 @@ describe('OPFS project discovery', () => {
     })
     const opened = await createOpfsProject('created')
     expect(opened.id).toBe('same')
-    expect(vi.mocked(getDirectoryHandle).mock.calls).toEqual([['legacy'], ['same']])
+    expect(vi.mocked(getDirectoryHandle).mock.calls).toEqual([['same']])
     expect(testState.metadata.projects.find(p => p.id === opened.id)?.favorite).toBe(true)
   })
 

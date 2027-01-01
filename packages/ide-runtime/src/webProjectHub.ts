@@ -146,7 +146,7 @@ export async function resolveWebProjectDirectoryHandle(
   project: Pick<ProjectCatalogEntry, 'id' | 'origin' | 'locationKey'>
 ): Promise<FileSystemDirectoryHandle | null> {
   const name = opfsProjectName(project)
-  if (!name) return getDirectoryHandle(project.id)
+  if (!name) return project.origin === 'opfs' ? null : getDirectoryHandle(project.id)
   // A stored handle can outlive a temporary outage, but also a deleted directory.
   const opfsHandle = await resolveOpfsProjectHandle(name).catch(async error => {
     const stored = await getDirectoryHandle(project.id)
@@ -741,15 +741,13 @@ async function findMatchingCatalogId(
   handle: FileSystemDirectoryHandle,
   origin: ProjectOriginKind,
   libraryId?: string
-): Promise<{ id: string; createdAt: number; locationKey?: string; favorite?: boolean } | null> {
+): Promise<{ id: string; createdAt: number; locationKey: string; favorite?: boolean } | null> {
   const meta = await loadCatalogMeta()
   for (const project of meta.projects) {
     if (project.origin !== origin || (libraryId && project.libraryId !== libraryId)) continue
     // OPFS projects are direct children of projects/. The catalog's display
     // name may change, but a different directory name cannot be this entry.
-    // Keep checking handles for legacy locations and non-OPFS projects.
-    const directory = opfsProjectName(project)
-    if (directory && directory !== handle.name) continue
+    if (origin === 'opfs' && opfsProjectName(project) !== handle.name) continue
     if (await matchesStoredDirectory(project.id, handle)) {
       return {
         id: project.id,
@@ -932,7 +930,7 @@ async function reserveOpfsProject(name: string, allowSuffix: boolean) {
     const reserved = new Set<string>()
     for (const project of (await loadCatalogMeta()).projects) {
       if (project.origin !== 'opfs') continue
-      const folder = opfsProjectName(project) ?? (await getDirectoryHandle(project.id))?.name
+      const folder = opfsProjectName(project)
       if (folder) reserved.add(folder)
     }
     let directoryName = name
@@ -1188,7 +1186,7 @@ export async function removeCatalogProject(projectId: string, deleteFiles: boole
           : entry.libraryId &&
             (await (await getDirectoryHandle(entry.libraryId))?.getDirectoryHandle('projects'))
       // OPFS may not support storing handles. Its location uses the actual folder name.
-      const name = opfsProjectName(entry) ?? stored?.name
+      const name = entry.origin === 'opfs' ? opfsProjectName(entry) : stored?.name
       if (!projects || !name || (!stored && entry.origin !== 'opfs'))
         throw new Error('Cannot verify the project folder for deletion.')
       const current = await projects.getDirectoryHandle(name)

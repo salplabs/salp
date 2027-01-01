@@ -40,12 +40,9 @@ function openDb(): Promise<IDBDatabase> {
     }
     request.onupgradeneeded = () => {
       const db = request.result
-      if (!db.objectStoreNames.contains(HANDLE_STORE)) {
-        db.createObjectStore(HANDLE_STORE, { keyPath: 'id' })
-      }
-      if (!db.objectStoreNames.contains(META_STORE)) {
-        db.createObjectStore(META_STORE)
-      }
+      for (const name of Array.from(db.objectStoreNames)) db.deleteObjectStore(name)
+      db.createObjectStore(HANDLE_STORE, { keyPath: 'id' })
+      db.createObjectStore(META_STORE)
     }
   }).catch(error => {
     if (cachedDb === pending) cachedDb = null
