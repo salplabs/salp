@@ -284,6 +284,24 @@ describe('LspDocuments', () => {
     expect(problems.next(0, 1)).toBeNull()
   })
 
+  it('stops moving diagnostic marks when the last user releases a file', async () => {
+    const { opened, documents, document, edit } = await open('abc')
+    const diagnostics = new Diagnostics(documents)
+    const { marks } = diagnostics.of(opened)
+    const apply = vi.spyOn(marks, 'apply')
+    const other = documents.acquire(opened.uri, opened.languageId, document)
+    documents.release(other)
+    edit([0, 0, 'x'])
+    expect(apply).toHaveBeenCalledOnce()
+    documents.release(opened)
+    const resumed = documents.acquire(opened.uri, opened.languageId, document)
+    const current = vi.spyOn(diagnostics.of(resumed).marks, 'apply')
+    edit([0, 0, 'y'])
+    expect(current).toHaveBeenCalledOnce()
+    expect(apply).toHaveBeenCalledOnce()
+    documents.release(resumed)
+  })
+
   it('changes no marks when the same problems come again', async () => {
     const { documents, opened, document, edit } = await open('one\ntwo')
     const diagnostics = new Diagnostics(documents)

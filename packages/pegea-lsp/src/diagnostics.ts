@@ -32,10 +32,9 @@ export class FileDiagnostics {
   private items: readonly lsp.Diagnostic[] = []
   #isExamined = false
   readonly #found = new MarkBuffer()
-  readonly #untrack: () => void
 
   constructor(readonly file: OpenDocument) {
-    this.#untrack = file.document.track(this.marks)
+    file.track(this.marks)
   }
 
   /** All as the server sent them, or null if it has not said anything yet. */
@@ -116,11 +115,6 @@ export class FileDiagnostics {
     this.marks.clear()
     if (this.items.length) this.items = []
     this.#isExamined = false
-  }
-
-  /** @internal */
-  dispose(): void {
-    this.#untrack()
   }
 }
 
