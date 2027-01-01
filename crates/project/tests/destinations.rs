@@ -863,12 +863,12 @@ async fn reroute_manifestless_pack(publish: bool, layout: LayoutChange) {
         .unwrap();
     let (stats, permit) = session.prepare_build(&pipeline).await.unwrap();
     assert!(stats.files_written > 0);
-    let old = Utf8Path::new(former).join(file);
+    let old = salp_fs::project_child(Utf8Path::new(former), file);
     if publish {
         session.commit_build(permit, &pipeline).await.unwrap();
         assert!(output.exists(&old).await.unwrap());
     }
-    let foreign = Utf8Path::new(former).join("manifest.json");
+    let foreign = salp_fs::project_child(Utf8Path::new(former), "manifest.json");
     output.write(&foreign, b"foreign pack").await.unwrap();
     output.write(&old, b"foreign entity").await.unwrap();
     let manifest = Utf8Path::new("BP/manifest.json");

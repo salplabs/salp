@@ -86,12 +86,28 @@ fn age_folders(root: &Path, age: Duration) {
         let path = entry.unwrap().path();
         if path.is_dir() && !path.ends_with("salp") && !path.ends_with("out") {
             age_folders(&path, age);
-            std::fs::File::open(&path)
+            open_folder(&path)
                 .unwrap()
                 .set_modified(SystemTime::now() - age)
                 .unwrap();
         }
     }
+}
+
+#[cfg(not(windows))]
+fn open_folder(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(path)
+}
+
+#[cfg(windows)]
+fn open_folder(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    std::fs::File::options()
+        .access_mode(FILE_WRITE_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
 }
 
 fn project(age: Duration) -> tempfile::TempDir {
@@ -324,6 +340,11 @@ async fn unchanged_folders_skip_the_walk_and_an_added_file_is_still_found() {
     let dir = project(OLD);
     age_folders(dir.path(), OLD);
     build(dir.path()).await;
+    // The clock of Windows can be too coarse for the first build to see that
+    // folder times change with their entries. A later one tries again.
+    if cfg!(windows) {
+        listings(dir.path()).await;
+    }
     // The first build saw the folders; aging them again keeps them trusted.
     assert_eq!(listings(dir.path()).await, 0);
 

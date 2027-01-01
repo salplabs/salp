@@ -6,7 +6,7 @@ use std::fs::FileType;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{IntoDiagnostic, Result};
 use rayon::prelude::*;
-use salp_fs::{FsError, ProjectFs, ProjectFsExt};
+use salp_fs::{project_child, project_path, FsError, ProjectFs, ProjectFsExt};
 use salp_json::Indent;
 use serde::Serialize;
 
@@ -183,7 +183,7 @@ fn children(project: &ProjectRoot, path: &Utf8Path) -> Result<Vec<(Utf8PathBuf, 
                 path.as_std_path().join(name).display()
             )
         })?;
-        children.push((path.join(name), kind));
+        children.push((project_child(path, &name), kind));
     }
     Ok(children)
 }
@@ -230,5 +230,6 @@ fn selected_path(project: &ProjectRoot, path: &str) -> Result<Utf8PathBuf> {
         .strip_prefix(root)
         .map_err(|_| miette::miette!("`{path}` is outside the project"))?;
     Utf8PathBuf::from_path_buf(relative.to_owned())
+        .map(project_path)
         .map_err(|_| miette::miette!("`{path}` is not valid UTF-8"))
 }

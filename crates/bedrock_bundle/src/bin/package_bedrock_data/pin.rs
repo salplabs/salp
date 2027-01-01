@@ -244,7 +244,8 @@ mod tests {
         run(&repository, &["init", "-q", "-b", "main"]);
         let first = commit(&repository, "1");
         let pin = Pin {
-            repository: repository.to_str().unwrap().into(),
+            // Git takes `/` on Windows too, and JSON needs no escapes for it.
+            repository: repository.to_str().unwrap().replace('\\', "/"),
             commit: first.clone(),
         };
         fs::write(root.join("data.json"), serde_json::to_vec(&pin).unwrap()).unwrap();

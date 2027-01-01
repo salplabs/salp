@@ -201,7 +201,7 @@ fn molang_uses_the_nearest_project_target_version() {
     )
     .unwrap();
     let document = root.join("scripts/example.molang");
-    let uri = format!("file://{}", document.display());
+    let uri = salp_lsp::file_uri(&document);
     let mut server = native_server(&root);
     let opened = server.handle(notification(
         "textDocument/didOpen",

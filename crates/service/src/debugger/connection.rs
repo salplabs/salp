@@ -1228,6 +1228,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg_attr(
+        windows,
+        ignore = "takes a message of any size at once, or nothing of it"
+    )]
     async fn a_message_cut_off_halfway_ends_the_connection() {
         let (session, mut game) = silent_game().await;
         // More than the system buffers for a game that reads nothing.

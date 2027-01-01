@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use salp_fs::{canonical_path_str, normalize_pack_path};
+use salp_fs::{canonical_path_str, normalize_pack_path, project_path};
 use salp_json::{JsonDocument, JsonNode};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -959,12 +959,12 @@ impl OutputTargets {
                     if !rest.is_empty() {
                         out.push(rest);
                     }
-                    return Some(out);
+                    return Some(project_path(out));
                 }
                 let mut out = Utf8PathBuf::with_capacity(root.as_str().len() + 1 + relative.len());
                 out.push(root);
                 out.push(&*relative);
-                Some(out)
+                Some(project_path(out))
             }
             Layout::DevelopmentPacks { root } => {
                 let pack_id = pack_id?;
@@ -982,7 +982,7 @@ impl OutputTargets {
                 if !rest.is_empty() {
                     out.push(rest);
                 }
-                Some(out)
+                Some(project_path(out))
             }
         }
     }
@@ -999,7 +999,7 @@ impl OutputTargets {
                 Layout::DevelopmentPacks { root } => {
                     for route in self.packs.values() {
                         if let Some(kind_folder) = route.kind.development_folder() {
-                            roots.push(root.join(kind_folder).join(&route.folder));
+                            roots.push(project_path(root.join(kind_folder).join(&route.folder)));
                         }
                     }
                 }
@@ -1023,7 +1023,7 @@ impl OutputTargets {
                     [PackKind::Behavior, PackKind::Resource, PackKind::Skin]
                         .into_iter()
                         .filter_map(PackKind::development_folder)
-                        .map(|folder| root.join(folder)),
+                        .map(|folder| project_path(root.join(folder))),
                 ),
             }
         }
@@ -1214,7 +1214,7 @@ fn pack_manifest(root: &str) -> Utf8PathBuf {
     if root.is_empty() || root == "." {
         Utf8PathBuf::from("manifest.json")
     } else {
-        Utf8Path::new(root).join("manifest.json")
+        project_path(Utf8Path::new(root).join("manifest.json"))
     }
 }
 

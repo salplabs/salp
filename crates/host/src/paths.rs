@@ -128,10 +128,11 @@ mod tests {
     fn only_a_real_home_is_durable() {
         let none = |_: &str| None;
         assert_eq!(resolve_data_root(Platform::Linux, none, None), None);
-        let xdg = |name: &str| (name == "XDG_DATA_HOME").then(|| OsString::from("/xdg"));
+        let home = std::env::temp_dir().join("xdg");
+        let xdg = |name: &str| (name == "XDG_DATA_HOME").then(|| home.clone().into_os_string());
         assert_eq!(
             resolve_data_root(Platform::Linux, xdg, None),
-            Some(PathBuf::from("/xdg/salp"))
+            Some(home.join("salp"))
         );
     }
 

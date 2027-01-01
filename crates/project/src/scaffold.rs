@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use base64::Engine;
 use camino::Utf8Path;
-use salp_fs::{FsError, ProjectFs, ProjectFsExt};
+use salp_fs::{project_child, FsError, ProjectFs, ProjectFsExt};
 use salp_json::{JsonDocument, JsonNode};
 use salp_project_config::latest_stable;
 use serde::{Deserialize, Serialize};
@@ -386,7 +386,7 @@ pub async fn scaffold_project(
 
     // Manifests that can't be used are refused before anything is written.
     for pack_type in &options.pack_types {
-        let path = Utf8Path::new(&pack_type.path()).join("manifest.json");
+        let path = project_child(Utf8Path::new(&pack_type.path()), "manifest.json");
         if fs.exists(&path).await? {
             read_identity(fs.read_to_string(&path).await?, &path)?;
         } else if !options.add_manifest_metadata {
@@ -570,7 +570,7 @@ async fn ensure_pack_manifest(
     pack_type: ScaffoldPackType,
     options: &ScaffoldOptions,
 ) -> Result<PackIdentity, ScaffoldError> {
-    let path = Utf8Path::new(&pack_type.path()).join("manifest.json");
+    let path = project_child(Utf8Path::new(&pack_type.path()), "manifest.json");
     if !fs.is_free(&path).await? {
         let source = fs.read_to_string(&path).await?;
         return read_identity(source, &path);
@@ -750,7 +750,7 @@ async fn ensure_pack_dependencies(
         if !enabled || !identities.contains_key(&source) || !identities.contains_key(&target) {
             continue;
         }
-        let path = Utf8Path::new(&source.path()).join("manifest.json");
+        let path = project_child(Utf8Path::new(&source.path()), "manifest.json");
         let source_text = fs.read_to_string(&path).await?;
         if let Some(edited) = with_dependency(&source_text, &identities[&target])? {
             rewrite(fs, &path, &edited).await?;
@@ -764,7 +764,7 @@ async fn ensure_pack_icon(
     pack_type: ScaffoldPackType,
     options: &ScaffoldOptions,
 ) -> Result<(), ScaffoldError> {
-    let path = Utf8Path::new(&pack_type.path()).join("pack_icon.png");
+    let path = project_child(Utf8Path::new(&pack_type.path()), "pack_icon.png");
     if !fs.is_free(&path).await? {
         return Ok(());
     }
@@ -796,13 +796,13 @@ async fn ensure_pack_translations(
     options: &ScaffoldOptions,
     check_only: bool,
 ) -> Result<(), ScaffoldError> {
-    let texts = Utf8Path::new(&pack_type.path()).join("texts");
-    let languages = texts.join("languages.json");
+    let texts = project_child(Utf8Path::new(&pack_type.path()), "texts");
+    let languages = project_child(&texts, "languages.json");
     let new_list = fs.is_free(&languages).await?;
     if check_only && new_list {
         return Ok(());
     }
-    let path = texts.join("en_US.lang");
+    let path = project_child(&texts, "en_US.lang");
     // Check both paths before either write can make a dangling link live.
     let existing = !fs.is_free(&path).await?;
     // Validate physical paths, but draft overlays are keyed by logical name.
@@ -890,7 +890,7 @@ async fn write_individual_files(
                 id: selection.id.clone(),
             });
         };
-        let path = Utf8Path::new(&preset.pack_type.path()).join(preset.path);
+        let path = project_child(Utf8Path::new(&preset.pack_type.path()), &preset.path);
         if !fs.is_free(&path).await? {
             continue;
         }

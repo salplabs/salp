@@ -1584,14 +1584,26 @@ fn remove_created(file: &std::fs::File, path: &Path) {
 fn copy_native(source: &Path, target: &Path, to: &Utf8Path) -> Result<(), FsError> {
     let failed = |error| FsError::from_io(to.to_owned(), "copy", error);
     // Copying opens the target empty, which would be the source as well.
-    // Windows refuses that by itself.
+    // Windows refuses that by itself, which is checked below.
     #[cfg(unix)]
     if let (Ok(a), Ok(b)) = (std::fs::metadata(source), std::fs::metadata(target)) {
         if same_file(&a, &b) {
             return Ok(());
         }
     }
-    std::fs::copy(source, target).map_err(failed)?;
+    if let Err(error) = std::fs::copy(source, target) {
+        // ERROR_SHARING_VIOLATION: the file is open as the source already.
+        #[cfg(windows)]
+        if error.raw_os_error() == Some(32)
+            && same_file(
+                &std::fs::metadata(source).map_err(failed)?,
+                &std::fs::metadata(target).map_err(failed)?,
+            )
+        {
+            return Ok(());
+        }
+        return Err(failed(error));
+    }
     // A copy keeps the source's permissions; like a written file, it must stay
     // writable so later builds can replace or remove it.
     let permissions = std::fs::metadata(target).map_err(failed)?.permissions();
@@ -1921,14 +1933,20 @@ mod tests {
             std::fs::write(at("a"), b"a").unwrap();
             std::fs::write(at("folder/b"), b"b").unwrap();
             std::fs::hard_link(at("a"), at("folder/link")).unwrap();
-            let refused = [
+            let mut taken = vec![
                 ("a", "folder/b"),
                 ("a", "empty"),
                 ("folder", "a"),
                 ("folder", "empty"),
-                ("a", "folder/link"),
-            ]
-            .map(|(from, to)| rename(&at(from), &at(to)).map_err(|error| error.kind()));
+            ];
+            // Windows only removes the old name of a file that has both.
+            if cfg!(unix) {
+                taken.push(("a", "folder/link"));
+            }
+            let refused: Vec<_> = taken
+                .into_iter()
+                .map(|(from, to)| rename(&at(from), &at(to)).map_err(|error| error.kind()))
+                .collect();
             let kept = [std::fs::read(at("a")), std::fs::read(at("folder/b"))];
             let moved =
                 [("a", "c"), ("folder", "new")].map(|(from, to)| rename(&at(from), &at(to)));
@@ -1937,7 +1955,7 @@ mod tests {
             std::fs::remove_dir_all(&root).unwrap();
             assert_eq!(
                 refused,
-                [Err(std::io::ErrorKind::AlreadyExists); 5],
+                vec![Err(std::io::ErrorKind::AlreadyExists); refused.len()],
                 "{name}"
             );
             assert_eq!(kept.map(Result::unwrap), [b"a", b"b"], "{name}");

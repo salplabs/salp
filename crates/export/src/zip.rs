@@ -234,13 +234,12 @@ pub fn safe_archive_path(name: &str) -> Result<Utf8PathBuf> {
     {
         return Err(miette!("archive contains unsafe path `{name}`"));
     }
-    Ok(path
-        .components()
-        .filter_map(|part| match part {
-            camino::Utf8Component::Normal(name) => Some(name),
-            _ => None,
-        })
-        .collect())
+    let names = path.components().filter_map(|part| match part {
+        camino::Utf8Component::Normal(name) => Some(name),
+        _ => None,
+    });
+    // Collecting into a path would separate them with `\` on Windows.
+    Ok(names.collect::<Vec<_>>().join("/").into())
 }
 
 /// Whether `name` is a Windows device name (`CON`, `nul.txt`, `COM1 .log`).

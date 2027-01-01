@@ -76,7 +76,7 @@ pub async fn import_mcaddon(
     if entries.is_empty() {
         return Err(miette!("archive contains no project files"));
     }
-    let config_path = destination.join("config.json");
+    let config_path = project_child(&destination, "config.json");
     if let Some(bytes) = entries.get_path(Utf8Path::new("config.json")) {
         let source = std::str::from_utf8(bytes).map_err(|error| miette!("config.json: {error}"))?;
         salp_project_config::parse_project_config(source)
@@ -106,7 +106,7 @@ pub async fn import_mcaddon(
     let new_folders =
         missing_folders(fs, &destination, entries.keys().map(|path| path.as_path())).await?;
     for relative in entries.keys() {
-        let path = destination.join(relative);
+        let path = project_child(&destination, relative.as_str());
         // Nothing can be in a folder that isn't there.
         if path
             .parent()
@@ -132,7 +132,10 @@ pub async fn import_mcaddon(
         }
     }
     let config = entries.remove_path(Utf8Path::new("config.json"));
-    let mut written: Vec<_> = entries.keys().map(|path| destination.join(path)).collect();
+    let mut written: Vec<_> = entries
+        .keys()
+        .map(|path| project_child(&destination, path.as_str()))
+        .collect();
     let files: Vec<_> = written
         .iter()
         .zip(entries.values())

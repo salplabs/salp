@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use camino::Utf8PathBuf;
 use miette::{IntoDiagnostic, Result};
-use salp_fs::ProjectFsExt;
+use salp_fs::{project_child, ProjectFsExt};
 use salp_project_config::parse_project_config;
 use salp_protocol::{CiCheck, CiEvent, CiReport, LintFixMode};
 use salp_service::ci::{self as run_folder, REPORT};
@@ -130,17 +130,24 @@ async fn run_in(args: CiArgs, context: Context) -> Result<()> {
         append(path, &summary)?;
     }
     if let Some(path) = &context.outputs {
+        // Steps that run in Bash need `/` on Windows too.
+        let folder = salp_fs::project_path(folder.clone());
         let mut lines = format!(
             "report={}\ndirectory={folder}\ncount={}\n",
-            folder.join(REPORT),
+            project_child(&folder, REPORT),
             report.exports.len()
         );
-        let visuals = folder.join(run_folder::VISUALS);
+        let visuals = project_child(&folder, run_folder::VISUALS);
         if visuals.is_file() {
             let _ = writeln!(lines, "visuals={visuals}");
         }
         for (index, export) in report.exports.iter().enumerate() {
-            let _ = writeln!(lines, "file-{}={}", index + 1, folder.join(&export.file));
+            let _ = writeln!(
+                lines,
+                "file-{}={}",
+                index + 1,
+                project_child(&folder, &export.file)
+            );
         }
         append(path, &lines)?;
     }
