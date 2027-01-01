@@ -419,7 +419,9 @@ const digestOf = async (handle: FileSystemFileHandle) => digestFile(await handle
 async function removeCopied({ source, sourceParent, parent, name, copy }: CopiedFile) {
   for (let attempt = 0; attempt < 3; attempt++) {
     const target = await parent.getFileHandle(name)
-    const [original, destination] = await Promise.all([digestOf(source), digestOf(target)])
+    const destination = await digestOf(target)
+    // Last, so that little time is left to change it before it goes.
+    const original = await digestOf(source)
     if (original === destination) return sourceParent.removeEntry(source.name)
     const assertCopy = (found: string) => {
       if (found !== copy)
