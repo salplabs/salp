@@ -1,10 +1,11 @@
 /**
  * Durable Cache Storage for large hashed IDE assets (Bedrock catalog + WASM engines).
  *
- * Survives page reloads within the same origin. Coordinates with the PWA service
- * worker (`apps/ide/public/sw.js`), which must preserve these cache names on
- * activate. In-session Bedrock sharing / transferable delivery stays in
- * `bedrockDataShare`; this module only persists URL → bytes.
+ * Survives page reloads within the same origin. The service worker of the web app
+ * (`apps/ide/solid/host/web/serviceWorker.js`) fills the same caches for a new
+ * version and removes what no version needs. In-session Bedrock sharing /
+ * transferable delivery stays in `bedrockDataShare`; this module only persists
+ * URL → bytes.
  *
  * WASM caching is disabled under Vitest and Tauri (desktop relies on HTTP /
  * app-resource cache). Vite development assets have stable URLs across rebuilds,
@@ -27,9 +28,6 @@ const MAX_ENTRIES: Record<string, number> = {
   [BEDROCK_ASSET_CACHE]: 1,
   [WASM_ASSET_CACHE]: 2
 }
-
-/** Cache name prefixes the PWA SW must never delete on activate. */
-export const DURABLE_ASSET_CACHE_PREFIXES = ['salp-bedrock-', 'salp-wasm-'] as const
 
 let testOverride: boolean | undefined
 

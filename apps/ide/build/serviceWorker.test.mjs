@@ -1,345 +1,248 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { test } from 'vite-plus/test'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { runInNewContext } from 'node:vm'
+import { afterEach, test } from 'vite-plus/test'
+import { webVersion } from './webVersion.ts'
 
-const source = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8')
 const origin = 'https://salp.test'
-function worker() {
-  const handlers = new Map(),
-    stored = new Map(),
-    warnings = [],
-    fetched = [],
-    writes = [],
-    opens = []
-  const options = {}
-  const key = request => (typeof request === 'string' ? new URL(request, origin).href : request.url)
-  const cache = {
-    async put(request, response) {
-      writes.push({ request, response })
-      if (options.put) return options.put(request, response)
-      stored.set(
-        key(request),
-        new Response(await response.arrayBuffer(), {
-          status: response.status,
-          headers: response.headers
-        })
-      )
+const root = join(import.meta.dirname, '..')
+const temporary = []
+afterEach(() => {
+  for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true })
+})
+
+/** Build a version of the app from its files, as the web build does. */
+function build(files) {
+  const dir = mkdtempSync(join(tmpdir(), 'salp-version-'))
+  temporary.push(dir)
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true })
+    writeFileSync(join(dir, path), text)
+  }
+  webVersion({ root }).writeBundle.handler.call({ error: assert.fail }, { dir })
+  const read = path => readFileSync(join(dir, path), 'utf8')
+  const script = read('sw.js')
+  return { read, script, version: script.match(/VERSION = '(\w+)'/)[1] }
+}
+
+const version = (name, more = {}) =>
+  build({
+    'index.html': `<html><head></head>${name}</html>`,
+    'style.css': `style ${name}`,
+    '.vite/manifest.json': '{}',
+    'solid/index.html': 'development page',
+    [`assets/app-${name}.js`]: `app ${name}`,
+    'assets/shared-1.js': 'shared',
+    [`assets/salp_wasm_workspace_bg-${name}.wasm.gz`]: `engine ${name}`,
+    ...more
+  })
+
+/** One browser profile: its stores and locks outlive a version's worker. */
+function browser() {
+  const stores = new Map()
+  const held = new Set()
+  const fetched = []
+  const state = { host: undefined, offline: false, broken: undefined }
+  const keyOf = request => new URL(typeof request === 'string' ? request : request.url, origin).href
+  const open = async name => {
+    if (!stores.has(name)) stores.set(name, new Map())
+    const entries = stores.get(name)
+    return {
+      put: async (request, response) => void entries.set(keyOf(request), await response.text()),
+      keys: async () => [...entries.keys()].map(url => ({ url })),
+      delete: async request => entries.delete(keyOf(request))
     }
   }
   const caches = {
-    open(name) {
-      opens.push(name)
-      return options.open ? options.open(name) : Promise.resolve(cache)
-    },
-    async match(request) {
-      if (options.match) return options.match(request)
-      return stored.get(key(request))?.clone()
+    open,
+    keys: async () => [...stores.keys()],
+    delete: async name => stores.delete(name),
+    match: async (request, { cacheName }) => {
+      const text = stores.get(cacheName)?.get(keyOf(request))
+      return text === undefined ? undefined : new Response(text)
     }
   }
-  const fetch = async (request, init) => {
-    fetched.push({ request, init })
-    if (!options.fetch) throw new Error('A network stub is required')
-    return options.fetch(request, init)
-  }
-  runInNewContext(source, {
-    URL,
-    caches,
-    fetch,
-    console: { warn: (...args) => warnings.push(args) },
-    self: {
-      location: new URL('/', origin),
-      addEventListener: (name, handler) => handlers.set(name, handler)
+  const navigator = {
+    locks: {
+      request: async (_name, options, run = options) => run({}),
+      query: async () => ({ held: [...held].map(name => ({ name })) })
     }
-  })
-  function dispatch(path, { destination, mode, method = 'GET', cache } = {}) {
-    const request = new Request(new URL(path, origin), { method, cache })
-    if (destination) Object.defineProperty(request, 'destination', { value: destination })
-    if (mode) Object.defineProperty(request, 'mode', { value: mode })
-    const pending = []
-    let response,
-      responds = 0
-    handlers.get('fetch')({
-      request,
-      waitUntil: promise => pending.push(promise),
-      respondWith: promise => {
-        response = promise
-        responds++
+  }
+  const fetch = async request => {
+    const path = new URL(keyOf(request)).pathname
+    fetched.push(path)
+    if (state.offline || path === state.broken) throw new TypeError('Failed to fetch')
+    return new Response(state.host.read(path === '/' ? 'index.html' : path.slice(1)))
+  }
+  function start(build) {
+    const handlers = new Map()
+    const registration = {}
+    runInNewContext(build.script, {
+      URL,
+      Response,
+      caches,
+      navigator,
+      fetch,
+      self: {
+        registration,
+        location: new URL(origin),
+        clients: { claim: async () => {} },
+        skipWaiting: async () => {},
+        addEventListener: (name, handler) => handlers.set(name, handler)
       }
     })
+    const run = async (name, event = {}) => {
+      const pending = []
+      handlers.get(name)({ ...event, waitUntil: promise => pending.push(promise) })
+      await Promise.all(pending)
+    }
     return {
-      request,
-      pending,
-      get response() {
-        return response
-      },
-      get responds() {
-        return responds
-      },
-      done: () => Promise.all(pending)
+      registration,
+      install: () => run('install'),
+      clean: () => run('message', { data: 'salp/clean' }),
+      /** The answer, or undefined when the browser handles the request. */
+      async get(path, { mode, cache, method = 'GET' } = {}) {
+        let response
+        const request = { url: new URL(path, origin).href, mode, cache, method }
+        handlers.get('fetch')({ request, respondWith: promise => (response = promise) })
+        return response && (await response).text()
+      }
     }
   }
-  return { options, dispatch, stored, warnings, fetched, writes, opens, cache }
-}
-const branches = [
-  { name: 'manifest URL', path: '/manifest.webmanifest' },
-  { name: 'manifest destination', path: '/metadata.json', destination: 'manifest' },
-  { name: 'navigation', path: '/', mode: 'navigate' },
-  { name: 'hashed WASM', path: '/assets/salp_wasm_build-AbC12.wasm' },
-  { name: 'hashed catalog', path: '/assets/salp-bedrock-AbC12.bin' },
-  { name: 'ordinary asset', path: '/assets/client-AbC12.js' }
-]
-
-for (const branch of branches) {
-  test(
-    `${branch.name}: a pending write extends lifetime without delaying or consuming the network response`,
-    { timeout: 2000 },
-    async () => {
-      const scope = worker(),
-        gate = Promise.withResolvers()
-      const network = new Response('hé😀 network body')
-      scope.options.fetch = () => network
-      scope.options.put = async (request, copy) => {
-        await gate.promise
-        scope.stored.set(request.url, new Response(await copy.arrayBuffer()))
-      }
-      const event = scope.dispatch(branch.path, branch)
-      const response = await event.response
-      assert.equal(response, network)
-      assert.equal(response.bodyUsed, false)
-      assert.equal(event.pending.length, 1)
-      let completed = false
-      const done = event.done().then(() => {
-        completed = true
-      })
-      assert.equal(await response.text(), 'hé😀 network body')
-      assert.equal(completed, false)
-      gate.resolve()
-      await done
-      assert.equal(scope.writes.length, 1)
-      assert.notEqual(scope.writes[0].response, network)
-      assert.equal(await scope.stored.get(event.request.url).text(), 'hé😀 network body')
-      assert.deepEqual(scope.opens, ['salp-ide-v2'])
-      assert.deepEqual(scope.warnings, [])
-    }
-  )
-  test(`${branch.name}: rejected cache writes are observed separately and preserve a successful fetch`, async () => {
-    const scope = worker(),
-      failure = new DOMException('Body failed while storing', 'NetworkError')
-    const network = new Response('network success')
-    scope.options.fetch = () => network
-    scope.options.put = () => Promise.reject(failure)
-    const event = scope.dispatch(branch.path, branch)
-    const response = await event.response
-    await event.done()
-    assert.equal(response, network)
-    assert.equal(await response.text(), 'network success')
-    assert.equal(scope.fetched.length, 1)
-    assert.equal(scope.warnings.length, 1)
-    assert.equal(scope.warnings[0][1], event.request.url)
-    assert.equal(scope.warnings[0][2], failure)
-  })
-  test(`${branch.name}: rejected cache open is isolated from network/offline fallback`, async () => {
-    const scope = worker(),
-      failure = new DOMException('No space', 'QuotaExceededError')
-    scope.options.fetch = () => new Response('live')
-    scope.options.open = () => Promise.reject(failure)
-    scope.stored.set(new URL(branch.path, origin).href, new Response('stale'))
-    // Cache-first branches need a miss; network-first branches may have a hit.
-    if (branch.name !== 'navigation' && !branch.name.startsWith('manifest')) scope.stored.clear()
-    const event = scope.dispatch(branch.path, branch)
-    assert.equal(await (await event.response).text(), 'live')
-    await event.done()
-    assert.equal(event.pending.length, 1)
-    assert.equal(scope.writes.length, 0)
-    assert.equal(scope.warnings[0][2], failure)
-  })
+  return { start, state, stores, held, fetched }
 }
 
-test(
-  'a pending cache open is also lifetime-tracked before the network body is consumed',
-  { timeout: 2000 },
-  async () => {
-    const scope = worker(),
-      gate = Promise.withResolvers(),
-      network = new Response('body kept for both consumers')
-    scope.options.fetch = () => network
-    scope.options.open = () => gate.promise
-    const event = scope.dispatch('/assets/client-AbC12.js')
-    assert.equal(await event.response, network)
-    assert.equal(event.pending.length, 1)
-    assert.equal(scope.writes.length, 0)
-    assert.equal(await network.text(), 'body kept for both consumers')
-    gate.resolve(scope.cache)
-    await event.done()
-    assert.equal(await scope.stored.get(event.request.url).text(), 'body kept for both consumers')
-  }
-)
+async function installed(profile, build) {
+  profile.state.host = build
+  const worker = profile.start(build)
+  await worker.install()
+  return worker
+}
 
-test('cache cloning and synchronous cache-open failures remain opportunistic', async () => {
-  for (const operation of ['clone', 'open']) {
-    const scope = worker(),
-      failure = new Error(operation),
-      response = new Response('live')
-    scope.options.fetch = () => response
-    if (operation === 'clone')
-      response.clone = () => {
-        throw failure
-      }
-    else
-      scope.options.open = () => {
-        throw failure
-      }
-    const event = scope.dispatch('/', { mode: 'navigate' })
-    assert.equal(await event.response, response)
-    await event.done()
-    assert.equal(await response.text(), 'live')
-    assert.equal(scope.warnings[0][2], failure)
-  }
+test('a version works offline as soon as it is installed', async () => {
+  const profile = browser()
+  const one = version('one')
+  const worker = await installed(profile, one)
+  profile.state.offline = true
+  profile.fetched.length = 0
+  for (const path of ['/', '/project', '/?file=a.json'])
+    assert.equal(await worker.get(path, { mode: 'navigate' }), one.read('index.html'))
+  assert.equal(await worker.get('/style.css'), 'style one')
+  assert.equal(await worker.get('/assets/app-one.js'), 'app one')
+  assert.deepEqual(profile.fetched, [])
+  assert.match(one.read('index.html'), new RegExp(`'salp-version:${one.version}'`))
 })
 
-test.each(['/manifest.webmanifest', '/licenses/notices.json'])(
-  'revalidates %s and keeps the last successful version offline',
-  async request => {
-    const scope = worker()
-    scope.stored.set(origin + request, new Response('previous build'))
-    scope.options.fetch = () => new Response('current build')
-    let event = scope.dispatch(request)
-    assert.equal(await (await event.response).text(), 'current build')
-    await event.done()
-    assert.equal(scope.fetched[0].init.cache, 'no-cache')
-    scope.options.fetch = () => new Response('server error', { status: 503 })
-    event = scope.dispatch(request)
-    assert.equal((await event.response).status, 503)
-    assert.equal(event.pending.length, 0)
-    assert.equal(
-      await scope.stored
-        .get(origin + request)
-        .clone()
-        .text(),
-      'current build'
-    )
-    scope.options.fetch = () => Promise.reject(new Error('offline'))
-    event = scope.dispatch(request)
-    assert.equal(await (await event.response).text(), 'current build')
-  }
-)
-
-test('cache-first branches return hits without network or population and do not admit non-OK responses', async () => {
-  for (const branch of branches.filter(
-    branch => branch.name !== 'navigation' && !branch.name.startsWith('manifest')
-  )) {
-    const scope = worker()
-    scope.stored.set(origin + branch.path, new Response('cached'))
-    let event = scope.dispatch(branch.path, branch)
-    assert.equal(await (await event.response).text(), 'cached')
-    assert.equal(scope.fetched.length, 0)
-    assert.equal(event.pending.length, 0)
-    scope.stored.clear()
-    scope.options.fetch = () => new Response('server error', { status: 503 })
-    event = scope.dispatch(branch.path, branch)
-    assert.equal((await event.response).status, 503)
-    assert.equal(event.pending.length, 0)
-    assert.equal(scope.writes.length, 0)
-  }
+test('a new version downloads only what changed and opens next', async () => {
+  const profile = browser()
+  const one = version('one')
+  const two = version('two')
+  const first = await installed(profile, one)
+  profile.state.host = two
+  // The page stays on its version although the host has the next one.
+  assert.equal(await first.get('/', { mode: 'navigate' }), one.read('index.html'))
+  assert.equal(await first.get('/style.css'), 'style one')
+  profile.fetched.length = 0
+  const second = await installed(profile, two)
+  assert.deepEqual(profile.fetched.sort(), [
+    '/',
+    '/assets/app-two.js',
+    '/assets/salp_wasm_workspace_bg-two.wasm.gz',
+    '/style.css'
+  ])
+  assert.equal(await second.get('/', { mode: 'navigate' }), two.read('index.html'))
+  assert.equal(await second.get('/style.css'), 'style two')
 })
 
-test('navigation preserves network status and its request then / offline fallback order', async () => {
-  const scope = worker(),
-    failure = new Error('offline')
-  for (const path of ['/', '/project']) {
-    scope.options.fetch = () => new Response('shell for ' + path)
-    const success = scope.dispatch(path, { mode: 'navigate' })
-    await success.response
-    await success.done()
-    scope.options.fetch = () => new Response('unavailable', { status: 503 })
-    const outage = scope.dispatch(path, { mode: 'navigate' })
-    assert.equal((await outage.response).status, 503)
-    await outage.done()
-    scope.options.fetch = () => Promise.reject(failure)
-    const offline = scope.dispatch(path, { mode: 'navigate' })
-    assert.equal(await (await offline.response).text(), 'shell for ' + path)
-  }
-  let event = scope.dispatch('/other', { mode: 'navigate' })
-  assert.equal(await (await event.response).text(), 'shell for /')
-  scope.stored.clear()
-  event = scope.dispatch('/other', { mode: 'navigate' })
-  assert.equal(await event.response, undefined)
+test('the files of a version stay until its last page closes', async () => {
+  const profile = browser()
+  const one = version('one')
+  const two = version('two')
+  await installed(profile, one)
+  profile.held.add(`salp-version:${one.version}`)
+  const worker = await installed(profile, two)
+  await worker.clean()
+  profile.state.offline = true
+  assert.equal(await worker.get('/assets/app-one.js'), 'app one')
+  assert.equal(profile.stores.get('salp-wasm-artifacts-v1').size, 2)
+
+  profile.held.clear()
+  await worker.clean()
+  await assert.rejects(worker.get('/assets/app-one.js'))
+  assert.equal(await worker.get('/assets/app-two.js'), 'app two')
+  assert.equal(await worker.get('/assets/shared-1.js'), 'shared')
+  assert.deepEqual([...profile.stores.keys()].sort(), [
+    'salp-assets',
+    `salp-version-${two.version}`,
+    'salp-wasm-artifacts-v1'
+  ])
+  assert.deepEqual([...profile.stores.get('salp-wasm-artifacts-v1').values()], ['engine two'])
 })
 
-test('actual fetch rejections preserve identity when no existing fallback succeeds', async () => {
-  for (const branch of branches.filter(branch => branch.name !== 'navigation')) {
-    const scope = worker(),
-      failure = new Error('fetch failed')
-    scope.options.fetch = () => Promise.reject(failure)
-    const event = scope.dispatch(branch.path, branch)
-    await assert.rejects(event.response, error => error === failure)
-    assert.equal(event.pending.length, 0)
-    assert.equal(scope.warnings.length, 0)
-  }
+test('an interrupted installation keeps the version and continues later', async () => {
+  const profile = browser()
+  const one = version('one')
+  const two = version('two')
+  const first = await installed(profile, one)
+  profile.state.host = two
+  profile.state.broken = '/style.css'
+  await assert.rejects(profile.start(two).install())
+  await first.clean()
+  assert.equal(await first.get('/', { mode: 'navigate' }), one.read('index.html'))
+  profile.state.broken = undefined
+  profile.fetched.length = 0
+  const second = await installed(profile, two)
+  assert.equal(profile.fetched.includes('/assets/app-two.js'), false)
+  assert.equal(await second.get('/style.css'), 'style two')
 })
 
-test('a failed response stream still fails its consumer while cache-body failure is reported separately', async () => {
-  const scope = worker(),
-    failure = new Error('network body failed')
-  const response = new Response(
-    new ReadableStream({
-      start(controller) {
-        controller.error(failure)
-      }
-    })
-  )
-  scope.options.fetch = () => response
-  const event = scope.dispatch('/assets/client-AbC12.js')
-  assert.equal(await event.response, response)
-  await assert.rejects(response.text(), error => error === failure)
-  await event.done()
-  assert.equal(scope.warnings.length, 1)
-  assert.equal(scope.warnings[0][2], failure)
+test('a version is not installed with the page of another one', async () => {
+  const profile = browser()
+  const worker = profile.start(version('one'))
+  profile.state.host = version('two', { 'assets/app-one.js': 'app one' })
+  profile.state.host.read = (
+    read => path =>
+      path === 'index.html' ? read(path) : 'file'
+  )(profile.state.host.read)
+  await assert.rejects(worker.install(), /belongs to another version/)
 })
 
-test('existing cache-match failures still reject rather than becoming network successes', async () => {
-  const scope = worker(),
-    failure = new Error('cache match failed')
-  scope.options.match = () => Promise.reject(failure)
-  const event = scope.dispatch('/assets/client-AbC12.js')
-  await assert.rejects(event.response, error => error === failure)
-  assert.equal(scope.fetched.length, 0)
-  assert.equal(event.pending.length, 0)
+test('the version in use removes nothing while the next one installs', async () => {
+  const profile = browser()
+  await installed(profile, version('one'))
+  const worker = await installed(profile, version('two'))
+  const before = [...profile.stores.keys()]
+  worker.registration.installing = {}
+  await worker.clean()
+  assert.deepEqual([...profile.stores.keys()], before)
 })
 
-test('cross-origin and non-GET requests remain outside the service worker handler', () => {
-  const scope = worker()
+test('a cleanup also removes the caches of the previous service worker', async () => {
+  const profile = browser()
+  profile.stores.set('salp-ide-v2', new Map())
+  const worker = await installed(profile, version('one'))
+  await worker.clean()
+  assert.equal(profile.stores.has('salp-ide-v2'), false)
+})
+
+test('files that the browser removed come from the network', async () => {
+  const profile = browser()
+  const worker = await installed(profile, version('one'))
+  profile.stores.clear()
+  assert.equal(await worker.get('/style.css'), 'style one')
+})
+
+test('the browser handles requests that are not for a file of the app', async () => {
+  const worker = await installed(browser(), version('one'))
   for (const [path, options] of [
     ['https://other.test/file.js', {}],
-    ['/api', { method: 'POST' }]
-  ]) {
-    const event = scope.dispatch(path, options)
-    assert.equal(event.responds, 0)
-    assert.equal(event.pending.length, 0)
-  }
-  assert.equal(scope.fetched.length, 0)
+    ['/project', {}],
+    ['/style.css', { method: 'POST' }],
+    ['/assets/salp_wasm_workspace_bg-one.wasm.gz', { cache: 'no-store' }],
+    ['/__void/status', { mode: 'navigate' }],
+    ['/sw.js', { mode: 'navigate' }]
+  ])
+    assert.equal(await worker.get(path, options), undefined, path)
 })
-
-test.each([
-  '/assets/salp_wasm_workspace_bg-AbC12.wasm.gz',
-  '/assets/salp_wasm_workspace_bg-AbC12.wasm',
-  '/assets/salp-bedrock-AbC12.bin'
-])(
-  'runtime-owned %s avoids duplicate writes and can still recover older offline assets',
-  async path => {
-    const scope = worker()
-    scope.stored.set(origin + path, new Response('previous'))
-    scope.options.fetch = () => new Response('fresh')
-    const request = () => scope.dispatch(path, { cache: 'no-store' })
-    const first = request()
-    assert.equal(await (await first.response).text(), 'fresh')
-    assert.equal(first.pending.length, 0)
-    assert.equal(scope.writes.length, 0)
-    const offline = new Error('offline')
-    scope.options.fetch = () => Promise.reject(offline)
-    assert.equal(await (await request().response).text(), 'previous')
-    scope.stored.clear()
-    await assert.rejects(request().response, error => error === offline)
-  }
-)
