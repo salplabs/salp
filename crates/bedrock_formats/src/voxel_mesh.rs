@@ -49,7 +49,6 @@ pub struct VoxelMeshGroup {
     pub first_vertex: u32,
     pub vertex_count: u32,
     /// Where the group's quads are stored.
-    #[serde(default)]
     pub storage: QuadStorage,
 }
 
@@ -84,11 +83,9 @@ pub struct VoxelModelInstance {
 #[serde(rename_all = "camelCase")]
 pub struct VoxelMesh {
     /// Quads of [`QuadStorage::Rects`] groups, in group order.
-    #[serde(default)]
     pub rects: Vec<QuadRect>,
     /// Minimum corners (block sixteenths) of the crossed plants of
     /// [`QuadStorage::Crosses`] groups, in group order.
-    #[serde(default)]
     pub crosses: Vec<[i16; 3]>,
     /// Vertices of the other groups, in group order: XYZ in block sixteenths
     /// relative to the mesh origin.
@@ -96,7 +93,6 @@ pub struct VoxelMesh {
     /// One [`pack_vertex_face`] byte per vertex of `positions`.
     pub faces: Vec<u8>,
     pub groups: Vec<VoxelMeshGroup>,
-    #[serde(default)]
     pub model_instances: Vec<VoxelModelInstance>,
 }
 

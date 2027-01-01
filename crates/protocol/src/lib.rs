@@ -189,7 +189,6 @@ pub struct IdeProjectConfigSnapshot {
     pub indent_spaces: Option<u8>,
     /// Built-in and configured build profiles, resolved; none while `config.json`
     /// is mid-edit.
-    #[serde(default)]
     pub profiles: Vec<ProfileSummary>,
 }
 
@@ -213,10 +212,8 @@ pub struct ProfileSummary {
     pub extends: Option<String>,
     /// What exports with this profile make, in order; unset fields use the
     /// defaults. A single export makes the first.
-    #[serde(default)]
     pub exports: Vec<ProfileExportSummary>,
     /// The Dedicated Server this profile pins, if any.
-    #[serde(default)]
     pub server: ProfileServerSummary,
     /// Template for the folder packs get in destinations.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -227,7 +224,6 @@ pub struct ProfileSummary {
     #[cfg_attr(feature = "typescript", ts(optional))]
     pub pack_folders: Option<Vec<PackFolderSummary>>,
     /// Recoverable warnings fail builds.
-    #[serde(default)]
     pub strict: bool,
     /// The export channel of its exports, unless one chooses its own. Without
     /// one, packs keep the UUIDs and versions of their manifests.
@@ -510,7 +506,6 @@ pub struct DeviceLinkStatus {
     #[cfg_attr(feature = "typescript", ts(optional))]
     pub export: Option<DeviceExport>,
     /// A device asked for the latest build and waits for its export.
-    #[serde(default)]
     pub requested: bool,
 }
 
@@ -1776,9 +1771,10 @@ mod world_catalog_transport_tests {
     use super::*;
 
     #[test]
-    fn block_texture_null_and_face_defaults_preserve_wire_contract() {
+    fn blocks_preserve_null_textures_and_empty_faces() {
         let block: WorldBlockDefinition = serde_json::from_value(serde_json::json!({
-            "identifier": "minecraft:stone", "texture": null, "source": "vanilla", "supported": false,
+            "identifier": "minecraft:stone", "texture": null, "faceTextures": {},
+            "source": "vanilla", "supported": false,
         })).unwrap();
         assert!(block.face_textures.is_empty());
         let value = serde_json::to_value(block).unwrap();

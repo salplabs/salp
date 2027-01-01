@@ -143,12 +143,10 @@ pub struct GitHistoryEntry {
     pub short_hash: String,
     pub author: String,
     /// Author email; empty when the host does not report it.
-    #[serde(default)]
     pub author_email: String,
     pub date: String,
     pub subject: String,
     /// Commit message after the subject line (may be empty).
-    #[serde(default)]
     pub body: String,
 }
 
