@@ -49,8 +49,8 @@ pub use host_error::{build_stats_wire, host_error_from_build, host_error_from_fs
 #[cfg(not(target_arch = "wasm32"))]
 pub use mctemplate::read_native_tree;
 pub use mctemplate::{
-    mctemplate_files, mcworld_files, read_project_tree, world_zip_options, MctemplateError,
-    MctemplateMetadata, WorldArchiveError, WorldArchiveFiles,
+    mctemplate_files, mcworld_files, read_project_tree, world_zip_options, MctemplateMetadata,
+    WorldArchiveError, WorldArchiveFiles,
 };
 #[cfg(feature = "build")]
 pub use output_registry::{OutputMapping, OutputRegistry};

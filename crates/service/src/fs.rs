@@ -9,7 +9,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use salp_fs::{ProjectFs, ProjectFsExt};
 use salp_project::import_mcaddon;
 #[cfg(feature = "build")]
-use salp_project::{read_project_tree, MctemplateError};
+use salp_project::{read_project_tree, WorldArchiveError};
 use salp_project_config::parse_project_config;
 #[cfg(feature = "build")]
 use salp_project_config::ProjectConfig;
@@ -729,10 +729,10 @@ pub(crate) fn author_names(authors: Option<&[ProjectAuthor]>) -> Vec<String> {
 }
 
 #[cfg(feature = "build")]
-pub(crate) fn template_error(error: MctemplateError) -> HostError {
+pub(crate) fn template_error(error: WorldArchiveError) -> HostError {
     let code = match &error {
-        MctemplateError::MissingLevelDat { .. } => ErrorCode::NotFound,
-        MctemplateError::Invalid { .. } => ErrorCode::InvalidInput,
+        WorldArchiveError::MissingLevelDat { .. } => ErrorCode::NotFound,
+        WorldArchiveError::Invalid { .. } => ErrorCode::InvalidInput,
     };
     HostError::new(code, error.to_string())
 }
