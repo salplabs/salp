@@ -14,7 +14,7 @@
     "@salplabs/ide-extension-api": "workspace:*",
     "@salplabs/ui": "workspace:*",
     "@solidjs/web": "2.0.4",
-    "solid-js": "2.0.4"
+    "solid-js": "2.0.6"
   },
   "devDependencies": {
     "@typescript/native": "npm:typescript@7.1.2",

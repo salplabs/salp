@@ -46,7 +46,7 @@
     "@testing-library/dom": "10.4.2",
     "@typescript/native": "npm:typescript@7.1.2",
     "jsdom": "31.3.0",
-    "solid-js": "2.0.4",
+    "solid-js": "2.0.6",
     "tailwindcss": "4.3.5",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "vite": "catalog:vite-plus",
@@ -54,6 +54,6 @@
   },
   "peerDependencies": {
     "@solidjs/web": "2.0.4",
-    "solid-js": "2.0.4"
+    "solid-js": "2.0.6"
   }
 }

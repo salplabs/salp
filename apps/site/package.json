@@ -31,7 +31,7 @@
     "@ui-sdk/solid": "0.1.0-beta.26",
     "astro": "^7.5.3",
     "astro-icon": "^1.1.5",
-    "solid-js": "2.0.4",
+    "solid-js": "2.0.6",
     "tailwindcss": "4.3.5"
   },
   "devDependencies": {
