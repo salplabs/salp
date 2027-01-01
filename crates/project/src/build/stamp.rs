@@ -6,7 +6,7 @@
 //! inputs. A later build with the same key only verifies that the stamped
 //! outputs are still on disk and owned, then skips load, transform and encode.
 //!
-//! Native builds also save each input's size, modification time and content
+//! Native builds also save each input's size, change time and content
 //! fingerprint ([`StampInputs`]). A fresh session whose inputs all still match
 //! rebuilds the key from those fingerprints without reading a source
 //! ([`reuse_unread`]). An input is only trusted when it was last modified well
@@ -30,12 +30,12 @@ use super::session::{validate_pack_ownership, BuildHost};
 use super::types::{BuildError, BuildOptions, BuildPipeline, BuildStats};
 use crate::cache::{BuildCache, CachedOutput};
 
-pub(crate) const STAMP_VERSION: u8 = 10;
+pub(crate) const STAMP_VERSION: u8 = 11;
 /// How much older than the read an input's modification time must be to trust it.
 /// Covers coarse filesystem timestamps (FAT keeps two seconds).
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const RACY_MARGIN_NS: u128 = 2_000_000_000;
-/// The modification time recorded for an input that can't be trusted yet. No
+/// The time recorded for an input that can't be trusted yet. No
 /// file has it, even in trees normalized to the epoch, so the next build
 /// always compares the input's content.
 #[cfg(not(target_arch = "wasm32"))]
@@ -114,30 +114,40 @@ pub struct TrustedSources {
     pub files: Vec<TrustedInput>,
     /// What script bundles found outside the packs.
     pub outside: Vec<OutsideInput>,
-    /// When they were all known to be as recorded. The contents of a file whose
-    /// metadata changed since are compared, even if it has its old time again.
-    pub checked_ns: u128,
 }
 
-/// A source whose size and modification time identify its content, because it
-/// was last modified well before it was read.
+/// A source whose size and change time identify its content, because it was
+/// last modified well before it was read.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrustedInput {
     pub path: String,
     pub length: u64,
-    pub modified_ns: u128,
+    pub changed_ns: u128,
     pub fingerprint: String,
 }
 
-/// Whether metadata proves that a file still has the contents it had, with this
-/// length and time, at `checked_ns`.
+/// The change time to recognize a file by that was read after `read_started_ns`.
+/// One edited just before could share its time with the next edit, so it gets
+/// [`UNVERIFIED`] and the next build compares its content.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn proven(found: &FsMetadata, length: u64, modified_ns: u128, checked_ns: u128) -> bool {
-    !found.is_dir
-        && found.len == length
-        && found.modified_ns == Some(modified_ns)
-        && found.changed_ns.is_none_or(|changed| changed < checked_ns)
+pub(crate) fn trusted_time(
+    modified_ns: Option<u128>,
+    changed_ns: Option<u128>,
+    read_started_ns: u128,
+) -> u128 {
+    let settled = modified_ns
+        .is_some_and(|modified| modified.saturating_add(RACY_MARGIN_NS) < read_started_ns);
+    changed_ns
+        .filter(|changed| settled && *changed < read_started_ns)
+        .unwrap_or(UNVERIFIED)
+}
+
+/// Whether metadata proves that a file still has the contents it had with this
+/// length and [`trusted_time`].
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn proven(found: &FsMetadata, length: u64, changed_ns: u128) -> bool {
+    !found.is_dir && found.len == length && found.change_time() == Some(changed_ns)
 }
 
 /// The pack sources `host` read, when every one of them can be trusted by metadata.
@@ -146,9 +156,6 @@ pub(crate) fn trusted_inputs(host: &BuildHost, read_started_ns: u128) -> Option<
     if !host.capture.overlays().is_empty() {
         return None;
     }
-    // An input edited just before the build could share a timestamp with its
-    // next edit, so it is recorded as unverified and the next build always
-    // compares its content.
     Some(
         host.capture
             .file_states()
@@ -158,10 +165,7 @@ pub(crate) fn trusted_inputs(host: &BuildHost, read_started_ns: u128) -> Option<
             .map(|(path, state)| TrustedInput {
                 path: path.as_str().to_owned(),
                 length: state.length,
-                modified_ns: state
-                    .modified_ns
-                    .filter(|modified| modified.saturating_add(RACY_MARGIN_NS) < read_started_ns)
-                    .unwrap_or(UNVERIFIED),
+                changed_ns: trusted_time(state.modified_ns, state.changed_ns, read_started_ns),
                 fingerprint: state.fingerprint.clone(),
             })
             .collect(),
@@ -185,7 +189,6 @@ pub(crate) async fn trusted_sources(
         rules: host.exclusions.ignore().rules_key().to_owned(),
         files: trusted_inputs(host, read_started_ns)?,
         outside: outside::observed(host, &discovered, read_started_ns).await?,
-        checked_ns: read_started_ns,
     })
 }
 
@@ -208,7 +211,7 @@ pub async fn inputs_unchanged(
     Ok(changed_inputs(source_fs, files, sources)
         .await?
         .is_some_and(|changed| changed.is_empty())
-        && outside::unchanged(source_fs, &sources.outside, sources.checked_ns).await)
+        && outside::unchanged(source_fs, &sources.outside).await)
 }
 
 /// None if the inventory changed. Otherwise, when any bytes differ, rebuild
@@ -239,9 +242,7 @@ async fn changed_inputs(
             .as_ref()
             .is_some_and(|meta| !meta.is_dir && meta.len == input.length);
         differs |= !same_size;
-        let proven =
-            |found: FsMetadata| proven(&found, input.length, input.modified_ns, sources.checked_ns);
-        if !found.is_some_and(proven) {
+        if !found.is_some_and(|found| proven(&found, input.length, input.changed_ns)) {
             unproven.push((path, input));
         }
     }
@@ -309,8 +310,7 @@ pub(crate) async fn reuse_unread(
     if !applies(options, pipeline) {
         return Ok(StampCheck::Full);
     }
-    let checked_ns = now_ns();
-    let Some(mut recorded) = CacheCatalog::project()
+    let Some(recorded) = CacheCatalog::project()
         .build()
         .load_versioned::<StampInputs>(source_fs, &inputs_name(options), STAMP_VERSION, "inputs")
         .await
@@ -326,18 +326,10 @@ pub(crate) async fn reuse_unread(
     let Some(changed) = changed_inputs(source_fs, files, &recorded.sources).await? else {
         return Ok(StampCheck::Full);
     };
-    if !outside::unchanged(
-        source_fs,
-        &recorded.sources.outside,
-        recorded.sources.checked_ns,
-    )
-    .await
-    {
+    if !outside::unchanged(source_fs, &recorded.sources.outside).await {
         return Ok(StampCheck::Full);
     }
     if !changed.is_empty() {
-        // A partial build records the others as they were found just now.
-        recorded.sources.checked_ns = checked_ns;
         return Ok(StampCheck::Changed {
             recorded: recorded.sources,
             changed,

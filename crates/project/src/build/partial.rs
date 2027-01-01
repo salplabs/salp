@@ -3,7 +3,7 @@
 //!
 //! A full build saves each module's direct imports and the outputs it wrote
 //! (the module graph) beside its trusted inputs (see [`super::stamp`]). The
-//! next fresh session compares every source's size and modification time with
+//! next fresh session compares every source's size and change time with
 //! that record. When only existing files changed, it loads the changed files,
 //! the modules that import them and what those import, writes only the
 //! changed modules' outputs and removes only their old outputs that went away.
@@ -486,7 +486,6 @@ mod native {
                 .into_iter()
                 .map(|input| (input.path.clone(), input))
                 .collect::<BTreeMap<_, _>>();
-            let checked_ns = plan.recorded.checked_ns;
             let files = plan
                 .recorded
                 .files
@@ -497,7 +496,6 @@ mod native {
                 files,
                 outside,
                 rules: plan.recorded.rules,
-                checked_ns,
             }
         });
         let Some(sources) = merged else {

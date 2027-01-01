@@ -590,6 +590,12 @@ pub struct FsMetadata {
 }
 
 impl FsMetadata {
+    /// The time that tells whether a file changed. Programs can set a
+    /// modification time back, so it only counts where the system keeps no other.
+    pub fn change_time(&self) -> Option<u128> {
+        self.changed_ns.or(self.modified_ns)
+    }
+
     /// Whether both could describe the same contents. Holders that keep only
     /// this much per file don't know `changed_ns`.
     pub fn same_contents(&self, other: &Self) -> bool {

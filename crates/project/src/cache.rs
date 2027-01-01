@@ -777,11 +777,9 @@ impl BuildCache {
     }
 }
 
-/// The time that tells whether a file changed. Programs can set a modification
-/// time back, so it only counts where the system keeps no other.
-fn change_time(metadata: &salp_fs::FsMetadata) -> Option<u64> {
-    let time = metadata.changed_ns.or(metadata.modified_ns)?;
-    u64::try_from(time).ok()
+/// [`FsMetadata::change_time`] as it is saved.
+fn change_time(metadata: &FsMetadata) -> Option<u64> {
+    u64::try_from(metadata.change_time()?).ok()
 }
 
 fn unchanged(found: &salp_fs::FsMetadata, len: u64, seen: u64, cutoff: u128) -> bool {

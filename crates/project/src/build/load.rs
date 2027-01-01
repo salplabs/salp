@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use salp_fs::{normalize_slashes, FileId, PathKey, PathMapExt, ProjectFs};
+use salp_fs::{normalize_slashes, FileId, FsMetadata, PathKey, PathMapExt, ProjectFs};
 
 use crate::cache::BuildCache;
 use crate::queries::SourceCapture;
@@ -28,7 +28,7 @@ pub(crate) struct InputFile {
     /// A source the filesystem shares with other readers; `owned` is then
     /// empty.
     shared: Option<salp_fs::SharedSource>,
-    pub(crate) modified_ns: Option<u128>,
+    pub(crate) metadata: FsMetadata,
 }
 
 impl InputFile {
@@ -235,16 +235,16 @@ pub(crate) async fn capture_build_snapshot(
     };
     let read_started = web_time::Instant::now();
     let reads = read_inputs(source_fs.clone(), &disk_files).await?;
-    let mut modified = Vec::with_capacity(files.len());
+    let mut metadata = Vec::with_capacity(files.len());
     let mut disk_sources = Vec::with_capacity(files.len());
     let mut reads = reads.into_iter();
     for (path, &overlaid) in files.iter().zip(&overlaid) {
         if overlaid {
-            modified.push(None);
+            metadata.push(None);
             continue;
         }
         let input = reads.next().expect("one read per disk file");
-        modified.push(input.modified_ns);
+        metadata.push(Some(input.metadata.clone()));
         disk_sources.push((PathKey::from(path), input.into_content()));
     }
     // Capture on-disk bytes under overlays concurrently so the store keeps both lanes.
@@ -272,7 +272,7 @@ pub(crate) async fn capture_build_snapshot(
     let mut kept = files
         .iter()
         .map(PathKey::from)
-        .zip(modified)
+        .zip(metadata)
         .collect::<Vec<_>>();
     if !kept.windows(2).all(|pair| pair[0].0 < pair[1].0) {
         kept.sort_by(|left, right| left.0.cmp(&right.0));
@@ -286,7 +286,7 @@ pub(crate) async fn capture_build_snapshot(
         .peekable();
     let mut effective = snapshot.entries().peekable();
     let mut states = Vec::with_capacity(kept.len());
-    for (path, modified_ns) in &kept {
+    for (path, metadata) in &kept {
         let Some(content) = advance_to(&mut effective, path) else {
             // A discovered path without content keeps whatever state it had.
             if let Some(file_state) = advance_to(&mut previous, path) {
@@ -298,8 +298,8 @@ pub(crate) async fn capture_build_snapshot(
         // Only attach filesystem metadata here; do not hash the same bytes twice.
         let mut file_state = advance_to(&mut previous, path)
             .cloned()
-            .unwrap_or_else(|| super::fingerprint::source_state_from_source(content, *modified_ns));
-        file_state.modified_ns = *modified_ns;
+            .unwrap_or_else(|| super::fingerprint::source_state_from_source(content, None));
+        file_state.set_times(metadata.as_ref());
         states.push((path.clone(), file_state));
     }
     drop(effective);
@@ -567,11 +567,11 @@ pub(crate) async fn read_inputs(
         return reads
             .into_iter()
             .map(|read| {
-                let (source, meta) = read?;
+                let (source, metadata) = read?;
                 Ok(InputFile {
                     owned: Vec::new(),
                     shared: Some(source),
-                    modified_ns: meta.modified_ns,
+                    metadata,
                 })
             })
             .collect();
@@ -582,11 +582,11 @@ pub(crate) async fn read_inputs(
         .await?
         .into_iter()
         .map(|read| {
-            let (bytes, meta) = read?;
+            let (bytes, metadata) = read?;
             Ok(InputFile {
                 owned: bytes,
                 shared: None,
-                modified_ns: meta.modified_ns,
+                metadata,
             })
         })
         .collect()
@@ -872,11 +872,7 @@ pub(crate) async fn record_script_imports(
             None if capture.has_effective_source(dependency) => {}
             // Mid-build discoveries enter the store for later captures.
             None => {
-                let state = super::fingerprint::source_state_from_bytes(
-                    &bytes,
-                    None,
-                    capture.file_states().get(dependency),
-                );
+                let state = super::fingerprint::source_state_from_bytes(&bytes, None);
                 capture.apply_source_changes([change]);
                 capture.set_file_state(dependency.clone(), state);
             }
@@ -1289,7 +1285,7 @@ mod tests {
         assert_eq!(inputs.len(), 3);
         for (input, bytes) in inputs.iter().zip(["a", "bb", "ccc"]) {
             assert_eq!(input.bytes(), bytes.as_bytes());
-            assert_eq!(input.modified_ns, Some(7));
+            assert_eq!(input.metadata.modified_ns, Some(7));
         }
         assert_eq!(fs.combined.load(Ordering::SeqCst), 3);
         assert_eq!(fs.separate.load(Ordering::SeqCst), 0);

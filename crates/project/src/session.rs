@@ -15,6 +15,7 @@ use salp_fs::{PathKey, ProjectFs};
 use salp_pipeline::BuildPipeline;
 use salp_workspace::{ProjectChange as SharedProjectChange, SourceContent, WorkspaceSources};
 
+use crate::build::fingerprint::source_state_from_bytes;
 use crate::build::{BuildHost, OutputCommitPermit};
 use crate::{BuildError, BuildOptions, BuildStats, RebuildResult};
 use salp_project_config::{BuildMode, ProjectConfig};
@@ -384,11 +385,7 @@ impl ProjectBuildHost {
                         // The time from before the read: a later save must show.
                         match self.inner.source_fs.read_with_metadata(&path).await {
                             Ok((bytes, metadata)) => {
-                                let file_state = ProjectFileState {
-                                    length: bytes.len() as u64,
-                                    fingerprint: salp_cache::fingerprint([&bytes]),
-                                    modified_ns: metadata.modified_ns,
-                                };
+                                let file_state = source_state_from_bytes(&bytes, Some(&metadata));
                                 workspace_changes.push(SharedProjectChange::Upsert {
                                     path: path.clone().into_path_buf(),
                                     source: SourceContent::from(bytes),

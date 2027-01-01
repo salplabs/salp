@@ -145,9 +145,9 @@ pub(super) async fn read_one_shot(
     }
     let fingerprint = |input: &super::InputFile| match &input.shared {
         Some(source) => {
-            super::super::fingerprint::source_state_from_source(source, input.modified_ns)
+            super::super::fingerprint::source_state_from_source(source, Some(&input.metadata))
         }
-        None => super::source_state_from_bytes(&input.owned, input.modified_ns, None),
+        None => super::source_state_from_bytes(&input.owned, Some(&input.metadata)),
     };
     #[cfg(feature = "native")]
     let states =
