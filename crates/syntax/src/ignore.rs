@@ -298,6 +298,8 @@ impl<'a> Ignores<'a> {
     ) -> Self {
         let marker = memchr::memmem::Finder::new(IGNORE_MARKER);
         let mut ignores = Self::default();
+        // What the comments before `next` cover, as they follow each other.
+        let (mut next, mut line) = (0, 0..0);
         for (index, comment) in trivia.comments().iter().enumerate() {
             let text = comment.span.text(source);
             let mut searched = 0;
@@ -316,7 +318,12 @@ impl<'a> Ignores<'a> {
                 let covers = if keyword.whole_file {
                     0..source.len()
                 } else {
-                    covered_line(source, &trivia.comments()[index..], line_break)
+                    if index >= next {
+                        let comments = &trivia.comments()[index..];
+                        let (count, covered) = covered_line(source, comments, line_break);
+                        (next, line) = (index + count, covered);
+                    }
+                    line.start.max(comment.span.end as usize)..line.end
                 };
                 let rules = &text[at + keyword.length..];
                 let rules = rules.strip_suffix("*/").unwrap_or(rules);
@@ -473,14 +480,21 @@ impl<'a> Ignores<'a> {
     }
 }
 
-/// The first line after the first of `comments` that holds more than comments.
-fn covered_line(source: &str, comments: &[Comment], line_break: fn(char) -> bool) -> Range<usize> {
+/// The first line after the first of `comments` that holds more than comments,
+/// and how many of them stand before it.
+fn covered_line(
+    source: &str,
+    comments: &[Comment],
+    line_break: fn(char) -> bool,
+) -> (usize, Range<usize>) {
     let end = comments[0].span.end as usize;
     let mut content = end;
-    for (position, comment) in comments.iter().enumerate() {
-        if position > 0 && comment.span.start as usize != content {
+    let mut count = 0;
+    for comment in comments {
+        if count > 0 && comment.span.start as usize != content {
             break;
         }
+        count += 1;
         content = comment.span.end as usize;
         content += source[content..].len() - source[content..].trim_start().len();
     }
@@ -491,7 +505,7 @@ fn covered_line(source: &str, comments: &[Comment], line_break: fn(char) -> bool
     let line_end = source[content..]
         .find(line_break)
         .map_or(source.len(), |at| content + at);
-    line_start..line_end
+    (count, line_start..line_end)
 }
 
 #[cfg(test)]
@@ -529,6 +543,20 @@ mod tests {
         assert!(!found.silence("a/b", at(source, "\"w\"")));
         assert!(found.silence("a/b", at(source, "\"x\"")));
         assert!(!found.silence("a/b", at(source, "\"y\"")));
+    }
+
+    #[test]
+    fn ignores_that_follow_each_other_cover_the_same_line() {
+        let source = "// salp-ignore a/b\n/* salp-ignore a/c */ /* salp-ignore a/d */ x\n\
+                      // salp-ignore a/e\ny";
+        let mut found = ignores(source);
+        for rule in ["a/b", "a/c", "a/d"] {
+            assert!(!found.silence(rule, at(source, "y")), "{rule}");
+            assert!(found.silence(rule, at(source, "x")), "{rule}");
+        }
+        assert!(!found.silence("a/c", at(source, "/* salp-ignore a/c")));
+        assert!(!found.silence("a/e", at(source, "x")));
+        assert!(found.silence("a/e", at(source, "y")));
     }
 
     #[test]
