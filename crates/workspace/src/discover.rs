@@ -811,6 +811,14 @@ impl SourceExclusions {
         self.under_lexical_root(path) || self.ignore.excludes(path)
     }
 
+    /// Replacing this folder with a link can redirect an output root.
+    pub(crate) fn has_output_under(&self, path: &Utf8Path) -> bool {
+        self.lexical
+            .iter()
+            .chain(&self.physical)
+            .any(|root| Self::alias_under(root, path, true))
+    }
+
     /// Virtual walks can use a different spelling even when the host
     /// provides no volume rule. Only search needs these extra listings.
     pub(crate) async fn include_listed_outputs(&mut self, fs: &(impl ProjectFs + ?Sized)) {
@@ -881,24 +889,27 @@ impl SourceExclusions {
             })
     }
 
-    fn output_alias(&self, path: &Utf8Path, physical: Option<&Utf8Path>, native: bool) -> bool {
-        let alias = |path: &Utf8Path, root: &Utf8Path| {
-            let mut parts = path.iter();
-            root.iter().all(|part| {
-                parts.next().is_some_and(|name| {
-                    name.eq_ignore_ascii_case(part)
-                        || (native
-                            && (!name.is_ascii() || !part.is_ascii())
-                            && name.to_lowercase() == part.to_lowercase())
-                })
+    fn alias_under(path: &Utf8Path, root: &Utf8Path, native: bool) -> bool {
+        let mut parts = path.iter();
+        root.iter().all(|part| {
+            parts.next().is_some_and(|name| {
+                name.eq_ignore_ascii_case(part)
+                    || (native
+                        && (!name.is_ascii() || !part.is_ascii())
+                        && name.to_lowercase() == part.to_lowercase())
             })
-        };
-        self.lexical.iter().any(|root| alias(path, root))
+        })
+    }
+
+    fn output_alias(&self, path: &Utf8Path, physical: Option<&Utf8Path>, native: bool) -> bool {
+        self.lexical
+            .iter()
+            .any(|root| Self::alias_under(path, root, native))
             || physical.is_some_and(|path| {
                 self.physical
                     .iter()
                     .chain(&self.lexical)
-                    .any(|root| alias(path, root))
+                    .any(|root| Self::alias_under(path, root, native))
             })
     }
 

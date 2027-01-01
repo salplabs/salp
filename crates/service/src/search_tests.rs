@@ -648,6 +648,48 @@ async fn a_saved_compiler_change_affects_search_with_a_retained_config() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn a_watched_output_link_changes_which_files_are_sources() {
+    for (link, folder) in [
+        ("target", "generated"),
+        ("Custom", "generated/Release/BP_release"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("config.json"), PROFILE).unwrap();
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+        std::fs::write(root.join(folder).join("a.json"), "needle").unwrap();
+        let mut state = SearchState {
+            fs: Arc::new(salp_fs::NativeFs::new(root)),
+            sources: Arc::default(),
+            revision: None,
+        };
+        let _watch = salp_workspace::SourceWatch::new(state.sources.clone());
+        let cancel = SearchCancellation::default();
+        assert_eq!(
+            state.find(request(0, vec![]), &cancel).await.unwrap().len(),
+            1
+        );
+        std::os::unix::fs::symlink("generated", root.join(link)).unwrap();
+        state.sources.watched_change(Utf8Path::new(link));
+        assert!(
+            state
+                .find(request(0, vec![]), &cancel)
+                .await
+                .unwrap()
+                .is_empty(),
+            "{link}"
+        );
+        std::fs::remove_file(root.join(link)).unwrap();
+        state.sources.watched_change(Utf8Path::new(link));
+        assert_eq!(
+            state.find(request(0, vec![]), &cancel).await.unwrap().len(),
+            1
+        );
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn a_new_document_under_an_alias_to_build_output_is_excluded_before_save() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("target/generated")).unwrap();
@@ -1251,6 +1293,19 @@ async fn an_older_walk_cannot_remove_a_file_another_search_found() {
     let again = project.all().await;
     assert_eq!(again.paths, ["BP/a.json", "BP/new.json"]);
     assert_eq!(again.calls, 0);
+}
+
+#[tokio::test]
+async fn a_change_to_an_output_root_during_discovery_costs_one_more_walk() {
+    let mut project = Watched::new(&[("BP/a.json", "needle")]);
+    let sources = project.state.sources.clone();
+    *project.fs.during_read.lock().unwrap() = Some(Box::new(move || {
+        sources.watched_change(Utf8Path::new("target"));
+    }));
+    project.all().await;
+    assert!(project.all().await.calls > 0);
+    project.saw("target/out.json");
+    assert_eq!(project.all().await.calls, 0);
 }
 
 #[tokio::test]

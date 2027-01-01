@@ -62,9 +62,13 @@ impl Coverage {
         if config.is_some_and(|config| decides(config.as_str())) {
             return self.lose();
         }
-        let excluded = |rules: &Arc<SourceExclusions>| rules.contains_path(scope);
-        if !is_search_source_path(scope) || self.exclusions.as_ref().is_some_and(excluded) {
-            return;
+        if let Some(rules) = &self.exclusions {
+            if rules.has_output_under(scope) {
+                return self.lose();
+            }
+            if !is_search_source_path(scope) || rules.contains_path(scope) {
+                return;
+            }
         }
         self.changes += 1;
         let change = Unverified::Changed(self.changes);
@@ -175,6 +179,21 @@ impl WorkspaceSources {
         if state.coverage.epoch != start.epoch || state.coverage.exclusions.is_some() {
             return;
         }
+        // A change during the walk can redirect an output before the
+        // watcher knows which folders decide its destination.
+        if let Some(rules) = &exclusions {
+            let mut redirected = false;
+            state.coverage.unverified.retain(|path, reason| {
+                if !matches!(reason, Unverified::Changed(change) if *change > start.changes) {
+                    return false;
+                }
+                redirected |= rules.has_output_under(path);
+                is_search_source_path(path) && !rules.contains_path(path)
+            });
+            if redirected {
+                return state.coverage.lose();
+            }
+        }
         state.retain_saved(|path| !is_search_source_path(path) || present(path));
         let Some(exclusions) = exclusions else {
             return;
@@ -183,9 +202,6 @@ impl WorkspaceSources {
         if coverage.watchers == 0 {
             return;
         }
-        coverage.unverified.retain(
-            |_, reason| matches!(reason, Unverified::Changed(change) if *change > start.changes),
-        );
         state.saved.clear_searched();
         for path in unread {
             let entry = coverage.unverified.entry(path.into());
