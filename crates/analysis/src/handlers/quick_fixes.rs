@@ -13,10 +13,8 @@ use salp_bedrock_catalog::UndeclaredName;
 use salp_json::JsonDocument;
 use serde::Deserialize;
 use std::ops::Range as ByteRange;
-use std::sync::Arc;
 
 use crate::analysis::Analysis;
-use crate::completion::schema_value_snippet;
 use crate::documents::{translation_key_at, Document, Language};
 use crate::features::projected::splits_scalar;
 use crate::LineIndex;
@@ -114,10 +112,8 @@ impl Analysis {
         let Some(uri) = self.project_file_uri("config.json") else {
             return Vec::new();
         };
-        let open = self
-            .document(&uri)
-            .map(|document| Arc::clone(&document.text));
-        let saved = || self.project.as_ref()?.config_source();
+        let open = self.document(&uri).map(|document| document.text.clone());
+        let saved = || self.project.as_ref()?.config_source().map(Into::into);
         let Some(source) = open.or_else(saved) else {
             return Vec::new();
         };
@@ -420,7 +416,7 @@ pub(crate) fn required_property_value(
         .property_at_path(definition, &path, name)
         .ok()
         .flatten()
-        .map(|property| plain_snippet(&schema_value_snippet(&property)))
+        .map(|property| plain_snippet(&salp_bedrock_catalog::schema_value_snippet(&property)))
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or(serde_json::Value::Null)
 }

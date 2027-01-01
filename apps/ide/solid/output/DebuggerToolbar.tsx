@@ -11,12 +11,13 @@ import {
 } from '@salplabs/ui'
 import { DEBUG_STEPS } from '../../app/workbench/debugger/debuggerActions'
 import { baseName } from '../../app/workbench/debugger/debuggerView'
-import { useOutput } from './OutputContext'
+import { useDebugger, useDebuggerShortcuts } from './useDebugger'
 import { OutputToolbarSlot } from './OutputToolbar'
 
 /** Everything that acts on a debugged game, in the panel's header. */
 export function DebuggerToolbar(props: { inspecting: boolean }) {
-  const { debugger: debug, shortcuts } = useOutput()
+  const debug = useDebugger()
+  const shortcuts = useDebuggerShortcuts()
   const paused = () => debug.status() === 'paused'
   const control = (action: 'continue' | 'pause' | 'next' | 'stepIn' | 'stepOut') =>
     void debug.control(action)
@@ -118,7 +119,7 @@ export function DebuggerToolbar(props: { inspecting: boolean }) {
 
 /** Where and when scripts pause. */
 function Breakpoints() {
-  const { debugger: debug } = useOutput()
+  const debug = useDebugger()
   const [open, setOpen] = createSignal(false)
   const breakpoints = createMemo(() =>
     Object.entries(debug.breakpoints())

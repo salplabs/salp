@@ -35,19 +35,13 @@ export function useNativeEditorAdapters(
   const owner = getOwner()
   const instances = new Map<NativeEditorAdapter, { lifetime: Lifetime; instance: Instance }>()
   let active = true
-  let selectedFactory: NativeEditorAdapter | undefined
   let registrations = untrack(readRegistrations)
-  const [selected, setSelected] = createSignal<Instance | null>(null)
   const [revision, setRevision] = createSignal(0)
   const changed = () => {
     const registered = new Set(registrations.adapters())
     for (const [factory, owned] of instances) {
       if (registered.has(factory)) continue
       instances.delete(factory)
-      if (selectedFactory === factory) {
-        selectedFactory = undefined
-        runWithOwner(null, () => setSelected(null))
-      }
       owned.lifetime.dispose()
     }
     runWithOwner(null, () => setRevision(value => value + 1))
@@ -58,53 +52,45 @@ export function useNativeEditorAdapters(
     unsubscribe()
     for (const { lifetime } of instances.values()) lifetime.dispose()
     instances.clear()
-    selectedFactory = undefined
-    setSelected(null)
     registrations = next
     unsubscribe = registrations.subscribe(changed)
     changed()
   })
-  // Toolbar/context projections may read pane capabilities; selection depends
-  // only on registration and kind, never on that presentation feedback.
-  createEffect(
-    () => {
-      revision()
-      return input.kind?.() ?? input.session()?.tab.kind
-    },
-    kind => {
-      const create = kind ? registrations.adapter(kind) : undefined
-      if (!create) {
-        selectedFactory = undefined
-        setSelected(null)
-        return
-      }
-      let owned = instances.get(create)
-      if (!owned) {
-        const lifetime = createLifetime(owner)
-        try {
-          const scopedInput: NativePaneAdapterInput = {
-            ...input,
-            isCurrent(session, key) {
-              return (
-                active &&
-                lifetime.active &&
-                untrack(readRegistrations) === registrations &&
-                registrations.adapter(session.tab.kind) === create &&
-                input.isCurrent(session, key)
-              )
-            }
-          }
-          owned = { lifetime, instance: lifetime.run(() => create(scopedInput)) }
-          instances.set(create, owned)
-        } catch (cause) {
-          lifetime.dispose()
-          throw cause
+  /** Adapters stay for the next tab of their kind, so each is created once. */
+  function instanceOf(create: NativeEditorAdapter): Instance {
+    const known = instances.get(create)
+    if (known) return known.instance
+    const lifetime = createLifetime(owner)
+    try {
+      const scopedInput: NativePaneAdapterInput = {
+        ...input,
+        isCurrent(session, key) {
+          return (
+            active &&
+            lifetime.active &&
+            untrack(readRegistrations) === registrations &&
+            registrations.adapter(session.tab.kind) === create &&
+            input.isCurrent(session, key)
+          )
         }
       }
-      selectedFactory = create
-      setSelected(owned.instance)
+      const instance = lifetime.run(() => create(scopedInput))
+      instances.set(create, { lifetime, instance })
+      return instance
+    } catch (cause) {
+      lifetime.dispose()
+      throw cause
     }
-  )
+  }
+  // Known in the same round as the kind, so nobody sees a tab without its adapter. Toolbar/context
+  // projections may read pane capabilities; selection depends only on registration and kind, never
+  // on that presentation feedback.
+  const selected = createMemo(() => {
+    revision()
+    const kind = input.kind?.() ?? input.session()?.tab.kind
+    const create = kind ? registrations.adapter(kind) : undefined
+    return create ? untrack(() => instanceOf(create)) : null
+  })
   const native = createMemo(() => selected() !== null)
   const pane = createMemo<NativePane | null>(
     () =>
@@ -119,18 +105,21 @@ export function useNativeEditorAdapters(
   createEffect(pane, value => input.binding.showPane(value))
   onCleanup(() => {
     active = false
-    selectedFactory = undefined
     unsubscribe()
     for (const { lifetime } of instances.values()) lifetime.dispose()
     instances.clear()
     input.binding.showPane(null)
   })
-  const ownsSession = (session: EditorSession, key: string) =>
-    active &&
-    !!selectedFactory &&
-    untrack(readRegistrations) === registrations &&
-    registrations.adapter(session.tab.kind) === selectedFactory &&
-    instances.get(selectedFactory)?.lifetime.active === true &&
-    input.isCurrent(session, key)
+  const ownsSession = (session: EditorSession, key: string) => {
+    const create = registrations.adapter(session.tab.kind)
+    const owned = create && instances.get(create)
+    return (
+      active &&
+      !!owned?.lifetime.active &&
+      owned.instance === untrack(selected) &&
+      untrack(readRegistrations) === registrations &&
+      input.isCurrent(session, key)
+    )
+  }
   return { native, handle, pane, ownsSession }
 }

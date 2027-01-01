@@ -16,6 +16,7 @@ import type { ShellRegionId } from '@salplabs/ide-core/layout'
 import type { WorkbenchHost, WorkbenchOutlets } from '../runtime/host'
 import { SolidSidebarProvider } from '../sidebar/SidebarContext'
 import { NativeSidebarPanels } from '../sidebar/NativeSidebarPanels'
+import { SummonShortcut } from '../agent/summonShortcut'
 import { ActivityBar, NavigationButton } from './ActivityBar'
 import { ShellTitlebar } from './ShellTitlebar'
 import { ShellStatusBar } from './ShellStatusBar'
@@ -74,17 +75,14 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
   const regionVisible = (region: ShellRegionId) =>
     projectShown() &&
     (isMobile() ? region === 'left' && mobileSidebar() : !!snapshot().navigation.regions[region])
+  const hasEditor = () => snapshot().hasEditor || plannedProject()
   const outputVisible = () =>
-    snapshot().hasEditor &&
+    hasEditor() &&
     !libraryVisible() &&
     !mobileSidebar() &&
     (isMobile() ? snapshot().navigation.activePanel === 'build' : snapshot().output.open)
   const outputFull = () => outputVisible() && (snapshot().output.maximized || isMobile())
-  const editorVisible = () =>
-    (snapshot().hasEditor || plannedProject()) &&
-    !libraryVisible() &&
-    !mobileSidebar() &&
-    !outputFull()
+  const editorVisible = () => hasEditor() && !libraryVisible() && !mobileSidebar() && !outputFull()
   // The library is built the first time it is shown, not behind a restoring workspace.
   const libraryMounted = createMemo<boolean>(
     prev => prev === true || (snapshot().ready && libraryVisible())
@@ -112,6 +110,9 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
       if (timer !== undefined) clearTimeout(timer)
     }
   })
+  const summonShortcut = () => (
+    <SummonShortcut enabled={snapshot().hasProject} onSummon={() => commands.summonAgent()} />
+  )
   const { leftWidth, rightWidth, changeWidth, finishWidth } = useSidebarWidths(state, commands)
   // Theme switches skip their cross-fade until the workspace has restored (applyIdeTheme).
   createEffect(
@@ -331,19 +332,21 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
           <Show when={sidebarMounted()}>
             <NativeSidebarPanels state={state} host={props.host} outlets={props.outlets} />
           </Show>
-          <Show when={deferredChrome() && snapshot().ready && props.host.getWindows?.()}>
+          <Show when={deferredChrome() && snapshot().ready && props.host.getWindows?.()} keyed>
             {windows => (
               <Loading>
-                <NativeWindows windows={windows()} />
+                <NativeWindows windows={windows} />
               </Loading>
             )}
           </Show>
-          <Show when={deferredChrome() && snapshot().ready && props.host.getAgent?.()}>
-            {model => (
-              <Loading>
-                <NativeAgent model={model()} dock={agentDock()} />
-              </Loading>
-            )}
+          <Show when={deferredChrome() && snapshot().ready}>
+            <Show when={props.host.getAgent?.()} fallback={summonShortcut()}>
+              {model => (
+                <Loading fallback={summonShortcut()}>
+                  <NativeAgent model={model()} dock={agentDock()} />
+                </Loading>
+              )}
+            </Show>
           </Show>
           <Show when={deferredChrome() && snapshot().ready && props.host.getNotifications?.()}>
             {notifications => (

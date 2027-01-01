@@ -1,4 +1,6 @@
 import type { Changes, Text } from '@salplabs/pegea/document'
+import { jsonEquals } from './jsonEquals'
+import { isJsonObject } from './jsonPointer'
 import { ARRAY, NONE, OBJECT, type Source, type Tape } from './tape'
 
 /** A text whose lines are known: the one of an editor, or a {@link Source} that finds them itself. */
@@ -14,7 +16,7 @@ export class Edits<T extends Lines = Text> {
   private readonly added = new Map<number, (readonly [string | null, unknown])[]>()
   private readonly unit: string
 
-  constructor(private readonly tape: Tape<T>) {
+  constructor(readonly tape: Tape<T>) {
     this.unit = indentationOf(tape)
   }
 
@@ -282,6 +284,76 @@ export class Edits<T extends Lines = Text> {
     return this.tape.text.slice(end, tail).trimStart().startsWith('/*') ? tail : end
   }
 
+  /**
+   * Changes a value of the file from `a` to `b`, and writes only where they differ. What both have
+   * stays as the file has it, with its comments. `a` can leave out what the file says and nobody
+   * wants to change, or say what it leaves out.
+   */
+  writeDifference(entry: number, a: unknown, b: unknown): void {
+    const { tape } = this
+    if (isJsonObject(a) && isJsonObject(b) && tape.kind(entry) === OBJECT) {
+      const removed: number[] = []
+      const added: [string, unknown][] = []
+      const visit = (key: string, before: unknown, after: unknown) => {
+        if (before === after) return
+        const child = tape.named(entry, key)
+        if (child !== NONE && after !== undefined) this.writeDifference(child, before, after)
+        else if (child !== NONE) removed.push(child)
+        else if (!jsonEquals(before, after)) added.push([key, after])
+      }
+      for (const key in a)
+        if (Object.hasOwn(a, key)) visit(key, a[key], Object.hasOwn(b, key) ? b[key] : undefined)
+      for (const key in b)
+        if (Object.hasOwn(b, key) && !Object.hasOwn(a, key)) visit(key, undefined, b[key])
+      // Reuse a vacated slot when a key is renamed or moved. Appending
+      // after a removed last child could otherwise strand a comma.
+      while (removed.length && added.length) {
+        const old = removed.pop()!
+        const [key, value] = added.pop()!
+        this.rename(old, key)
+        this.writeDifference(old, tape.value(old), value)
+      }
+      if (added.length) this.appendAll(entry, added)
+      if (removed.length)
+        this.removeAll(
+          entry,
+          removed.sort((x, y) => x - y)
+        )
+    } else if (Array.isArray(a) && Array.isArray(b) && tape.kind(entry) === ARRAY) {
+      let from = 0,
+        end = a.length,
+        to = b.length
+      while (from < end && from < to && jsonEquals(a[from], b[from])) from++
+      while (from < end && from < to && jsonEquals(a[end - 1], b[to - 1])) {
+        end--
+        to--
+      }
+      if (from === end && from === to) return
+      const items: number[] = []
+      for (let at = entry + 1; at < tape.after(entry); at = tape.after(at)) items.push(at)
+      if (items.length !== a.length) return this.replace(entry, b)
+      const last = end - 1
+      // One item went to the other end of what changed, the rest moved up.
+      const isMove = (x: unknown[], y: unknown[]) =>
+        end === to &&
+        from < last &&
+        jsonEquals(x[from], y[last]) &&
+        jsonEquals(x.slice(from + 1, end), y.slice(from, last))
+      if (isMove(a, b) && this.move(entry, from, last)) return
+      if (isMove(b, a) && this.move(entry, last, from)) return
+      for (; from < end && from < to; from++) this.writeDifference(items[from]!, a[from], b[from])
+      if (from < end) return this.removeAll(entry, items.slice(from, end))
+      const added = b.slice(from, to)
+      if (!added.length) return
+      if (end < a.length) this.insertBefore(items[end]!, added)
+      else
+        this.appendAll(
+          entry,
+          added.map(value => [null, value])
+        )
+    } else if (!jsonEquals(a, b)) this.replace(entry, b)
+  }
+
   remove(entry: number): void {
     this.removeAll(this.tape.parent(entry), [entry])
   }
@@ -420,7 +492,7 @@ export function commaAfter(tape: Tape<Source>, container: number, entry: number)
 /** How the file indents: as its first member that is on a line of its own. */
 function indentationOf(tape: Tape<Lines>): string {
   const { text } = tape
-  if (tape.count > 1 && tape.kind(0) <= OBJECT) {
+  if (!tape.isBroken && tape.count > 1 && tape.kind(0) <= OBJECT) {
     const start = tape.memberStart(1)
     const from = text.lineStart(text.lineAt(start))
     const before = text.slice(from, start)

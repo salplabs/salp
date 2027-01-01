@@ -2,8 +2,8 @@
 
 use super::*;
 
-/// JSON-RPC messages from the language server. Each blob is one message's
-/// UTF-8 JSON, so frames carry it without escaping and each side parses it once.
+/// One blob per message: JSON-RPC in UTF-8, or the answer to a binary request
+/// for colors or a completion menu, as [`editor_wire`] describes it.
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,7 +76,8 @@ pub struct SessionIdRequest {
 #[serde(rename_all = "camelCase")]
 pub struct LspSendRequest {
     pub session_id: String,
-    /// JSON-RPC messages for the server, one UTF-8 JSON blob each.
+    /// JSON-RPC in UTF-8, or a binary edit or request for colors or a
+    /// completion menu, as [`editor_wire`] describes it.
     #[cfg_attr(feature = "typescript", ts(type = "Array<Uint8Array>"))]
     pub messages: Vec<Blob>,
 }
@@ -528,10 +529,8 @@ pub struct FeatureDuplicateRule {
     #[cfg_attr(feature = "typescript", ts(optional))]
     pub name_key: Option<String>,
     /// Other translation keys of the feature, such as its spawn egg's name.
-    #[serde(default)]
     pub related_name_keys: Vec<String>,
     /// Member kinds a copy never includes, such as recipes and scripts.
-    #[serde(default)]
     pub skip: Vec<String>,
 }
 
@@ -670,7 +669,6 @@ pub struct ModelAssetOwner {
     pub texture_paths: Vec<String>,
     /// The item icon the owner shows outside the world: a client entity's
     /// spawn egg, or the icon of the item an attachable belongs to.
-    #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional = nullable))]
     pub icon_texture_path: Option<String>,
     /// Animation and controller identifiers the owner names.
@@ -681,16 +679,12 @@ pub struct ModelAssetOwner {
     /// controller's short state-animation name the owner declares is resolved.
     pub unresolved_animation_identifiers: Vec<String>,
     /// Client animation controllers the owner names.
-    #[serde(default)]
     pub animation_controller_paths: Vec<String>,
     /// Render controller identifiers the owner names, in its order.
-    #[serde(default)]
     pub render_controller_identifiers: Vec<String>,
     /// Files declaring the owner's render controllers.
-    #[serde(default)]
     pub render_controller_paths: Vec<String>,
     /// Render controller identifiers no indexed file declares.
-    #[serde(default)]
     pub unresolved_render_controller_identifiers: Vec<String>,
 }
 

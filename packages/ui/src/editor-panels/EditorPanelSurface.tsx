@@ -107,7 +107,15 @@ export function EditorPanelSurface(
           />
         </Show>
       </HoverScope>
-      <div class="relative flex min-h-0 min-w-0 flex-1 flex-col">{content()}</div>
+      {/* A panel scrolls unless its content does that itself, such as a list below a fixed search. */}
+      <div
+        class={classes(
+          'relative flex min-h-0 min-w-0 flex-1 flex-col',
+          !center() && 'overflow-y-auto'
+        )}
+      >
+        {content()}
+      </div>
     </section>
   )
 }

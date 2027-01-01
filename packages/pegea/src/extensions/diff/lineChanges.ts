@@ -25,8 +25,8 @@ export interface LineChange {
  * again, and moves all other changes.
  */
 export class LineChanges {
-  private hunks = new Hunks()
-  private spare = new Hunks()
+  #hunks = new Hunks()
+  #spare = new Hunks()
   #currentBase: Text | null = null
   #pause = 0
   readonly #unsubscribe: () => void
@@ -43,9 +43,9 @@ export class LineChanges {
 
   set base(base: Text | null) {
     this.#currentBase = base
-    this.hunks.clear()
+    this.#hunks.clear()
     const { text } = this.document
-    if (base && base !== text) compareLines(base, 0, base.lines, text, 0, text.lines, this.hunks)
+    if (base && base !== text) compareLines(base, 0, base.lines, text, 0, text.lines, this.#hunks)
     this.#notify()
   }
 
@@ -58,7 +58,7 @@ export class LineChanges {
   /** Only line boundaries, independent of edits within a changed line. */
   geometry = 0
   get positions() {
-    return this.hunks.data
+    return this.#hunks.data
   }
   #notify(moved = true): void {
     if (moved) this.geometry++
@@ -66,11 +66,11 @@ export class LineChanges {
   }
 
   get length(): number {
-    return this.hunks.length
+    return this.#hunks.length
   }
 
   at(index: number): LineChange {
-    const { data } = this.hunks
+    const { data } = this.#hunks
     const at = index * FIELDS
     const oldFrom = data[at]!
     const oldTo = data[at + 1]!
@@ -82,7 +82,7 @@ export class LineChanges {
 
   /** Index of the first change that ends at or after a line. Deleted lines are above theirs. */
   indexFrom(line: number): number {
-    const { data, length } = this.hunks
+    const { data, length } = this.#hunks
     let low = 0
     let high = length
     while (low < high) {
@@ -99,13 +99,13 @@ export class LineChanges {
   indexAt(line: number): number {
     const index = this.indexFrom(line)
     if (index === this.length) return this.#isAtEnd(index - 1, line) ? index - 1 : -1
-    return this.hunks.data[index * FIELDS + 2]! <= line || this.#isAtEnd(index, line) ? index : -1
+    return this.#hunks.data[index * FIELDS + 2]! <= line || this.#isAtEnd(index, line) ? index : -1
   }
 
   /** Lines that were deleted at the very end belong to the last one that is left. */
   #isAtEnd(index: number, line: number): boolean {
     const { lines } = this.document.text
-    return index >= 0 && line === lines - 1 && this.hunks.data[index * FIELDS + 2] === lines
+    return index >= 0 && line === lines - 1 && this.#hunks.data[index * FIELDS + 2] === lines
   }
 
   /** The edit that takes a change back. */
@@ -124,7 +124,8 @@ export class LineChanges {
   #updated({ before, after, changes }: Update): void {
     const base = this.#currentBase
     if (!base || !changes.length) return
-    const { hunks: old, spare: next } = this
+    const old = this.#hunks
+    const next = this.#spare
     const { data } = old
     next.clear()
     /** How many lines the edits added so far, and by how many lines the versions are apart. */
@@ -173,8 +174,8 @@ export class LineChanges {
           }
     }
     next.append(old, hunk, old.length, shift)
-    this.hunks = next
-    this.spare = old
+    this.#hunks = next
+    this.#spare = old
     if (isLarge) {
       clearTimeout(this.#pause)
       this.#pause = window.setTimeout(() => this.#refine(), PAUSE_MS)
@@ -186,7 +187,8 @@ export class LineChanges {
   #refine(): void {
     const base = this.#currentBase
     if (!base) return
-    const { hunks: old, spare: next } = this
+    const old = this.#hunks
+    const next = this.#spare
     const { text } = this.document
     next.clear()
     for (let index = 0; index < old.length; index++) {
@@ -195,8 +197,8 @@ export class LineChanges {
         compareLines(base, oldFrom, oldTo, text, from, to, next)
       else next.add(oldFrom, oldTo, from, to)
     }
-    this.hunks = next
-    this.spare = old
+    this.#hunks = next
+    this.#spare = old
     this.#notify()
   }
 }

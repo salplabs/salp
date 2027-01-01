@@ -4,7 +4,10 @@ pub mod archive;
 #[cfg(feature = "build")]
 mod build;
 #[cfg(all(feature = "build", not(target_arch = "wasm32")))]
-pub use build::stamp::{inputs_unchanged, now_ns, TrustedInput, TrustedSources};
+pub use build::{
+    outside::OutsideInput,
+    stamp::{inputs_unchanged, now_ns, TrustedInput, TrustedSources},
+};
 #[cfg(feature = "build")]
 mod cache;
 mod ci_workflows;
@@ -46,17 +49,16 @@ pub use host_error::{build_stats_wire, host_error_from_build, host_error_from_fs
 #[cfg(not(target_arch = "wasm32"))]
 pub use mctemplate::read_native_tree;
 pub use mctemplate::{
-    create_mctemplate, create_mcworld, mctemplate_files, mcworld_files, read_project_tree,
-    world_zip_options, MctemplateArchive, MctemplateError, MctemplateMetadata, WorldArchive,
-    WorldArchiveError, WorldArchiveFiles,
+    mctemplate_files, mcworld_files, read_project_tree, world_zip_options, MctemplateError,
+    MctemplateMetadata, WorldArchiveError, WorldArchiveFiles,
 };
 #[cfg(feature = "build")]
 pub use output_registry::{OutputMapping, OutputRegistry};
+pub(crate) use scaffold::sanitize_namespace;
 pub use scaffold::{
-    sanitize_namespace, scaffold_catalog, scaffold_project, validate_project_name,
-    validate_scaffold_options, ScaffoldCatalog, ScaffoldError, ScaffoldExperimentalInfo,
-    ScaffoldFileSelection, ScaffoldOptions, ScaffoldPackInfo, ScaffoldPackLayout, ScaffoldPackType,
-    ScaffoldPresetInfo,
+    scaffold_catalog, scaffold_project, validate_project_name, validate_scaffold_options,
+    ScaffoldCatalog, ScaffoldError, ScaffoldExperimentalInfo, ScaffoldFileSelection,
+    ScaffoldOptions, ScaffoldPackInfo, ScaffoldPackLayout, ScaffoldPackType, ScaffoldPresetInfo,
 };
 #[cfg(feature = "build")]
 pub use session::{BuildChange, BuildDelta, ProjectBuildHost};

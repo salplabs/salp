@@ -50,6 +50,7 @@ async function setup() {
   // host does.
   const stored = new Map<string, string>()
   const files = {
+    icon: () => ({ icon: 'i-lucide-file' }),
     read: vi.fn(async (_path: string, _signal: AbortSignal): Promise<Uint8Array | null> => null),
     write: vi.fn(async (_files: unknown, _signal: AbortSignal) => {}),
     editText: vi.fn(async (path: string, change: (current: string | null) => string | null) => {

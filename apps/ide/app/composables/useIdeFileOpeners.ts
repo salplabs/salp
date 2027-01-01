@@ -12,7 +12,11 @@ import {
 } from '~/extensions/uiFileContributions'
 import type { EditorPlacement, FileOpenerHost, FileOpenRequest } from '~/shared/fileOpeners'
 import type { ImageEditContext, ModelPreviewContext } from '~/shared/preview/previewContext'
-import { bedrockFileType, resolveBedrockFileType } from '~/utils/bedrockFileTypes'
+import {
+  bedrockFileType,
+  knownBedrockFileType,
+  resolveBedrockFileType
+} from '~/utils/bedrockFileTypes'
 import { defaultEditorFor, TEXT_EDITOR } from '~/utils/editorDefaults'
 import { preferenceSnapshot } from '~/utils/idePreferences'
 import type { useIdeDocuments } from './useIdeDocuments'
@@ -20,11 +24,12 @@ import type { useIdePanels } from './useIdePanels'
 import type { useLanguageService } from './useLanguageService'
 import type { useProjectWorkspace } from './useProjectWorkspace'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
+import { claimFocus } from '~/workbench/editor/openingFocus'
 import type { FeatureTabEditorChoice } from '~/workbench/editor/featureTabMenuTypes'
 import type { OpenedFileStore } from '~/utils/openedFiles'
 import { parseVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import { vanillaPackFor } from '~/shared/vanillaPackPaths'
-import { requestInstalledVanillaCatalog } from '@salplabs/ide-runtime/browser'
+import { isTextFilePath, requestInstalledVanillaCatalog } from '@salplabs/ide-runtime/browser'
 
 type EditorFocusHandle = {
   focusEditor?: () => void
@@ -54,6 +59,8 @@ type ExplorerOpenOptions = {
   /** Bind an asynchronous open to this existing group. */
   targetGroupId?: string
   relatedPaths?: readonly string[]
+  /** A read of the same file that an outer open has started. */
+  readText?: () => Promise<string>
   /** Additional ownership boundary for a retained feature-tab selection. */
   isCurrent?: () => boolean
 }
@@ -84,8 +91,8 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
   const toast = useToast()
   const { workspace, documents, panels, editor } = options
   let activationRequest = 0
-  /** The request whose tab activations must not move focus into the editor. */
-  let focusPreservingRequest: number | null = null
+  /** The open under way, and whether the tab that it activates may take the focus. */
+  let opening: { request: number; mayFocus: () => boolean } | null = null
   const fileOwner = (path?: string) =>
     path && options.openedFiles?.has(path) ? options.openedFiles.owner : workspace.currentProject()
 
@@ -149,9 +156,27 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
       documents.controller.sources === sources
   }
 
+  /** One read of a file in storage, for everything that an open needs its text for. */
+  function storedText(opened: NonNullable<ReturnType<typeof fileOwner>>, path: string) {
+    let reading: Promise<string> | undefined
+    return () => (reading ??= opened.fs.readText(path))
+  }
+
+  /** Whether an open is going to show the text of a file, as far as anyone can tell so early. */
+  function showsStoredText(path: string, editorType?: string): boolean {
+    if (!isTextFilePath(path) || documents.getResource(path)) return false
+    const fileType = knownBedrockFileType(path)
+    const opener = editorType
+      ? ideContributions().findFileOpener(editorType)
+      : fileType === undefined || TEXTURE_SET.test(path)
+        ? undefined
+        : preferredFileOpener({ path, fileType })
+    return !opener || !!opener.readsText
+  }
+
   async function resolveOpeningFileType(
     path: string,
-    opened: NonNullable<ReturnType<typeof fileOwner>>,
+    readText: () => Promise<string>,
     isCurrent: () => boolean
   ): Promise<string | null> {
     if (!/\.jsonc?$/i.test(path)) return resolveBedrockFileType(path)
@@ -164,7 +189,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
       const known = await resolveBedrockFileType(path)
       if (!isCurrent() || known) return known
     }
-    const source = await opened.fs.readText(path)
+    const source = await readText()
     if (!isCurrent()) return null
     const live = await documents.readResourceSource(path)
     return isCurrent() ? resolveBedrockFileType(path, live ?? source) : null
@@ -181,7 +206,11 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
   }
 
   /** Explicit "Open With": run the named contributed opener. */
-  async function openWith(openerId: string, path: string, request: OpenWithOptions = {}) {
+  function openWith(openerId: string, path: string, request?: OpenWithOptions) {
+    return withFocusPolicy({}, () => runOpener(openerId, path, request))
+  }
+
+  async function runOpener(openerId: string, path: string, request: OpenWithOptions = {}) {
     if (isExtensionOpener(openerId)) {
       if (!(await openWithExtension(openerId, path)))
         throw new Error(`No file opener registered for ${openerId}`)
@@ -195,24 +224,50 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     const opened = fileOwner(path)
     if (!opened || !isCurrent()) return
     const vanilla = parseVanillaResourcePath(path)
-    if (vanilla && options.openedFiles) {
+    if (vanilla && options.openedFiles && !options.openedFiles.hasVanillaCatalog(vanilla.version)) {
       const catalog = await requestInstalledVanillaCatalog(vanilla.version)
       if (!isCurrent()) return
       options.openedFiles.registerVanillaCatalog(catalog)
     }
-    const fileType = await resolveOpeningFileType(path, fileOwner(path) ?? opened, isCurrent)
+    const readText = storedText(fileOwner(path) ?? opened, path)
+    // Whoever asks for the text hears of a failure.
+    if (showsStoredText(path, openerId)) readText().catch(() => undefined)
+    const fileType = await resolveOpeningFileType(path, readText, isCurrent)
     if (!isCurrent()) return
     const requestHost: FileOpenerHost = {
       ...host,
       openText: async (sourcePath, textOptions) => {
         await openExplorerFileResult(
           sourcePath,
-          { ...textOptions, forceText: true, reuseExisting: false, isCurrent },
+          {
+            ...textOptions,
+            forceText: true,
+            reuseExisting: false,
+            readText: sourcePath === path ? readText : undefined,
+            isCurrent
+          },
           requestId
         )
       }
     }
-    await opener.open({ path, fileType, intent: 'explicit', ...request, isCurrent }, requestHost)
+    await opener.open(
+      { path, fileType, intent: 'explicit', ...request, readText, isCurrent },
+      requestHost
+    )
+  }
+
+  /**
+   * Creates the session of the tab that shows now, unless its editor still has to load. The toolbar
+   * and the pane then change once, along with the tab.
+   */
+  function startSession(): void {
+    const tab = documents.groupStore.getActiveTab()
+    if (!tab || !documents.tabHost.hasDefinition(tab.kind)) return
+    try {
+      documents.tabHost.acquire(tab)
+    } catch {
+      // The pane tries it again, and shows what is wrong.
+    }
   }
 
   function placeRequestedEditor(
@@ -235,7 +290,9 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
       documents.focusGroup(openOptions.targetGroupId)
     else placeRequestedEditor(openOptions, placement)
     try {
-      return admit()
+      const admitted = admit()
+      if (openOptions.activate !== false) startSession()
+      return admitted
     } finally {
       if (
         openOptions.activate === false &&
@@ -264,7 +321,9 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
       path,
       kind ?? (openOptions.forceText ? 'file' : undefined)
     )
-    if (id && openOptions.preview === false) documents.pinTab(id)
+    if (!id) return null
+    if (openOptions.preview === false) documents.pinTab(id)
+    startSession()
     return id
   }
 
@@ -275,7 +334,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
   ): Promise<string | null> {
     await whenSettled()
     if (!isCurrent()) return null
-    if (!openOptions.preserveFocus) editor()?.focusEditor?.()
+    if (!openOptions.preserveFocus && !preservesFocus()) editor()?.focusEditor?.()
     return id
   }
 
@@ -354,7 +413,11 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     }
   }
 
-  async function openText(path: string, openOptions: ExplorerOpenOptions & { preview: boolean }) {
+  async function openText(
+    path: string,
+    openOptions: ExplorerOpenOptions & { preview: boolean },
+    readText: () => Promise<string>
+  ) {
     const opened = fileOwner(path)
     const isCurrent = currentOpenRequest(path, openOptions)
     if (!opened || !isCurrent()) return
@@ -365,7 +428,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
         content = await documents.readResourceSource(path)
         if (!isCurrent()) return
         if (content === undefined) {
-          content = await opened.fs.readText(path)
+          content = await readText()
           if (!isCurrent()) return
           content = (await documents.readResourceSource(path)) ?? content
           if (!isCurrent()) return
@@ -405,7 +468,12 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
         { beside: openOptions.beside }
       )
       await whenSettled()
-      if (isCurrent() && openOptions.activate !== false && !openOptions.preserveFocus)
+      if (
+        isCurrent() &&
+        openOptions.activate !== false &&
+        !openOptions.preserveFocus &&
+        !preservesFocus()
+      )
         editor()?.focusEditor?.()
     } catch (error) {
       if (isCurrent()) host.fail('Could not open file', error)
@@ -435,7 +503,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     const isCurrent = () =>
       ownerCurrent() && (openOptions.activate === false || request === activationRequest)
     const vanilla = parseVanillaResourcePath(path)
-    if (vanilla && options.openedFiles) {
+    if (vanilla && options.openedFiles && !options.openedFiles.hasVanillaCatalog(vanilla.version)) {
       const catalog = await requestInstalledVanillaCatalog(vanilla.version)
       if (!isCurrent()) return null
       options.openedFiles.registerVanillaCatalog(catalog)
@@ -468,13 +536,15 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     }
     const existing = activateExisting(path, openOptions)
     if (existing) return focusExisting(existing, isCurrent, openOptions)
+    const readText = openOptions.readText ?? storedText(opened, path)
     if (!openOptions.forceText) {
+      if (showsStoredText(path, openOptions.editorType)) readText().catch(() => undefined)
       const mediaKind = mediaKindForPath(path)
       // Texture-set JSON stays a source document; the texture editor discovers it from the adjacent image.
       const fileType =
         mediaKind || /\.mcstructure$/i.test(path) || TEXTURE_SET.test(path)
           ? bedrockFileType(path)
-          : await resolveOpeningFileType(path, opened, isCurrent)
+          : await resolveOpeningFileType(path, readText, isCurrent)
       if (!isCurrent()) return null
       const existing = activateExisting(path, openOptions)
       if (existing) return focusExisting(existing, isCurrent, openOptions)
@@ -547,6 +617,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
                 reuseExisting: openOptions.reuseExisting,
                 activate: openOptions.activate,
                 preserveFocus: openOptions.preserveFocus,
+                readText: sourcePath === path ? readText : undefined,
                 isCurrent
               },
               request
@@ -566,6 +637,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
               openOptions.reuseExisting !== false &&
               !openOptions.beside &&
               !openOptions.targetGroupId,
+            readText,
             isCurrent
           },
           requestHost
@@ -594,26 +666,33 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
         return isCurrent() ? openedTabId(path, openOptions) : null
       }
     }
-    await openText(path, { ...openOptions, preview, isCurrent })
+    await openText(path, { ...openOptions, preview, isCurrent }, readText)
     return isCurrent() ? openedTabId(path, openOptions) : null
   }
 
-  /** Holds focus for an open that asked to preserve it, until the tab it activated has settled. */
+  /** Decides about the focus for one open, until the tab that it activated has settled. */
   async function withFocusPolicy<T>(
-    openOptions: ExplorerOpenOptions,
-    opening: Promise<T>
+    { preserveFocus, activate }: ExplorerOpenOptions,
+    open: () => Promise<T>
   ): Promise<T> {
-    if (!openOptions.preserveFocus) return opening
+    if (activate === false && !preserveFocus) return open()
+    const mayFocus = preserveFocus ? () => false : claimFocus()
+    const result = open()
     // The open claimed its request synchronously; effects of a tab it activated have yet to flush.
-    const request = activationRequest
-    focusPreservingRequest = request
+    const current = { request: activationRequest, mayFocus }
+    opening = current
     try {
-      const result = await opening
+      await result
       await whenSettled()
-      return result
+      return await result
     } finally {
-      if (focusPreservingRequest === request) focusPreservingRequest = null
+      if (opening === current) opening = null
     }
+  }
+
+  /** Whether the tab activating now belongs to an open that leaves the focus alone. */
+  function preservesFocus(): boolean {
+    return opening?.request === activationRequest && !opening.mayFocus()
   }
 
   async function openExplorerFile(
@@ -627,11 +706,11 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
         !openOptions.forceText && !openOptions.editorType && extensionDefaultOpener(path)
       if (claimed) {
         if (openOptions.activate !== false) beginForegroundOpen()
-        await withFocusPolicy(openOptions, openWithExtension(claimed.id, path))
+        await withFocusPolicy(openOptions, () => openWithExtension(claimed.id, path))
         return
       }
       const origin = currentLocation()
-      const id = await withFocusPolicy(openOptions, openExplorerFileResult(path, openOptions))
+      const id = await withFocusPolicy(openOptions, () => openExplorerFileResult(path, openOptions))
       if (
         id &&
         isCurrent() &&
@@ -695,8 +774,9 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     const previous = documents.groupStore.getActiveTab()?.id
     const origin = currentLocation()
     // Choosing a tab focuses its editor even while a preview is still loading.
-    focusPreservingRequest = null
+    opening = null
     select()
+    startSession()
     const target = currentLocation()
     if (previous !== documents.groupStore.getActiveTab()?.id && target)
       navigation.record(origin, target)
@@ -723,6 +803,9 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
       tab && sameDocumentPath(tab.path, path)
         ? documents.groupStore.listGroups().find(group => group.tabIds.includes(tab.id))
         : undefined
+    const mayFocus = claimFocus()
+    const open = (openOptions: ExplorerOpenOptions) =>
+      withFocusPolicy(openOptions, () => openExplorerFileResult(path, openOptions))
     let pending: Promise<string | null>
     if (tab && group) {
       ++activationRequest
@@ -734,7 +817,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
       const same = source && sameDocumentPath(source.path, path)
       const groupId = documents.groupStore.getFocusedGroupId()
       const beside = same && documents.canCreateGroupBeside()
-      pending = openExplorerFileResult(path, {
+      pending = open({
         isCurrent,
         preview: false,
         forceText: true,
@@ -744,7 +827,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
             ? documents.groupStore.listGroups().find(group => group.id !== groupId)?.id
             : undefined
       })
-    } else pending = openExplorerFileResult(path, { isCurrent })
+    } else pending = open({ isCurrent })
     const request = activationRequest
     try {
       const id = await pending
@@ -765,6 +848,8 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
         () => activation() && request === activationRequest
       )
       if (!isCurrent() || request !== activationRequest) return false
+      // The place can be in the tab that is open already, which nothing has opened now.
+      if (mayFocus()) editor()?.focusEditor?.()
       if (record)
         navigation.record(origin, {
           path: resolvedPath,
@@ -786,8 +871,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
   return {
     navigation,
     selectTab,
-    /** Whether the tab activating now belongs to an open that leaves focus alone. */
-    preservesFocus: () => focusPreservingRequest === activationRequest,
+    preservesFocus,
     beginForegroundOpen,
     // Cold path metadata only: opening a large file picker never reads JSON source.
     fileEditorChoices: (path: string): FeatureTabEditorChoice[] =>
@@ -811,6 +895,9 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
             : {})
         })),
     openWith,
+    /** A diff brings its content along, so it opens like a file that has been read. */
+    openDiff: (input: Parameters<typeof documents.openDiff>[0]) =>
+      admitRequestedEditor({}, () => documents.openDiff(input)),
     openExplorerFile,
     openExplorerFileInGroup: (
       path: string,

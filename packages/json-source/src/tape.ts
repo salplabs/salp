@@ -641,6 +641,8 @@ export class Tape<T extends Source = Text> {
     if (!this.isBroken && this.count && this.updateLeaves(changes)) return true
     let { from } = changes[0]!
     let { to } = changes[changes.length - 1]!
+    if (!this.isBroken && this.count && this.updateOuterTrivia(from, to, delta, before.length))
+      return true
     if (this.isBroken) {
       // Everything since the last text that could be read is new.
       from = Math.min(this.brokenFrom, from)
@@ -748,6 +750,41 @@ export class Tape<T extends Source = Text> {
     damage.isOneValue = from === to
     damage.isSameShape = true
     damage.grown = damage.grownComments = 0
+    return true
+  }
+
+  /**
+   * Follows changes strictly before or after the root value (whitespace and comments, such as
+   * leading transformer comments) without re-parsing the JSON body.
+   */
+  private updateOuterTrivia(
+    from: number,
+    to: number,
+    delta: number,
+    beforeLength: number
+  ): boolean {
+    const { entries, reader } = this
+    const rootStart = entries.start[0]!
+    const rootEnd = rootStart + entries.length[0]!
+    const leading = to <= rootStart
+    if (!leading && from < rootEnd) return false
+    const start = leading ? 0 : rootEnd
+    const end = leading ? rootStart : beforeLength
+    const nextEnd = end + delta
+    this.pending.count = 0
+    reader.open(this.text, start, Math.min(this.text.length, nextEnd + 1))
+    if (this.skip(start) !== nextEnd) return false
+    if (leading && delta) {
+      for (let at = 0; at < entries.count; at++) entries.start[at]! += delta
+    }
+    const { count } = this.comments
+    this.commentsChanged = this.comments.splice(start, end, delta, this.pending)
+    const { damage } = this
+    damage.grownComments = this.comments.count - count
+    damage.container = damage.grownComments ? NONE : 0
+    damage.first = damage.end = damage.grown = 0
+    damage.isOneValue = false
+    damage.isSameShape = true
     return true
   }
 

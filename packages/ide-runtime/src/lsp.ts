@@ -1,3 +1,4 @@
+import { untilAborted } from '@salplabs/task-queue'
 import { detectRuntimeKind } from './runtimeKind'
 import type { LanguageServerConnection, OpenLanguageServerOptions } from './languageServer'
 
@@ -7,14 +8,7 @@ export type {
   LanguageServerConnection,
   OpenLanguageServerOptions
 } from './languageServer'
-
-export {
-  normalizeRootUri,
-  joinWorkspaceUri,
-  relativePathFromWorkspaceUri,
-  createVirtualWorkspaceRootUri,
-  createNativeWorkspaceRootUri
-} from './lspUris'
+export { LanguageServerReleaseError } from './languageServer'
 
 export async function openLanguageServer(
   options: OpenLanguageServerOptions & {
@@ -28,7 +22,7 @@ export async function openLanguageServer(
     if (!options.projectPath) {
       throw new Error('Tauri LSP requires an absolute projectPath')
     }
-    const { openTauriLanguageServer } = await import('./tauriLsp')
+    const { openTauriLanguageServer } = await untilAborted(import('./tauriLsp'), options.signal)
     return openTauriLanguageServer({
       ...options,
       projectPath: options.projectPath
@@ -38,7 +32,7 @@ export async function openLanguageServer(
   if (!options.directoryHandle) {
     throw new Error('Web LSP requires a directoryHandle')
   }
-  const { openWebLanguageServer } = await import('./webLsp')
+  const { openWebLanguageServer } = await untilAborted(import('./webLsp'), options.signal)
   return openWebLanguageServer({
     ...options,
     directoryHandle: options.directoryHandle

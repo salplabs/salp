@@ -1,8 +1,12 @@
 import { mapConcurrent } from '@salplabs/task-queue'
-import { parseVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
+import {
+  isVanillaResourcePath,
+  parseVanillaResourcePath
+} from '@salplabs/ide-runtime/vanilla-resource'
 import { prepareAudioPreview } from '~/workbench/audio/audioPreview'
 import type { AnimationDocument } from '@salplabs/editor-model'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+import type { MissingAsset } from '~/shared/preview/missingAssets'
 
 type SoundContext = Pick<
   ModelPreviewContext,
@@ -101,6 +105,8 @@ export async function resolveSoundEffects(
 ) {
   const sounds = new Map<string, AnimationSoundSample[]>()
   const unresolved: string[] = []
+  /** The unresolved names whose sound no file has, unlike one only the game itself holds. */
+  const missing = new Map<string, MissingAsset>()
   const [owners, files] = await Promise.all([
     Promise.all(
       ownerPaths.map(async path => {
@@ -187,7 +193,8 @@ export async function resolveSoundEffects(
   const resolved = await mapConcurrent(names, SOUND_RESOLVE_CONCURRENCY, async name => {
     const owner = eligibleOwners.find(entry => typeof entry.aliases?.[name] === 'string')
     // Bedrock event short names are owner aliases, not filenames or global IDs.
-    if (!owner && (owners.length > 0 || !/[.:]/.test(name))) return { name, samples: null }
+    if (!owner && (owners.length > 0 || !/[.:]/.test(name)))
+      return { name, samples: null, missing: name }
     const identifier = owner ? String(owner.aliases![name]).trim() : name
     const ownerDefinition = owner ? soundDefinitionPathForOwner(owner.path) : null
     const packRoot = ownerDefinition?.slice(0, -'sounds/sound_definitions.json'.length)
@@ -218,8 +225,9 @@ export async function resolveSoundEffects(
       definitions.push({ path, root })
     }
     const sources = await Promise.all(definitions.map(({ path }) => readCachedJson(path)))
+    let inGame = false
     for (let index = 0; index < definitions.length; index++) {
-      const { root } = definitions[index]!
+      const { path, root } = definitions[index]!
       const source = sources[index]
       const definition = record(record(source?.sound_definitions)?.[identifier])
       if (!Array.isArray(definition?.sounds)) continue
@@ -229,14 +237,16 @@ export async function resolveSoundEffects(
         )
       ).filter((sample): sample is AnimationSoundSample => sample !== null)
       if (samples.length) return { name, samples }
+      inGame ||= isVanillaResourcePath(path)
     }
-    return { name, samples: null }
+    return { name, samples: null, missing: inGame ? undefined : identifier }
   })
-  for (const { name, samples } of resolved) {
+  for (const { name, samples, missing: identifier } of resolved) {
     if (samples) sounds.set(name, samples)
     else unresolved.push(name)
+    if (identifier) missing.set(name, { kind: 'sound', name: identifier })
   }
-  return { sounds, unresolved }
+  return { sounds, unresolved, missing }
 }
 
 /** Own each voice and pending read so transport changes cannot leave audio playing. */

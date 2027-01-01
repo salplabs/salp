@@ -86,14 +86,22 @@ get('peek').onclick = () => {
   if (!view) return
   preview?.close()
   const { document, text, language, selection } = model
-  const target = text.lineAt(selection.ranges[selection.main]!.head)
-  preview = peek(view, text, language, Math.max(0, target - 3), target, 7, async () => ({
-    document,
-    release() {},
-    retainUnsaved() {
-      loadingNote = 'Download to save changes'
-    }
-  }))
+  const target = selection.ranges[selection.main]!.head
+  preview = peek(
+    view,
+    text,
+    language,
+    Math.max(0, text.lineAt(target) - 3),
+    target,
+    7,
+    async () => ({
+      document,
+      release() {},
+      retainUnsaved() {
+        loadingNote = 'Download to save changes'
+      }
+    })
+  )
   get('preview').append(preview.element)
   preview.element.focus()
 }

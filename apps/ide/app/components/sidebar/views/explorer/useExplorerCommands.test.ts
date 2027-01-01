@@ -14,8 +14,8 @@ import type { useExplorerTree } from './useExplorerTree'
 import { useExplorerCommands } from './useExplorerCommands'
 
 const trashMocks = vi.hoisted(() => ({ list: vi.fn(), restore: vi.fn(), purge: vi.fn() }))
-vi.mock('@salplabs/ide-runtime/browser/shell', async original => ({
-  ...(await original<typeof import('@salplabs/ide-runtime/browser/shell')>()),
+vi.mock('@salplabs/ide-runtime/browser/trash', async original => ({
+  ...(await original<typeof import('@salplabs/ide-runtime/browser/trash')>()),
   listProjectTrash: trashMocks.list,
   restoreProjectTrash: trashMocks.restore,
   purgeProjectTrash: trashMocks.purge
@@ -309,7 +309,7 @@ it('ignores a connected-file lookup after the delete selection is replaced', asy
   f.host.listProjectFiles = vi.fn(() => ['RP/texture.png'])
 
   const old = f.commands.requestDelete([file('BP/seed.json')])
-  f.commands.setDeleteOpen(false)
+  f.commands.closeDelete()
   await f.commands.requestDelete([file('BP/other.json')])
   lookup.resolve(['RP/texture.png'])
   await old
@@ -336,7 +336,7 @@ it('revokes the captured dirty-delete callback immediately on Close, before sign
   })
   f.commands.requestDelete([file('a.json')])
   const pending = f.commands.confirmDelete()
-  f.commands.setDeleteOpen(false)
+  f.commands.closeDelete()
   f.commands.requestDelete([file('b.json')])
   decision.resolve()
   await pending
@@ -357,7 +357,7 @@ it('stops remaining targets when Close revokes an already admitted bulk deletion
   f.commands.requestDelete([file('a.json'), file('b.json')])
   const pending = f.commands.confirmDelete()
   expect(f.applied.mock.calls[0]![0].isCurrent?.()).toBe(true)
-  f.commands.setDeleteOpen(false)
+  f.commands.closeDelete()
   expect(f.applied.mock.calls[0]![0].isCurrent?.()).toBe(false)
   first.resolve(undefined)
   await pending
@@ -402,7 +402,7 @@ it('admits only one Trash writer before reactive pending state settles', async (
   const pending = f.commands.restoreTrash('old-item')
   await f.commands.restoreTrash('old-item')
   await f.commands.purgeTrash('old-item')
-  expect(trashMocks.restore).toHaveBeenCalledOnce()
+  await vi.waitFor(() => expect(trashMocks.restore).toHaveBeenCalledOnce())
   expect(trashMocks.purge).not.toHaveBeenCalled()
   disk.resolve('a.json')
   await pending
@@ -494,7 +494,7 @@ it('refuses publication when a destination editor opens during physical restorat
   expect(f.notify).not.toHaveBeenCalled()
   expect(f.reveal).not.toHaveBeenCalled()
   await whenSettled()
-  expect(f.commands.trashError[0]()).toContain('drafts will be preserved')
+  expect(f.commands.trashError()).toContain('drafts will be preserved')
 })
 
 it('preserves open destination drafts before admitting a restore', async () => {
@@ -505,7 +505,7 @@ it('preserves open destination drafts before admitting a restore', async () => {
   await f.commands.restoreTrash('old-item', 'nested')
   expect(trashMocks.restore).not.toHaveBeenCalled()
   await whenSettled()
-  expect(f.commands.trashError[0]()).toContain('drafts will be preserved')
+  expect(f.commands.trashError()).toContain('drafts will be preserved')
 })
 
 it('respects the existing dirty guard before retaining selected saved files', async () => {

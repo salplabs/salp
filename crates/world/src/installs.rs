@@ -199,7 +199,7 @@ fn store_com_mojang(local: &Path, package: &str) -> PathBuf {
 
 /// Every `com.mojang` folder Minecraft reads development packs from, best match first:
 /// `SALP_COM_MOJANG_PATH`, mcpelauncher, then Windows or the Blockintosh profiles.
-pub fn detect_minecraft_installs_in(env: &InstallEnvironment) -> Vec<MinecraftInstall> {
+pub(crate) fn detect_minecraft_installs_in(env: &InstallEnvironment) -> Vec<MinecraftInstall> {
     let stable = |launcher| {
         move |com_mojang| MinecraftInstall {
             edition: MinecraftEdition::Stable,
@@ -263,11 +263,6 @@ impl MinecraftTargets {
         )
     }
 
-    /// The first install of each edition, in detection order.
-    pub fn from_installs(installs: &[MinecraftInstall]) -> Self {
-        Self::resolve(&MachineSettings::default(), installs)
-    }
-
     pub fn resolve(settings: &MachineSettings, installs: &[MinecraftInstall]) -> Self {
         let utf8 = |path: &Path| camino::Utf8PathBuf::from_path_buf(path.to_owned()).ok();
         let pick = |edition, setting: &MachineTarget| {
@@ -318,18 +313,21 @@ mod tests {
             profile: None,
             com_mojang: PathBuf::from(path),
         };
-        let targets = MinecraftTargets::from_installs(&[
-            install(MinecraftEdition::Preview, "/preview"),
-            install(MinecraftEdition::Stable, "/release"),
-            install(MinecraftEdition::Stable, "/older"),
-        ]);
+        let targets = MinecraftTargets::resolve(
+            &MachineSettings::default(),
+            &[
+                install(MinecraftEdition::Preview, "/preview"),
+                install(MinecraftEdition::Stable, "/release"),
+                install(MinecraftEdition::Stable, "/older"),
+            ],
+        );
         assert_eq!(targets.resolve(TargetName::Minecraft).unwrap(), "/release");
         assert_eq!(
             targets.resolve(TargetName::MinecraftPreview).unwrap(),
             "/preview"
         );
         assert_eq!(targets.resolve(TargetName::Server), None);
-        let targets = MinecraftTargets::from_installs(&[]);
+        let targets = MinecraftTargets::resolve(&MachineSettings::default(), &[]);
         assert_eq!(targets.resolve(TargetName::Minecraft), None);
     }
 

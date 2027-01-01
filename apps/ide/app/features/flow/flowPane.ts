@@ -1,3 +1,4 @@
+import { prepareGraphs } from '~/utils/graphPreparation'
 import { watchGpuPreference } from '~/utils/idePreferences'
 import {
   kindOf,
@@ -34,7 +35,7 @@ import {
   type Question,
   type RowValue
 } from '@salplabs/editor-flow'
-import { OBJECT } from '@salplabs/json-source/tape'
+import { ARRAY, OBJECT } from '@salplabs/json-source/tape'
 import { EditorDocument, type Changes } from '@salplabs/pegea/document'
 import type { ResourceTransaction } from '@salplabs/ide-core/workspace'
 import { writeClipboardText } from '@salplabs/ui'
@@ -43,6 +44,7 @@ import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 import { controlsDialog } from '~/workbench/panels/controlsDialog'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import { Cell } from '~/utils/cell'
+import { showMessage } from '~/utils/showMessage'
 import { FlowCatalogs, type FlowCatalog } from './flowCatalogs'
 import { flowNames, type ComponentNames } from './flowNames'
 import type { FlowEditorCapabilities } from './flowContracts'
@@ -58,6 +60,8 @@ import {
 } from './flowPalettes'
 import { flowTheme } from './flowTheme'
 import { watchGraphTheme } from '@salplabs/ui/graph-theme'
+
+prepareGraphs()
 
 export interface FlowPaneOptions {
   readonly filePath: string
@@ -107,6 +111,8 @@ export type FlowOverlay =
       readonly node: number
       index: number
       readonly pointer: string
+      /** Starts with the list of what can be added. */
+      readonly isAdding?: boolean
       /** It shows more than its row by now, so it can stay without it. */
       isWide?: boolean
     }
@@ -121,7 +127,6 @@ export interface FlowSelection {
 }
 
 const NOTHING: FlowSelection = { count: 0, node: NONE, row: NONE, wire: NONE, summary: '' }
-const NOTICE_MS = 5000
 
 /** The size of a button in a header, and how far it is from the pin at the right, on the canvas. */
 const BUTTON = 20
@@ -154,7 +159,6 @@ export class FlowPane implements Host {
   readonly overlay = new Cell<FlowOverlay | null>(null)
   readonly selection = new Cell<FlowSelection>(NOTHING)
   readonly menuItems = new Cell<readonly (readonly FlowMenuItem[])[]>([])
-  readonly notice = new Cell<string | null>(null)
   readonly state: Cell<FlowEditorViewState>
   readonly isReadonly = new Cell(false)
   readonly isBroken = new Cell(false)
@@ -186,7 +190,6 @@ export class FlowPane implements Host {
   private isClosing = false
   private isDisposed = false
   private readonly stops: (() => void)[] = []
-  private noticeTimer: ReturnType<typeof setTimeout> | undefined
   private slots: FlowCatalog['slots'] = null
   /** What components are called now. */
   naming: ComponentNames
@@ -242,7 +245,6 @@ export class FlowPane implements Host {
         // What has been typed counts, as with every other way out.
         if (this.overlay.now?.kind === 'value') element.focus({ preventScroll: true })
         this.close(false)
-        if (this.notice.now) this.tell(null)
       },
       { capture: true }
     )
@@ -425,23 +427,22 @@ export class FlowPane implements Host {
     let places = read()
     let error: string | null = null
     // Other panes write their entries too, so this one looks at the file when it is its turn.
-    const write = (before: string): string => {
+    const write = (): Changes => {
       if (!this.isDisposed) places = read()
-      const { text } = layout.document
-      const file = new FlowLayoutFile(new EditorDocument(text))
-      ;({ error } = file)
-      const changes = file.write(key, places)
-      if (!changes.length) return before
-      file.document.apply(changes)
-      this.layoutSource = file.sourceOf(key)
-      return file.document.text.toString()
+      const file = this.isDisposed ? new FlowLayoutFile(layout.document) : layoutFile
+      try {
+        ;({ error } = file)
+        return file.write(key, places)
+      } finally {
+        if (this.isDisposed) file.dispose()
+      }
     }
     await layout.flushEdits()
     try {
       // Somebody who moves a card at this moment writes all places too, and goes first.
       for (let attempt = 0; attempt < 3; attempt++)
         // Undo goes back to what somebody did, and nobody did this.
-        if (await layout.transform(write, { addHistory: false })) {
+        if (await layout.edit(write, { addHistory: false })) {
           if (error) throw new Error(error)
           return
         }
@@ -523,7 +524,7 @@ export class FlowPane implements Host {
           )
     const { slots } = catalogs.catalog.now
     if (!slots) {
-      this.tell('The language server is still starting. Try again in a moment.')
+      showMessage('flow', 'The language server is still starting', 'info', 'Try again in a moment.')
       return
     }
     const answers = components.flatMap(component =>
@@ -531,7 +532,7 @@ export class FlowPane implements Host {
     )
     if (question.kind === 'slot') {
       if (!answers.length) {
-        this.tell('This component cannot trigger events.')
+        showMessage('flow', 'This component cannot trigger events')
         return
       }
       const [first] = answers
@@ -707,7 +708,7 @@ export class FlowPane implements Host {
       const frame = view.frameAt(x, y)
       if (frame !== NONE && !(frames.size === 1 && frames.has(frame))) {
         const changes = this.actions.moveComponents(components, frame)
-        if (!changes) this.tell('This group already has that component.')
+        if (!changes) showMessage('flow', 'This group already has that component')
         this.apply(changes)
       }
       for (const parent of frames) if (graph.isLive(parent)) flow.stack(parent)
@@ -917,8 +918,7 @@ export class FlowPane implements Host {
     if (!graph.isLive(node)) return
     this.select([node])
     if (button & 1) this.edit(graph.firstRow[node]!, true)
-    else if (this.isEvent(node)) this.addToEvent(node)
-    else this.addToFrame(node)
+    else this.addToCard(node)
   }
 
   // What is selected
@@ -1069,6 +1069,12 @@ export class FlowPane implements Host {
     return { x: this.buttonX(node) - BUTTON / 2, y: this.buttonY(node) + BUTTON / 2 + 4 }
   }
 
+  /** Opens the list of what a card with a plus can get. */
+  private addToCard(node: number): void {
+    if (this.isEvent(node)) this.addToEvent(node)
+    else this.addToFrame(node)
+  }
+
   /** Opens the list of the components that a frame does not have yet, at a place or below its button. */
   addToFrame(frame: number, place = this.belowButton(frame)): void {
     if (!this.canEdit) return
@@ -1137,7 +1143,7 @@ export class FlowPane implements Host {
     flow.nextPlace = null
     const node = flow.cardOf(free, isGroup)
     if (!isAdded || node === NONE) {
-      this.tell(`There is a ${isGroup ? 'group' : 'event'} with this name already.`)
+      showMessage('flow', `There is a ${isGroup ? 'group' : 'event'} with this name already`)
       return
     }
     this.hasPlaces = true
@@ -1166,7 +1172,12 @@ export class FlowPane implements Host {
     const { flow, actions } = this
     const frame = owner === NONE ? this.frameFor(place) : owner
     if (frame !== NONE && flow.tape.kind(flow.entryOf(frame)) !== OBJECT) {
-      this.tell(`${this.title(frame)} is not an object in the file, so it can't have components.`)
+      showMessage(
+        'flow',
+        `${this.title(frame)} can't have components`,
+        'info',
+        'It is not an object in the file.'
+      )
       return
     }
     flow.nextPlace = place
@@ -1177,7 +1188,7 @@ export class FlowPane implements Host {
     const isAdded = this.apply(changes)
     flow.nextPlace = null
     this.addedComponent(frame, name, isAdded)
-    if (!isAdded) this.tell('This component is there already.')
+    if (!isAdded) showMessage('flow', 'This component is there already')
   }
 
   /** Adds a component that triggers an event. */
@@ -1228,7 +1239,12 @@ export class FlowPane implements Host {
     const { graph } = flow
     const node = graph.nodeOfRow(row)
     if (!this.apply(actions.addResponse(row, name, value))) {
-      this.tell('This event does that already. Double-click the row to change it.')
+      showMessage(
+        'flow',
+        'This event does that already',
+        'info',
+        'Double-click the row to change it.'
+      )
       return
     }
     // The new row is the last one of the event or of the step.
@@ -1250,7 +1266,7 @@ export class FlowPane implements Host {
 
   placeDraft(row: number, draft: FlowDraft): void {
     if (!this.apply(this.actions.addResponse(row, draft.name, draft.value))) {
-      this.tell('This event does that already.')
+      showMessage('flow', 'This event does that already')
       return
     }
     this.drafts = this.drafts.filter(({ id }) => id !== draft.id)
@@ -1273,7 +1289,7 @@ export class FlowPane implements Host {
   // Editing on a card
 
   /** Edits a row where it is: its value if it is a simple one, or else everything below it. */
-  edit(row: number, isForm = false): void {
+  edit(row: number, isForm = false, isAdding = false): void {
     const { flow, actions } = this
     const { graph, tape } = flow
     const node = graph.nodeOfRow(row)
@@ -1293,7 +1309,26 @@ export class FlowPane implements Host {
     const entry = flow.entryOfRow(row)
     if (entry === NONE || (kind === DEFAULTS && !index)) return
     const pointer = tape.pointer(entry)
-    this.openOverlay({ kind: 'form', node, index, pointer })
+    this.openOverlay({ kind: 'form', node, index, pointer, isAdding })
+  }
+
+  private canAddInside(node: number): boolean {
+    return node !== NONE && kindOf(this.flow.graph.look[node * 2]!) !== MENTIONED
+  }
+
+  /** Opens the list of what can be added to the selected card, which a component has in its form. */
+  addInside(): void {
+    const { flow, view } = this
+    const { node } = this.selection.now
+    if (!this.canEdit || !this.canAddInside(node)) return
+    if (this.buttonKind(node) === 'add') {
+      this.addToCard(node)
+      return
+    }
+    const { selectedRow } = view.scene
+    // There is nothing inside of a simple value, so what is new goes next to it.
+    const isGroup = selectedRow !== NONE && flow.tape.kind(flow.entryOfRow(selectedRow)) <= ARRAY
+    this.edit(isGroup ? selectedRow : flow.graph.firstRow[node]!, true, true)
   }
 
   /** Adds an event or a group that so far is only mentioned. */
@@ -1302,7 +1337,7 @@ export class FlowPane implements Host {
     const { graph } = flow
     const isEvent = graph.pinType(leftPin(graph.firstRow[node]!)) === EVENT_IN
     if (flow.isElsewhere(node)) {
-      this.tell('This event belongs to another entity.')
+      showMessage('flow', 'This event belongs to another entity')
       return
     }
     const [x, y] = graph.box.subarray(node * 4, node * 4 + 2) as unknown as [number, number]
@@ -1332,7 +1367,10 @@ export class FlowPane implements Host {
     if (value === overlay.value.value) return true
     const isDone = this.apply(this.actions.setValue(row, value))
     if (!isDone)
-      this.tell(overlay.value.kind === 'name' ? 'This name is taken.' : 'This needs a value.')
+      showMessage(
+        'flow',
+        overlay.value.kind === 'name' ? 'This name is taken' : 'This needs a value'
+      )
     return isDone
   }
 
@@ -1454,12 +1492,6 @@ export class FlowPane implements Host {
     this.overlayElement!.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`
   }
 
-  tell(notice: string | null): void {
-    clearTimeout(this.noticeTimer)
-    this.notice.set(notice)
-    if (notice) this.noticeTimer = setTimeout(() => this.notice.set(null), NOTICE_MS)
-  }
-
   private remember(part: Partial<FlowEditorViewState>): void {
     if (this.isClosing) return
     this.state.set({ ...this.state.now, ...part })
@@ -1556,7 +1588,7 @@ export class FlowPane implements Host {
     const isPasted = this.apply(actions.paste(clip, frame))
     flow.nextPlace = null
     if (!isPasted) {
-      if (this.canEdit) this.tell('This group already has these components.')
+      if (this.canEdit) showMessage('flow', 'This group already has these components')
       return false
     }
     this.hasPlaces = true
@@ -1692,6 +1724,7 @@ export class FlowPane implements Host {
     showsKeys: () => this.state.value.showsKeys,
     toggleKeys: () => this.toggleKeys(),
     add: () => this.add(),
+    addInside: () => this.addInside(),
     addEvent: () => this.addNamed('events', null, this.view.pointerPlace),
     addGroup: () => this.addNamed('component_groups', null, this.view.pointerPlace),
     align: alignment => this.align(alignment),
@@ -1702,6 +1735,7 @@ export class FlowPane implements Host {
     copy: () => void this.copy(),
     paste: () => void this.paste(),
     canEdit: () => !this.isReadonly.value,
+    canAddInside: () => !this.isReadonly.value && this.canAddInside(this.selection.value.node),
     canAlign: () => !this.isReadonly.value && this.selection.value.count > 1,
     canDelete: () => this.canDelete,
     hasSelection: () => this.selection.value.count > 0
@@ -1730,7 +1764,6 @@ export class FlowPane implements Host {
   dispose(): void {
     this.isClosing = this.isDisposed = true
     for (const stop of this.stops) stop()
-    clearTimeout(this.noticeTimer)
     this.overlaySize?.disconnect()
     this.catalogs.dispose()
     this.minimap.dispose()

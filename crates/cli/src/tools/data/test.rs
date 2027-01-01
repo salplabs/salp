@@ -6,14 +6,13 @@
 //! own. An example is checked alone, at a place where its file type belongs.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use camino::Utf8PathBuf;
 use miette::{IntoDiagnostic, Result, WrapErr};
 use salp_analysis::{ProjectDiagnostics, Severity, WorkspaceFileEntry, WorkspaceSnapshot};
 use salp_bedrock_data::{BedrockData, SHARED, TARGET};
 use salp_text::LineIndex;
-use serde::Deserialize;
+use serde_json::Value;
 
 use crate::tools::ui;
 
@@ -33,10 +32,10 @@ const PROJECT: &str = r#"{
 }
 "#;
 
-pub async fn run(folder: &Path, update: bool) -> Result<()> {
+pub fn run(folder: &Path, update: bool) -> Result<()> {
     let scratch = tempfile::tempdir().into_diagnostic()?;
     let bundle = scratch.path().join("data.bin");
-    if let Err(problems) = super::compile(folder, &bundle).await? {
+    if let Err(problems) = super::compile(folder, &bundle)? {
         eprintln!("{problems}");
         miette::bail!("the data has mistakes");
     }
@@ -89,41 +88,13 @@ pub async fn run(folder: &Path, update: bool) -> Result<()> {
     Ok(())
 }
 
-/// How a file type finds its files, as far as an example needs it.
-#[derive(Deserialize)]
-struct FileType {
-    id: String,
-    #[serde(default)]
-    detect: Detect,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Detect {
-    #[serde(default)]
-    pack_type: Strings,
-    #[serde(default)]
-    matcher: Strings,
-}
-
-/// One text, or a list of them.
-#[derive(Default, Deserialize)]
-#[serde(untagged)]
-enum Strings {
-    #[default]
-    None,
-    One(String),
-    Many(Vec<String>),
-}
-
-impl Strings {
-    fn first(&self, accept: impl Fn(&str) -> bool) -> Option<&str> {
-        match self {
-            Self::None => None,
-            Self::One(text) => Some(text.as_str()).filter(|text| accept(text)),
-            Self::Many(texts) => texts.iter().map(String::as_str).find(|text| accept(text)),
-        }
-    }
+/// The text of `value`, or the first of its list that is no exclusion (`!`).
+fn first_text(value: &Value) -> Option<&str> {
+    let texts = value
+        .as_array()
+        .map_or(std::slice::from_ref(value), Vec::as_slice);
+    let mut texts = texts.iter().filter_map(Value::as_str);
+    texts.find(|text| !text.starts_with('!'))
 }
 
 struct Example {
@@ -165,23 +136,20 @@ fn collect(folder: &Path, owner: &str, examples: &mut Vec<Example>) -> Result<()
             .and_then(|data| data.files(&format!("{owner}/fileDefinition/")))
             .into_diagnostic()?
             .iter()
-            .filter_map(|file| serde_json::from_str::<FileType>(file.contents_utf8()?).ok())
-            .find(|file_type| file_type.id == id)
+            .filter_map(|file| serde_json::from_str::<Value>(file.contents_utf8()?).ok())
+            .find(|definition| definition["id"] == id)
             .ok_or_else(|| {
                 miette::miette!("{owner}/tests/{id}: no file type in {owner}/ has the id `{id}`")
             })?;
-        let pack = match definition.detect.pack_type.first(|_| true) {
+        let detect = &definition["detect"];
+        let pack = match first_text(&detect["packType"]) {
             Some("behaviorPack") => "BP/",
             Some("resourcePack") => "RP/",
             Some("skinPack") => "SP/",
             Some("worldTemplate") => "WT/",
             _ => "",
         };
-        let matcher = definition
-            .detect
-            .matcher
-            .first(|matcher| !matcher.starts_with('!'))
-            .unwrap_or("*");
+        let matcher = first_text(&detect["matcher"]).unwrap_or("*");
         for (kind, directory) in entries(&directory)? {
             let valid = match kind.as_str() {
                 "valid" => true,
@@ -271,14 +239,13 @@ impl Example {
             true => text.as_str(),
             false => PROJECT,
         };
-        let source: Arc<str> = text.as_str().into();
         let project = ProjectDiagnostics::new(WorkspaceSnapshot {
             root_uri: "file:///example".into(),
             config_source: config.to_owned(),
             files: vec![WorkspaceFileEntry {
                 bytes: None,
                 path: self.place.clone(),
-                source,
+                source: text.as_str().into(),
             }],
             revision: 0,
         })

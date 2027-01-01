@@ -32,7 +32,7 @@ impl Default for SharedSourceMap {
 }
 
 impl SharedSourceMap {
-    pub fn from_sourcemap(map: SourceMap<'static>) -> Self {
+    pub(crate) fn from_sourcemap(map: SourceMap<'static>) -> Self {
         let hash = hash_sourcemap(&map);
         Self {
             inner: Arc::new(SharedSourceMapInner {
@@ -50,7 +50,7 @@ impl SharedSourceMap {
         Ok(Self::from_sourcemap(map))
     }
 
-    pub fn as_sourcemap(&self) -> &SourceMap<'static> {
+    pub(crate) fn as_sourcemap(&self) -> &SourceMap<'static> {
         &self.inner.map
     }
 

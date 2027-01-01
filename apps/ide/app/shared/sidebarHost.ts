@@ -1,4 +1,5 @@
 /** Framework-neutral domain service contract shared by every sidebar renderer. */
+import type { KeySet } from '@salplabs/ui/key-set'
 import type {
   FileIconAppearance,
   GitDiff,
@@ -12,7 +13,8 @@ import type {
 } from '@salplabs/ide-runtime/protocol'
 import type { ExtensionHost } from '~/composables/useIdeExtensions'
 import type { ExplorerMutation } from '~/composables/useIdeFileMutations'
-import type { TextureCreateDraft } from '~/shared/assets/textureCreation'
+import type { LatePart } from '~/runtime/latePart'
+import type { TextureCreateDraft } from '~/shared/assets/textureCreateTarget'
 import type { VanillaImportEntry, VanillaImportMode } from '~/shared/vanillaImport'
 import type { ProblemPathSummary } from '~/utils/problems'
 import type { SidebarPaneId } from '~/utils/sidebarPanes'
@@ -111,7 +113,7 @@ export type SidebarVanillaImportSnapshot = {
 }
 
 export type SidebarVanillaImport = {
-  reviewFiles?(version: import('@salplabs/protocol').VanillaVersion, paths: string[]): Promise<void>
+  reviewFiles(version: import('@salplabs/protocol').VanillaVersion, paths: string[]): Promise<void>
   snapshot(): SidebarVanillaImportSnapshot
   open(mode: VanillaImportMode): void
   close(): void
@@ -151,7 +153,7 @@ export type SidebarFeatureDuplicate = {
 export type SidebarHost = {
   featureGroups?: SidebarFeatureGroups
   duplicateFeature?: SidebarFeatureDuplicate
-  vanillaImport?: SidebarVanillaImport
+  vanillaImport?: LatePart<SidebarVanillaImport>
   /** Native owner publication for sidebar presentation; commands capture an operation below. */
   readProject?(): { id: string; fs: ProjectFileSystem } | null
   readonly fs: ProjectFileSystem | null
@@ -173,6 +175,7 @@ export type SidebarHost = {
 
   readonly activePath: string | null
   readonly openEditors: readonly SidebarOpenEditor[]
+  readonly unsavedPaths: KeySet
   /** Path the explorer should reveal and select (set by "Reveal in Explorer"). */
   readonly revealRequest: { path: string; serial: number } | null
   openFile(path: string, options?: SidebarOpenOptions): void | Promise<void>

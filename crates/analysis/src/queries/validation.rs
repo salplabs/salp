@@ -1,99 +1,51 @@
-//! Bedrock validation-context queries (replaces LSP `validation_context_cache`).
+//! What one document's schema checks and completions read of the project.
 
 use std::sync::Arc;
 
-use salp_bedrock_catalog::{BedrockCatalog, BedrockValidationContext};
-
-use crate::queries::project::{BedrockCatalogInput, ProjectWorkspaceInput};
+use salp_bedrock_catalog::{BedrockCatalog, BedrockSchemaContext, BedrockValidationContext};
 use salp_source::SourceFile;
 
-#[derive(Clone, Debug)]
-struct ValidationContextMemo {
-    key: ValidationContextKey,
-    context: BedrockValidationContext,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ValidationContextKey {
-    catalog_fingerprint: String,
-    schema: salp_bedrock::index_queries::SchemaContextView,
-}
-
-impl PartialEq for ValidationContextMemo {
-    fn eq(&self, other: &Self) -> bool {
-        self.key == other.key
-    }
-}
-
-impl Eq for ValidationContextMemo {}
-
-#[derive(Debug, Clone, PartialEq, Eq, salsa::SalsaValue)]
-pub struct ValidationContextView {
-    #[salsa_value(unsafe(prove_safe_to_retain_manually))]
-    memo: ValidationContextMemo,
-}
-
-impl ValidationContextView {
-    pub fn context(&self) -> &BedrockValidationContext {
-        &self.memo.context
-    }
-
-    pub fn cloned_context(&self) -> BedrockValidationContext {
-        self.memo.context.clone()
-    }
-}
+use super::{ProjectWorkspaceInput, SalpDatabase};
 
 /// The latest build output of `file` that transforms (`@import`, `@extend`)
 /// changed, parsed: what `file`'s checks count beside its own text.
-pub fn built_document(
-    db: &dyn crate::queries::Db,
+pub(crate) fn built_document(
+    db: &SalpDatabase,
     workspace: Option<ProjectWorkspaceInput>,
     file: Option<SourceFile>,
 ) -> Option<Arc<salp_json::JsonDocument>> {
     let output = salp_bedrock::index_queries::built_output(db, workspace?, file?)?;
-    salp_bedrock::index_queries::parsed_document(db, output)
-        .strict()
-        .cloned()
+    super::parsed_document(db, output).strict().cloned()
 }
 
-/// Bedrock validation context for one active document against the project index.
-#[salsa::tracked]
+/// The project's facts as the file `active` reads them; the same allocation
+/// while an edit changes none of them.
+pub(crate) fn active_schema(
+    db: &SalpDatabase,
+    workspace: Option<ProjectWorkspaceInput>,
+    active: SourceFile,
+) -> Arc<BedrockSchemaContext> {
+    match workspace {
+        Some(workspace) => {
+            salp_bedrock::index_queries::active_schema_context(db, workspace, active).context
+        }
+        None => salp_bedrock::index_queries::unscoped_schema_context(db, active).context,
+    }
+}
+
+/// Bedrock validation context for one document, against the project index
+/// when it belongs to one. An open document keeps its own; see
+/// [`crate::documents::DocumentLineage`].
 pub fn validation_context(
-    db: &dyn crate::queries::Db,
-    catalog_input: BedrockCatalogInput,
-    workspace: ProjectWorkspaceInput,
+    db: &SalpDatabase,
+    workspace: Option<ProjectWorkspaceInput>,
     active: SourceFile,
-) -> ValidationContextView {
-    let _ = catalog_input.preview(db);
-    let _ = catalog_input.target_version(db);
-    let catalog = BedrockCatalog::bundled().expect("bundled Bedrock catalog");
-    let schema = salp_bedrock::index_queries::active_schema_context(db, workspace, active);
-    let context = catalog.validation_context(Arc::clone(&schema.context));
-    let key = ValidationContextKey {
-        catalog_fingerprint: catalog_input.fingerprint(db).clone(),
-        schema: schema.clone(),
-    };
-    ValidationContextView {
-        memo: ValidationContextMemo { key, context },
-    }
+) -> BedrockValidationContext {
+    validation_context_of(active_schema(db, workspace, active))
 }
 
-/// Validation context when no project workspace is seeded.
-#[salsa::tracked]
-pub fn validation_context_unscoped(
-    db: &dyn crate::queries::Db,
-    catalog_input: BedrockCatalogInput,
-    active: SourceFile,
-) -> ValidationContextView {
-    let _ = catalog_input.preview(db);
-    let catalog = BedrockCatalog::bundled().expect("bundled Bedrock catalog");
-    let schema = salp_bedrock::index_queries::unscoped_schema_context(db, active);
-    let context = catalog.validation_context(Arc::clone(&schema.context));
-    let key = ValidationContextKey {
-        catalog_fingerprint: catalog_input.fingerprint(db).clone(),
-        schema: schema.clone(),
-    };
-    ValidationContextView {
-        memo: ValidationContextMemo { key, context },
-    }
+pub(crate) fn validation_context_of(schema: Arc<BedrockSchemaContext>) -> BedrockValidationContext {
+    BedrockCatalog::bundled()
+        .expect("bundled Bedrock catalog")
+        .validation_context(schema)
 }

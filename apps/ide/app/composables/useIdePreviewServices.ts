@@ -358,6 +358,11 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
     const store = new PreviewAssetStore({
       ...previewReaders(opened),
       parseJsonc,
+      getDocument: path => {
+        const resource = documents.getResource(path)
+        if (!resource || resource.snapshot().loading) return undefined
+        return resource.document
+      },
       subscribeAssetChanges: listener => assetChanges.subscribe(listener)
     })
     let released = false
@@ -396,11 +401,12 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
       }
       if (!operation.isCurrent() || notificationOptions.emitAssetChange === false) return
       if (draft) return
-      const kind = assetKindForPath(path, source)
+      const content = source?.toString()
+      const kind = assetKindForPath(path, content)
       emitAssetChange({
         path,
         kind,
-        ...(source != null && !(kind === 'texture' && source === '') ? { content: source } : {})
+        ...(content !== undefined && !(kind === 'texture' && !content) ? { content } : {})
       })
     }
     notify.batch = async (changes, notificationOptions = {}) => {
@@ -873,16 +879,15 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
   }
 
   /**
-   * Unused project files by path, with why; `null` while the project index
-   * is not ready or the project changed during the request.
+   * Unused project files, with why; `null` while the project index is not
+   * ready or the project changed during the request.
    */
-  async function requestUnusedFilesFor(): Promise<ReadonlyMap<string, string> | null> {
+  async function requestUnusedFilesFor() {
     const opened = workspace.currentProject()
     const connection = opened && indexedConnection(opened)
     if (!opened || !connection) return null
     const files = await requestUnusedFiles(connection)
-    if (workspace.currentProject() !== opened) return null
-    return new Map(files.map(file => [file.path, file.reason]))
+    return workspace.currentProject() === opened ? files : null
   }
 
   /** Bases of a duplicable kind in the language session's index (it follows open buffers). */

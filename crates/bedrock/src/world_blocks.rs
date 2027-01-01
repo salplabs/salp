@@ -6,10 +6,9 @@
 //! it, so authored packs always win for the same identifier or
 //! terrain-texture alias.
 
-use std::sync::Arc;
-
 use indexmap::IndexMap;
-use salp_json::JsonNode;
+use salp_json::{JsonDocument, JsonNode};
+use salp_revision::Revision;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
@@ -185,23 +184,58 @@ impl std::ops::DerefMut for WorldBlockLibrary {
     }
 }
 
-/// One layer's block, terrain atlas and geometry documents, as its index
-/// classifies them (`clientBlock`, `block`, `terrainTexture`, `geometry`),
-/// each in path order.
+/// The texts of one layer's block, terrain atlas and geometry documents, as
+/// its index classifies them (`clientBlock`, `block`, `terrainTexture`,
+/// `geometry`), each in path order. They are parsed while a library is made,
+/// so no layer holds their trees.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorldBlockSources {
     /// Resource pack `blocks.json` documents.
-    pub client_blocks: Vec<(String, Arc<str>)>,
+    pub client_blocks: Vec<(String, Revision)>,
     /// Behavior pack block definitions.
-    pub blocks: Vec<(String, Arc<str>)>,
-    pub terrain: Vec<(String, Arc<str>)>,
-    pub geometries: Vec<(String, Arc<str>)>,
+    pub blocks: Vec<(String, Revision)>,
+    pub terrain: Vec<(String, Revision)>,
+    pub geometries: Vec<(String, Revision)>,
+}
+
+impl WorldBlockSources {
+    pub(crate) fn push(&mut self, kind: Option<&str>, path: &str, text: impl FnOnce() -> Revision) {
+        if let Some(documents) = kind.and_then(|kind| self.of_type(kind)) {
+            documents.push((path.to_owned(), text()));
+        }
+    }
+
+    fn of_type(&mut self, kind: &str) -> Option<&mut Vec<(String, Revision)>> {
+        match kind {
+            "clientBlock" => Some(&mut self.client_blocks),
+            "block" => Some(&mut self.blocks),
+            "terrainTexture" => Some(&mut self.terrain),
+            "geometry" => Some(&mut self.geometries),
+            _ => None,
+        }
+    }
+
+    /// Whether an edit to a file of this type changes these documents.
+    pub(crate) fn reads_file_type(kind: &str) -> bool {
+        Self::default().of_type(kind).is_some()
+    }
 }
 
 #[derive(Debug, Clone, Error)]
 pub enum WorldBlockError {
     #[error("could not parse {origin}: {message}")]
     Parse { origin: String, message: String },
+}
+
+fn strict_document(source: &str, text: &Revision) -> Result<JsonDocument, WorldBlockError> {
+    let document = JsonDocument::parse(text.clone());
+    if let Some(error) = salp_json::JsonParseError::from_document(&document, None) {
+        return Err(WorldBlockError::Parse {
+            origin: source.into(),
+            message: error.to_string(),
+        });
+    }
+    Ok(document)
 }
 
 impl WorldBlockLibrary {
@@ -211,15 +245,14 @@ impl WorldBlockLibrary {
     }
 
     /// One geometry document; returns the identifiers it declares.
-    fn merge_geometry(&mut self, source: &str, raw: &str) -> Result<Vec<String>, WorldBlockError> {
+    fn merge_geometry(
+        &mut self,
+        source: &str,
+        raw: &Revision,
+    ) -> Result<Vec<String>, WorldBlockError> {
         let mut declared = Vec::new();
         {
-            let parsed = salp_json::JsonDocument::parse_strict(raw, None).map_err(|error| {
-                WorldBlockError::Parse {
-                    origin: source.into(),
-                    message: error.to_string(),
-                }
-            })?;
+            let parsed = strict_document(source, raw)?;
             let Some(value) = parsed.root() else {
                 return Ok(declared);
             };
@@ -356,9 +389,10 @@ impl WorldBlockLibrary {
 
     /// A project's documents layered over a vanilla base
     /// ([`Self::vanilla_base`]): blocks override by identifier, atlas keys
-    /// and geometries by key. Project documents that do not parse (an
-    /// unsaved buffer mid-edit) are reported and skipped, so the rest still
-    /// resolve. Also returns the project files each entry came from.
+    /// and geometries by key. Project documents that do not parse are
+    /// reported and skipped, so the rest still resolve; for an open file that
+    /// typing broke, the layer has the last valid text. Also returns the project
+    /// files each entry came from.
     pub fn layered(
         vanilla: Option<&Self>,
         project: Option<&WorldBlockSources>,
@@ -427,16 +461,11 @@ impl WorldBlockLibrary {
     fn merge_blocks(
         &mut self,
         source: &str,
-        raw: &str,
+        raw: &Revision,
         source_kind: WorldBlockSource,
     ) -> Result<Vec<String>, WorldBlockError> {
         let mut declared = Vec::new();
-        let parsed = salp_json::JsonDocument::parse_strict(raw, None).map_err(|error| {
-            WorldBlockError::Parse {
-                origin: source.into(),
-                message: error.to_string(),
-            }
-        })?;
+        let parsed = strict_document(source, raw)?;
         let Some(value) = parsed.root() else {
             return Ok(declared);
         };
@@ -554,14 +583,13 @@ impl WorldBlockLibrary {
     }
 
     /// One terrain atlas; returns the keys it declares.
-    fn merge_terrain(&mut self, source: &str, raw: &str) -> Result<Vec<String>, WorldBlockError> {
+    fn merge_terrain(
+        &mut self,
+        source: &str,
+        raw: &Revision,
+    ) -> Result<Vec<String>, WorldBlockError> {
         let mut declared = Vec::new();
-        let parsed = salp_json::JsonDocument::parse_strict(raw, None).map_err(|error| {
-            WorldBlockError::Parse {
-                origin: source.into(),
-                message: error.to_string(),
-            }
-        })?;
+        let parsed = strict_document(source, raw)?;
         let Some(texture_data) = parsed
             .root()
             .and_then(|root| root.get("texture_data"))
@@ -739,9 +767,9 @@ mod tests {
         terrain: &[(&str, &str)],
         geometries: &[(&str, &str)],
     ) -> WorldBlockSources {
-        fn documents(list: &[(&str, &str)]) -> Vec<(String, Arc<str>)> {
+        fn documents(list: &[(&str, &str)]) -> Vec<(String, Revision)> {
             list.iter()
-                .map(|(path, raw)| ((*path).to_owned(), Arc::from(*raw)))
+                .map(|(path, raw)| ((*path).to_owned(), (*raw).into()))
                 .collect()
         }
         WorldBlockSources {
@@ -1132,7 +1160,7 @@ mod layered_tests {
                 version: "1.21.0".into(),
                 revision: "0123456789abcdef0123456789abcdef01234567".into(),
             },
-            session.pack_layer(),
+            session,
         )
     }
 
@@ -1239,7 +1267,7 @@ mod layered_tests {
         );
         assert_eq!(files.blocks["demo:new"], vec![BLOCKS.to_owned()]);
 
-        // A buffer mid-edit is reported and skipped; the rest resolves.
+        // A broken file is reported and skipped; the rest resolves.
         project.apply_file_change(BLOCKS, Some(r#"{"minecraft:stone":"#.into()));
         let layer = project.pack_layer();
         let (library, files) = Layers::new(Some(&layer), Some(&vanilla)).world_blocks();

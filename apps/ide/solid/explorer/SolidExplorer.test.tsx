@@ -11,6 +11,13 @@ async function settled() {
   await Promise.resolve()
   flush()
 }
+/** The dialogs load once the tree has painted. */
+async function dialogsLoaded() {
+  await import('./ExplorerDialogs')
+  await new Promise(resolve => requestAnimationFrame(resolve))
+  await new Promise(resolve => setTimeout(resolve))
+  await settled()
+}
 import { SolidSidebarProvider } from '../sidebar/SidebarContext'
 import { SolidExplorer } from './SolidExplorer'
 import type { MenuItem } from '@salplabs/ui'
@@ -37,6 +44,7 @@ import type {
 } from '../../app/shared/sidebarHost'
 import type { SavedTabGroup } from '../../app/workbench/editor/savedTabGroups'
 import { createExplorerClipboardStore } from '../../app/utils/explorerClipboard'
+import { latePart } from '../../test/latePart'
 import { testExplorer, type ExplorerValues } from '../../test/explorer'
 
 function fileRow(index: number): ExplorerEntryRow {
@@ -84,7 +92,7 @@ function commands() {
     importFiles: vi.fn(),
     filter: { setQuery: vi.fn() },
     input: { setValue: vi.fn(), commit: vi.fn(), cancel: vi.fn() },
-    deletion: { setOpen: vi.fn(), setConnected: vi.fn(), confirm: vi.fn() },
+    deletion: { close: vi.fn(), setConnected: vi.fn(), confirm: vi.fn() },
     trash: {
       setOpen: vi.fn(),
       refresh: vi.fn(),
@@ -121,7 +129,8 @@ function setup(value: TestState) {
     setState = changeState
     const services = {
       featureGroups: value.features && { ...featureGroups, snapshot: () => state().features },
-      vanillaImport: value.vanilla && { ...vanillaImport, snapshot: () => state().vanilla },
+      vanillaImport:
+        value.vanilla && latePart({ ...vanillaImport, snapshot: () => state().vanilla }),
       duplicateFeature: value.duplicate && {
         ...duplicateFeature,
         snapshot: () => state().duplicate
@@ -178,7 +187,7 @@ beforeEach(() => localStorage.clear())
 afterEach(() => vi.unstubAllGlobals())
 
 describe('native Solid Explorer', () => {
-  it('shows persistent Trash entries, explicit restore paths and a separate permanent-delete confirmation', () => {
+  it('shows persistent Trash entries, explicit restore paths and a separate permanent-delete confirmation', async () => {
     const state = initialState()
     state.trash = {
       open: true,
@@ -195,6 +204,7 @@ describe('native Solid Explorer', () => {
       retentionDays: 0
     }
     const view = setup(state)
+    await dialogsLoaded()
     const dialog = within(within(document.body).getByRole('dialog', { name: 'Project Trash' }))
     fireEvent.click(dialog.getByRole('button', { name: 'Restore BP/old.json to another path' }))
     flush()
@@ -287,15 +297,15 @@ describe('native Solid Explorer', () => {
             pending: actions.pending[0](),
             deletion: { dialog: actions.deleteDialog() },
             trash: {
-              open: actions.trashOpen[0](),
-              entries: actions.trashEntries[0](),
-              error: actions.trashError[0](),
+              open: actions.trashOpen(),
+              entries: actions.trashEntries(),
+              error: actions.trashError(),
               retentionDays: 0
             }
           }),
           {
             deletion: {
-              setOpen: actions.setDeleteOpen,
+              close: actions.closeDelete,
               setConnected: actions.setDeleteConnected,
               confirm: () => void actions.confirmDelete()
             },
@@ -322,6 +332,7 @@ describe('native Solid Explorer', () => {
       }
     }
     let view = mount()
+    await dialogsLoaded()
     view.actions.requestDelete([{ path: 'BP/old', name: 'old', kind: 'directory' }])
     flush()
     fireEvent.click(
@@ -380,7 +391,8 @@ describe('native Solid Explorer', () => {
     state.rows[0] = { ...fileRow(0), kind: 'directory', ignored: true }
     for (const index of [1, 2, 3]) state.rows[index] = { ...fileRow(index), ignored: true }
     state.decorations = {
-      dirty: new Set(),
+      unsavedPaths: {},
+      agentPaths: {},
       cut: new Set(['file-0004.json']),
       problems: new Map([['file-0002.json', { severity: 1 as const, count: 1 }]]),
       git: {
@@ -388,7 +400,6 @@ describe('native Solid Explorer', () => {
         directories: new Map(),
         untrackedRoots: []
       },
-      agentChanged: new Set(),
       unused: new Map()
     }
     const view = setup(state)
@@ -590,11 +601,11 @@ describe('native Solid Explorer', () => {
       kind: 'directory'
     }
     state.decorations = {
-      dirty: new Set(),
+      unsavedPaths: {},
+      agentPaths: { 'BP/entities': true },
       cut: null,
       problems: new Map(),
       git: { files: new Map(), directories: new Map(), untrackedRoots: [] },
-      agentChanged: new Set(['BP/entities']),
       unused: undefined
     }
     state.openEditors = {
@@ -747,6 +758,7 @@ describe('native Solid Explorer', () => {
     } satisfies ReturnType<Explorer['deletion']['dialog']>
     state.deletion = { dialog: deletion }
     const view = setup(state)
+    await dialogsLoaded()
     const dialog = within(document.body).getByRole('dialog', { name: 'Move to Project Trash?' })
     fireEvent.click(
       within(dialog).getByRole('button', { name: 'Connected files, 0 of 2 selected' })
@@ -805,6 +817,7 @@ describe('native Solid Explorer', () => {
     } satisfies ReturnType<Explorer['deletion']['dialog']>
     state.deletion = { dialog: deletion }
     const view = setup(state)
+    await dialogsLoaded()
     const dialog = within(
       within(document.body).getByRole('dialog', { name: 'Move to Project Trash?' })
     )
@@ -1059,6 +1072,7 @@ it('does not show a chooser while a single feature is opening', async () => {
     choices: [{ key: 'cow', label: 'Cow', seedPath: 'cow.json', count: 2 }]
   }
   setup(state)
+  await dialogsLoaded()
   expect(within(document.body).queryByRole('dialog', { name: 'Open as Feature Group' })).toBeNull()
 })
 

@@ -1,12 +1,6 @@
-import {
-  createEffect,
-  createMemo,
-  createProjection,
-  createSignal,
-  onCleanup,
-  untrack
-} from '@solidjs/signals'
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from '@solidjs/signals'
 import type { MenuItem } from '@salplabs/ui'
+import { createKeySet } from '@salplabs/ui/key-set'
 import { inNextFrame } from '~/runtime/nextFrame'
 import { whenSettled } from '~/runtime/settled'
 import type { SidebarHost, SidebarOpenEditor, SidebarProjectOperation } from '~/shared/sidebarHost'
@@ -20,6 +14,7 @@ import {
   type FileTreeEntry
 } from '~/utils/fileTree'
 import { preferenceSnapshot } from '~/utils/idePreferences'
+import type { VanillaImportMode } from '~/shared/vanillaImport'
 import type { NotificationSink } from '~/utils/notifications'
 import { resolveDirectoryIcon } from '~/utils/packAppearance'
 import { STARTUP_MARKS, markStartup } from '~/utils/startupMarks'
@@ -101,6 +96,11 @@ export function createExplorer(options: {
     <Args extends unknown[]>(operation: (...args: Args) => unknown) =>
     (...args: Args) =>
       void safely(() => operation(...args))
+  const openVanillaImport = safe(async (mode: VanillaImportMode) => {
+    const project = host.captureProjectOperation()
+    const vanillaImport = await host.vanillaImport?.load()
+    if (project?.isCurrent()) vanillaImport?.open(mode)
+  })
 
   function reveal(
     key: string,
@@ -168,14 +168,11 @@ export function createExplorer(options: {
   /** The tab changed, or did while the Explorer was hidden, and the tree has yet to go there. */
   const isBehind = () => !!host.activePath && active().path !== host.activePath
   let focusOnArrival = false
-  /** By path, so that another tab only reaches the row that it leaves and the one that it enters. */
-  const activePaths = createProjection<Record<string, boolean>>(draft => {
+  const activePaths = createKeySet(() => {
     const { path } = active()
-    for (const other in draft) if (other !== path) delete draft[other]
-    if (path) draft[path] = true
-  }, {})
-  const gitIndex = createMemo(() => indexGitDecorations(host.gitStatus?.entries ?? []))
-  const agentTouched = createMemo(() => {
+    return path ? [path] : []
+  })
+  const agentPaths = createKeySet(() => {
     const paths = new Set<string>()
     for (const path of options.touchedPaths?.() ?? []) {
       paths.add(path)
@@ -185,21 +182,15 @@ export function createExplorer(options: {
     }
     return paths
   })
-  // The open editors also change with the active tab, which must not reach every row.
-  const dirtyPaths = createMemo(
-    () => new Set(host.openEditors.filter(editor => editor.dirty).map(editor => editor.path)),
-    {
-      equals: (left, right) => left.size === right.size && [...left].every(path => right.has(path))
-    }
-  )
-  // Every row on screen reads all of it, so one value is cheaper to follow than six.
+  const gitIndex = createMemo(() => indexGitDecorations(host.gitStatus?.entries ?? []))
+  // Every row on screen reads all of these, so they are one value. The first four change as a whole.
   const decorations = createMemo(() => ({
-    dirty: dirtyPaths(),
     cut: actions.cutPaths(),
     problems: host.problems,
     git: gitIndex(),
-    agentChanged: agentTouched(),
-    unused: host.unusedFiles
+    unused: host.unusedFiles,
+    unsavedPaths: host.unsavedPaths,
+    agentPaths
   }))
 
   /** A menu acts only in the project that it was opened in. */
@@ -255,12 +246,12 @@ export function createExplorer(options: {
           {
             label: 'Vanilla File…',
             icon: 'i-lucide-file-box',
-            onSelect: () => host.vanillaImport?.open('file')
+            onSelect: () => openVanillaImport('file')
           },
           {
             label: 'Vanilla Feature Group…',
             icon: 'i-lucide-boxes',
-            onSelect: () => host.vanillaImport?.open('group')
+            onSelect: () => openVanillaImport('group')
           }
         ])
       if (imports.length)
@@ -321,7 +312,7 @@ export function createExplorer(options: {
     revealSerial++
     dragging = null
     actions.cancelInput()
-    actions.setDeleteOpen(false)
+    actions.closeDelete()
     actions.setTrashOpen(false)
     void safely(async () => {
       await tree.initialize()
@@ -497,15 +488,15 @@ export function createExplorer(options: {
     ),
     deletion: {
       dialog: actions.deleteDialog,
-      setOpen: actions.setDeleteOpen,
+      close: actions.closeDelete,
       setConnected: actions.setDeleteConnected,
       confirm: safe(actions.confirmDelete)
     },
     trash: {
-      open: actions.trashOpen[0],
+      open: actions.trashOpen,
       setOpen: actions.setTrashOpen,
-      entries: actions.trashEntries[0],
-      error: actions.trashError[0],
+      entries: actions.trashEntries,
+      error: actions.trashError,
       retentionDays: () => preferenceSnapshot().trashRetentionDays,
       refresh: safe(actions.refreshTrash),
       restore: safe(actions.restoreTrash),

@@ -14,11 +14,10 @@ fn sample_findings(source: &str, count: usize) -> Vec<Finding> {
             rule: "demo".into(),
             message: format!("finding number {index} with a moderately long message"),
             range: index * step..index * step + 8,
-            code: Some(format!("E{index}")),
+            code: Some(format!("E{index}").into()),
             source: Some("salp".into()),
             context: FindingContext {
                 pointer: Some("/components/x".into()),
-                path: Some("BP/entities/demo.json".into()),
                 ..Default::default()
             },
             ..Default::default()

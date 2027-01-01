@@ -37,7 +37,7 @@ fn reports_unknown_command() {
 #[test]
 fn completes_command_names() {
     let catalog = CommandCatalog::bundled().expect("catalog");
-    let items = completions_at("sa", Position::new(0, 2), &catalog, &EmptySchemaProvider);
+    let items = completions_at("sa", Position::new(0, 2), &catalog, &EmptySchemaProvider).items;
     assert!(items.iter().any(|item| item.label == "say"));
 }
 
@@ -106,15 +106,17 @@ fn primitive_completion_candidates_come_from_catalog_metadata() {
         Position::new(0, 33),
         &catalog,
         &EmptySchemaProvider,
-    );
+    )
+    .items;
     assert!(boolean.iter().any(|item| item.label == "true"));
     assert!(boolean.iter().any(|item| item.label == "false"));
 
-    let coordinate = completions_at("tp ", Position::new(0, 3), &catalog, &EmptySchemaProvider);
+    let coordinate =
+        completions_at("tp ", Position::new(0, 3), &catalog, &EmptySchemaProvider).items;
     assert!(coordinate.iter().any(|item| item.label == "~"));
     assert!(coordinate.iter().any(|item| item.label == "^"));
     assert!(catalog
-        .completion_for_type(&salp_mcfunction::ArgumentType::Boolean)
+        .completion_for_type(salp_mcfunction::ArgumentType::Boolean)
         .is_some());
 }
 
@@ -126,7 +128,8 @@ fn structured_completion_snippets_come_from_catalog_metadata() {
         Position::new(0, 11),
         &catalog,
         &EmptySchemaProvider,
-    );
+    )
+    .items;
     let json = items
         .iter()
         .find(|item| item.label == "{}")
@@ -146,7 +149,8 @@ fn selector_bases_and_properties_are_catalog_driven() {
         Position::new(0, 13),
         &catalog,
         &EmptySchemaProvider,
-    );
+    )
+    .items;
     assert!(bases.iter().any(|item| item.label == "@a"), "{bases:?}");
 
     let properties = completions_at(
@@ -154,7 +158,8 @@ fn selector_bases_and_properties_are_catalog_driven() {
         Position::new(0, 15),
         &catalog,
         &EmptySchemaProvider,
-    );
+    )
+    .items;
     assert!(
         properties.iter().any(|item| item.label == "type"),
         "{properties:?}"
@@ -177,7 +182,7 @@ fn service_diagnostics_and_completions() {
     let source = "say hello\nunknown_cmd\n";
     let diagnostics = service.diagnostics(source);
     assert_eq!(diagnostics.len(), 1);
-    let completions = service.completions(source, Position::new(0, 0));
+    let completions = service.completions(source, Position::new(0, 0)).items;
     assert!(completions.iter().any(|item| item.label == "say"));
 }
 
@@ -185,7 +190,7 @@ fn service_diagnostics_and_completions() {
 fn schema_provider_values_are_used_for_completion() {
     let catalog = CommandCatalog::bundled().expect("catalog");
     let provider = TestSchemaProvider;
-    let items = completions_at("effect @s ", Position::new(0, 10), &catalog, &provider);
+    let items = completions_at("effect @s ", Position::new(0, 10), &catalog, &provider).items;
     assert!(items.iter().any(|item| item.label == "speed"));
 }
 
@@ -199,7 +204,7 @@ fn setblock_uses_schema_block_identifiers_for_completion_and_validation() {
             Vec::new()
         }
     };
-    let items = completions_at("setblock ~ ~ ~ ", Position::new(0, 15), &catalog, &provider);
+    let items = completions_at("setblock ~ ~ ~ ", Position::new(0, 15), &catalog, &provider).items;
     assert!(
         items.iter().any(|item| item.label == "minecraft:stone"),
         "{items:?}"

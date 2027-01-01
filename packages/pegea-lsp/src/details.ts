@@ -1,4 +1,5 @@
 import { changesTo, type Change, type Text } from '@salplabs/pegea'
+import type * as lsp from 'vscode-languageserver-protocol'
 import type { Problem } from './diagnostics'
 import type { HoverHost } from './hover'
 const SEVERITIES = ['error', 'warning', 'info', 'hint']
@@ -11,10 +12,35 @@ const ICONS = [
   `${CIRCLE}M8 7.4v3.8M8 4.8v.1`
 ]
 
+/** A button below a problem. */
+export interface ProblemAction {
+  readonly label: string
+  run(): void
+}
+
+/** @internal */
 export function renderProblem(
   host: HoverHost,
   hide: () => void,
   { from, to, diagnostic }: Problem
+): HTMLElement {
+  const actions: ProblemAction[] = []
+  if (host.quickFix && host.confirmed?.(from, to))
+    actions.push({
+      label: 'Quick fix',
+      run() {
+        hide()
+        host.quickFix!(from, to)
+      }
+    })
+  return problemElement(diagnostic, actions, host)
+}
+
+/** What is wrong, and what can be done about it. */
+export function problemElement(
+  diagnostic: Omit<lsp.Diagnostic, 'range'>,
+  actions: readonly ProblemAction[],
+  host: Pick<HoverHost, 'openPage'> & Partial<Pick<HoverHost, 'openLocations'>>
 ): HTMLElement {
   const { message, severity = 1, source, code, codeDescription, relatedInformation } = diagnostic
   const element = document.createElement('div')
@@ -44,26 +70,20 @@ export function renderProblem(
     const line = add('p', '')
     const button = document.createElement('button')
     button.textContent = `${name}:${range.start.line + 1}:${range.start.character + 1}`
-    button.onclick = () => host.openLocations([location])
+    button.onclick = () => host.openLocations?.([location])
     line.append(button, ` ${text}`)
   }
   const footer = add('div', '', 'salp-popup-footer')
-  if (host.quickFix && host.confirmed?.(from, to)) {
+  const addButton = ({ label, run }: ProblemAction) => {
     const button = document.createElement('button')
-    button.textContent = 'Quick fix'
-    button.onclick = () => {
-      hide()
-      host.quickFix!(from, to)
-    }
+    button.textContent = label
+    button.onclick = run
     footer.append(button)
   }
+  actions.forEach(addButton)
   const href = codeDescription?.href
-  if (href && /^https?:/i.test(href)) {
-    const button = document.createElement('button')
-    button.textContent = 'Documentation'
-    button.onclick = () => host.openPage(href)
-    footer.append(button)
-  }
+  if (href && /^https?:/i.test(href))
+    addButton({ label: 'Documentation', run: () => host.openPage(href) })
   // The name of a rule starts with where it comes from, a number does not.
   const isRule = typeof code === 'string' && code.includes('/')
   const origin = isRule ? code : [source, code].filter(part => part !== undefined).join(' ')

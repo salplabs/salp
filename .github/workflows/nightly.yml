@@ -96,10 +96,14 @@ jobs:
       - run: node .github/scripts/release.mjs updater-manifest --tag "$TAG"
       - run: node .github/scripts/release.mjs checksums
       - name: Publish the nightly prerelease
-        run: >-
-          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY"
-          --target "$GITHUB_SHA" --prerelease --latest=false
-          --title "Nightly $TAG" --generate-notes --notes-file docs/release-notice.md
+        run: |
+          draft="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --json isDraft --jq .isDraft || true)"
+          if [ "$draft" != false ]; then
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "Nightly $TAG" --generate-notes --notes-file docs/release-notice.md
+          fi
       - name: Point the nightly channel at it and keep the last 7 nightlies
         run: >-
           node .github/scripts/publish-channel.mjs --channel nightly --tag "$TAG" --keep 7

@@ -4,9 +4,8 @@
 # target (e.g. 26.2) and the linker warns that they exceed the link minimum.
 MACOSX_DEPLOYMENT_TARGET = "11.0"
 
-# Do not force rust-lld on macOS: CLT/SDK TBD files can include architectures
-# (e.g. arm64e.x1-*) that rust-lld does not understand yet, which breaks linking.
-# Use the default Apple linker (ld) until rust-lld catches up.
+# Local macOS builds link with Apple's linker. The shipped CLI uses rust-lld to
+# fold identical functions; `.github/scripts/cli-size.mjs` has its settings.
 
 # Virtualization.framework (the macOS Bedrock Dedicated Server guest) only runs
 # in processes signed with com.apple.security.virtualization. Sign local

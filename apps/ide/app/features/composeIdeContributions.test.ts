@@ -87,28 +87,27 @@ describe('composeIdeContributions', () => {
     composition.dispose()
   })
 
-  it('registers the shared voxel studio once for both spatial editor kinds', async () => {
-    const composition = createIdeComposition()
-    await composition.contributions.loadEditor('structure')
-    expect(composition.contributions.nativeEditors.renderer('spatial')).toBeDefined()
-    expect(composition.contributions.nativeEditors.hasAdapter('structure')).toBe(true)
-    expect(composition.contributions.nativeEditors.hasAdapter('world')).toBe(true)
-    expect(composition.contributions.listEditors().map(definition => definition.type)).toEqual(
-      expect.arrayContaining(['structure', 'world'])
-    )
-    expect(
-      composition.contributions
+  it('opens structures and worlds in one studio, but loads worlds only for a world', async () => {
+    const { contributions, dispose } = createIdeComposition()
+    const { nativeEditors } = contributions
+    const panels = () =>
+      contributions
         .listFeatures()
-        .filter(feature => feature.panels)
-        .map(feature => feature.id)
-    ).toEqual(['spatial'])
-    expect(
-      composition.contributions
-        .listFeatures()
-        .flatMap(feature => feature.panels?.() ?? [])
-        .map(panel => panel.id)
-    ).toEqual(['preview', 'blocks', 'inspector', 'parts'])
-    composition.dispose()
+        .flatMap(feature => (feature.panels ? [[feature.id, feature.panels().map(p => p.id)]] : []))
+    await contributions.loadEditor('structure')
+    const studio = nativeEditors.renderer('spatial')
+    expect(studio).toBeDefined()
+    expect(nativeEditors.hasAdapter('structure')).toBe(true)
+    expect(nativeEditors.hasAdapter('world')).toBe(false)
+    expect(panels()).toEqual([['spatial', ['preview', 'blocks', 'inspector', 'parts']]])
+    await contributions.loadEditor('world')
+    expect(nativeEditors.renderer('spatial')).toBe(studio)
+    expect(nativeEditors.hasAdapter('world')).toBe(true)
+    expect(panels()).toEqual([
+      ['spatial', ['preview', 'blocks', 'inspector', 'parts']],
+      ['world', ['preview', 'blocks', 'inspector']]
+    ])
+    dispose()
   })
 })
 
@@ -196,4 +195,16 @@ it('loads numeric model commands without constructing Model Studio or a renderin
       .some(editor => ['model-edit', 'model-preview'].includes(editor.type))
   ).toBe(false)
   composition.dispose()
+})
+
+it('finds actions for the keybinding page of every feature that has one', async () => {
+  const { contributions, dispose } = createIdeComposition()
+  const pages = contributions.listFeatures().filter(feature => feature.settings)
+  await Promise.all(pages.map(feature => contributions.loadFeature(feature.id)))
+  const categories = new Set(
+    flattenActionGroups(ideActionMetadata(contributions)).map(action => action.category)
+  )
+  expect(pages.length).toBeGreaterThan(0)
+  expect(pages.filter(feature => !categories.has(feature.settings!.category))).toEqual([])
+  dispose()
 })

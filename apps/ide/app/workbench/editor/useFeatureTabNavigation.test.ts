@@ -5,7 +5,7 @@ import { flushPromises, mountOwner } from '../../../test/owner'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { FeatureGroup } from '@salplabs/ide-runtime/protocol'
 import { resolveFileIcon } from '~/utils/packAppearance'
-import { buildFeatureGroups } from '~/shared/featureGroups'
+import { buildFeatureGroups, featuresAt, indexFeatures } from '~/shared/featureGroups'
 import { createAgentTab } from '~/workbench/agent/agentContracts'
 import { FeatureTabProjectKey, type FeatureTabProject } from './featureTabProject'
 import { TabGroupsKey, type TabGroupRecord, type TabGroups } from './tabGroups'
@@ -56,12 +56,12 @@ function setup(path = shared, currentId?: string) {
   const registryGroups = new Map<string, TabGroupRecord>()
   const [readRegistry, publishRegistry] = createSignal({
     groups: [] as TabGroupRecord[],
-    contexts: [] as Array<readonly [string, { key: string | null; label: string }]>
+    contexts: [] as Array<{ id: string; key: string | null; label: string }>
   })
   const publishGroups = () =>
     publishRegistry({
       groups: [...new Set(registryGroups.values())],
-      contexts: [...selected].map(([id, key]) => [id, { key, label: key }] as const)
+      contexts: [...selected].map(([id, key]) => ({ id, key, label: key }))
     })
   const setRegistryGroup = (id: string, value: TabGroupRecord) => {
     registryGroups.set(id, value)
@@ -81,6 +81,7 @@ function setup(path = shared, currentId?: string) {
     indexError: () => null,
     packRoots: () => ({ BP: 'behavior', RP: 'resource' }),
     groups: [featureGroups[0]] as const,
+    featuresAt: (path: string) => featuresAt(indexFeatures(featureGroups[0]()), path),
     loading: [featureLoading[0]] as const,
     snapshot: () => ({ groups: featureGroups[0](), loading: featureLoading[0](), error: null }),
     error: createMemo<string | null>(() => null),

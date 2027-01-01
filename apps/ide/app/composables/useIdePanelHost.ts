@@ -202,9 +202,6 @@ export function useIdePanelHost(deps: {
       get log() {
         return languageService.log[0]()
       },
-      get problems() {
-        return languageService.problems[0]()
-      },
       get indexing() {
         return languageService.indexing[0]()
       },

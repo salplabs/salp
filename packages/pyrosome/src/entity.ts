@@ -49,11 +49,13 @@ export interface EntityPass {
   /** Keep live storage across ordering, visibility and texture changes. */
   releaseModels(meshes?: readonly EntityMesh[], images?: readonly EntityImage[]): void
   repaint?(image: EntityImage, rect?: PixelRect): void
+  /** `sprites` is how many `after` draws. */
   draw(
     list: readonly EntityDraw[],
     ground?: Float32Array,
     matrix?: Float32Array,
-    after?: (surface: BillboardSurface) => void
+    after?: (surface: BillboardSurface) => void,
+    sprites?: number
   ): void
   dispose(): void
 }

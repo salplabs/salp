@@ -1,7 +1,7 @@
 use super::{
     collect_enum_values, dedup_json_values, specialize_format_version_schema, BedrockCatalog,
-    BedrockCompletionTarget, BedrockDynamicProperty, CompletionValueMetadataBuilder,
-    EmbeddedLanguageActivation, EmbeddedMcfunctionLeadingSlash, SchemaMetadata, TestValidator,
+    BedrockCompletionTarget, BedrockDynamicProperty, EmbeddedLanguageActivation,
+    EmbeddedMcfunctionLeadingSlash, SchemaMetadata, TestValidator,
     MAX_SCHEMA_PROPERTY_TRAVERSAL_NODES,
 };
 use salp_json::{JsonPathSegment, Severity};
@@ -49,28 +49,13 @@ fn validation_codes(
     catalog: &BedrockCatalog,
     definition: &str,
     document: &Value,
-) -> Vec<(String, String)> {
+) -> Vec<(String, &'static str)> {
     catalog
         .validate_value(definition, document)
         .unwrap()
         .into_iter()
         .map(|finding| (finding.instance_path, finding.code))
         .collect()
-}
-
-fn entity_components() -> (Value, [JsonPathSegment; 2]) {
-    let instance = json!({
-        "format_version": "1.21.0",
-        "minecraft:entity": {
-            "description": { "identifier": "demo:entity" },
-            "components": {}
-        }
-    });
-    let path = [
-        JsonPathSegment::Property("minecraft:entity".into()),
-        JsonPathSegment::Property("components".into()),
-    ];
-    (instance, path)
 }
 
 pub(super) fn valid(catalog: &BedrockCatalog, definition: &str, document: &Value) {
@@ -118,7 +103,7 @@ fn manifest_translation_schema_matches_literal_text() {
             schema,
             "bedrock/schema/general/reference/translationKey.json",
             &json!("Hello there"),
-            &mut HashSet::new(),
+            &mut HashSet::default(),
         ),
         Some(true)
     );
@@ -127,7 +112,7 @@ fn manifest_translation_schema_matches_literal_text() {
             schema,
             "bedrock/schema/general/reference/translationKey.json",
             &json!("pack.name"),
-            &mut HashSet::new(),
+            &mut HashSet::default(),
         ),
         Some(true)
     );
@@ -933,7 +918,7 @@ fn bedrock_filter_tests_are_scoped_to_their_introducing_format_version() {
     assert_eq!(
         findings
             .iter()
-            .map(|finding| (finding.code.as_str(), finding.message.as_str()))
+            .map(|finding| (finding.code, finding.message.as_str()))
             .collect::<Vec<_>>(),
         [(
             "format-version",
@@ -961,7 +946,7 @@ fn bedrock_filter_tests_are_scoped_to_their_introducing_format_version() {
             .validate_value("entity", &tamed("1.26.0"))
             .unwrap()
             .iter()
-            .map(|finding| finding.code.as_str())
+            .map(|finding| finding.code)
             .collect::<Vec<_>>(),
         ["format-version"]
     );
@@ -1558,10 +1543,6 @@ fn bundled_catalogs_share_raw_schemas_and_isolate_context_caches() {
         &second.schemas.projected,
     ));
     assert!(!std::sync::Arc::ptr_eq(
-        &first.schemas.completion_values,
-        &second.schemas.completion_values,
-    ));
-    assert!(!std::sync::Arc::ptr_eq(
         &first.validators,
         &second.validators,
     ));
@@ -1625,13 +1606,6 @@ fn defers_parsing_bundled_schemas_until_validation() {
     assert!(!findings.is_empty());
     assert!(catalog.schemas.parsed_len() > 0);
     assert!(catalog.schemas.parsed_len() < catalog.schemas.keys().len());
-}
-
-#[test]
-fn mcfunction_command_data_is_available() {
-    let source = BedrockCatalog::mcfunction_command_data().expect("command data");
-    assert!(source.contains("\"vanilla\""));
-    assert!(source.contains("\"commandName\""));
 }
 
 #[test]
@@ -2468,107 +2442,6 @@ fn classification_preserves_path_aliases_and_match_precedence() {
 }
 
 #[test]
-fn entity_component_properties_shared_match_owned_and_reuse_arcs() {
-    use std::sync::Arc;
-
-    let catalog = catalog();
-    let (instance, path) = entity_components();
-    let schema = catalog.resolve_schema("entity", None).unwrap();
-    let owned = schema.properties(&path, Some(&instance), false).unwrap();
-    let shared = schema
-        .properties_shared(&path, Some(&instance), false)
-        .unwrap();
-    assert_eq!(owned.len(), shared.len());
-    assert!(owned
-        .iter()
-        .zip(shared.iter())
-        .all(|(left, right)| left == right.as_ref()));
-
-    let again = schema
-        .properties_shared(&path, Some(&instance), false)
-        .unwrap();
-    assert_eq!(shared.len(), again.len());
-    let reused = shared
-        .iter()
-        .zip(again.iter())
-        .filter(|(left, right)| Arc::ptr_eq(left, right))
-        .count();
-    // Warm shallow hits must share the cached Arc; dynamic/combinator
-    // branches that never enter the shallow cache may still allocate.
-    assert!(
-        reused * 2 > shared.len(),
-        "expected most component properties to reuse shallow Arcs, reused={reused}/{}",
-        shared.len()
-    );
-}
-
-#[test]
-fn entity_completion_properties_match_full_completion_fields_and_upgrade_cleanly() {
-    let catalog = BedrockCatalog::bundled().unwrap();
-    let (instance, path) = entity_components();
-    let schema = catalog.resolve_schema("entity", None).unwrap();
-    let completion = schema
-        .completion_properties(&path, Some(&instance), |_| true)
-        .unwrap();
-    let filtered = schema
-        .completion_properties(&path, Some(&instance), |name| name.contains("minecraft:ph"))
-        .unwrap();
-    let full = schema
-        .properties_shared(&path, Some(&instance), false)
-        .unwrap();
-
-    assert_eq!(completion.len(), full.len());
-    assert!(
-        !filtered.is_empty() && filtered.len() < completion.len(),
-        "filtered={}",
-        filtered.len()
-    );
-    for (left, right) in completion.iter().zip(full.iter()) {
-        assert_eq!(left.name, right.name);
-        assert_eq!(left.title, right.title, "{}", left.name);
-        assert_eq!(left.description, right.description, "{}", left.name);
-        assert_eq!(
-            left.markdown_description, right.markdown_description,
-            "{}",
-            left.name
-        );
-        assert_eq!(left.types, right.types, "{}", left.name);
-        assert_eq!(left.default, right.default, "{}", left.name);
-        assert_eq!(
-            left.default_snippets.first(),
-            right.default_snippets.first(),
-            "{}",
-            left.name
-        );
-        if left.default.is_none() {
-            assert_eq!(
-                left.value_options.first(),
-                right.value_options.first(),
-                "{}",
-                left.name
-            );
-        }
-        assert_eq!(left.deprecated, right.deprecated, "{}", left.name);
-        assert_eq!(left.do_not_suggest, right.do_not_suggest, "{}", left.name);
-        assert_eq!(left.sort_text, right.sort_text, "{}", left.name);
-    }
-    // Calling `properties_shared` after `completion_properties` must still
-    // materialize full editor-model metadata identical to an isolated catalog
-    // (upgrading any completion-only shallow slots in place).
-    let mut isolated = catalog.clone();
-    isolated.schemas = catalog.schemas.with_isolated_parse_cache();
-    let expected_full = isolated
-        .resolve_schema("entity", None)
-        .unwrap()
-        .properties_shared(&path, Some(&instance), false)
-        .unwrap();
-    assert_eq!(full.len(), expected_full.len());
-    for (actual, expected) in full.iter().zip(expected_full.iter()) {
-        assert_eq!(actual.as_ref(), expected.as_ref(), "{}", actual.name);
-    }
-}
-
-#[test]
 fn nested_array_items_and_fragment_references_provide_properties() {
     let catalog = catalog();
     let instance = json!({
@@ -2720,7 +2593,7 @@ fn dynamic_metadata_preserves_literals_and_selects_matching_schema_branches() {
     catalog.collect_schema_metadata(
         ir(&json!({ "enum": [true, 1, "ready"], "const": false })).get(),
         "bedrock/schema/animation/main.json",
-        &mut HashSet::new(),
+        &mut HashSet::default(),
         &mut metadata,
     );
     let mut literals = metadata
@@ -2760,7 +2633,7 @@ fn dynamic_metadata_preserves_literals_and_selects_matching_schema_branches() {
         schema.get(),
         "bedrock/schema/animation/main.json",
         Some(&json!({})),
-        &mut HashSet::new(),
+        &mut HashSet::default(),
         &mut metadata,
         &mut found,
     );
@@ -3012,7 +2885,7 @@ fn do_not_suggest_is_not_reported_as_deprecation() {
 }
 
 #[test]
-fn repeated_properties_keep_first_metadata_and_merge_required_in_both_sinks() {
+fn repeated_properties_keep_first_metadata_and_merge_required() {
     fn collect<'s, S: super::RootPropertySink<'s>>(
         catalog: &'s BedrockCatalog,
         schema: crate::schema_ir::Schema<'s>,
@@ -3025,7 +2898,7 @@ fn repeated_properties_keep_first_metadata_and_merge_required_in_both_sinks() {
             "bedrock/schema/animation/main.json",
             &[],
             None::<&serde_json::Value>,
-            &mut HashSet::new(),
+            &mut HashSet::default(),
             &mut properties,
             &mut budget,
             recursive,
@@ -3045,18 +2918,7 @@ fn repeated_properties_keep_first_metadata_and_merge_required_in_both_sinks() {
     for recursive in [false, true] {
         let owned: BTreeMap<String, super::BedrockSchemaProperty> =
             collect(&catalog, schema.get(), recursive, BTreeMap::new());
-        let shared = collect(
-            &catalog,
-            schema.get(),
-            recursive,
-            super::SharedProperties::new(recursive),
-        )
-        .into_sorted(&catalog);
         assert_eq!(owned.len(), 2);
-        assert_eq!(shared.len(), 2);
-        for (property, shared) in owned.values().zip(&shared) {
-            assert_eq!(property, shared.as_ref());
-        }
         let property = &owned["shared"];
         assert!(property.required);
         assert_eq!(property.title.as_deref(), Some("First"));
@@ -3090,7 +2952,7 @@ fn properties_at_location_only_advertise_the_matching_union_branch() {
         "bedrock/schema/animation/main.json",
         &[],
         Some(&json!({"kind": "demo"})),
-        &mut HashSet::new(),
+        &mut HashSet::default(),
         &mut properties,
         &mut budget,
         false,
@@ -3181,6 +3043,7 @@ fn recursive_schema_shape_shares_one_budget_across_properties_and_items() {
                 "bedrock/schema/animation/main.json",
                 depth,
                 &mut budget,
+                None,
             );
             let expected_nodes = initial_budget.min(available_nodes);
             assert_eq!(
@@ -3255,7 +3118,7 @@ fn completion_collects_all_bundled_schema_keyword_shapes() {
         "bedrock/schema/animation/main.json",
         &[],
         Some(&instance),
-        &mut HashSet::new(),
+        &mut HashSet::default(),
         &mut properties,
         &mut budget,
         false,
@@ -3305,7 +3168,7 @@ fn completion_collects_all_bundled_schema_keyword_shapes() {
             "bedrock/schema/animation/main.json",
             &path,
             Some(&instance),
-            &mut HashSet::new(),
+            &mut HashSet::default(),
             &mut nested,
             &mut budget,
             false,
@@ -3321,7 +3184,7 @@ fn completion_collects_all_bundled_schema_keyword_shapes() {
         "bedrock/schema/manifest/main.json",
         &[],
         Some(&json!({})),
-        &mut HashSet::new(),
+        &mut HashSet::default(),
         &mut referenced,
         &mut budget,
         false,
@@ -3372,31 +3235,27 @@ fn completion_collects_all_bundled_schema_keyword_shapes() {
     assert!(metadata.deprecated && metadata.do_not_suggest && metadata.read_only);
     assert_eq!(metadata.sort_text.as_deref(), Some("001"));
 
-    let mut completion_values = CompletionValueMetadataBuilder::new(&catalog.schemas);
+    let values = ir(&json!({
+        "type":"string",
+        "default":"default",
+        "defaultSnippets":[{"body":"snippet"}],
+        "examples":["example"],
+        "enum":["enum"]
+    }));
+    let mut menu = super::value_menu::ValueMenu::default();
     catalog.collect_schema_metadata(
-        ir(&json!({
-            "type":"string",
-            "default":"default",
-            "defaultSnippets":[{"body":"snippet"}],
-            "examples":["example"],
-            "enum":["enum"]
-        }))
-        .get(),
+        values.get(),
         "bedrock/schema/animation/main.json",
-        &mut HashSet::new(),
-        &mut completion_values,
+        &mut HashSet::default(),
+        &mut menu,
     );
-    let completion_values = completion_values.finish();
-    for expected in ["default", "enum", "example", "snippet"] {
-        assert!(
-            completion_values
-                .options
-                .items
-                .iter()
-                .any(|option| completion_values.options.display(option) == expected),
-            "missing value completion {expected}"
-        );
-    }
+    let offered: Vec<_> = menu
+        .page("", 8)
+        .options
+        .into_iter()
+        .map(|option| option.value)
+        .collect();
+    assert_eq!(offered, ["default", "enum", "example", "snippet"]);
 
     let dynamic = catalog.schema_property(
         "dynamic",
@@ -3417,7 +3276,7 @@ fn completion_collects_all_bundled_schema_keyword_shapes() {
             message: None,
         }]
     );
-    assert!(dynamic.values.contains(&"value".into()));
+    assert_eq!(dynamic.value_literals, [json!("value")]);
 }
 
 #[test]
@@ -3520,9 +3379,8 @@ fn shared_sets_report_exactly_like_inline_enums() {
             // Only the kind of finding says that the names are the project's.
             for finding in &mut found {
                 if finding.code == "reference" {
-                    finding.code = "enum".into();
-                    finding.help =
-                        "Replace the highlighted value with one of the allowed values.".into();
+                    finding.code = "enum";
+                    finding.help = "Replace the highlighted value with one of the allowed values.";
                 }
             }
             assert_eq!(found, expected, "{instance}");
@@ -3705,7 +3563,7 @@ fn format_versions_before_a_file_type_are_reported_not_skipped() {
     };
     assert_eq!(
         codes("aimAssistPreset", &preset("1.21.40")),
-        [(String::new(), "format-version".to_owned())]
+        [(String::new(), "format-version")]
     );
     assert_eq!(codes("aimAssistPreset", &preset("1.21.50")), []);
 
@@ -3713,7 +3571,7 @@ fn format_versions_before_a_file_type_are_reported_not_skipped() {
     let geometry = json!({ "format_version": "1.26.10", "minecraft:geometry": "nope" });
     assert_eq!(
         codes("geometry", &geometry),
-        [("/minecraft:geometry".to_owned(), "type".to_owned())]
+        [("/minecraft:geometry".to_owned(), "type")]
     );
 }
 
@@ -3787,7 +3645,7 @@ fn merged_version_lists_keep_each_versions_members() {
     let precipitation = "/minecraft:client_biome/components/minecraft:precipitation";
     assert_eq!(
         codes("clientBiome", &client_biome("1.21.100")),
-        [(precipitation.to_owned(), "format-version".to_owned())]
+        [(precipitation.to_owned(), "format-version")]
     );
     assert!(!codes("clientBiome", &client_biome("1.21.110"))
         .iter()
@@ -3830,7 +3688,7 @@ fn smithing_results_keep_their_item_objects_and_gate_identifiers() {
         codes(&early),
         [(
             "/minecraft:recipe_smithing_transform/result".to_owned(),
-            "format-version".to_owned()
+            "format-version"
         )]
     );
 }
@@ -4045,7 +3903,7 @@ fn editor_metadata_exposes_validation_keywords_and_examples() {
         }))
         .get(),
         "bedrock/schema/animation/main.json",
-        &mut HashSet::new(),
+        &mut HashSet::default(),
         &mut metadata,
     );
     let property = metadata.into_property("speed");
@@ -4066,7 +3924,7 @@ fn editor_metadata_exposes_validation_keywords_and_examples() {
     catalog.collect_schema_metadata(
         ir(&json!({ "type": "integer", "maximum": 4, "exclusiveMaximum": true })).get(),
         "bedrock/schema/animation/main.json",
-        &mut HashSet::new(),
+        &mut HashSet::default(),
         &mut legacy,
     );
     let legacy = legacy.into_property("count").constraints;
@@ -4266,8 +4124,8 @@ fn uuid_completions_stay_fresh_while_their_projection_is_cached() {
         [0, 1].map(|_| schemas.context.completion_set_for(marker).unwrap())
     });
     assert_ne!(values[0], values[1]);
-    assert!(uuid::Uuid::parse_str(&values[0][0]).is_ok());
-    assert!(!schemas.context.answers_match(&reads.into()));
+    assert!(uuid::Uuid::parse_str(values[0].get(0).unwrap()).is_ok());
+    assert!(!schemas.context.answers_match(&reads));
 }
 
 #[test]
@@ -4349,7 +4207,11 @@ fn resolved_schema_reuses_definition_or_reference_selection_across_operations() 
         assert!(values.known_schema && values.has_more);
         assert_eq!(values.options[0].value, json!("a"));
         assert_eq!(
-            schema.value_metadata(&path, Some(&instance)).unwrap()[0].values,
+            schema.value_metadata(&path, Some(&instance)).unwrap()[0]
+                .value_options
+                .iter()
+                .map(|option| option.value.as_str().unwrap())
+                .collect::<Vec<_>>(),
             ["a", "b"]
         );
         assert!(schema
@@ -5023,19 +4885,18 @@ fn completion_keeps_distinct_values_with_the_same_display() {
     let mut catalog = catalog();
     catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
         "bedrock/schema/manifest/main.json".into(),
-        json!({"anyOf":[{"enum":[true]},{"enum":["true"]}]}),
+        json!({"anyOf":[{"enum":[true, 1]},{"enum":["true", "1"]}]}),
     )]));
     let completion = catalog
         .resolve_schema("/data/bedrock/schema/manifest/main.json", None)
-        .and_then(|schema| schema.value_completions(&[], None::<&serde_json::Value>, "true", 10))
+        .and_then(|schema| schema.value_completions(&[], None::<&serde_json::Value>, "", 10))
         .unwrap();
     let values = completion
         .options
         .into_iter()
         .map(|option| option.value)
         .collect::<Vec<_>>();
-    assert!(values.contains(&json!(true)));
-    assert!(values.contains(&json!("true")));
+    assert_eq!(values, [json!("1"), json!(1), json!("true"), json!(true)]);
 }
 
 #[test]
@@ -5531,8 +5392,8 @@ fn removed_members_are_errors_from_the_version_minecraft_rejects_them() {
             .map(|finding| (finding.code, finding.severity))
             .collect::<Vec<_>>()
     };
-    let removed = || vec![("removed".to_owned(), Severity::Error)];
-    let deprecated = || vec![("deprecated".to_owned(), Severity::Warning)];
+    let removed = || vec![("removed", Severity::Error)];
+    let deprecated = || vec![("deprecated", Severity::Warning)];
     let goal = json!({"priority": 1});
     for (kind, component, value, accepted, rejected) in [
         (
@@ -5870,8 +5731,8 @@ fn unknown_components_stay_silent_where_the_catalog_cannot_tell() {
     assert_eq!(codes(Some("1.26.60"), None), ["unknown-property"]);
     // A newer Minecraft may have the component.
     assert_eq!(codes(Some("1.26.60"), Some("99.0.0")), [""; 0]);
-    assert!(!codes(Some("99.0.0"), None).contains(&"unknown-property".into()));
-    assert!(!codes(Some("soon"), None).contains(&"unknown-property".into()));
+    assert!(!codes(Some("99.0.0"), None).contains(&"unknown-property"));
+    assert!(!codes(Some("soon"), None).contains(&"unknown-property"));
 }
 
 /// What `kind` warns about in `document`, as `(object, message)`.
@@ -6429,7 +6290,7 @@ fn gated_branches_and_missing_references_are_told_apart_from_mistakes() {
     assert_eq!(version(json!("1.26.0")), ["newer-version"]);
     let array = version(json!([1, 21, 0]));
     assert!(
-        !array.is_empty() && !array.contains(&"unavailable".into()),
+        !array.is_empty() && !array.contains(&"unavailable"),
         "{array:?}"
     );
 
@@ -6475,7 +6336,7 @@ fn forbidden_members_are_errors() {
     // The version lacks it, so every finding about it but its type says so.
     let codes = findings
         .iter()
-        .map(|finding| finding.code.as_str())
+        .map(|finding| finding.code)
         .collect::<BTreeSet<_>>();
     assert_eq!(codes, ["format-version", "removed", "type"].into());
     let removed = findings
@@ -6601,31 +6462,28 @@ impl crate::SchemaReferenceSource for Names {
         let names = self.1.iter().filter(|_| kind == self.0);
         names.map(|(name, _)| (*name).to_owned()).collect()
     }
-    fn project_value_paths(&self, kind: &str, _: &str) -> Arc<BTreeMap<String, Vec<String>>> {
+    fn names(&self, kind: &str, _: &str) -> crate::Names {
         let names = self.1.iter().filter(|_| kind == self.0);
         let paths = names.map(|(name, path)| ((*name).to_owned(), vec![(*path).to_owned()]));
-        Arc::new(paths.collect())
+        crate::Names::with_paths(paths)
     }
     fn block_state_domains(&self, _: &str) -> Option<BTreeMap<String, Vec<Value>>> {
         None
     }
 }
 
-/// What a kept property says of the project decides who else may use it.
+/// A key inserts the first name the project has, and shows it at once.
 #[test]
-fn kept_properties_live_as_long_as_what_they_show_of_the_project() {
-    let mut catalog = catalog();
-    // Records of its own, which no other test replaces.
-    catalog.schemas = catalog.schemas.with_overrides(BTreeMap::new());
+fn menus_insert_the_first_name_a_project_has() {
+    let catalog = catalog();
     let instance = json!({"format_version": "1.21.50"});
     let path = [JsonPathSegment::Property(
         "minecraft:aim_assist_preset".into(),
     )];
-    // Each context stands for the project after one more edit.
-    let property = |files: &[&str], names: &[(&'static str, &'static str)], full: bool| {
+    let snippet = |names: &[(&'static str, &'static str)]| {
         let context = crate::BedrockSchemaContext::new(
             Default::default(),
-            Arc::new(files.iter().map(|path| (*path).to_owned()).collect()),
+            Default::default(),
             Default::default(),
             Some(Arc::new(Names("aimAssistCategories", names.to_vec()))),
             Default::default(),
@@ -6634,39 +6492,14 @@ fn kept_properties_live_as_long_as_what_they_show_of_the_project() {
         let schema = catalog
             .resolve_schema("aimAssistPreset", Some(&context))
             .unwrap();
-        let mut properties = if full {
-            schema.properties_shared(&path, Some(&instance), false)
-        } else {
-            schema.completion_properties(&path, Some(&instance), |_| true)
-        }
-        .unwrap()
-        .into_iter();
-        properties
-            .find(|property| property.name == "categories")
-            .unwrap()
+        let found = schema.property_matches(&path, Some(&instance), "categories");
+        let found = found.unwrap();
+        let property = found.iter().find(|found| found.name() == "categories");
+        property.unwrap().snippet().to_owned()
     };
-    let one = [("demo:one", "BP/a.json")];
-    for full in [false, true] {
-        let first = property(&[], &one, full);
-        assert_eq!(first.value_options[0].value, json!("demo:one"));
-        // Other files are nothing to it.
-        assert!(Arc::ptr_eq(
-            &first,
-            &property(&["BP/entities/other.json"], &one, full)
-        ));
-        // Where a name is from only matters to what shows it.
-        let moved = property(&[], &[("demo:one", "BP/b.json")], full);
-        assert_eq!(Arc::ptr_eq(&first, &moved), !full);
-        let renamed = property(&[], &[("demo:two", "BP/b.json")], full);
-        assert_eq!(renamed.value_options[0].value, json!("demo:two"));
-    }
-    // What an editor form had shown does not keep keys from being kept again.
-    let two = [("demo:two", "BP/a.json")];
-    for names in [[("demo:one", "BP/b.json")], two] {
-        property(&[], &one, true);
-        let keys = property(&[], &names, false);
-        assert!(Arc::ptr_eq(&keys, &property(&[], &names, false)));
-    }
+    assert!(snippet(&[("demo:one", "BP/a.json")]).contains("demo:one"));
+    assert!(snippet(&[("demo:two", "BP/a.json")]).contains("demo:two"));
+    assert!(!snippet(&[]).contains("demo:"));
 }
 
 #[test]

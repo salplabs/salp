@@ -27,13 +27,16 @@ export {
   expandQuadRecords,
   writeCrossQuads,
   writeRectQuad
-} from './sceneBinary'
+} from './voxelQuads'
 
 export type {
   SalpBuildMode,
   SessionConfiguration,
   SalpDiagnostic,
   BuildChange,
+  DraftSource,
+  TextSplice,
+  TextVersion,
   NativeTerminalEvent,
   NativeTerminalSession,
   ProjectSession,
@@ -141,9 +144,9 @@ export type {
   JsonEditorCompletionPage,
   JsonEditorDynamicProperty,
   JsonEditorPropertyNamePattern,
-  JsonEditorDiagnostic,
-  JsonTransformers
+  JsonEditorDiagnostic
 } from './jsonEditor'
+export type { JsonTransformers } from './jsonTransformers'
 
 export type {
   ExtensionError,
@@ -210,3 +213,4 @@ export type {
 
 export type { CommandBarSymbol } from './documentSymbols'
 export type { IdeProjectConfigSnapshot } from './projectConfig'
+export { LANGUAGE_INITIALIZATION } from './languageServer'

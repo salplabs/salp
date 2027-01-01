@@ -256,11 +256,16 @@ fn disk_benches(c: &mut Criterion) {
                             // rebuilding the fixture or disturbing its ownership.
                             let path = fixture
                                 .root()
-                                .join("salp/.local/cache/build/production.json");
-                            let mut cache: serde_json::Value =
-                                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-                            cache.as_object_mut().unwrap().remove("observed");
-                            std::fs::write(path, serde_json::to_vec(&cache).unwrap()).unwrap();
+                                .join("salp/.local/cache/build/production.outputs");
+                            let saved = std::fs::read(&path).unwrap();
+                            let mut saved = salp_cache::ownership::decode(&saved).unwrap();
+                            saved
+                                .entries
+                                .values_mut()
+                                .for_each(|owned| owned.time = None);
+                            let entries = saved.entries.iter();
+                            let entries = entries.map(|(path, owned)| (path.as_str(), *owned));
+                            std::fs::write(path, salp_cache::ownership::encode(entries)).unwrap();
                         }
                         edit += 1;
                         std::fs::write(

@@ -295,14 +295,15 @@ export function solidIcons({ root }) {
   const normalized = file => file.replaceAll('\\', '/')
   const relevant = file => {
     const path = normalized(file)
-    return (
-      SOURCE_EXTENSIONS.test(path) &&
-      !/\.(?:test|spec)\./.test(path) &&
-      !path.split('/').some(part => EXCLUDED_DIRECTORIES.has(part)) &&
-      sources.some(
-        directory => path === normalized(directory) || path.startsWith(`${normalized(directory)}/`)
-      )
-    )
+    if (!SOURCE_EXTENSIONS.test(path) || /\.(?:test|spec)\./.test(path)) return false
+    return sources.some(source => {
+      const directory = normalized(source)
+      if (path === directory) return true
+      if (!path.startsWith(`${directory}/`)) return false
+      // Only folders inside the source count: the checkout itself may be in `~/.cache`.
+      const inside = path.slice(directory.length + 1).split('/')
+      return !inside.some(part => EXCLUDED_DIRECTORIES.has(part))
+    })
   }
   return {
     name: 'salp-solid-icons',

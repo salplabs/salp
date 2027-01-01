@@ -1,21 +1,18 @@
 import {
-  defineColor,
-  defineMark,
+  defineColorMark,
   MarkBuffer,
   markData,
   MarkSet,
   markValue,
-  paintOf,
   type EditorView
 } from '@salplabs/pegea'
 import type * as lsp from 'vscode-languageserver-protocol'
 import type { Call } from './connection'
 import type { AttachOptions, LanguageClient } from './client'
-import type { OpenDocument } from './documents'
-import { LONGEST_EXAMINED } from './labels'
+import { LONGEST_EXAMINED, type OpenDocument } from './documents'
 import { offsetOf } from './positions'
 
-export const LINK = defineMark({ paint: paintOf(defineColor('link')), place: 'under' })
+export const LINK = defineColorMark('under', 'link')
 const isMac = /Mac|iP(hone|ad|od)/.test(globalThis.navigator?.platform)
 export const isHeld = (event: MouseEvent | KeyboardEvent) => (isMac ? event.metaKey : event.ctrlKey)
 

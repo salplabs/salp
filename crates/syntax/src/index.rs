@@ -94,11 +94,6 @@ impl<I: Idx, T> IndexVec<I, T> {
     }
 
     #[inline]
-    pub fn raw_mut(&mut self) -> &mut Vec<T> {
-        &mut self.raw
-    }
-
-    #[inline]
     pub fn into_raw(self) -> Vec<T> {
         self.raw
     }

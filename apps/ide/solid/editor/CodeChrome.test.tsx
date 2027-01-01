@@ -211,7 +211,7 @@ describe('panels of the code editor', () => {
     expect(await result).toBe(1)
   })
 
-  it('resolves the editor-owned prompt and shows its messages', async () => {
+  it('resolves the editor-owned prompt', async () => {
     const { view, panels } = setup()
     const result = panels.prompt({
       title: 'Rename symbol',
@@ -228,12 +228,6 @@ describe('panels of the code editor', () => {
     flush()
     expect(await result).toBe('after')
     expect(view.hasFocus).toBe(true)
-    panels.showMessage('Check the selected file.', 'warning')
-    flush()
-    expect(screen.getByText('Check the selected file.')).toBeDefined()
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss message' }))
-    flush()
-    expect(screen.queryByText('Check the selected file.')).toBeNull()
   })
 
   it('keeps the replace row collapsed until toggled or requested, like VS Code', async () => {

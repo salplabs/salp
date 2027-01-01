@@ -2,16 +2,32 @@
 
 use std::sync::Arc;
 
+use salp_fs::SharedSource;
 use salp_project_config::BuildMode;
 
 use crate::content::ModuleContent;
 
-/// Encode module content to shared output bytes, avoiding copies for already-owned
-/// `JavaScript` and `Bytes` payloads.
-pub fn encode_content_shared(content: &ModuleContent, mode: BuildMode) -> Arc<[u8]> {
+/// Encode module content to output bytes, which share the content's allocation
+/// where they are the same.
+pub fn encode_content_shared(content: &ModuleContent, mode: BuildMode) -> SharedSource {
     match content {
-        ModuleContent::JavaScript(bytes) | ModuleContent::Bytes(bytes) => Arc::clone(bytes),
-        other => Arc::from(encode_content(other, mode)),
+        ModuleContent::JavaScript(bytes) => SharedSource::Binary(Arc::clone(bytes)),
+        ModuleContent::Bytes(bytes) => bytes.clone(),
+        ModuleContent::Source {
+            passthrough: true, ..
+        }
+        | ModuleContent::Document {
+            passthrough: true, ..
+        } => SharedSource::Text(
+            content
+                .json_text()
+                .expect("unwritten JSON has text")
+                .clone(),
+        ),
+        ModuleContent::Lang(text) if mode == BuildMode::Debug && text.segments().len() == 1 => {
+            SharedSource::Text(text.segments()[0].clone())
+        }
+        other => SharedSource::Binary(encode_content(other, mode).into()),
     }
 }
 
@@ -30,6 +46,9 @@ pub fn encode_with_strings(
     strings: impl salp_json::StringWriter,
 ) -> Vec<u8> {
     match content {
+        ModuleContent::Source {
+            passthrough: false, ..
+        } => encode_with_strings(&content.opened(), mode, strings),
         // Unwritten documents encode from the arena: literals verbatim.
         ModuleContent::Document {
             document,
@@ -133,7 +152,7 @@ mod tests {
         ] {
             let loaded = crate::load_lang(path, input.as_bytes()).unwrap();
             let bytes = encode_content_shared(&loaded.content, BuildMode::Production);
-            assert_eq!(bytes.as_ref(), expected.as_bytes());
+            assert_eq!(bytes.bytes(), expected.as_bytes());
         }
     }
 

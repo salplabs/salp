@@ -19,17 +19,21 @@ Opening a project must not wait for its files. Salp reads `config.json`, starts 
 Completion waits for the last edit to be applied, so every edit has to be cheap.
 
 - The work for one edit must not grow with the number of project files or schema rules. Update only what the edit changed.
-- Cancel running checks before you write to the database. Otherwise the edit waits for them.
+- Change the database only through `write()`. It tells outdated jobs to stop, and no edit waits for one.
 - Background work waits until the user stops typing.
 - Never show a result for an old version of a file or for a project that is closed.
 
-To measure typing in a large project:
+[Architecture](architecture.md#from-a-key-press-to-an-answer) follows an edit through the engine. [CLI and IDE backend performance](backend-performance.md) has the goals and shows how to measure typing.
 
-```sh
-cargo run --release -p salp_lsp --example typing_latency -- 1500 400
-```
+## Binary messages
 
-The options are explained in `crates/lsp/examples/typing_latency.rs`.
+Edits, colors and completion lists travel between our own apps and the server as small binary messages, which saves writing and reading JSON on every key press. Every other client gets ordinary JSON.
+
+`crates/editor_types/src/editor_wire.rs` describes them, holds every number of their layout and says how to add a field or a kind. Rust and TypeScript both test against the examples in `crates/lsp/tests/editor_messages`.
+
+## JSON editor values
+
+The server sends typed options in `value_options`, with each description next to its value. Dynamic properties carry their allowed JSON values in `value_literals`. Both lists can be empty. Keep the JSON types when choosing a starter value or inserting an option.
 
 ## Completion in the editor
 

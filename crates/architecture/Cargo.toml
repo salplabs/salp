@@ -8,5 +8,7 @@ publish = false
 description = "Workspace ownership, feature, license and tooling policy, checked by cargo test"
 
 [dependencies]
-regex = { workspace = true }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+regex = { workspace = true }

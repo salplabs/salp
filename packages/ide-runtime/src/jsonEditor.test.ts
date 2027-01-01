@@ -25,7 +25,7 @@ describe('requestJsonEditorModel', () => {
       allowsDynamicProperties: false,
       valid: true,
       properties: [
-        { name: 'format_version', values: [] },
+        { name: 'format_version', value_options: [] },
         {
           name: 'event',
           reference: { kind: 'entity', key: 'event', scope: 'document' }
@@ -54,8 +54,6 @@ describe('requestJsonEditorModel', () => {
       properties: [
         {
           name: 'loop',
-          values: ['hold_on_last_frame'],
-          value_descriptions: { hold_on_last_frame: 'Keep the final frame visible.' },
           value_options: [
             { value: false, description: 'Do not loop.' },
             { value: 2, description: 'Repeat twice.' },
@@ -155,7 +153,7 @@ describe('requestJsonEditorModel', () => {
 describe('shapes of editor models', () => {
   it('sends each shape once and shares what it describes', async () => {
     const asked: unknown[] = []
-    const property = { name: 'minecraft:health', values: [] }
+    const property = { name: 'minecraft:health', value_options: [] }
     const model = (pointer: string) =>
       ({ fileType: 'entity', pointer, properties: [property], valid: true }) as never
     const connection: LanguageQueryConnection = {
@@ -316,7 +314,7 @@ describe('dynamic JSON properties', () => {
         property_name_patterns: [],
         property_name_values: [],
         value_types: ['object'],
-        values: [],
+        value_literals: [],
         default_snippets: []
       })
     ).toEqual({})
@@ -327,7 +325,7 @@ describe('dynamic JSON properties', () => {
         property_name_patterns: [],
         property_name_values: [],
         value_types: ['string'],
-        values: [],
+        value_literals: [],
         default_snippets: []
       })
     ).toBeUndefined()
@@ -338,7 +336,7 @@ describe('dynamic JSON properties', () => {
         property_name_patterns: [],
         property_name_values: [],
         value_types: ['string'],
-        values: ['ready'],
+        value_literals: ['ready'],
         default_snippets: []
       })
     ).toBe('ready')
@@ -349,7 +347,6 @@ describe('dynamic JSON properties', () => {
         property_name_patterns: [],
         property_name_values: [],
         value_types: [],
-        values: [],
         value_literals: [true],
         default_snippets: []
       })

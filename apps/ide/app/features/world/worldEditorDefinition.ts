@@ -6,7 +6,7 @@ import type {
   EditorSessionSetup
 } from '~/workbench/editor/editorDefinitions'
 import type { EditorPaneDefinition } from '~/workbench/editor/editorRegistry'
-import type { EditorPanelActionState } from '~/workbench/panels/editorPanels'
+import { editorPanelsOf } from '~/workbench/panels/editorPanelLayoutCache'
 import type { EditorResourceHandle } from '~/workbench/resources/editorResourceStore'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 import {
@@ -14,7 +14,6 @@ import {
   markGroupsRequiresEditorFocus
 } from '~/workbench/editor/localActionSources'
 import '../voxel-studio/studioContracts'
-import { voxelStudioPanelState } from '~/features/voxel-studio/studioPanels'
 import {
   createVoxelStudioActions,
   type VoxelStudioActionState
@@ -95,15 +94,11 @@ export function createWorldPreviewSession(
 
 export const worldActionAdapter: EditorActionAdapter<VoxelStudioActionState> = {
   getState: (viewState, session) => ({
-    panels: voxelStudioPanelState(
-      viewState.panelLayout as Partial<EditorPanelActionState> | undefined
-    ),
+    panels: editorPanelsOf(viewState),
     tool: studioToolOf(viewState),
     editable: session?.tab.kind === 'world'
   }),
-  writeState: (viewState, state) => {
-    Object.assign(viewState, { panelLayout: state.panels })
-  },
+  writeState: () => undefined,
   createGroups: (context, state) =>
     markGroupsRequiresEditorFocus([
       ...createRuntimeLocalActionGroups(context),

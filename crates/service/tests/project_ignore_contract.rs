@@ -117,6 +117,7 @@ async fn admitted(fixture: &Fixture) -> Vec<(&'static str, BTreeSet<String>)> {
             salp_workspace::discover_search_files(fs)
                 .await
                 .unwrap()
+                .files
                 .into_iter()
                 .map(|file| file.path)
                 .collect(),
@@ -136,7 +137,7 @@ async fn admitted(fixture: &Fixture) -> Vec<(&'static str, BTreeSet<String>)> {
         fs,
         &fixture.root_uri(),
         salp_lsp::CapturePolicy::packs(Utf8Path::new("config.json"), false),
-        |_, _| {},
+        &|_, _| {},
     )
     .await
     .unwrap();

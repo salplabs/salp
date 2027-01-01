@@ -1,9 +1,10 @@
 use salp_bedrock::{BedrockProjectFile, BedrockProjectIndex};
 use salp_bedrock_catalog::BedrockProjectSettings;
-use std::sync::Arc;
+
 #[test]
 fn translations_keep_shared_source_and_last_values() {
-    let source: Arc<str> = "## header\r\na=First\r\nb=Bee\t# note\r\na=Last 😀\r\n".into();
+    let source =
+        salp_revision::Revision::from("## header\r\na=First\r\nb=Bee\t# note\r\na=Last 😀\r\n");
     let index = BedrockProjectIndex::build(
         BedrockProjectSettings::default(),
         vec![
@@ -18,7 +19,7 @@ fn translations_keep_shared_source_and_last_values() {
         ],
     );
     let document = index.language_document("RP/texts/en_US.lang").unwrap();
-    assert!(Arc::ptr_eq(document.source_arc(), &source));
+    assert!(std::ptr::eq(document.source(), source.as_ref()));
     assert_eq!(document.trivia().comments().len(), 2);
     let translations = index.translation_matches("a");
     assert_eq!(translations.len(), 2);

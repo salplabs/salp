@@ -197,11 +197,93 @@ impl<'de> de::Deserializer<'de> for JsonNode<'de> {
             .map_err(|error| error.at(span))
     }
 
-    serde::forward_to_deserialize_any! {
-        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
-        bytes byte_buf unit unit_struct seq tuple tuple_struct map struct
-        identifier ignored_any
+    // Name the one kind a type reads, so its code for the others is never
+    // compiled. An array does not read as a struct.
+    fn deserialize_struct<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        _fields: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, JsonDeError> {
+        if self.kind() == JsonKind::Array {
+            return Err(<JsonDeError as de::Error>::custom(crate::ARRAY_FOR_OBJECT).at(self.span()));
+        }
+        self.deserialize_map(visitor)
     }
+
+    fn deserialize_map<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, JsonDeError> {
+        match self.as_object() {
+            Some(object) => visitor
+                .visit_map(Members {
+                    members: object.entries(),
+                    value: None,
+                })
+                .map_err(|error| error.at(self.span())),
+            None => Err(mismatch(self, &visitor)),
+        }
+    }
+
+    fn deserialize_seq<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, JsonDeError> {
+        match self.as_array() {
+            Some(array) => visitor
+                .visit_seq(Elements(array.iter()))
+                .map_err(|error| error.at(self.span())),
+            None => Err(mismatch(self, &visitor)),
+        }
+    }
+
+    fn deserialize_str<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, JsonDeError> {
+        match self.kind() {
+            JsonKind::String | JsonKind::Key => visitor
+                .visit_borrowed_str(self.decoded_text())
+                .map_err(|error: JsonDeError| error.at(self.span())),
+            _ => Err(mismatch(self, &visitor)),
+        }
+    }
+
+    fn deserialize_string<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, JsonDeError> {
+        self.deserialize_str(visitor)
+    }
+
+    fn deserialize_bool<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, JsonDeError> {
+        match self.kind() {
+            JsonKind::True => visitor.visit_bool(true),
+            JsonKind::False => visitor.visit_bool(false),
+            _ => Err(mismatch(self, &visitor)),
+        }
+    }
+
+    fn deserialize_ignored_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, JsonDeError> {
+        visitor.visit_unit()
+    }
+
+    serde::forward_to_deserialize_any! {
+        i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char
+        bytes byte_buf unit unit_struct tuple tuple_struct identifier
+    }
+}
+
+/// The error a visitor gives for a kind it does not read.
+#[inline(never)]
+fn mismatch(node: JsonNode<'_>, expected: &dyn de::Expected) -> JsonDeError {
+    let found = match node.kind() {
+        JsonKind::Null | JsonKind::Missing => de::Unexpected::Unit,
+        JsonKind::True => de::Unexpected::Bool(true),
+        JsonKind::False => de::Unexpected::Bool(false),
+        JsonKind::Number => {
+            let integer = node.is_integer_literal()
+                && !node.number_text().unwrap_or_default().starts_with("-0");
+            match (node.as_u64(), node.as_i64()) {
+                (Some(value), _) if integer => de::Unexpected::Unsigned(value),
+                (None, Some(value)) if integer => de::Unexpected::Signed(value),
+                _ => de::Unexpected::Float(node.as_f64().unwrap_or(f64::NAN)),
+            }
+        }
+        JsonKind::String | JsonKind::Key => de::Unexpected::Str(node.decoded_text()),
+        JsonKind::Array => de::Unexpected::Seq,
+        JsonKind::Object => de::Unexpected::Map,
+    };
+    <JsonDeError as de::Error>::invalid_type(found, expected).at(node.span())
 }
 
 struct Elements<'de>(JsonElements<'de>);

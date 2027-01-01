@@ -1,5 +1,4 @@
 import type { Text } from '@salplabs/pegea/document'
-import { matchScore } from './matching'
 
 /** Members, and the paths of imports. */
 const SCRIPT_TRIGGERS = '."\'`/@#'
@@ -22,6 +21,12 @@ const LETTER = /[a-zA-Z_]/
 
 export const isJson = (languageId: string) => languageId === 'json' || languageId === 'jsonc'
 
+/**
+ * Whether the server finds nothing for a longer word if it finds nothing for its start. Its own
+ * languages all compare names by the same rules. Those of extensions do what they want.
+ */
+export const onlyNarrows = (languageId: string) => languageId in TRIGGERS
+
 export type TriggerKind = 'character' | 'word' | null
 
 /** What typing a character means for suggestions. `more` has triggers of an extension's language. */
@@ -43,22 +48,9 @@ export function triggerOf(
   return languageId === 'mcfunction' && /[0-9]/.test(character) ? 'word' : null
 }
 
-/**
- * Whether a list still fits after its part of the text became `typed`. Its names can have more than
- * a word, such as the rules in `// salp-ignore std/molang/unknown-query`.
- */
-export function continuesList(
-  languageId: string,
-  typed: string,
-  isInString: boolean,
-  names: readonly string[] = []
-): boolean {
-  if (!isJson(languageId)) {
-    if (!/[^\p{L}\p{N}_$]/u.test(typed)) return true
-    if (/\s/.test(typed)) return false
-    const lower = typed.toLowerCase()
-    return names.some(name => matchScore(name, name.toLowerCase(), typed, lower) >= 0)
-  }
+/** Whether `typed` is still the word, or the text in JSON, that a list was made for. */
+export function continuesList(languageId: string, typed: string, isInString: boolean): boolean {
+  if (!isJson(languageId)) return !/[^\p{L}\p{N}_$]/u.test(typed)
   if (isInString) return !/["\r\n]/.test(typed)
   return !NO_WORD.test(typed)
 }

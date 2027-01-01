@@ -2,43 +2,86 @@
 
 use std::ops::Range;
 
-use similar::{capture_diff_slices, Algorithm, DiffOp};
-
 use crate::draft::DraftSide;
-
-/// One replaced stretch: lines of the base, and the lines a side has instead.
-struct Hunk {
-    base: Range<usize>,
-    side: Range<usize>,
-}
-
-fn hunks(base: &[&str], side: &[&str]) -> Vec<Hunk> {
-    capture_diff_slices(Algorithm::Myers, base, side)
-        .into_iter()
-        .filter(|op| !matches!(op, DiffOp::Equal { .. }))
-        .map(|op| Hunk {
-            base: op.old_range(),
-            side: op.new_range(),
-        })
-        .collect()
-}
+use crate::line_diff::{diff, Hunk, LineIds};
 
 /// Lines `after` adds to and removes from `before`.
 pub(crate) fn line_counts(before: &str, after: &str) -> (usize, usize) {
-    let lines = |text| str::split_inclusive(text, '\n').collect::<Vec<_>>();
-    hunks(&lines(before), &lines(after))
+    let mut ids = LineIds::default();
+    let [before, after] =
+        [before, after].map(|text| ids.number(&text.split_inclusive('\n').collect::<Vec<_>>()));
+    diff(&before, &after)
         .iter()
         .fold((0, 0), |(added, removed), hunk| {
             (added + hunk.side.len(), removed + hunk.base.len())
         })
 }
 
+/// Unchanged lines printed around a change.
+const CONTEXT: usize = 3;
+
 /// `before` to `after` as a unified diff of `path`.
 pub fn unified_diff(path: &str, before: &str, after: &str) -> String {
-    similar::TextDiff::from_lines(before, after)
-        .unified_diff()
-        .header(&format!("a/{path}"), &format!("b/{path}"))
-        .to_string()
+    // A lone carriage return ends a line too.
+    fn lines(text: &str) -> Vec<&str> {
+        let bytes = text.as_bytes();
+        let mut lines = Vec::new();
+        let mut start = 0;
+        for at in memchr::memchr2_iter(b'\n', b'\r', bytes) {
+            if bytes[at] == b'\n' || bytes.get(at + 1) != Some(&b'\n') {
+                lines.push(&text[start..=at]);
+                start = at + 1;
+            }
+        }
+        if start < text.len() {
+            lines.push(&text[start..]);
+        }
+        lines
+    }
+    fn put(out: &mut String, sign: char, lines: &[&str]) {
+        for line in lines {
+            out.push(sign);
+            out.push_str(line);
+            if !line.ends_with(['\n', '\r']) {
+                out.push_str("\n\\ No newline at end of file\n");
+            }
+        }
+    }
+    fn put_range(out: &mut String, range: Range<usize>) {
+        // An empty range names the line before it.
+        let first = range.start + usize::from(!range.is_empty());
+        out.push_str(&first.to_string());
+        if range.len() != 1 {
+            out.push(',');
+            out.push_str(&range.len().to_string());
+        }
+    }
+    let (before, after) = (lines(before), lines(after));
+    let mut ids = LineIds::default();
+    let hunks = diff(&ids.number(&before), &ids.number(&after));
+    let mut out = String::new();
+    if !hunks.is_empty() {
+        out = format!("--- a/{path}\n+++ b/{path}\n");
+    }
+    for group in hunks.chunk_by(|a, b| b.base.start - a.base.end <= 2 * CONTEXT) {
+        let (first, last) = (&group[0], &group[group.len() - 1]);
+        let lead = first.base.start.min(CONTEXT);
+        let tail = (before.len() - last.base.end).min(CONTEXT);
+        out.push_str("@@ -");
+        put_range(&mut out, first.base.start - lead..last.base.end + tail);
+        out.push_str(" +");
+        put_range(&mut out, first.side.start - lead..last.side.end + tail);
+        out.push_str(" @@\n");
+        let mut at = first.base.start - lead;
+        for hunk in group {
+            put(&mut out, ' ', &before[at..hunk.base.start]);
+            put(&mut out, '-', &before[hunk.base.clone()]);
+            put(&mut out, '+', &after[hunk.side.clone()]);
+            at = hunk.base.end;
+        }
+        put(&mut out, ' ', &before[at..at + tail]);
+    }
+    out
 }
 
 /// The side's lines standing for base lines `region`, whose hunks are `taken`.
@@ -212,7 +255,9 @@ fn merge_lines<'text>(
     include: impl Fn(DraftSide, &str) -> bool,
     both: impl Fn(&[&'text str], &[&'text str]) -> Option<Vec<&'text str>>,
 ) -> Option<Vec<&'text str>> {
-    let (ours, theirs) = (hunks(base, draft), hunks(base, project));
+    let mut ids = LineIds::default();
+    let numbered = ids.number(base);
+    let [ours, theirs] = [draft, project].map(|side| diff(&numbered, &ids.number(side)));
     let mut merged = Vec::new();
     let (mut at, mut i, mut j) = (0usize, 0usize, 0usize);
     let (mut our_offset, mut their_offset) = (0isize, 0isize);

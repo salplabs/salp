@@ -4,6 +4,8 @@
 
 You need Git, Rust through `rustup`, Node.js and `pnpm`. The repository pins the versions.
 
+On Windows, run `node .github/scripts/fetch-crates.mjs` before your first `cargo` command. Otherwise Cargo stops with "path too long", because Oxc's repository has very long file names. `pnpm dev`, `pnpm dev:desktop` and the build commands do this on their own.
+
 ```sh
 pnpm install --frozen-lockfile
 cargo seed           # optional: reuse compiled crates from another worktree
@@ -54,6 +56,35 @@ pnpm verify full --dry-run           # only show the commands
 - `--profile fast-release` gives you an optimized build that rebuilds in seconds. It can be up to 10% slower than `--release`, so use `cargo bench` to decide whether a change is faster.
 - Set `CARGO_PROFILE_DEV_OPT_LEVEL=0` to step through code in a debugger.
 
+## Update Oxc
+
+Salp uses [our fork of Oxc](https://github.com/salplabs/oxc). Its `salp` branch is a commit of Oxc plus a few of our own, each of which puts code that Salp never runs behind a feature. To move to a newer Oxc, rebase that branch in a clone of the fork:
+
+```sh
+git remote add upstream https://github.com/oxc-project/oxc
+git fetch upstream
+git rebase --onto <new-oxc-commit> <old-oxc-commit> salp
+cargo test -p oxc_transformer -p oxc_formatter
+cargo check -p oxc_transformer -p oxc_formatter --no-default-features
+git tag salp-<date>
+git push --force-with-lease origin salp salp-<date>
+```
+
+The tag keeps the commit that this version of Salp needs after the next rebase. Then put the new commit in all three `rev` fields in `Cargo.toml`, run `cargo check` there and in `fuzz` to update both lockfiles, and test the `bundler` and `typescript` crates.
+
+## Unsafe code and untrusted input
+
+The text type in `salp_revision` needs `unsafe` code to edit large texts in place. The comment at each block names the rule it relies on. After changing it, run its tests in [Miri](https://github.com/rust-lang/miri), which finds undefined behavior and data races:
+
+```sh
+rustup toolchain install nightly --component miri,rust-src
+cargo +nightly miri test -p salp_revision
+```
+
+Miri tries one order of threads per run. `MIRIFLAGS=-Zmiri-many-seeds=0..32` tries more of them.
+
+The [fuzz targets](fuzz/README.md) cover the same text type and the parsers and decoders that read files we did not write.
+
 ## Data
 
 Schemas, commands and everything else Salp knows about Minecraft live in [`salplabs/data`](https://github.com/salplabs/data). To change only data, you don't need this repository: [follow its guide](https://github.com/salplabs/data/blob/main/CONTRIBUTING.md).
@@ -94,9 +125,13 @@ pnpm build:wasm --release       # for production
 pnpm verify:wasm                # build and test the package
 ```
 
-Release builds [run a session](packages/salp-wasm/scripts/record.mjs) on the engine and move the functions it never used to a second file, which loads in the background. If you add a feature that most people use, add its requests to that session. The first release build downloads `wasm-split`.
+Release builds use the pinned Binaryen `wasm-opt` to remove duplicate functions, and `scripts/order.mjs` puts similar ones next to each other so that they compress better. The first build downloads Binaryen. Package verification [runs editing and build sessions](packages/salp-wasm/smoke/session.mjs) on the generated workspace engine.
 
-Don't add `wasm-opt`: it makes the files larger once they are compressed. Serve `.wasm` files with Brotli quality 11.
+Compare the compressed files before and after you change the optimization passes. The general `-Os` preset can make them larger. Our web app ships the workspace engine [as a gzip file](docs/web-deployment.md#prepare).
+
+## Speed and size
+
+Work for one edit must not grow with the file or the project, and everything we ship has a size limit. [CLI and IDE backend performance](docs/backend-performance.md) and [UI performance](docs/ui-performance.md) have the goals, the commands to measure them, and what to do [when a size limit fails](docs/backend-performance.md#size).
 
 ## Conventions
 

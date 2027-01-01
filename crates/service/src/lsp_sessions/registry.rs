@@ -10,6 +10,7 @@ use std::sync::Mutex;
 use futures_channel::oneshot;
 use futures_util::future::{AbortHandle, Abortable, Shared};
 use futures_util::FutureExt;
+use salp_analysis::SweepFingerprint;
 use salp_lsp::{capture, capture_config_only, CapturePolicy, Dispatcher};
 use salp_protocol::HostError;
 use salp_protocol::WorkspaceFileChange as WorkspaceFileChangeDto;
@@ -20,16 +21,13 @@ use salp_workspace::ExtensionManifests;
 use uuid::Uuid;
 
 use crate::host::Host;
-use crate::runtime::Actor;
+use crate::runtime::{Actor, Turn};
 use crate::session_registry::SessionRegistry;
 
-use super::session::{LspSessionState, SeedProgress};
+use super::session::LspSessionState;
 #[cfg(not(target_arch = "wasm32"))]
 use super::LSP_SESSION_REPLY_TIMEOUT;
-use super::{
-    closed_lsp_session, LspMessageBatch, LSP_AWAIT_FALLBACK, LSP_AWAIT_LIMIT_MILLIS,
-    LSP_DEFERRED_POLL_BUDGET,
-};
+use super::{closed_lsp_session, LspMessageBatch, LSP_AWAIT_LIMIT_MILLIS};
 
 /// Capture already read metadata alongside authored text. Only assets
 /// can be stamped independently of the captured text.
@@ -199,6 +197,7 @@ impl LanguageSessions {
                         &mut |extension| {
                             *reload.compiling.lock().expect("reload progress") =
                                 Some(extension.to_owned());
+                            reload.wake.notify();
                         },
                     )
                     .await;
@@ -209,7 +208,7 @@ impl LanguageSessions {
                             CapturePolicy::packs(camino::Utf8Path::new("config.json"), false)
                                 .with_manifests(&manifests);
                         let scan =
-                            || capture(&sources, fs.as_ref(), &reload.root_uri, policy, |_, _| {});
+                            || capture(&sources, fs.as_ref(), &reload.root_uri, policy, &|_, _| {});
                         let snapshot = match scan().await {
                             Err(salp_lsp::WorkspaceError::File { .. }) => scan().await,
                             result => result,
@@ -269,7 +268,8 @@ impl LanguageSessions {
             + 'static,
     {
         let actor = self.lookup_actor(session_id)?;
-        self.call_actor(&actor, session_id, operation, f).await
+        self.call_actor(&actor, session_id, operation, Turn::Ordered, f)
+            .await
     }
 
     async fn call_actor<R, F>(
@@ -277,6 +277,7 @@ impl LanguageSessions {
         actor: &Actor<LspSessionState>,
         session_id: &str,
         operation: &str,
+        turn: Turn,
         f: F,
     ) -> Result<R, HostError>
     where
@@ -289,39 +290,27 @@ impl LanguageSessions {
             .sessions
             .lease(session_id)?
             .ok_or_else(closed_lsp_session)?;
+        let reply = actor.call_as(turn, move |state| {
+            let pending = f(state);
+            Box::pin(async move {
+                let _operation = lease;
+                pending.await
+            })
+        });
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            match actor
-                .call_within(LSP_SESSION_REPLY_TIMEOUT, move |state| {
-                    let pending = f(state);
-                    Box::pin(async move {
-                        let _operation = lease;
-                        pending.await
-                    })
-                })
-                .await?
-            {
-                Some(value) => Ok(value),
-                None => {
-                    self.evict_session(session_id);
-                    Err(crate::error::internal(format!(
-                        "LSP session timed out during {operation}"
-                    )))
-                }
+        match tokio::time::timeout(LSP_SESSION_REPLY_TIMEOUT, reply).await {
+            Ok(result) => result,
+            Err(_) => {
+                self.evict_session(session_id);
+                Err(crate::error::internal(format!(
+                    "LSP session timed out during {operation}"
+                )))
             }
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let _ = (operation, session_id);
-            actor
-                .call(move |state| {
-                    let pending = f(state);
-                    Box::pin(async move {
-                        let _operation = lease;
-                        pending.await
-                    })
-                })
-                .await
+            let _ = operation;
+            reply.await
         }
     }
 
@@ -354,11 +343,9 @@ impl LanguageSessions {
 
         let fs_for_init = Arc::clone(&fs);
         let sources_for_init = Arc::clone(&sources);
-        let seed_progress = Arc::new(SeedProgress::new());
-        let seed_progress_for_init = Arc::clone(&seed_progress);
         let root_uri_for_init = root_uri.clone();
         let id = session_id.clone();
-        let (actor, (root_uri, config_source)) =
+        let (actor, (root_uri, config_source, seed_progress)) =
             Actor::spawn(host, "salp-lsp-session", move || {
                 Box::pin(async move {
                     let config_snapshot = capture_config_only(
@@ -378,8 +365,8 @@ impl LanguageSessions {
                     server.share_artifacts(artifacts, id.clone());
                     let mut state = LspSessionState::new(server, root_uri_for_init.clone());
                     state.bind_sources(sources_for_init, id.clone());
-                    state.track_seed(Arc::clone(&seed_progress_for_init));
-                    Ok((state, (root_uri_for_init, config_source)))
+                    let progress = state.track_seed();
+                    Ok((state, (root_uri_for_init, config_source, progress)))
                 })
             })
             .await?;
@@ -468,7 +455,7 @@ impl LanguageSessions {
                             &seed_uri,
                             CapturePolicy::packs(camino::Utf8Path::new("config.json"), false)
                                 .with_manifests(&manifests),
-                            |read, total| seed_progress.record(read, total),
+                            &|read, total| seed_progress.record(read, total),
                         )
                         .await
                         .map_err(crate::error::workspace)?;
@@ -540,8 +527,8 @@ impl LanguageSessions {
     }
 
     #[cfg(feature = "lint")]
-    /// An open session analyzing `root_uri`, so lint reuses its salsa
-    /// database and editor overlays instead of indexing the project again.
+    /// An open session analyzing `root_uri`, so lint reuses its source
+    /// snapshot and editor overlays instead of indexing the project again.
     /// Multiple sessions for the same project are ambiguous.
     pub(crate) async fn lint_session(&self, source_id: &str, root_uri: &str) -> Option<String> {
         let root = root_uri.trim_end_matches('/');
@@ -574,7 +561,13 @@ impl LanguageSessions {
         &self,
         session_id: &str,
         root_uri: &str,
-    ) -> Result<Option<(Vec<(String, Arc<str>)>, Option<u64>)>, HostError> {
+    ) -> Result<
+        Option<(
+            Vec<(String, salp_revision::Revision)>,
+            Option<SweepFingerprint>,
+        )>,
+        HostError,
+    > {
         // Linting a project analyzes every file; it must not trip the
         // interactive reply timeout that evicts stalled sessions.
         let Some(lease) = self.sessions.lease(session_id)? else {
@@ -606,7 +599,7 @@ impl LanguageSessions {
         &self,
         session_id: &str,
         paths: Vec<String>,
-    ) -> Result<(salp_analysis::LintJobs, Option<u64>), HostError> {
+    ) -> Result<(salp_analysis::LintJobs, Option<SweepFingerprint>), HostError> {
         let lease = self
             .sessions
             .lease(session_id)?
@@ -664,8 +657,7 @@ impl LanguageSessions {
         let messages = super::session::decode_messages(&messages)?;
         let acquire = messages.iter().any(|message| {
             message
-                .get("method")
-                .and_then(serde_json::Value::as_str)
+                .method()
                 .is_some_and(super::session::type_inputs_changed)
         });
         let actor = self.lookup_actor(&session_id)?;
@@ -674,13 +666,19 @@ impl LanguageSessions {
         // capture itself commits the project and walks every script, so the
         // worker runs it, outside this job's reply deadline.
         let (mut batch, reserved) = self
-            .call_actor(&actor, &session_id, "request", move |state| {
-                Box::pin(async move {
-                    let batch = state.send_batch(messages)?;
-                    let reserved = acquire && state.reserve_type_acquisition();
-                    Ok::<_, HostError>((batch, reserved))
-                })
-            })
+            .call_actor(
+                &actor,
+                &session_id,
+                "request",
+                Turn::Ordered,
+                move |state| {
+                    Box::pin(async move {
+                        let batch = state.send_editor_batch(messages)?;
+                        let reserved = acquire && state.reserve_type_acquisition();
+                        Ok::<_, HostError>((batch, reserved))
+                    })
+                },
+            )
             .await??;
         if reserved {
             Self::start_reserved_acquisition(host, actor, &mut batch).await;
@@ -848,20 +846,20 @@ impl LanguageSessions {
                                 .files
                                 .into_iter()
                                 .filter(|(path, source)| previous.files.get(path) != Some(source))
-                                .map(|(path, source)| (path, Some(source.to_string()))),
+                                .map(|(path, source)| (path, Some(source))),
                         );
                         next = worker_actor
                             .call(move |state| {
                                 Box::pin(async move {
                                     if state.closed {
-                                        state.type_acquisition_running = false;
+                                        state.finish_type_acquisition();
                                         return None;
                                     }
                                     if generation != state.type_inputs_generation {
                                         return state.capture_reserved_type_sources();
                                     }
                                     state.install_types(generation, changes, report.diagnostics);
-                                    state.type_acquisition_running = false;
+                                    state.finish_type_acquisition();
                                     None
                                 })
                             })
@@ -875,7 +873,7 @@ impl LanguageSessions {
             let _ = actor
                 .call(|state| {
                     Box::pin(async move {
-                        state.type_acquisition_running = false;
+                        state.finish_type_acquisition();
                     })
                 })
                 .await;
@@ -902,48 +900,42 @@ impl LanguageSessions {
         host: &H,
         session_id: String,
     ) -> Result<LspMessageBatch, HostError> {
-        let started = host.now_millis();
-        let mut wake = None;
+        let started = web_time::Instant::now();
+        let limit = std::time::Duration::from_millis(LSP_AWAIT_LIMIT_MILLIS);
         loop {
-            let polled = host.now_millis();
-            // Subscribe before the first poll so completions during it are seen.
-            let subscribe = wake.is_none();
-            let (batch, until_due, cursor) = self
-                .call_session(&session_id, "deferred diagnostics", move |state| {
-                    Box::pin(async move {
-                        let cursor = subscribe.then(|| state.server.background_wake().subscribe());
-                        let batch = state.poll(false);
-                        (batch, state.until_next_wake(), cursor)
-                    })
-                })
-                .await?;
-            if let Some(cursor) = cursor {
-                wake = Some(cursor);
-            }
-            let batch = batch?;
-            let now = host.now_millis();
-            let waited = now.saturating_sub(started);
-            if !batch.messages.is_empty() || !batch.pending || waited >= LSP_AWAIT_LIMIT_MILLIS {
+            let (batch, until_due, mut wake) = self
+                .call_actor(
+                    &self.lookup_actor(&session_id)?,
+                    &session_id,
+                    "deferred diagnostics",
+                    Turn::Background,
+                    |state| {
+                        Box::pin(async move {
+                            // Arm before polling. A wake while waiting in the queue
+                            // is already accounted for by this turn.
+                            let cursor = state.server.background_wake().subscribe();
+                            let start = web_time::Instant::now();
+                            let batch = state.poll(false)?;
+                            let due = state.until_next_wake(start.elapsed());
+                            Ok::<_, HostError>((batch, due, cursor))
+                        })
+                    },
+                )
+                .await??;
+            let remaining = limit.saturating_sub(started.elapsed());
+            if !batch.messages.is_empty() || !batch.pending || remaining.is_zero() {
                 if !batch.pending {
                     self.maybe_persist_startup_snapshot(host, &session_id).await;
                 }
                 return Ok(batch);
             }
-            // A poll that spent its whole budget left inline work (WASM
-            // index warmup) for the next one: yield to queued requests
-            // instead of idling for the interval.
-            let busy = now.saturating_sub(polled) >= LSP_DEFERRED_POLL_BUDGET.as_millis() as u64;
-            if busy {
-                host.sleep(std::time::Duration::ZERO).await;
+            let interval =
+                until_due.map_or(remaining, |due| salp_lsp::timer_slice(due).min(remaining));
+            if interval.is_zero() {
+                // Yield an actual browser task between inline slices.
+                host.sleep(interval).await;
             } else {
-                // Sleep until the earliest debounce deadline; worker
-                // completions refill queues immediately. The fallback bounds
-                // a wait on deferred work that reports no deadline.
-                let interval = salp_lsp::timer_slice(
-                    until_due.map_or(LSP_AWAIT_FALLBACK, |due| due.min(LSP_AWAIT_FALLBACK)),
-                );
-                let cursor = wake.as_mut().expect("subscribed by the first poll");
-                let notified = cursor.wait();
+                let notified = wake.wait();
                 futures_util::pin_mut!(notified);
                 futures_util::future::select(notified, host.sleep(interval)).await;
             }
@@ -1071,34 +1063,48 @@ impl LanguageSessions {
         };
         let actor = self.lookup_actor(&session_id)?;
         let job = self
-            .call_actor(&actor, &session_id, "prepare editor models", move |state| {
-                Box::pin(async move {
-                    if state.closed {
-                        return Err(closed_lsp_session());
-                    }
-                    state
-                        .server
-                        .analysis()
-                        .prepare_json_editor_models(&uri, pointers, recursive, skip_validation)
-                        .map(|job| job.without_known(known))
-                        .map_err(model_error)
-                })
-            })
+            .call_actor(
+                &actor,
+                &session_id,
+                "prepare editor models",
+                Turn::Ordered,
+                move |state| {
+                    Box::pin(async move {
+                        if state.closed {
+                            return Err(closed_lsp_session());
+                        }
+                        state
+                            .server
+                            .analysis()
+                            .prepare_json_editor_models(&uri, pointers, recursive, skip_validation)
+                            .map(|job| job.without_known(known))
+                            .map_err(model_error)
+                    })
+                },
+            )
             .await??;
-        let _cancel = CancelModelOnDrop(job.cancellation());
+        let _cancel = CancelModelOnDrop(job.stop().clone());
         let job = run_editor_model_job(host, job).await?;
         let answer = self
-            .call_actor(&actor, &session_id, "editor model delivery", move |state| {
-                Box::pin(async move {
-                    if state.closed {
-                        return Err(closed_lsp_session());
-                    }
-                    if !job.is_current(state.server.analysis()) {
-                        return Err(model_error(salp_analysis::JsonEditorModelError::Cancelled));
-                    }
-                    Ok(job.into_answer())
-                })
-            })
+            .call_actor(
+                &actor,
+                &session_id,
+                "editor model delivery",
+                Turn::Ordered,
+                move |state| {
+                    Box::pin(async move {
+                        if state.closed {
+                            return Err(closed_lsp_session());
+                        }
+                        if !job.is_current(state.server.analysis()) {
+                            return Err(model_error(
+                                salp_analysis::JsonEditorModelError::Cancelled,
+                            ));
+                        }
+                        Ok(job.into_answer())
+                    })
+                },
+            )
             .await??;
         Ok(LanguageQueryResult::JsonEditorModels {
             models: answer.models,
@@ -1300,14 +1306,10 @@ impl LanguageSessions {
         timeout: std::time::Duration,
     ) -> Result<LspMessageBatch, HostError> {
         let actor = self.lookup_actor(&session_id)?;
-        match actor
-            .call_within(timeout, move |state| {
-                Box::pin(async move { state.send_batch(messages) })
-            })
-            .await?
-        {
-            Some(result) => result,
-            None => {
+        let reply = actor.call(move |state| Box::pin(async move { state.send_batch(messages) }));
+        match tokio::time::timeout(timeout, reply).await {
+            Ok(result) => result?,
+            Err(_) => {
                 self.evict_session(&session_id);
                 Err(crate::error::internal(
                     "LSP session timed out during request",
@@ -1344,10 +1346,10 @@ impl LanguageSessions {
     }
 }
 
-struct CancelModelOnDrop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+struct CancelModelOnDrop(salp_analysis::JobStop);
 impl Drop for CancelModelOnDrop {
     fn drop(&mut self) {
-        self.0.store(true, std::sync::atomic::Ordering::Release);
+        self.0.cancel();
     }
 }
 

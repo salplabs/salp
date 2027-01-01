@@ -1,5 +1,6 @@
 import type { WorkspaceController } from '@salplabs/ide-core/workspace'
 import type { ImageEditContext } from '~/shared/preview/previewContext'
+import type { ToolId } from '@salplabs/editor-texture/sprite'
 import type { TgaViewMode } from '@salplabs/editor-texture'
 import {
   createTabId,
@@ -80,7 +81,7 @@ export function reuseTextureTab(tab: IdeTextureTab, input: IdeTextureTabInput): 
 }
 
 export type TextureEditorCapabilities = {
-  setTool?: (tool: string) => void
+  setTool?: (tool: ToolId) => void
   openAdjustmentDialog?: (kind: 'hue' | 'saturation' | 'brightness' | 'contrast') => void
   openResizeCanvasDialog?: () => void
   flip?: (axis: 'horizontal' | 'vertical') => void

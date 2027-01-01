@@ -13,13 +13,7 @@ import {
   editorPanelLayoutCache
 } from '../workbench/panels/editorPanelLayoutCache'
 
-import {
-  browserStorage,
-  readStored,
-  removeStored,
-  writeStored,
-  type PersistentStorage
-} from './persistentStorage'
+import { browserStorage, readStored, removeStored, writeStored } from './persistentStorage'
 
 export type PreferenceValues = {
   editorPanelCacheCapacity: number
@@ -851,28 +845,8 @@ function normalizePreference(definition: PreferenceDefinition, value: unknown) {
   return value
 }
 
-/**
- * Carries the old "Test builds" answer over: Build tests with a profile now,
- * so a chosen method becomes the default profile and isn't asked again.
- */
-function migrateBuildMethod(storage: PersistentStorage | null) {
-  const OLD = 'salp-ide-build-method'
-  const method = readStored(storage, OLD)
-  if (method === null) return
-  removeStored(storage, OLD)
-  const profile = ({ minecraft: 'dev', server: 'server', device: 'device' } as const)[
-    method as 'minecraft' | 'server' | 'device'
-  ]
-  if (!profile) return
-  if (readStored(storage, IDE_PREFERENCES.askBuildProfile.key) === null)
-    writeStored(storage, IDE_PREFERENCES.askBuildProfile.key, 'false')
-  if (readStored(storage, IDE_PREFERENCES.defaultBuildProfile.key) === null)
-    writeStored(storage, IDE_PREFERENCES.defaultBuildProfile.key, profile)
-}
-
 export function createPreferenceStore(storage = browserStorage(), parent: Owner | null = null) {
   const lifetime = createLifetime(parent)
-  migrateBuildMethod(storage)
   return lifetime.run(() => {
     let current = Object.fromEntries(
       Object.entries(IDE_PREFERENCES).map(([id, definition]) => [

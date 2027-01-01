@@ -12,6 +12,7 @@ use web_time::Instant;
 use crate::queries::SourceCapture;
 use salp_fs::PathSetExt;
 
+use super::super::encode::{EarlyOutput, EarlyOutputs};
 use super::super::partial::ColdScope;
 
 use crate::cache::BuildCache;
@@ -62,15 +63,10 @@ pub(crate) async fn prepare_with_config_state(
         capture,
         output_session_id,
         captured,
-        BuildScope::Retained(cache),
+        BuildSession::Retained(Box::new(cache)),
         scope,
     )
     .await
-}
-
-pub(super) enum BuildScope {
-    OneShot,
-    Retained(BuildCache),
 }
 
 /// Discovered and read sources, captured before anything is loaded.
@@ -86,7 +82,7 @@ pub(super) struct OneShotRead {
     pub(super) files: Vec<Utf8PathBuf>,
     pub(super) states: Vec<salp_cache::ProjectFileState>,
     reads: Vec<super::InputFile>,
-    exclusions: salp_workspace::SourceExclusions,
+    pub(super) exclusions: salp_workspace::SourceExclusions,
     discovery_ms: u128,
     read_ms: u128,
 }
@@ -147,12 +143,18 @@ pub(super) async fn read_one_shot(
             "Source read batch did not match discovery".into(),
         ));
     }
-    let fingerprint = |input: &super::InputFile| {
-        super::source_state_from_bytes(input.bytes(), input.modified_ns, None)
+    let fingerprint = |input: &super::InputFile| match &input.shared {
+        Some(source) => {
+            super::super::fingerprint::source_state_from_source(source, input.modified_ns)
+        }
+        None => super::source_state_from_bytes(&input.owned, input.modified_ns, None),
     };
     #[cfg(feature = "native")]
     let states =
-        if crate::cache::should_hash_in_parallel(reads.iter().map(|input| input.bytes().len())) {
+        if crate::cache::should_hash_in_parallel(reads.iter().map(|input| match &input.shared {
+            Some(salp_fs::SharedSource::Text(text)) => text.len(),
+            _ => input.bytes().len(),
+        })) {
             use rayon::prelude::*;
             reads.par_iter().map(fingerprint).collect()
         } else {
@@ -224,6 +226,11 @@ pub(crate) async fn capture_sources(
     })
 }
 
+pub(super) enum BuildSession {
+    OneShot,
+    Retained(Box<BuildCache>),
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn prepare_captured(
     source_fs: Arc<dyn ProjectFs>,
@@ -234,7 +241,7 @@ pub(super) async fn prepare_captured(
     capture: &mut SourceCapture,
     output_session_id: String,
     captured: CapturedSources,
-    build_scope: BuildScope,
+    session: BuildSession,
     scope: Option<&ColdScope>,
 ) -> Result<(BuildStats, BuildHost), BuildError> {
     let CapturedSources {
@@ -244,18 +251,15 @@ pub(super) async fn prepare_captured(
         discovery_ms,
         read_ms,
     } = captured;
-    let input_revision = snapshot.revision;
     let loaders = prepare_loaders(config, pipeline.registry())?;
     let mut stats = BuildStats {
         files_discovered: scope.map_or(files.len(), |scope| scope.files_discovered),
-        input_revision,
         ..Default::default()
     };
     let pipeline_key = pipeline.registry().cache_key().to_owned();
-    let is_one_shot = matches!(build_scope, BuildScope::OneShot);
     // Ownership remains authoritative even when transform/output reuse is disabled.
     let allow_direct = scope.is_none()
-        && is_one_shot
+        && matches!(session, BuildSession::OneShot)
         && !options.profile
         && !pipeline.registry().has_project_global_hooks()
         && config
@@ -266,9 +270,9 @@ pub(super) async fn prepare_captured(
             .flatten()
             .next()
             .is_none();
-    let cache = match build_scope {
-        BuildScope::Retained(cache) => cache,
-        BuildScope::OneShot => BuildCache::load(source_fs.as_ref(), options.mode).await,
+    let cache = match session {
+        BuildSession::Retained(cache) => *cache,
+        BuildSession::OneShot => BuildCache::load(source_fs.as_ref(), options.mode).await,
     };
     let mut profile = options.profile.then(|| BuildProfile {
         discovery_ms,
@@ -277,7 +281,7 @@ pub(super) async fn prepare_captured(
         ..Default::default()
     });
 
-    let (graph, virtual_backups, virtual_writers, direct) = discover_and_load_modules(
+    let (graph, virtual_backups, virtual_writers, direct, early) = discover_and_load_modules(
         source_fs.clone(),
         config,
         capture,
@@ -289,10 +293,11 @@ pub(super) async fn prepare_captured(
         &snapshot,
         &files,
         allow_direct,
-        is_one_shot,
     )
     .await?;
 
+    // Loading scripts can add dependencies outside the captured packs.
+    stats.input_revision = capture.revision();
     let targets = Arc::new(
         options
             .targets
@@ -365,7 +370,14 @@ pub(super) async fn prepare_captured(
                 .collect(),
         };
         let mut pending = host
-            .prepare_output_batch(inputs, prunable, input_revision, pipeline, &mut stats)
+            .prepare_output_batch(
+                inputs,
+                prunable,
+                early,
+                stats.input_revision,
+                pipeline,
+                &mut stats,
+            )
             .await?;
         // Only an unscoped build evaluated every module.
         pending.complete = scope.is_none();
@@ -375,9 +387,6 @@ pub(super) async fn prepare_captured(
         }
         if let Some(profile) = &mut stats.profile {
             profile.plugin_hooks = pipeline.registry().hook_profile();
-            let (hits, misses) = pipeline.script_cache_profile();
-            profile.script_cache_hits = hits;
-            profile.script_cache_misses = misses;
         }
         pending.stats = stats.clone();
         host.pending_output = Some(pending);
@@ -389,14 +398,14 @@ pub(super) async fn prepare_captured(
 }
 
 /// A text file of a pure builtin loader, with the loader's name and options.
-type OneShotLoad<'a> = (
+type PureLoad<'a> = (
     salp_fs::FileId,
     &'a Utf8PathBuf,
     Option<&'a salp_project_config::LoaderConfig>,
     &'a str,
     salp_project_config::builtins::BuiltinLoader,
     crate::queries::LoaderOptions,
-    &'a Arc<str>,
+    &'a salp_revision::Revision,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -412,13 +421,13 @@ async fn discover_and_load_modules(
     snapshot: &salp_workspace::SourceSnapshot,
     files: &[Utf8PathBuf],
     allow_direct: bool,
-    is_one_shot: bool,
 ) -> Result<
     (
         ModuleGraph,
         BTreeMap<PathKey, ModuleNode>,
         BTreeMap<PathKey, BTreeSet<PathKey>>,
         bool,
+        EarlyOutputs,
     ),
     BuildError,
 > {
@@ -427,11 +436,10 @@ async fn discover_and_load_modules(
     let mut virtual_queue = VecDeque::new();
     let mut virtual_backups = BTreeMap::new();
     let mut virtual_writers = BTreeMap::new();
-    let mut load_inputs = Vec::with_capacity(files.len());
-    let mut cached_loads = Vec::new();
+    let mut load_inputs = Vec::new();
     let registry = pipeline.registry();
-    let reads = registry.prepare_reads(files);
-    let mut one_shot_pure: Vec<OneShotLoad<'_>> = Vec::new();
+    let reads = registry.prepare_reads(|| files.into());
+    let mut pure: Vec<PureLoad<'_>> = Vec::with_capacity(files.len());
     for (path, &id) in files.iter().zip(&ids) {
         let (loader, overlap) = match_loader(path, loaders)?;
         if let Some(msg) = overlap {
@@ -441,19 +449,12 @@ async fn discover_and_load_modules(
             .as_ref()
             .map(|loader| loader.name.as_str())
             .unwrap_or("passthrough");
-        if is_one_shot {
-            if let (Some(builtin), Some(salp_workspace::SourceContent::Text(text))) = (
-                super::query_builtin(registry, loader),
-                snapshot.content(path),
-            ) {
-                let options = capture.loader_options(loader);
-                one_shot_pure.push((id, path, loader, loader_name, builtin, options, text));
-                continue;
-            }
-        } else if let Some(loaded) =
-            super::query_load(capture, registry, loader, path, options.mode, &reads)?
-        {
-            cached_loads.push((id, path.clone(), loader_name, loaded));
+        if let (Some(builtin), Some(salp_workspace::SourceContent::Text(text))) = (
+            super::query_builtin(registry, loader),
+            snapshot.content(path),
+        ) {
+            let options = capture.loader_options(loader);
+            pure.push((id, path, loader, loader_name, builtin, options, text));
             continue;
         }
 
@@ -472,38 +473,54 @@ async fn discover_and_load_modules(
             prepared: Default::default(),
         });
     }
-    // Nothing reads these loads again, so they skip the memoized queries,
-    // which run one at a time.
     let mode = options.mode;
-    let load_pure = |(_, path, _, _, builtin, options, text): &OneShotLoad<'_>| {
+    let evaluate_only = options.evaluate_only;
+    // A file no other one changes is parsed, encoded, hashed and dropped here.
+    let load_pure = |(_, path, _, name, builtin, options, text): &PureLoad<'_>| {
         registry.check_cancelled()?;
-        let loaded = crate::queries::load_text(
-            path,
-            text,
-            || Arc::new(salp_json::JsonDocument::parse(Arc::clone(text))),
-            *builtin,
-            mode,
-            options,
-        )?;
-        Ok::<_, BuildError>(loaded)
+        let mut loaded = crate::queries::load_text(path, text, *builtin, mode, options)?;
+        let early = (!evaluate_only
+            && !loaded.passthrough
+            && !loaded.omit
+            && loaded.transformers.is_empty()
+            && registry.uses_builtin_encoder(name))
+        .then(|| {
+            let output = &loaded.output_path;
+            let bytes = pipeline.encode_builtin(&config.packs, output, &loaded.content, mode);
+            loaded.content = loaded.content.closed();
+            EarlyOutput {
+                content: loaded.content.clone(),
+                record: crate::cache::CachedOutput::from_bytes(bytes.bytes()),
+                bytes,
+            }
+        });
+        Ok::<_, BuildError>((loaded, early))
     };
     #[cfg(feature = "native")]
-    let loaded_pure: Vec<_> = if one_shot_pure.len() >= crate::build::PARALLEL_MODULES {
+    let loaded_pure: Vec<_> = if pure.len() >= crate::build::PARALLEL_MODULES {
         use rayon::prelude::*;
-        one_shot_pure.par_iter().map(load_pure).collect()
+        pure.par_iter().map(load_pure).collect()
     } else {
-        one_shot_pure.iter().map(load_pure).collect()
+        pure.iter().map(load_pure).collect()
     };
     #[cfg(not(feature = "native"))]
-    let loaded_pure: Vec<_> = one_shot_pure.iter().map(load_pure).collect();
+    let loaded_pure: Vec<_> = pure.iter().map(load_pure).collect();
+    let mut early = EarlyOutputs::default();
+    let mut cached_loads = Vec::with_capacity(loaded_pure.len());
     // Finishing may run an extension's `resolve`. It stays on this thread:
     // the shared pool would keep the script engine and its variables.
-    for ((id, path, loader, loader_name, _, _, text), loaded) in
-        one_shot_pure.into_iter().zip(loaded_pure)
-    {
-        let mut loaded = loaded?;
+    for ((id, path, loader, loader_name, _, _, text), loaded) in pure.into_iter().zip(loaded_pure) {
+        let (mut loaded, output) = loaded?;
+        early.extend(output.map(|output| (id, output)));
         if let Some(loader) = loader {
-            super::finish_load(registry, loader, path, text.as_bytes(), &reads, &mut loaded)?;
+            super::finish_load(
+                registry,
+                loader,
+                path,
+                salp_pipeline::TransformerSource::Text(text),
+                &reads,
+                &mut loaded,
+            )?;
         }
         cached_loads.push((id, path.clone(), loader_name, loaded));
     }
@@ -528,10 +545,8 @@ async fn discover_and_load_modules(
     if direct {
         for input in load_inputs {
             let content = match snapshot.content(&input.path) {
-                Some(salp_workspace::SourceContent::Binary(bytes)) => {
-                    ModuleContent::Bytes(Arc::clone(bytes))
-                }
-                _ => ModuleContent::bytes(input.bytes),
+                Some(content) => ModuleContent::Bytes(content.clone()),
+                None => ModuleContent::bytes(input.bytes),
             };
             graph.insert_at(
                 input.id,
@@ -545,18 +560,10 @@ async fn discover_and_load_modules(
                 ),
             );
         }
-        return Ok((graph, virtual_backups, virtual_writers, true));
+        return Ok((graph, virtual_backups, virtual_writers, true, early));
     }
     let initial_load = load_started.elapsed();
     let script_prepare_started = Instant::now();
-    // Only effecting loaders read fingerprints and sources, and only their
-    // outputs queue virtual files; builds of cached loads need neither copy.
-    let effecting = !load_inputs.is_empty();
-    let prepare_fingerprints = if effecting {
-        capture.shared_file_states()
-    } else {
-        Default::default()
-    };
     let mut bundled_sources = BTreeSet::new();
     let mut left_out = BTreeMap::<_, Vec<_>>::new();
     let restricted_program = salp_bundler::RestrictedScriptProgram::default();
@@ -572,7 +579,7 @@ async fn discover_and_load_modules(
                 &loader.name,
                 &input.path,
                 input.bytes,
-                &PrepareContext::new(&*prepare_fingerprints)
+                &PrepareContext::new()
                     .with_load(options.mode, loader.options.as_ref(), Some(snapshot))
                     .with_compiler(&script_session),
             )
@@ -650,6 +657,7 @@ async fn discover_and_load_modules(
                     &mut graph,
                     input.id,
                     &input.prepared.imports,
+                    &input.prepared.absent,
                     source_fs.as_ref(),
                     capture,
                     None,
@@ -663,7 +671,10 @@ async fn discover_and_load_modules(
                     input.path.clone(),
                     input.path.clone(),
                     "passthrough".into(),
-                    ModuleContent::bytes(input.bytes),
+                    snapshot.content(&input.path).map_or_else(
+                        || ModuleContent::bytes(input.bytes),
+                        |content| ModuleContent::Bytes(content.clone()),
+                    ),
                     vec![],
                     true,
                 ),
@@ -678,7 +689,6 @@ async fn discover_and_load_modules(
         loaders,
         pipeline,
         options.mode,
-        &*prepare_fingerprints,
         &reads,
         &mut graph,
         &mut virtual_backups,
@@ -695,5 +705,5 @@ async fn discover_and_load_modules(
         profile.peak_parallelism = input_parallelism();
         profile.load_calls = load_call_count;
     }
-    Ok((graph, virtual_backups, virtual_writers, false))
+    Ok((graph, virtual_backups, virtual_writers, false, early))
 }

@@ -43,6 +43,21 @@ const calls = (invoke: ReturnType<typeof service>, type: string) =>
   invoke.mock.calls.filter(([envelope]) => envelope.request.type === type)
 
 describe('desktop language session', () => {
+  it('reports failure to claim a prewarmed session instead of opening a second one', async () => {
+    const native = await import('./nativeInvoke')
+    const invoke = vi.spyOn(native, 'nativeInvoke').mockRejectedValue(new Error('Claim failed'))
+    vi.stubGlobal('location', { protocol: 'tauri:' })
+    try {
+      await expect(openTauriLanguageServer({ projectPath: '/workspace' })).rejects.toThrow(
+        'Claim failed'
+      )
+      expect(invoke).toHaveBeenCalledOnce()
+    } finally {
+      invoke.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('awaits native session release and returns a canonical close promise', async () => {
     let finish!: () => void
     const gate = new Promise<void>(resolve => {
@@ -66,6 +81,31 @@ describe('desktop language session', () => {
     finish()
     await close
     expect(calls(invoke, 'disposeSession')).toHaveLength(1)
+  })
+
+  it('does not wait for a superseded session, and ends it when it arrives', async () => {
+    const arrival = Promise.withResolvers<void>()
+    const invoke = service({
+      openSession: async () => {
+        await arrival.promise
+        return {
+          domain: 'language',
+          response: { type: 'sessionOpened', sessionId: 'late', rootUri: 'file:///workspace' }
+        }
+      }
+    })
+    const superseded = new AbortController()
+    const opening = openTauriLanguageServer(
+      { projectPath: '/workspace', signal: superseded.signal },
+      client(invoke)
+    )
+    await vi.waitFor(() => expect(calls(invoke, 'openSession')).toHaveLength(1))
+    superseded.abort()
+    await expect(opening).rejects.toMatchObject({ name: 'AbortError' })
+    expect(calls(invoke, 'disposeSession')).toHaveLength(0)
+    arrival.resolve()
+    await vi.waitFor(() => expect(calls(invoke, 'disposeSession')).toHaveLength(1))
+    expect(calls(invoke, 'disposeSession')[0]![0].request).toMatchObject({ sessionId: 'late' })
   })
 
   it('becomes ready after the workspace seed and then awaits background messages', async () => {
@@ -385,4 +425,46 @@ it('publishes a workspace change batch in one request and rejects it after dispo
   await expect(connection.applyWorkspaceFileChanges!(changes)).rejects.toMatchObject({
     code: 'closed'
   })
+})
+
+it('orders a packed edit before viewport colors and delivers the packed reply', async () => {
+  const tags: number[] = []
+  const invoke = service({
+    sendMessages: envelope => {
+      const request = envelope.request
+      if (request.type !== 'sendMessages') throw new Error('wrong request')
+      const messages: Uint8Array[] = []
+      for (const bytes of request.messages) {
+        expect(bytes[0]).toBe(255)
+        tags.push(bytes[1]!)
+        if (bytes[1] === 2) messages.push(Uint8Array.of(255, 1, 7, 0, 0, 0, 0, 2, 1, 3, 0))
+      }
+      return { domain: 'language', response: { type: 'messages', messages, pending: false } }
+    }
+  })
+  const connection = await openTauriLanguageServer({ projectPath: '/workspace' }, client(invoke))
+  await connection.ready
+  const received = vi.fn()
+  const unsubscribe = connection.subscribe(received)
+  const textDocument = { uri: 'file:///workspace/a.json', version: 2 }
+  const range = { start: { line: 0, character: 2 }, end: { line: 0, character: 3 } }
+  const edit = connection.commands!['textDocument/didChange']!
+  expect(edit({ textDocument, contentChanges: [{ text: 'full' }] })).toBe(false)
+  expect(edit({ textDocument, contentChanges: [{ text: '雪', range }] })).toBe(true)
+  expect(
+    connection.commands!['textDocument/semanticTokens/range']!({ textDocument, range }, 7)
+  ).toBe(true)
+  const complete = connection.commands!['textDocument/completion']!
+  expect(complete({ textDocument, position: range.start, workDoneToken: 1 }, 8)).toBe(false)
+  expect(complete({ textDocument, position: range.start }, 8)).toBe(true)
+  await vi.waitFor(() =>
+    expect(received).toHaveBeenCalledWith({
+      id: 7,
+      result: { data: Uint8Array.of(0, 2, 1, 3, 0) }
+    })
+  )
+  // The menu lets the colors wait.
+  expect(tags).toEqual([1, 3, 2])
+  unsubscribe()
+  await connection.dispose()
 })

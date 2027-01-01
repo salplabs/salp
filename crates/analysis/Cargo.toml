@@ -13,6 +13,7 @@ native = ["salp_fs/native", "salp_workspace/native"]
 wasm = ["salp_fs/wasm", "salp_workspace/wasm"]
 
 [dependencies]
+salp_revision.workspace = true
 salp_bundled_extensions = { workspace = true, features = ["languages"] }
 salp_extension_host.workspace = true
 salp_editor_types.workspace = true
@@ -31,7 +32,6 @@ salp_mcfunction = { workspace = true }
 salp_workspace = { workspace = true }
 salp_project_config = { workspace = true }
 salp_bedrock_data.workspace = true
-salsa = { workspace = true }
 camino = { workspace = true }
 memchr = { workspace = true }
 futures-util = { workspace = true }
@@ -41,7 +41,6 @@ thiserror = { workspace = true }
 miette.workspace = true
 web-time = { workspace = true }
 xxhash-rust = { workspace = true }
-
 
 [dev-dependencies]
 criterion.workspace = true

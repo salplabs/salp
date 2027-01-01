@@ -12,8 +12,9 @@
 //!   more of them, their keys count as used. For other kinds of keys
 //!   (`biome.demo:void.name`) any file's text counts.
 
-use crate::name_words::{is_separator, is_word, NameWords};
-use crate::SortedNames;
+use crate::name_words::{is_separator, is_word, NameWords, WordCounts};
+use salp_bedrock_catalog::Names;
+use std::sync::Arc;
 
 /// Names the game builds from manifests and `skins.json`.
 const PACK_KEYS: &[&str] = &["pack", "skinpack", "skin"];
@@ -62,33 +63,32 @@ impl ContentKind {
 /// may be more than the index holds.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ContentIdentifiers {
-    pub(crate) entities: Option<SortedNames>,
-    pub(crate) items: Option<SortedNames>,
-    pub(crate) blocks: Option<SortedNames>,
+    pub(crate) entities: Option<Vec<Names>>,
+    pub(crate) items: Option<Vec<Names>>,
+    pub(crate) blocks: Option<Vec<Names>>,
 }
 
 /// What translation keys are looked up in.
 pub(crate) struct KeyUses<'a> {
-    /// Text of every file.
-    pub(crate) texts: &'a [&'a NameWords],
-    /// Merged appended-to prefixes across all `texts`, when precomputed.
-    pub(crate) all_prefixes: Option<&'a SortedNames>,
+    /// The words of the project's files.
+    pub(crate) counts: &'a WordCounts,
+    /// Those of build outputs the project's files lack. The next build likely
+    /// still names what a stale one did.
+    pub(crate) outputs: &'a [Arc<NameWords>],
     pub(crate) content: &'a ContentIdentifiers,
 }
 
 impl KeyUses<'_> {
+    fn writes(&self, name: &str) -> bool {
+        self.counts.writes(name) || self.outputs.iter().any(|text| text.writes(name))
+    }
+
     fn appends_to(&self, prefix: &str) -> bool {
-        match self.all_prefixes {
-            Some(prefixes) => !prefixes.is_empty() && prefixes.contains(prefix),
-            None => self.texts.iter().any(|text| text.appends_to(prefix)),
-        }
+        self.counts.appends_to(prefix) || self.outputs.iter().any(|text| text.appends_to(prefix))
     }
 
     fn has_prefixes(&self) -> bool {
-        match self.all_prefixes {
-            Some(prefixes) => !prefixes.is_empty(),
-            None => self.texts.iter().any(|text| text.has_prefixes()),
-        }
+        self.counts.has_prefixes() || self.outputs.iter().any(|text| text.has_prefixes())
     }
 }
 
@@ -149,7 +149,7 @@ impl<'a> AuthoredKey<'a> {
                 return true;
             }
         }
-        if uses.texts.iter().any(|text| text.writes(self.key)) {
+        if uses.writes(self.key) {
             return true;
         }
         if uses.has_prefixes()
@@ -174,8 +174,10 @@ impl<'a> AuthoredKey<'a> {
             .map(|(dot, _)| &self.key[start..colon_end + dot])
             .chain([&self.key[start..]]);
         let content = uses.content;
-        let defined = |names: &Option<SortedNames>, name: &str| {
-            names.as_ref().is_none_or(|names| names.contains(name))
+        let defined = |tables: &Option<Vec<Names>>, name: &str| {
+            tables
+                .as_ref()
+                .is_none_or(|tables| tables.iter().any(|names| names.contains(name)))
         };
         match ContentKind::of_prefix(&self.key[..start]) {
             Some(ContentKind::Entity) => identifiers.any(|name| defined(&content.entities, name)),
@@ -188,7 +190,7 @@ impl<'a> AuthoredKey<'a> {
                         .is_some_and(|entity| defined(&content.entities, entity))
             }),
             None => {
-                identifiers.any(|name| uses.texts.iter().any(|text| text.writes(name)))
+                identifiers.any(|name| uses.writes(name))
                     || (uses.has_prefixes()
                         && self
                             .starts(start, colon_end)
@@ -210,11 +212,12 @@ impl<'a> AuthoredKey<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::name_words::Named;
 
     /// Whether `key` is used by `text` in a project that defines one entity,
     /// item and block.
     fn used(key: &str, text: &str) -> bool {
-        let names = |name| Some(SortedNames::new([name]));
+        let names = |name| Some(vec![[name].into_iter().collect()]);
         used_with(
             key,
             text,
@@ -227,13 +230,21 @@ mod tests {
     }
 
     fn used_with(key: &str, text: &str, content: &ContentIdentifiers) -> bool {
-        AuthoredKey::new(key, Some("demo"))
-            .unwrap_or_else(|| panic!("{key} is checked"))
-            .used(&KeyUses {
-                texts: &[&NameWords::default(), &NameWords::of(text, false)],
-                all_prefixes: None,
+        let key = AuthoredKey::new(key, Some("demo")).unwrap_or_else(|| panic!("{key} is checked"));
+        let mut counts = WordCounts::new(Named::Translations);
+        counts.change(None, Some(&text.into()));
+        let none = WordCounts::new(Named::Translations);
+        let used = |counts, outputs: &[Arc<NameWords>]| {
+            key.used(&KeyUses {
+                counts,
+                outputs,
                 content,
             })
+        };
+        // A stale output's words count like those of a project file.
+        let by_file = used(&counts, &[]);
+        assert_eq!(by_file, used(&none, &[Arc::new(NameWords::of(text))]));
+        by_file
     }
 
     #[test]
@@ -286,7 +297,7 @@ mod tests {
         };
         assert!(used_with("entity.demo:gone.name", "", &content));
         let content = ContentIdentifiers {
-            items: Some(SortedNames::default()),
+            items: Some(Vec::new()),
             ..content
         };
         assert!(!used_with("item.demo:gone.name", "", &content));

@@ -22,10 +22,8 @@
 
 use crate::{Finding, Severity};
 use salp_bedrock::BedrockProjectIndex;
-use salp_json::JsonNode;
+use salp_json::{JsonKey, JsonNode, JsonObject};
 use salp_project_config::keep::KeepList;
-
-use super::diagnostics::SourcePointers;
 
 /// Events the game runs on its own.
 const BUILT_IN_EVENTS: &[&str] = &[
@@ -48,15 +46,13 @@ pub(crate) fn entity_findings(
     file_path: &str,
     root: JsonNode<'_>,
     built: Option<JsonNode<'_>>,
-    pointers: &SourcePointers<'_>,
     index: &BedrockProjectIndex,
 ) -> Vec<Finding> {
     let Some(entity) = root.get("minecraft:entity") else {
         return Vec::new();
     };
     let mut findings = Vec::new();
-    let mut pointer = String::from("/minecraft:entity");
-    foreign_property_findings(entity, &mut pointer, pointers, index, &mut findings);
+    foreign_property_findings(entity, index, &mut findings);
     let events = entity.get("events").and_then(JsonNode::as_object);
     let groups = entity.get("component_groups").and_then(JsonNode::as_object);
     if events.is_none_or(|events| events.is_empty())
@@ -88,7 +84,8 @@ pub(crate) fn entity_findings(
     local_groups.sort_unstable();
     let scripts = index.has_scripts();
 
-    for name in events.into_iter().flat_map(|events| events.keys()) {
+    for event in events.into_iter().flat_map(JsonObject::members) {
+        let name = event.key.as_str();
         if BUILT_IN_EVENTS.contains(&name)
             || local_events.binary_search(&name).is_ok()
             || !index.entity_event_use(name).is_missing()
@@ -101,8 +98,7 @@ pub(crate) fn entity_findings(
             message.push_str(" Scripts in this project may still trigger it at runtime.");
         }
         findings.push(finding(
-            pointers,
-            format!("/minecraft:entity/events/{}", escape(name)),
+            event.key,
             "unreferenced-event",
             message,
             keep_help(name),
@@ -113,7 +109,8 @@ pub(crate) fn entity_findings(
         .and_then(|description| description.get("identifier"))
         .and_then(JsonNode::as_str)
         .unwrap_or_default();
-    for name in groups.into_iter().flat_map(|groups| groups.keys()) {
+    for group in groups.into_iter().flat_map(JsonObject::members) {
+        let name = group.key.as_str();
         if local_groups.binary_search(&name).is_ok()
             || !index
                 .transformation_adds_group(identifier, name)
@@ -123,8 +120,7 @@ pub(crate) fn entity_findings(
             continue;
         }
         findings.push(finding(
-            pointers,
-            format!("/minecraft:entity/component_groups/{}", escape(name)),
+            group.key,
             "unreferenced-component-group",
             format!(
                 "No event of this entity adds or removes component group \"{name}\", and no transformation into it adds it."
@@ -139,18 +135,12 @@ pub(crate) fn entity_findings(
 /// the property.
 fn foreign_property_findings(
     node: JsonNode<'_>,
-    pointer: &mut String,
-    pointers: &SourcePointers<'_>,
     index: &BedrockProjectIndex,
     findings: &mut Vec<Finding>,
 ) {
     if let Some(items) = node.as_array() {
-        for (position, item) in items.iter().enumerate() {
-            let len = pointer.len();
-            pointer.push('/');
-            pointer.push_str(&position.to_string());
-            foreign_property_findings(item, pointer, pointers, index, findings);
-            pointer.truncate(len);
+        for item in items.iter() {
+            foreign_property_findings(item, index, findings);
         }
         return;
     }
@@ -166,17 +156,29 @@ fn foreign_property_findings(
     };
     // The subjects the filter schema resolves against other entities; a
     // misspelled one is a schema error, not a property question.
-    let foreign = matches!(
-        node.get("subject").and_then(JsonNode::as_str),
-        Some("other" | "target" | "baby" | "parent" | "holder" | "block" | "damager" | "player")
-    );
-    if let Some((member, name)) = member
-        .filter(|_| foreign)
-        .and_then(|member| Some((member, node.get(member)?.as_str()?)))
+    if let Some((key, name)) = member
+        .filter(|_| {
+            matches!(
+                node.get("subject").and_then(JsonNode::as_str),
+                Some(
+                    "other"
+                        | "target"
+                        | "baby"
+                        | "parent"
+                        | "holder"
+                        | "block"
+                        | "damager"
+                        | "player"
+                )
+            )
+        })
+        .and_then(|key| members.members().find(|field| field.key.as_str() == key))
+        .and_then(|field| Some((field.key, field.value.as_str()?)))
         .filter(|(_, name)| index.declares_entity_property(name).is_missing())
     {
         findings.push(Finding {
-            range: pointers.range(&format!("{pointer}/{member}")),
+            // The same containing key that a source pointer would resolve.
+            range: key.span().range(),
             severity: Severity::Warning,
             code: Some("salp.entity.unknown-property".into()),
             source: Some("salp".into()),
@@ -189,30 +191,20 @@ fn foreign_property_findings(
             ..Default::default()
         });
     }
-    for (name, member) in members.iter() {
-        let len = pointer.len();
-        pointer.push('/');
-        pointer.push_str(&escape(name));
-        foreign_property_findings(member, pointer, pointers, index, findings);
-        pointer.truncate(len);
+    for field in members.members() {
+        foreign_property_findings(field.value, index, findings);
     }
 }
 
-fn finding(
-    pointers: &SourcePointers<'_>,
-    pointer: String,
-    name: &str,
-    message: String,
-    help: String,
-) -> Finding {
+fn finding(at: JsonKey<'_>, name: &str, message: String, help: String) -> Finding {
     Finding {
-        range: pointers.range(&pointer),
+        range: at.span().range(),
         severity: Severity::Hint,
-        code: Some(format!("salp.entity.{name}")),
+        code: Some(format!("salp.entity.{name}").into()),
         source: Some("salp".into()),
-        rule: format!("std/entity/{name}"),
+        rule: format!("std/entity/{name}").into(),
         message,
-        help: Some(help),
+        help: Some(help.into()),
         ..Default::default()
     }
 }
@@ -274,8 +266,4 @@ fn collect_local<'d>(
             collect_local(member, Some(name), component, events, groups);
         }
     }
-}
-
-fn escape(segment: &str) -> String {
-    segment.replace('~', "~0").replace('/', "~1")
 }

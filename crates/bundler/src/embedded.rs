@@ -2,7 +2,7 @@
 //! original spans and the input to the source map stay intact.
 use oxc::allocator::Allocator;
 use oxc::ast::ast::{CallExpression, Expression, ObjectPropertyKind, Program};
-use oxc::ast_visit::{walk_mut, VisitMut};
+use oxc::ast_visit::{walk_js_mut, VisitJsMut};
 use salp_language_analysis::ScriptSelect;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -44,11 +44,11 @@ struct Literals<'a, 'r> {
     scratch: String,
 }
 
-impl<'a> VisitMut<'a> for Literals<'a, '_> {
+impl<'a> VisitJsMut<'a> for Literals<'a, '_> {
     fn visit_call_expression(&mut self, call: &mut CallExpression<'a>) {
         if let Expression::StaticMemberExpression(member) = call.callee.get_inner_expression() {
             if self.objects.contains(&member.object) {
-                return walk_mut::walk_call_expression(self, call);
+                return walk_js_mut::walk_call_expression(self, call);
             }
             for rule in self.rules {
                 if member.property.name.as_str() != &*rule.method {
@@ -100,6 +100,6 @@ impl<'a> VisitMut<'a> for Literals<'a, '_> {
                 }
             }
         }
-        walk_mut::walk_call_expression(self, call);
+        walk_js_mut::walk_call_expression(self, call);
     }
 }

@@ -1,10 +1,10 @@
+import { valueOf } from '@salplabs/json-source/tape'
 import { geometryDraft, plainGeometry, type FieldChange } from './geometryDraft'
 import type { Accessor, Signal } from '@solidjs/signals'
 import { untrack } from '@solidjs/signals'
 import { whenSettled as nextTick } from '~/runtime/settled'
 import { onCleanup as onScopeDispose, createSignal as ref, createEffect } from '@solidjs/signals'
 import {
-  parseAnimationDocument,
   parseGeometryDocument,
   type AnimationDocument,
   type GeometryDocument
@@ -13,7 +13,6 @@ import type { GeometryChange } from '@salplabs/model-viewer/editor'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import { resolveBedrockFileType } from '~/utils/bedrockFileTypes'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
-import { readAnimationEditorData } from '../animationEditorData'
 import {
   commitModelResourceTransition,
   type ModelResource,
@@ -23,6 +22,7 @@ import {
 import { modelPreviewSeedKindForPath } from '../modelKinds'
 import { canonicalModelSource as canonicalResourceSource } from '../modelResourceSources'
 import { resolveGroupedPreviewAssets, resolvePreviewAssetsFromCache } from '../previewAssets'
+import type { MissingAsset } from '~/shared/preview/missingAssets'
 import type { AttachablePreviewContext, GroupedGeometryEntry } from '../types'
 import { useModelResourceCapture } from './useModelResourceCapture'
 import type { ModelSidePanel } from './useModelSelectionState'
@@ -135,6 +135,8 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
   const seedGroupedGeometries = ref<GroupedGeometryEntry[]>([])
   /** The entity or attachable draws no geometry yet: the studio offers to set one up. */
   const missingGeometry = ref(false)
+  /** Why it draws none although it names one. */
+  const missingAssets = ref<readonly MissingAsset[]>([])
   /** A geometry the studio just made or linked for the file at `path`, before the index knows it. */
   let geometryHint: { path: string; entry: GroupedGeometryEntry } | null = null
   const attachableContext = ref<AttachablePreviewContext | null>(null)
@@ -487,31 +489,9 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
   function bindModelDocumentSources() {
     const resource = options.modelResource()
     if (!resource) return
-    const context = options.props.context
-    const activeAnimationPathValue8 = options.activeAnimationPath[0]()
-    const animationPath = activeAnimationPathValue8
     resource.bindSources({
       geometryPath: activeGeometryPath[0](),
-      animationPath: activeAnimationPathValue8,
-      parseGeometry: async source => {
-        try {
-          const parsed = context ? await context.parseJsonc(source) : JSON.parse(source)
-          return parseGeometryDocument(parsed)
-        } catch {
-          return null
-        }
-      },
-      parseAnimation: async source => {
-        try {
-          const native = await parseAnimationDocument(source, context?.parseJsonc)
-          return animationPath && context
-            ? await (() =>
-                readAnimationEditorData(native, animationPath, path => context.readText(path)))()
-            : native
-        } catch {
-          return null
-        }
-      }
+      animationPath: options.activeAnimationPath[0]()
     })
   }
 
@@ -624,6 +604,7 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
     options.animateStatus[1](null)
     options.stopAnimateTransport()
     missingGeometry[1](false)
+    missingAssets[1]([])
     let loadError: string | null = null
     let acceptedAnimationPaths: string[] = []
     let discoveredTexturePaths: string[] = []
@@ -670,6 +651,7 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
             (seedKind === 'block' && !options.props.path.startsWith('__vanilla__/'))
           if (!settable) throw new Error('No editable geometry found for this file.')
           missingGeometry[1](true)
+          missingAssets[1](grouped?.missing ?? [])
           return
         }
         missingGeometry[1](false)
@@ -728,9 +710,14 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
       // The file's own text stays the saved baseline; only the document starts blank.
       const diskText = geometryText
       if (blank) geometryText = blank
-      const parsed = options.props.context
-        ? await options.props.context.parseJsonc(geometryText)
-        : JSON.parse(geometryText)
+      const openDoc = !blank ? modelResourceValue14?.sourceDocument(geometryFilePath) : null
+      const parsed = openDoc?.document.text.length
+        ? valueOf(openDoc.document, openDoc.document)
+        : !blank && options.props.context?.assetStore
+          ? (await options.props.context.assetStore.readAssetJson(geometryFilePath)).source
+          : options.props.context
+            ? await options.props.context.parseJsonc(geometryText)
+            : JSON.parse(geometryText)
       if (request !== documentLoadRequest) return
       const next =
         parseGeometryDocument(parsed) ??
@@ -900,11 +887,22 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
     if (!isCurrent()) return
     options.invalidateAnimationRequests()
     try {
-      const text = context.assetStore
-        ? await context.assetStore.readAssetText(entry.geometryPath)
-        : await context.readText(entry.geometryPath)
-      if (!isCurrent()) return
-      const parsed = await context.parseJsonc(text)
+      const openDoc = resource?.sourceDocument(entry.geometryPath)
+      let text: string
+      let parsed: unknown
+      if (openDoc?.document.text.length) {
+        parsed = valueOf(openDoc.document, openDoc.document)
+        text = openDoc.snapshot().source
+      } else if (context.assetStore) {
+        const asset = await context.assetStore.readAssetJson(entry.geometryPath)
+        if (!isCurrent()) return
+        parsed = asset.source
+        text = asset.text
+      } else {
+        text = await context.readText(entry.geometryPath)
+        if (!isCurrent()) return
+        parsed = await context.parseJsonc(text)
+      }
       if (!isCurrent()) return
       const next = parseGeometryDocument(parsed) ?? parseGeometryDocument(JSON.parse(text))
       if (!next) throw new Error('Could not parse geometry.')
@@ -1004,6 +1002,7 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
     activeGeometryPath,
     seedGroupedGeometries,
     missingGeometry,
+    missingAssets,
     useGeometry,
     attachableContext,
     selectedSeedGeometryId,

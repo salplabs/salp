@@ -293,6 +293,14 @@ fn feature_catalog_lists_named_bases_of_a_kind() {
 }
 
 #[test]
+fn opening_a_release_keeps_the_download_buffer() {
+    let bytes = archive(&files());
+    let buffer = bytes.as_ptr();
+    let pack = Pack::open(&source(&bytes), bytes).unwrap();
+    assert_eq!(pack.bytes.as_ptr(), buffer);
+}
+
+#[test]
 fn one_full_archive_supplies_catalog_rendering_and_indexing_without_file_fetches() {
     let cache = tempfile::tempdir().unwrap();
     let host = NetHost::new(archive(&files()));
@@ -763,11 +771,10 @@ fn official_full_release_archive_smoke() {
     let cache = tempfile::tempdir().unwrap();
     let host = NetHost::new(Vec::new());
     let index = run(index(&host, &state(cache.path()), pack)).unwrap();
-    let group = lock(&index.session).feature_group_for_path("behavior_pack/entities/bee.json");
-    assert!(group
-        .members
-        .iter()
-        .any(|member| member.path == "resource_pack/entity/bee.entity.json"));
+    let group = salp_bedrock::Layers::new(None, Some(&index))
+        .feature_group(&index.resource_path("behavior_pack/entities/bee.json"));
+    let client = index.resource_path("resource_pack/entity/bee.entity.json");
+    assert!(group.members.iter().any(|member| member.path == client));
 }
 
 #[test]
@@ -942,7 +949,7 @@ fn failed_installs_clear_their_progress() {
 }
 
 #[test]
-fn bom_pack_definitions_share_arena_navigation_and_indexing() {
+fn bom_pack_definitions_use_indexed_text_for_navigation() {
     let cache = tempfile::tempdir().unwrap();
     let geometry = format!("\u{feff}{GEOMETRY}");
     let entries = files();
@@ -968,12 +975,11 @@ fn bom_pack_definitions_share_arena_navigation_and_indexing() {
     // Definition ranges read the same text the index parsed.
     assert_eq!(layer.source(path).as_deref(), Some(geometry.as_str()));
     assert_eq!(host.calls(), calls);
-    let pack = run(trusted(&host, &state, &stable(SHA))).unwrap();
-    let index = run(index(&host, &state, pack)).unwrap();
-    let index = lock(&index.session);
-    let (first, _) = index.parsed_json(path).unwrap();
-    let (again, _) = index.parsed_json(path).unwrap();
-    assert!(Arc::ptr_eq(&first, &again));
+    let source = layer.source(path).unwrap();
+    let again = layer_of(&host, &state).source(path).unwrap();
+    assert!(source.same(&again));
+    let first = salp_json::JsonDocument::parse(source.clone());
+    assert_eq!(first.source().as_ptr(), source.as_ptr());
     assert!(first.is_strict());
     let identifier = first
         .root()

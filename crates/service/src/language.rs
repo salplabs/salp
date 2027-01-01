@@ -261,7 +261,7 @@ pub(crate) async fn handle<H: Host>(
 #[cfg(feature = "language")]
 pub(crate) fn workspace_snapshot(
     snapshot: salp_protocol::LspWorkspaceSnapshot,
-    held: impl Fn(&str) -> Option<std::sync::Arc<str>>,
+    held: impl Fn(&str) -> Option<salp_revision::Revision>,
 ) -> salp_analysis::WorkspaceSnapshot {
     salp_analysis::WorkspaceSnapshot {
         root_uri: snapshot.root_uri,
@@ -271,8 +271,8 @@ pub(crate) fn workspace_snapshot(
             .into_iter()
             .map(|file| {
                 let source = held(&file.path)
-                    .filter(|held| held.as_ref() == file.source)
-                    .unwrap_or_else(|| std::sync::Arc::from(file.source));
+                    .filter(|held| held.equals(&file.source))
+                    .unwrap_or_else(|| file.source.into());
                 salp_analysis::WorkspaceFileEntry {
                     bytes: None,
                     path: file.path,
@@ -378,27 +378,18 @@ mod tests {
             "files": [{"path": "BP/entities/demo.json", "source": text}],
         }))
         .unwrap();
-        let held: std::sync::Arc<str> = text.into();
+        let held: salp_revision::Revision = text.into();
         let reused = super::workspace_snapshot(wire.clone(), |_| Some(held.clone()));
-        assert!(std::sync::Arc::ptr_eq(&reused.files[0].source, &held));
+        assert!(reused.files[0].source.same(&held));
         let native = super::workspace_snapshot(wire, |_| None).normalized();
         assert_eq!(native.root_uri, "file:///workspace");
         assert_eq!(native.config_source, "{\r\n}");
         assert_eq!(native.revision, 29);
         assert_eq!(native.files[0].path, "BP/entities/demo.json");
         assert_eq!(&*native.files[0].source, text);
-        let source = std::sync::Arc::clone(&native.files[0].source);
-        assert!(std::sync::Arc::ptr_eq(
-            &native.clone().files[0].source,
-            &source
-        ));
-        assert!(std::sync::Arc::ptr_eq(
-            &native.bedrock_files()[0].source,
-            &source
-        ));
-        assert!(std::sync::Arc::ptr_eq(
-            &native.into_bedrock_files()[0].source,
-            &source
-        ));
+        let source = native.files[0].source.clone();
+        assert!(source.same(&native.clone().files[0].source));
+        assert!(native.bedrock_files()[0].source.same(&source));
+        assert!(native.into_bedrock_files()[0].source.same(&source));
     }
 }

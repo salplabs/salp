@@ -1,4 +1,5 @@
 //! Opt-in PR #287 search experiment. Run identical source on baseline/candidate.
+//! `--watch` follows the project as the IDE does, so repeated searches trust the watcher.
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -7,7 +8,8 @@ use std::time::Instant;
 
 use salp_fs::{NativeFs, ProjectFs};
 use salp_protocol::{
-    Event, HostError, Request, Response, SalpCapabilities, SearchRequest, SearchResponse,
+    BuildOptions, BuildRequest, BuildResponse, BuildSessionOpenRequest, BuildWatchRequest, Event,
+    HostError, Request, Response, SalpCapabilities, SearchRequest, SearchResponse,
 };
 use salp_service::{AdmittedProject, Host, HostConfig, HostFs, ProjectAdmit, Service};
 
@@ -83,6 +85,7 @@ fn main() {
     let files: usize = arg("--files", "1").parse().unwrap();
     let iterations: usize = arg("--iterations", "15").parse().unwrap();
     let allocation = args.iter().any(|arg| arg == "--allocations");
+    let watch = args.iter().any(|arg| arg == "--watch");
     assert!(hits > 0 && files > 0 && size / hits >= 12);
     // Split what surrounds a match into lines of this many bytes.
     let width: usize = arg("--line-bytes", "0").parse().unwrap();
@@ -102,11 +105,12 @@ fn main() {
         )
         .unwrap();
     }
+    let root = directory.path().to_str().unwrap().to_owned();
     let config = HostConfig {
         version: "experiment".into(),
         capabilities: SalpCapabilities {
             version: "experiment".into(),
-            build: false,
+            build: watch,
             session: true,
             lsp: false,
             file_system_access_required: false,
@@ -116,15 +120,43 @@ fn main() {
     };
     let service = Service::new(BenchHost {
         config,
-        fs: Arc::new(NativeFs::new(directory.path().to_str().unwrap())),
+        fs: Arc::new(NativeFs::new(&root)),
     });
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap();
+    if watch {
+        // Outputs and settings hold no match, so both modes find the same.
+        std::fs::create_dir(directory.path().join("BP")).unwrap();
+        std::fs::write(
+            directory.path().join("config.json"),
+            r#"{"name":"Search","packs":{"behavior":"BP"}}"#,
+        )
+        .unwrap();
+        let ask = |request| {
+            let request = Request::Build(request);
+            runtime.block_on(service.handle(request)).unwrap()
+        };
+        let opened = ask(BuildRequest::OpenSession(BuildSessionOpenRequest {
+            path: root.clone(),
+            config_path: None,
+            options: BuildOptions {
+                saved_only: Some(true),
+                ..Default::default()
+            },
+        }));
+        let Response::Build(BuildResponse::SessionOpened(opened)) = opened else {
+            panic!("unexpected response")
+        };
+        ask(BuildRequest::WatchSession(BuildWatchRequest {
+            session_id: opened.session_id,
+            enabled: true,
+        }));
+    }
     let Response::Search(SearchResponse::SessionOpened { session_id }) = runtime
         .block_on(service.handle(Request::Search(SearchRequest::OpenSession {
-            root_path: String::new(),
+            root_path: root.clone(),
         })))
         .unwrap()
     else {
@@ -172,7 +204,7 @@ fn main() {
         "{}",
         serde_json::json!({
             "case": "retained-native-search-and-json-encoding", "fixture_bytes": source.len() * files,
-            "files": files, "hits": matches.len(), "allocation_run": allocation,
+            "files": files, "watched": watch, "hits": matches.len(), "allocation_run": allocation,
             "samples_ns": samples, "allocated_bytes": BYTES.load(Ordering::Relaxed),
             "allocation_calls": CALLS.load(Ordering::Relaxed), "preview_bytes": preview_bytes,
             "wire_bytes": wire.len(), "semantic_hash": format!("{semantic:016x}")

@@ -28,7 +28,8 @@
 //! run queue exactly one more per editor. A saved change queues one for every
 //! editor of the root, because each reads the outputs of its own lane. Once the host has built once, a new edit also
 //! cancels the running prepare, which is superseded anyway; the cold first
-//! build is never cancelled, so continuous typing cannot starve it.
+//! build ignores edits so continuous typing cannot starve it. Closing the
+//! last editor cancels even that first build.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -157,11 +158,11 @@ struct SpeculativeBuild {
     artifacts: Arc<salp_source::ArtifactStore>,
     graph: Graph,
     /// Overlays applied to the session, so each run applies only changes.
-    applied: BTreeMap<PathKey, Arc<str>>,
+    applied: BTreeMap<PathKey, salp_revision::Revision>,
     /// The editor they are from.
     applied_for: Option<String>,
     /// The overlays of each editor's last build that succeeded.
-    good: BTreeMap<String, BTreeMap<PathKey, Arc<str>>>,
+    good: BTreeMap<String, BTreeMap<PathKey, salp_revision::Revision>>,
     /// Broken overlays the session does not have. `applied` holds what it has
     /// instead, or nothing for the saved file.
     held: BTreeSet<PathKey>,
@@ -270,7 +271,6 @@ impl Speculation {
                 )
                 .await
                 .map_err(crate::error::build)?;
-                session.share_artifacts(Arc::clone(&artifacts));
                 session.skip_script_output(&pipeline);
                 Ok((
                     SpeculativeBuild {
@@ -360,15 +360,11 @@ impl Speculation {
                         let saved = std::mem::take(&mut queue.saved);
                         (owner, saved, artifacts.begin_outputs())
                     };
-                    build.run(&owner, saved, ticket).await;
+                    build.run(&owner, saved, ticket, &queue).await;
                     let Ok(mut state) = queue.lock() else {
                         return;
                     };
                     state.warmed = build.graph == Graph::Warm;
-                    // It closed during the run, which published for it again.
-                    if !state.owners.contains(&owner) {
-                        artifacts.forget_editor(&owner);
-                    }
                 }
             })
         })
@@ -379,6 +375,9 @@ impl Speculation {
         if let Ok(mut queue) = self.queue.lock() {
             queue.owners.remove(owner);
             queue.waiting.retain(|waiting| waiting != owner);
+            if queue.owners.is_empty() {
+                self.cancel.store(true, Ordering::Release);
+            }
         }
     }
 }
@@ -407,11 +406,14 @@ fn memory_options() -> BuildOptions {
 }
 
 /// Whether `path` is JSON that no build can read.
-fn is_broken_json(artifacts: &salp_source::ArtifactStore, path: &PathKey, text: &Arc<str>) -> bool {
+fn is_broken_json(path: &PathKey, text: &salp_revision::Revision) -> bool {
     matches!(path.extension(), Some("json" | "jsonc"))
-        && match artifacts.json(text) {
-            Some(document) => !document.is_strict(),
-            None => salp_json::JsonDocument::parse_strict(Arc::clone(text), None).is_err(),
+        && match text.json_syntax() {
+            salp_revision::JsonSyntax::Clean => false,
+            salp_revision::JsonSyntax::HasIssues => true,
+            salp_revision::JsonSyntax::Unknown => {
+                !salp_json::JsonDocument::parse(text.clone()).is_strict()
+            }
         }
 }
 
@@ -430,7 +432,7 @@ impl SpeculativeBuild {
     /// `false` while it does not read, parse or open, so nothing runs on the
     /// old configuration. A change retires the published outputs, which the
     /// old configuration produced.
-    async fn follow_config(&mut self) -> bool {
+    async fn follow_config(&mut self, queue: &Mutex<Queue>) -> bool {
         let config_path = camino::Utf8Path::new("config.json");
         let source = self
             .sources
@@ -442,15 +444,22 @@ impl SpeculativeBuild {
         {
             return self.config_ready;
         }
-        let previous = std::mem::replace(&mut self.config_source, source);
-        self.config_ready = false;
-        if let Some(config) = previous.and_then(|source| source.shared_text()) {
-            self.artifacts.publish_outputs(
-                self.artifacts.begin_outputs(),
-                salp_source::OutputProvenance::RetiredConfig(config),
-                Vec::new(),
-                &[],
-            );
+        {
+            let Ok(_guard) = queue.lock() else {
+                return false;
+            };
+            if self.cancel.load(Ordering::Acquire) {
+                return false;
+            }
+            let previous = std::mem::replace(&mut self.config_source, source);
+            self.config_ready = false;
+            if let Some(config) = previous.and_then(|source| source.shared_text()) {
+                self.artifacts.publish_outputs(
+                    self.artifacts.begin_outputs(),
+                    salp_source::OutputProvenance::RetiredConfig(config),
+                    Vec::new(),
+                );
+            }
         }
         self.reopen().await
     }
@@ -485,7 +494,6 @@ impl SpeculativeBuild {
         {
             return false;
         }
-        self.session.share_artifacts(Arc::clone(&self.artifacts));
         self.session.skip_script_output(&pipeline);
         self.pipeline = pipeline;
         // The reopened session holds no graph and no overlays.
@@ -571,11 +579,11 @@ impl SpeculativeBuild {
             && closed.is_empty()
             && open
                 .iter()
-                .all(|path| is_broken_json(&self.artifacts, path, &overlays[path]))
+                .all(|path| is_broken_json(path, &overlays[path]))
         {
             for path in &open {
                 match self.applied.get(path) {
-                    Some(older) => overlays.insert(path.clone(), Arc::clone(older)),
+                    Some(older) => overlays.insert(path.clone(), older.clone()),
                     None => overlays.remove(path),
                 };
             }
@@ -587,8 +595,8 @@ impl SpeculativeBuild {
             self.held.contains(path)
                 && self
                     .sources
-                    .saved_text(path)
-                    .is_some_and(|text| is_broken_json(&self.artifacts, path, &text))
+                    .saved_revision(path)
+                    .is_some_and(|text| is_broken_json(path, &text))
         };
         changes.extend(
             self.saved
@@ -602,11 +610,11 @@ impl SpeculativeBuild {
             if self
                 .applied
                 .get(path)
-                .is_none_or(|applied| !Arc::ptr_eq(applied, text))
+                .is_none_or(|applied| !applied.same(text))
             {
                 changes.push(BuildChange::SharedOverlay {
                     path: path.to_path_buf(),
-                    source: Arc::clone(text),
+                    source: text.clone(),
                 });
             }
         }
@@ -676,7 +684,7 @@ impl SpeculativeBuild {
         let broken = self
             .applied
             .iter()
-            .filter(|(path, text)| is_broken_json(&self.artifacts, path, text))
+            .filter(|(path, text)| is_broken_json(path, text))
             .map(|(path, _)| path.clone())
             .collect::<Vec<_>>();
         if broken.is_empty() {
@@ -687,7 +695,7 @@ impl SpeculativeBuild {
             let good = self.good.get(owner);
             changes.push(match good.and_then(|good| good.get(&path)).cloned() {
                 Some(source) => {
-                    self.applied.insert(path.clone(), Arc::clone(&source));
+                    self.applied.insert(path.clone(), source.clone());
                     BuildChange::SharedOverlay {
                         path: path.to_path_buf(),
                         source,
@@ -710,13 +718,16 @@ impl SpeculativeBuild {
 
     /// One speculative prepare of what changed, or of everything the first
     /// time. `ticket` was reserved before any source it reads.
-    async fn run(&mut self, owner: &str, saved: SavedChanges, ticket: u64) {
+    async fn run(&mut self, owner: &str, saved: SavedChanges, ticket: u64, queue: &Mutex<Queue>) {
         if !saved.is_empty() && self.graph == Graph::Failed {
             self.graph = Graph::Cold;
         }
         self.saved.merge(saved);
         salp_std::reset_script_hosts();
-        let mut ready = self.follow_config().await;
+        let mut ready = self.follow_config(queue).await;
+        if self.cancel.load(Ordering::Acquire) {
+            return;
+        }
         // A saved file, such as a plugin, can be what kept it from opening.
         if self.saved.everything
             || self.removed_path_remains().await
@@ -739,7 +750,7 @@ impl SpeculativeBuild {
             Graph::Failed => false,
             Graph::Cold => self.build_saved().await,
         };
-        if !warm {
+        if !warm || self.cancel.load(Ordering::Acquire) {
             return;
         }
         // A saved path that does not read must not block every later run.
@@ -757,21 +768,33 @@ impl SpeculativeBuild {
         self.good.insert(owner.to_owned(), self.applied.clone());
         // An output that may have read any file may have read an older text of
         // one held back, and does not say so.
-        let misses_held = |outputs: &[salp_source::EffectiveOutput]| {
+        let misses_held = |outputs: &salp_source::OutputList| {
             !self.held.is_empty() && outputs.iter().any(|output| output.global)
+        };
+        // Close and publish in the same order, without holding the queue
+        // while the build collects its outputs.
+        let publishing = || {
+            queue.lock().ok().filter(|state| {
+                state.owners.contains(owner) && !self.cancel.load(Ordering::Acquire)
+            })
         };
         if let Some(generation) = self.published_generation(owner) {
             if !misses_held(&self.artifacts.outputs().outputs) {
-                self.artifacts.confirm_outputs(ticket, generation);
+                if let Some(_guard) = publishing() {
+                    self.artifacts.confirm_outputs(ticket, generation);
+                }
             }
             return;
         }
-        let (outputs, documents) = self.session.effective_outputs(
+        let outputs = self.session.effective_outputs(
             salp_std::BuildPipeline::registry(&self.pipeline).has_project_global_hooks(),
         );
         if misses_held(&outputs) {
             return;
         }
+        let Some(_guard) = publishing() else {
+            return;
+        };
         self.artifacts.publish_outputs(
             ticket,
             salp_source::OutputProvenance::Development {
@@ -779,7 +802,6 @@ impl SpeculativeBuild {
                 editor: Some(owner.to_owned()),
             },
             outputs,
-            &documents,
         );
         self.published = Some(owner.to_owned());
     }
@@ -805,8 +827,8 @@ impl<'a, H: Host> CheckBuild<'a, H> {
     async fn run(
         &self,
         config_source: Arc<str>,
-        texts: BTreeMap<PathKey, Arc<str>>,
-    ) -> Result<Vec<salp_source::EffectiveOutput>, HostError> {
+        texts: BTreeMap<PathKey, salp_revision::Revision>,
+    ) -> Result<salp_source::OutputList, HostError> {
         let config = salp_project_config::parse_project_config(&config_source)
             .map_err(salp_project::host_error_from_config)?;
         let held = Arc::new(HeldTexts {
@@ -841,9 +863,11 @@ impl<'a, H: Host> CheckBuild<'a, H> {
                     .prepare_build(&pipeline)
                     .await
                     .map_err(crate::error::build)?;
-                let (outputs, _) = session.effective_outputs(false);
+                let outputs = session.effective_outputs(false);
                 let outputs = match &dash {
-                    Some(dash) => dash.effective_outputs(outputs, |path| held.text(path)),
+                    Some(dash) => dash
+                        .effective_outputs(&outputs, |path| held.text(path))
+                        .into(),
                     None => outputs,
                 };
                 Ok(((), outputs))
@@ -859,13 +883,11 @@ impl<H: Host> salp_lint::ProjectBuilder for CheckBuild<'_, H> {
     fn build<'a>(
         &'a self,
         config: &'a str,
-        texts: &'a BTreeMap<String, Option<Arc<str>>>,
+        texts: &'a BTreeMap<String, Option<salp_revision::Revision>>,
     ) -> salp_lint::BoxFuture<'a, Result<salp_lint::BuildOutputs, HostError>> {
         let texts = texts
             .iter()
-            .filter_map(|(path, text)| {
-                Some((PathKey::from(path.as_str()), Arc::clone(text.as_ref()?)))
-            })
+            .filter_map(|(path, text)| Some((PathKey::from(path.as_str()), text.clone()?)))
             .collect();
         Box::pin(self.run(config.into(), texts))
     }
@@ -875,12 +897,12 @@ impl<H: Host> salp_lint::ProjectBuilder for CheckBuild<'_, H> {
 #[cfg(feature = "lint")]
 struct HeldTexts {
     inner: Arc<dyn ProjectFs>,
-    texts: BTreeMap<PathKey, Arc<str>>,
+    texts: BTreeMap<PathKey, salp_revision::Revision>,
 }
 
 #[cfg(feature = "lint")]
 impl HeldTexts {
-    fn text(&self, path: &Utf8Path) -> Option<Arc<str>> {
+    fn text(&self, path: &Utf8Path) -> Option<salp_revision::Revision> {
         self.texts.get_path(path).cloned()
     }
 
@@ -898,7 +920,11 @@ impl HeldTexts {
 impl ProjectFs for HeldTexts {
     fn read<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<u8>> {
         match self.text(path) {
-            Some(text) => Box::pin(async move { Ok(text.as_bytes().to_vec()) }),
+            Some(text) => Box::pin(async move {
+                let mut bytes = Vec::with_capacity(text.len());
+                text.for_each_chunk(|chunk| bytes.extend_from_slice(chunk.as_bytes()));
+                Ok(bytes)
+            }),
             None => self.inner.read(path),
         }
     }
@@ -912,7 +938,7 @@ impl ProjectFs for HeldTexts {
                 return Ok(Some(held));
             }
             let (bytes, metadata) = self.inner.read_with_metadata(path).await?;
-            Ok(Some((SourceContent::from(bytes).into(), metadata)))
+            Ok(Some((SourceContent::from(bytes), metadata)))
         })
     }
 
@@ -933,7 +959,7 @@ impl ProjectFs for HeldTexts {
                 .read_batch_with_metadata(&rest)
                 .await?
                 .into_iter()
-                .map(|read| read.map(|(bytes, meta)| (SourceContent::from(bytes).into(), meta)));
+                .map(|read| read.map(|(bytes, meta)| (SourceContent::from(bytes), meta)));
             Ok(Some(
                 held.into_iter()
                     .map(|held| match held {
@@ -1013,6 +1039,14 @@ impl ProjectFs for HeldTexts {
         ignored: &'a [&'a str],
     ) -> FsFuture<'a, Vec<Utf8PathBuf>> {
         self.inner.walk_files_filtered(root, ignored)
+    }
+
+    fn walk_files_with_identity<'a>(
+        &'a self,
+        root: &'a Utf8Path,
+        ignored: &'a [&'a str],
+    ) -> FsFuture<'a, salp_fs::Walk> {
+        self.inner.walk_files_with_identity(root, ignored)
     }
 }
 
@@ -1434,7 +1468,6 @@ mod tests {
                 editor: None,
             },
             Vec::new(),
-            &[],
         );
         assert!(project.output().is_none());
         project.request().await;
@@ -1461,15 +1494,44 @@ mod tests {
 
     #[tokio::test]
     async fn an_editor_that_closes_during_its_run_leaves_no_outputs() {
-        let project = Project::open(r#"{"own":0}"#).await;
-        project.speculation.request(OWNER).unwrap();
-        let waits = || !project.speculation.queue.lock().unwrap().waiting.is_empty();
-        while waits() {
-            tokio::task::yield_now().await;
+        struct CloseOnRead(Arc<dyn ProjectFs>, Weak<Speculation>);
+        impl ProjectFs for CloseOnRead {
+            salp_fs::delegate_project_fs!(0; read, write, remove_file, create_dir_all, remove_dir_all, exists, is_dir, read_dir);
+
+            fn read_with_metadata<'a>(
+                &'a self,
+                path: &'a Utf8Path,
+            ) -> salp_fs::FsFuture<'a, (Vec<u8>, salp_fs::FsMetadata)> {
+                let session = self.1.upgrade().unwrap();
+                session.forget(OWNER);
+                session.artifacts.forget_editor(OWNER);
+                self.0.read_with_metadata(path)
+            }
         }
-        project.speculation.forget(OWNER);
-        project.artifacts.forget_editor(OWNER);
-        project.settle().await;
+
+        let project = Project::open(r#"{"own":0}"#).await;
+        let session = Arc::downgrade(&project.speculation);
+        project
+            .speculation
+            .actor
+            .call(move |build| {
+                Box::pin(async move {
+                    build.admitted_fs = Arc::new(CloseOnRead(build.admitted_fs.clone(), session));
+                })
+            })
+            .await
+            .unwrap();
+        let config = Utf8Path::new("config.json");
+        let mut bytes = project.fs.read(config).await.unwrap();
+        bytes.push(b'\n');
+        project.fs.write(config, &bytes).await.unwrap();
+        project.sources.invalidate(config);
+        let revision = project.artifacts.output_revision();
+        project.request().await;
+        assert_eq!(project.artifacts.output_revision(), revision);
+        assert!(project.speculation.cancel.load(Ordering::Acquire));
+        assert_eq!(project.full_builds().await, 0);
+        assert!(project.output().is_none());
         project.speculation.request("other").unwrap();
         project.settle().await;
         assert!(matches!(

@@ -49,6 +49,7 @@ export interface FlowEditorCapabilities {
   toggleSnapping(): void
   toggleKeys(): void
   add(): void
+  addInside(): void
   addEvent(): void
   addGroup(): void
   align(alignment: FlowAlignment): void
@@ -59,6 +60,7 @@ export interface FlowEditorCapabilities {
   copy(): void
   paste(): void
   canEdit(): boolean
+  canAddInside(): boolean
   canAlign(): boolean
   canDelete(): boolean
   hasSelection(): boolean

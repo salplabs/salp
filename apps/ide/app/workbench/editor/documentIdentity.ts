@@ -1,7 +1,8 @@
 /** Normalize separators without conflating case-distinct authored paths.
  * Host adapters must resolve filesystem aliases before returning a path. */
 export function normalizeDocumentPath(path: string): string {
-  return path.replace(/\\/g, '/').replace(/^\.\//, '')
+  const plain = path.includes('\\') ? path.replaceAll('\\', '/') : path
+  return plain.startsWith('./') ? plain.slice(2) : plain
 }
 
 /** Lowercase lookup key for asset caches, Bedrock catalogs, and feature merges. */

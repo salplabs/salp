@@ -34,6 +34,7 @@ While the text has a syntax error, the graph stays as it was and can't be edited
 - A component that can trigger events in several ways asks which one. Where events can go comes from `x-salp-reference` in the schemas, never from names of properties.
 - Components are called what the visual JSON editor calls them: the title from the schema, or else their key in words. **Show JSON keys instead of names** in the toolbar shows the keys, on cards, in lists and in the form. Lists find both.
 - **Double-click** a value, or press `Enter`, to edit it where it is. `Tab` goes to the next one. A double-click on a header opens a form next to the card, which is the [visual JSON editor](../json-form/README.md). It starts with the component, and `Left` or `Up` on its first row goes on to the group around it, up to the whole entity. The pencil in the header of a component opens the same form.
+- **`⌘ Enter`** or `Ctrl+Enter` adds a setting to the selected card or row, as in the visual JSON editor. The form opens with its list of what fits.
 - The **plus** in the header of a frame lists the components it doesn't have yet. The one of an event lists what it can do, such as `sequence` and `randomize`, and then what it can be connected to.
 - **Drag** a component into another group to move it there.
 

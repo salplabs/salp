@@ -171,6 +171,7 @@ describe('Texture Studio resource', () => {
     const { studio, stop } = createRoot(stop => ({
       stop,
       studio: createTextureStudio({
+        isShown: () => true,
         path: () => colorPath,
         context: () =>
           ({
@@ -1074,7 +1075,7 @@ describe('Texture Studio resource', () => {
       readText: async () => source,
       parseTextureSet: async value => textureSetFixture(value),
       publishOverlay: (_path, value) => {
-        overlays.push(value)
+        overlays.push(value.toString())
       },
       saveText,
       readBytes: async () => await bytes(1)

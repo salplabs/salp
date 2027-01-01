@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from '@solidjs/signals'
 import type { ParticlePreviewSettings } from '@salplabs/editor-particle'
 import { Box3, Matrix4, type Object3D } from '@salplabs/scene'
+import { createMissingAssets, missingGeometries } from '~/shared/preview/missingAssets'
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
 import type { StageEntity } from '../../model/featureModelPreview'
 import {
@@ -9,6 +10,7 @@ import {
   placeParticleActor,
   type LocatorTrack
 } from './particleStageScene'
+import { createQuietRevision } from './quietRevision'
 
 /** Slack for effect times that sum up steps. */
 const EPSILON = 1e-6
@@ -57,6 +59,7 @@ export function createParticleStageEntity(options: {
   const { settings } = options
   const loaded = createSignal<Loaded | null>(null)
   const problem = createSignal<string | null>(null)
+  const missing = createMissingAssets()
   let generation = 0
   const release = (entity: Loaded | null) => {
     entity?.shown.object.removeFromParent()
@@ -69,6 +72,7 @@ export function createParticleStageEntity(options: {
     release(untrack(loaded[0]))
     loaded[1](null)
     problem[1](null)
+    missing.clear()
     const context = options.context()
     if (!path) return
     const entities = context?.entities
@@ -91,10 +95,12 @@ export function createParticleStageEntity(options: {
       }
       const [shown, moving] = input
         ? await Promise.all([
-            createStageEntity({ ...input, drawn: true }),
+            createStageEntity({ ...input, drawn: true, onMissing: missing.report }),
             createStageEntity({ ...input, drawn: false })
           ])
         : [null, null]
+      if (token === generation && owner)
+        missing.report('model', [...missingGeometries(owner), ...(shown?.missing ?? [])])
       if (!shown || !moving) {
         shown?.dispose()
         moving?.dispose()
@@ -114,6 +120,15 @@ export function createParticleStageEntity(options: {
   createEffect(
     () => [entityPath(), options.context()] as const,
     ([path]) => void untrack(() => load(path))
+  )
+  // What was missing may be there now, such as in a vanilla release just installed.
+  createEffect(
+    createQuietRevision(options.context),
+    () =>
+      untrack(() => {
+        if (missing.list().length) void load(entityPath())
+      }),
+    { defer: true }
   )
   onCleanup(() => {
     generation++
@@ -161,6 +176,8 @@ export function createParticleStageEntity(options: {
     locator,
     follow,
     problem: problem[0],
+    /** What the entity names and no file has. */
+    missing: missing.list,
     loading: () => !!settings.entity && !loaded[0]() && !problem[0](),
     locators: () => loaded[0]()?.shown.locators ?? [],
     queries: () => loaded[0]()?.shown.queries ?? [],

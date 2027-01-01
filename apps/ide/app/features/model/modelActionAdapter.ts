@@ -4,7 +4,7 @@ import {
   createRuntimeLocalActionGroups,
   markGroupsRequiresEditorFocus
 } from '~/workbench/editor/localActionSources'
-import type { EditorPanelActionState } from '~/workbench/panels/editorPanels'
+import { editorPanelsOf } from '~/workbench/panels/editorPanelLayoutCache'
 import type { ModelResource, ModelResourceState } from './modelEditorResource'
 import { createModelEditorActions, type ModelEditActionState } from './modelActions'
 import { restoreViewportSettings } from './runtime/useModelSelectionState'
@@ -36,7 +36,7 @@ export const modelActionAdapter: EditorActionAdapter<ModelEditActionState> = {
       tool: (view.tool ?? 'select') as ModelEditActionState['tool'],
       panel: (view.sidePanel ?? 'none') as ModelEditActionState['panel'],
       outlinerCollapsed: Boolean(view.outlinerCollapsed ?? false),
-      panels: view.layout as EditorPanelActionState | undefined,
+      panels: editorPanelsOf(viewState),
       snap: Boolean(view.snap ?? false),
       hasSelection: selectionKind !== null,
       canAddToBone:
@@ -60,7 +60,6 @@ export const modelActionAdapter: EditorActionAdapter<ModelEditActionState> = {
       tool: state.tool,
       sidePanel: state.panel,
       outlinerCollapsed: state.outlinerCollapsed,
-      layout: state.panels ?? view.layout,
       snap: state.snap,
       texturePath: state.texturePath,
       cameraView: state.cameraView,

@@ -414,7 +414,6 @@ pub struct StorageEntry {
     /// [`StorageAreaInfo::removable`].
     pub removable: bool,
     /// In use and not removable right now, e.g. a running server version.
-    #[serde(default)]
     pub in_use: bool,
 }
 

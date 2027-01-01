@@ -4,7 +4,7 @@ import {
   parseVanillaResourcePath,
   vanillaResourcePath
 } from '@salplabs/ide-runtime/vanilla-resource'
-import type { VanillaCatalog } from '@salplabs/ide-runtime/protocol'
+import type { VanillaCatalog, VanillaVersion } from '@salplabs/ide-runtime/protocol'
 import { readVanillaFile } from '~/shared/vanillaSource'
 
 export type OpenedFile = {
@@ -26,10 +26,10 @@ export function isOpenedFilePath(path: string): boolean {
 /** Files opened outside a project retain their original host and save destination. */
 export function createOpenedFileStore() {
   const count = createSignal(0)
-  const resourceRevision = createSignal(0)
   const entries = new Map<string, OpenedFile>()
   const paths = new Map<string, string>()
   const vanillaPaths = new Set<string>()
+  const vanillaReleases = new Set<string>()
   /** Paths a tab has shown; registrations still waiting for their first tab are never released. */
   const shown = new Set<string>()
   const owner = {
@@ -70,10 +70,14 @@ export function createOpenedFileStore() {
     count[1](() => entries.size)
   }
   return {
+    /** Whether the files of a release are listed. One revision never gets other files. */
+    hasVanillaCatalog: ({ edition, version, revision }: VanillaVersion) =>
+      vanillaReleases.has(`${edition}:${version}:${revision}`),
     registerVanillaCatalog(catalog: VanillaCatalog) {
+      const { edition, version, revision } = catalog.version
+      vanillaReleases.add(`${edition}:${version}:${revision}`)
       for (const file of catalog.files)
         vanillaPaths.add(vanillaResourcePath(catalog.version, file.path))
-      resourceRevision[1](value => value + 1)
     },
     add,
     /** True for registered loose files only; vanilla resources are not registrations. */
@@ -90,7 +94,6 @@ export function createOpenedFileStore() {
       }
     },
     count,
-    resourceRevision: resourceRevision[0],
     has: (path: string) => entries.has(path) || isVanillaResourcePath(path),
     displayPath: (path: string) => entries.get(path)?.path ?? entries.get(path)?.name ?? path,
     owner,
@@ -106,8 +109,8 @@ export function createOpenedFileStore() {
       paths.clear()
       shown.clear()
       vanillaPaths.clear()
+      vanillaReleases.clear()
       count[1](() => 0)
-      resourceRevision[1](value => value + 1)
     }
   }
 }

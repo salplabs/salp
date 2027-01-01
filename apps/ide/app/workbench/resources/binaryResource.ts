@@ -818,7 +818,7 @@ function createOwnedBinaryResource<T>(
   return resource
 }
 
-function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
+export function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
   if (left.byteLength !== right.byteLength) return false
   for (let index = 0; index < left.byteLength; index++) {
     if (left[index] !== right[index]) return false

@@ -2,6 +2,8 @@ import { render } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { makeImageData } from '@salplabs/asset-source/imageData'
+import { buildResolvedFlipbook } from '@salplabs/editor-texture'
+import { ViewShown } from '@salplabs/ui'
 import { StudioDelta } from '../../../app/features/texture/model/texturePixels'
 import type { TextureMaterialSnapshot } from './contracts'
 import { TextureMaterialPreview } from './TextureMaterialPreview'
@@ -10,6 +12,7 @@ import type { MaterialOrbit } from '../../../app/features/texture/model/textureS
 const pass = vi.hoisted(() => ({ draw: vi.fn(), upload: vi.fn(), dispose: vi.fn() }))
 vi.mock('@salplabs/pyrosome/material', () => ({ openMaterial: async () => pass }))
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.clearAllMocks()
 })
@@ -125,4 +128,55 @@ it('looks from where an earlier preview was left', () => {
   open(left)
   flush()
   expect(orbit).toEqual(left)
+})
+
+it('stands still while hidden, and goes on from the same frame', async () => {
+  const drawn = stubFrames()
+  const strip = makeImageData(2, 4)
+  const entry = { flipbook_texture: 'textures/blocks/test', frames: [1, 0], ticks_per_frame: 4 }
+  const animated = {
+    ...material,
+    images: { color: strip },
+    activeLayer: 'color',
+    layers: ['color'],
+    document: {
+      formatVersion: '1.21.30',
+      layers: { color: { kind: 'reference', value: 'test' } },
+      diagnostics: []
+    },
+    animation: {
+      sourcePath: material.sourcePath,
+      resolved: buildResolvedFlipbook(entry, 2, 4),
+      activeSlot: 0,
+      viewMode: 'single',
+      previewPlaying: false
+    }
+  } as unknown as TextureMaterialSnapshot
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  const [isShown, show] = createSignal(true)
+  const view = render(() => (
+    <ViewShown value={isShown}>
+      <TextureMaterialPreview material={animated} />
+    </ViewShown>
+  ))
+  flush()
+  await vi.waitFor(() => expect(drawn.length).toBeGreaterThan(0))
+  /** Whether a new frame of the texture is to be drawn after some time. */
+  const moves = (time: number) => {
+    while (drawn.length) drawn.pop()!(performance.now())
+    vi.advanceTimersByTime(time)
+    return drawn.length > 0
+  }
+  expect(moves(200)).toBe(true)
+  vi.advanceTimersByTime(150)
+  show(false)
+  flush()
+  expect(moves(1000)).toBe(false)
+  expect(vi.getTimerCount()).toBe(0)
+  show(true)
+  flush()
+  expect(view.getByRole('button', { name: 'Pause material animation' })).toBeTruthy()
+  expect(moves(190)).toBe(false)
+  expect(moves(10)).toBe(true)
+  view.unmount()
 })

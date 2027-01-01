@@ -146,7 +146,7 @@ export async function resolveWebProjectDirectoryHandle(
   project: Pick<ProjectCatalogEntry, 'id' | 'origin' | 'locationKey'>
 ): Promise<FileSystemDirectoryHandle | null> {
   const name = opfsProjectName(project)
-  if (!name) return getDirectoryHandle(project.id)
+  if (!name) return project.origin === 'opfs' ? null : getDirectoryHandle(project.id)
   // A stored handle can outlive a temporary outage, but also a deleted directory.
   const opfsHandle = await resolveOpfsProjectHandle(name).catch(async error => {
     const stored = await getDirectoryHandle(project.id)
@@ -487,24 +487,82 @@ function reconcileCatalog(current: CatalogMeta, baseline: CatalogMeta, scanned: 
   })
 }
 
+/** A saved project whose folder, permission and config were read, and its folder. */
+export type CheckedWebProject = {
+  entry: ProjectCatalogEntry
+  /** Null unless the project can be opened as it is. */
+  handle: FileSystemDirectoryHandle | null
+  /** When the check began. */
+  checkedAt: number
+}
+
 /** Check one saved project without requesting a permission grant or scanning other folders. */
-export async function inspectWebCatalogProject(
+export async function checkWebCatalogProject(
   project: ProjectCatalogEntry
-): Promise<ProjectCatalogEntry> {
+): Promise<CheckedWebProject> {
+  const checkedAt = Date.now()
+  return { ...(await inspectProject(project)), checkedAt }
+}
+
+async function inspectProject(
+  project: ProjectCatalogEntry
+): Promise<Omit<CheckedWebProject, 'checkedAt'>> {
   try {
     const handle = await resolveWebProjectDirectoryHandle(project)
-    if (!handle) return { ...project, permission: 'missing', valid: false, error: 'Handle missing' }
+    if (!handle)
+      return {
+        entry: { ...project, permission: 'missing', valid: false, error: 'Handle missing' },
+        handle: null
+      }
+    // The folder cannot be read without the permission, which then is the answer.
+    const config = directoryHasConfig(handle)
+    void config.catch(() => undefined)
     const permission = permissionFromState(await queryHandlePermission(handle))
-    if (permission !== 'granted') return { ...project, permission }
-    const valid = await directoryHasConfig(handle)
-    return { ...project, permission, valid, error: valid ? undefined : 'Missing config.json' }
+    if (permission !== 'granted') return { entry: { ...project, permission }, handle: null }
+    const valid = await config
+    return {
+      entry: { ...project, permission, valid, error: valid ? undefined : 'Missing config.json' },
+      handle: valid ? handle : null
+    }
   } catch (error) {
     return {
-      ...project,
-      permission: 'unknown',
-      error: error instanceof Error ? error.message : String(error)
+      entry: {
+        ...project,
+        permission: 'unknown',
+        error: error instanceof Error ? error.message : String(error)
+      },
+      handle: null
     }
   }
+}
+
+/** What the page reads about the remembered project before the workbench has loaded. */
+export type WebStartup = {
+  projectId: string
+  catalog: Promise<CatalogMeta>
+  /** Null when the catalog does not list the project any more. */
+  project: Promise<CheckedWebProject | null>
+}
+
+let startup: WebStartup | null = null
+
+/** Read the catalog and check the remembered project once, for everyone who needs them. */
+export function beginWebStartup(projectId: string): WebStartup {
+  const catalog = loadCatalogMeta()
+  const project = catalog.then(({ projects }) => {
+    const entry = projects.find(entry => entry.id === projectId)
+    return entry ? checkWebCatalogProject(entry) : null
+  })
+  // Whoever takes the record reports a catalog that cannot be read.
+  void project.catch(() => undefined)
+  return (startup = { projectId, catalog, project })
+}
+
+/** The first catalog scan takes the record. Everything later reads anew. */
+export function takeWebStartup(): WebStartup | null {
+  const taken = startup
+  startup = null
+  return taken
 }
 
 /** Publish saved metadata before filesystem discovery and permission checks. */
@@ -512,10 +570,12 @@ export async function listWebCatalog(
   options: {
     onMetadata?: (catalog: CatalogMeta) => void | Promise<void>
     signal?: AbortSignal
+    /** The catalog, if it has just been read. */
+    metadata?: Promise<CatalogMeta>
   } = {}
 ): Promise<CatalogMeta> {
   const scan = ++catalogScan
-  const baseline = await loadCatalogMeta()
+  const baseline = await (options.metadata ?? loadCatalogMeta())
   options.signal?.throwIfAborted()
   // A remembered project is verified first; unrelated discovery starts afterward.
   await options.onMetadata?.({
@@ -681,15 +741,13 @@ async function findMatchingCatalogId(
   handle: FileSystemDirectoryHandle,
   origin: ProjectOriginKind,
   libraryId?: string
-): Promise<{ id: string; createdAt: number; locationKey?: string; favorite?: boolean } | null> {
+): Promise<{ id: string; createdAt: number; locationKey: string; favorite?: boolean } | null> {
   const meta = await loadCatalogMeta()
   for (const project of meta.projects) {
     if (project.origin !== origin || (libraryId && project.libraryId !== libraryId)) continue
     // OPFS projects are direct children of projects/. The catalog's display
     // name may change, but a different directory name cannot be this entry.
-    // Keep checking handles for legacy locations and non-OPFS projects.
-    const directory = opfsProjectName(project)
-    if (directory && directory !== handle.name) continue
+    if (origin === 'opfs' && opfsProjectName(project) !== handle.name) continue
     if (await matchesStoredDirectory(project.id, handle)) {
       return {
         id: project.id,
@@ -702,10 +760,25 @@ async function findMatchingCatalogId(
   return null
 }
 
+function requireGranted(permission: PermissionState): void {
+  if (permission !== 'granted') throw new Error('Permission to access this folder was not granted.')
+}
+
 async function requireHandlePermission(handle: FileSystemDirectoryHandle): Promise<void> {
-  if ((await ensureHandlePermission(handle)) !== 'granted') {
-    throw new Error('Permission to access this folder was not granted.')
-  }
+  requireGranted(await ensureHandlePermission(handle))
+}
+
+/** What another tab or the user can take back after the early check. Asks for nothing. */
+async function confirmPickedProject(
+  project: Pick<ProjectCatalogEntry, 'id' | 'origin' | 'locationKey'>,
+  handle: FileSystemDirectoryHandle
+): Promise<void> {
+  const [isListed, permission] = await Promise.all([
+    isCurrentProject(project),
+    queryHandlePermission(handle)
+  ])
+  if (!isListed) throw new Error('Project not found in catalog.')
+  requireGranted(permission)
 }
 
 async function openFromHandle(
@@ -724,11 +797,15 @@ async function openFromHandle(
    * How the project relates to the catalog when the caller already knows:
    * `new` has no entry yet, `existing` reopens one. Otherwise it is matched by handle.
    */
-  catalog?: 'new' | 'existing'
+  catalog?: 'new' | 'existing',
+  /** Permission and config were read at startup. */
+  checked = false
 ): Promise<OpenedProject> {
-  await requireHandlePermission(handle)
-  if (!(await directoryHasConfig(handle))) {
-    throw new Error('Selected folder is not a Salp project (missing config.json).')
+  if (!checked) {
+    await requireHandlePermission(handle)
+    if (!(await directoryHasConfig(handle))) {
+      throw new Error('Selected folder is not a Salp project (missing config.json).')
+    }
   }
 
   const matched = catalog
@@ -744,6 +821,10 @@ async function openFromHandle(
   const locationKey =
     matched?.locationKey ?? (meta.origin === 'fsa-direct' ? `fsa:${id}` : meta.locationKey)
 
+  // Beside the session, so the restore doesn't wait for it. Browser storage is confirmed below.
+  const confirmed =
+    checked && meta.origin !== 'opfs' ? confirmPickedProject(meta, handle) : undefined
+  void confirmed?.catch(() => undefined)
   const session = await openWebProjectSession(handle, { ...options, lazy: true })
   const entry: ProjectCatalogEntry = {
     id,
@@ -760,14 +841,16 @@ async function openFromHandle(
   if (catalog === 'existing') {
     // Config validation and lazy session startup can outlive a deletion
     // and recreation. Never hand a stale session to the editor.
-    if (entry.origin === 'opfs') {
-      try {
-        if (!(await withCatalogLock(PROJECTS_LOCK, () => isCurrentProject(entry), 'shared')))
-          throw new Error('Project not found in catalog.')
-      } catch (error) {
-        await session.dispose().catch(() => {})
-        throw error
-      }
+    try {
+      await confirmed
+      if (
+        entry.origin === 'opfs' &&
+        !(await withCatalogLock(PROJECTS_LOCK, () => isCurrentProject(entry), 'shared'))
+      )
+        throw new Error('Project not found in catalog.')
+    } catch (error) {
+      await session.dispose().catch(() => {})
+      throw error
     }
     // Reopening an existing catalog entry: handle & metadata already live in IDB,
     // so update `lastOpenedAt` in the background instead of stalling activation.
@@ -797,6 +880,7 @@ async function openFromHandle(
     locationKey,
     libraryId: meta.libraryId,
     fs: createHandleFileSystem(handle),
+    directoryHandle: handle,
     session,
     buildMode: (options?.mode as SalpBuildMode | undefined) ?? 'debug'
   }
@@ -846,7 +930,7 @@ async function reserveOpfsProject(name: string, allowSuffix: boolean) {
     const reserved = new Set<string>()
     for (const project of (await loadCatalogMeta()).projects) {
       if (project.origin !== 'opfs') continue
-      const folder = opfsProjectName(project) ?? (await getDirectoryHandle(project.id))?.name
+      const folder = opfsProjectName(project)
       if (folder) reserved.add(folder)
     }
     let directoryName = name
@@ -1045,16 +1129,18 @@ export async function createLibraryProject(
   )
 }
 
+/** `checked` is the project if it was read at startup, for the restore. */
 export async function openCatalogProject(
   projectId: string,
-  options?: BuildOptions
+  options?: BuildOptions,
+  checked?: CheckedWebProject
 ): Promise<OpenedProject> {
-  const meta = await loadCatalogMeta()
-  const entry = meta.projects.find(p => p.id === projectId)
+  const entry =
+    checked?.entry ?? (await loadCatalogMeta()).projects.find(entry => entry.id === projectId)
   if (!entry) {
     throw new Error('Project not found in catalog.')
   }
-  const handle = await resolveWebProjectDirectoryHandle(entry)
+  const handle = checked?.handle ?? (await resolveWebProjectDirectoryHandle(entry))
   if (!handle) {
     throw new Error('Stored folder handle is missing. Re-open the project folder.')
   }
@@ -1070,7 +1156,8 @@ export async function openCatalogProject(
       favorite: entry.favorite
     },
     options,
-    'existing'
+    'existing',
+    !!checked?.handle
   )
 }
 
@@ -1099,7 +1186,7 @@ export async function removeCatalogProject(projectId: string, deleteFiles: boole
           : entry.libraryId &&
             (await (await getDirectoryHandle(entry.libraryId))?.getDirectoryHandle('projects'))
       // OPFS may not support storing handles. Its location uses the actual folder name.
-      const name = opfsProjectName(entry) ?? stored?.name
+      const name = entry.origin === 'opfs' ? opfsProjectName(entry) : stored?.name
       if (!projects || !name || (!stored && entry.origin !== 'opfs'))
         throw new Error('Cannot verify the project folder for deletion.')
       const current = await projects.getDirectoryHandle(name)

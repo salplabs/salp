@@ -12,6 +12,7 @@ use salp_bedrock_catalog::{BedrockCatalog, BedrockCompletionTarget};
 use salp_extension_host::{Candidate, CompletionKind, PathSegment, QuickFixKind, QuickFixRequest};
 use salp_json::{JsonDocument, JsonKind, JsonNode, JsonPathSegment, TransformerComment};
 use serde_json::Value;
+use std::{borrow::Cow, sync::Arc};
 
 pub(super) struct Projected;
 
@@ -189,58 +190,33 @@ impl LanguageFeatures for Projected {
         for kind in kinds {
             match kind {
                 CompletionKind::Property => {
-                    let Ok(properties) =
-                        schema.completion_properties(&path, document.root(), |name| {
-                            query.score(name).is_some()
-                        })
+                    let Ok(mut properties) =
+                        schema.property_matches(&path, document.root(), prefix)
                     else {
                         continue;
                     };
-                    let mut properties = properties
-                        .into_iter()
-                        .filter(|property| !property.do_not_suggest)
-                        .filter_map(|property| Some((query.score(&property.name)?, property)))
-                        .collect::<Vec<_>>();
-                    properties.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+                    properties.sort_by_score();
                     let parent = document.root().and_then(|root| node_at_path(root, &path));
-                    for (_, property) in properties {
-                        let name = &property.name;
-                        if parent.and_then(|node| node.get(name)).is_some() && *name != prefix {
+                    for property in properties.iter() {
+                        let name = property.name();
+                        if parent.and_then(|node| node.get(name)).is_some() && name != prefix {
                             continue;
                         }
                         if entries.len() == limit {
                             incomplete = true;
                             break;
                         }
-                        let starter = property
-                            .default
-                            .clone()
-                            .or_else(|| {
-                                property
-                                    .value_options
-                                    .first()
-                                    .map(|option| option.value.clone())
-                            })
-                            .unwrap_or_else(|| match property.types.first().map(String::as_str) {
-                                Some("object") => serde_json::json!({}),
-                                Some("array") => serde_json::json!([]),
-                                Some("boolean") => Value::Bool(false),
-                                Some("number" | "integer") => serde_json::json!(0),
-                                Some("string") => Value::String(String::new()),
-                                _ => Value::Null,
-                            });
                         let markdown = property
-                            .markdown_description
-                            .as_deref()
-                            .or(property.description.as_deref())
+                            .markdown()
+                            .or_else(|| property.description())
                             .unwrap_or_default();
                         entries.push((
-                            name.clone(),
+                            name.to_owned(),
                             CompletionItemKind::PROPERTY,
-                            property.title.clone(),
+                            property.title().map(str::to_owned),
                             markdown.to_owned(),
                         ));
-                        candidates.push((Some(name.clone()), starter.to_string()));
+                        candidates.push((Some(name.to_owned()), property.starter().into_owned()));
                     }
                 }
                 CompletionKind::Value => {
@@ -515,7 +491,7 @@ pub(crate) fn findings(
     let Some(language) = snapshot.extension_language() else {
         return Vec::new();
     };
-    let rule = language.syntax_rule();
+    let rule: Cow<'static, str> = language.syntax_rule().into();
     let Some(projected) = snapshot.projected() else {
         return snapshot
             .projection_error()
@@ -587,31 +563,35 @@ pub(crate) fn findings(
         .resolve_schema(definition, Some(&context))
         .and_then(|schema| schema.validate_shared(document));
     match validated {
-        Ok(schema_findings) => findings.extend(
-            schema_findings
-                .into_iter()
-                .filter(|finding| projected.projection.issues.is_empty() || finding.span.is_some())
-                .map(|finding| Finding {
-                    severity: match finding.severity {
-                        salp_json::Severity::Error => Severity::Error,
-                        salp_json::Severity::Warning => Severity::Warning,
-                    },
-                    range: finding.span.map_or(0..0, |span| span.range()),
-                    message: finding.message,
-                    help: (!finding.help.is_empty()).then_some(finding.help),
-                    code: Some(format!("salp.schema.{definition}")),
-                    source: Some("salp".into()),
-                    context: FindingContext {
-                        definition: Some(definition.into()),
-                        path: Some(finding.instance_path.clone()),
-                        pointer: Some(finding.instance_path),
-                        subcode: Some(finding.code),
-                        accepts_string: finding.accepts_string,
+        Ok(schema_findings) => {
+            let schema: Arc<str> = definition.into();
+            findings.extend(
+                schema_findings
+                    .into_iter()
+                    .filter(|finding| {
+                        projected.projection.issues.is_empty() || finding.span.is_some()
+                    })
+                    .map(|finding| Finding {
+                        severity: match finding.severity {
+                            salp_json::Severity::Error => Severity::Error,
+                            salp_json::Severity::Warning => Severity::Warning,
+                        },
+                        range: finding.span.map_or(0..0, |span| span.range()),
+                        message: finding.message,
+                        help: (!finding.help.is_empty()).then_some(finding.help.into()),
+                        code: Some("salp.schema".into()),
+                        source: Some("salp".into()),
+                        context: FindingContext {
+                            definition: Some(schema.clone()),
+                            pointer: Some(finding.instance_path),
+                            subcode: Some(finding.code.into()),
+                            accepts_string: finding.accepts_string,
+                            ..Default::default()
+                        },
                         ..Default::default()
-                    },
-                    ..Default::default()
-                }),
-        ),
+                    }),
+            );
+        }
         Err(error) => findings.push(Finding {
             severity: Severity::Warning,
             code: Some("salp.schema.unavailable".into()),

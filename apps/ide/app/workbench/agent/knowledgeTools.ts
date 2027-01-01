@@ -77,9 +77,7 @@ function describeProperty(
   if (lines.length >= MAX_LINES || property.do_not_suggest) return
   const facts: string[] = []
   if (property.types.length) facts.push(property.types.join(' | '))
-  const values = property.value_options.length
-    ? property.value_options.map(option => JSON.stringify(option.value))
-    : property.values.map(value => JSON.stringify(value))
+  const values = property.value_options.map(option => JSON.stringify(option.value))
   if (values.length)
     facts.push(
       `one of ${values.slice(0, MAX_VALUES).join(', ')}${values.length > MAX_VALUES ? ` …+${values.length - MAX_VALUES}` : ''}`

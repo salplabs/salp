@@ -96,7 +96,9 @@ async function fixture(ready = true) {
       binding: { showPane: vi.fn() }
     } satisfies NativePaneAdapterInput
     return {
-      adapter: useNativeSpatialPane(input),
+      adapter: useNativeSpatialPane(input, () => {
+        throw new Error('The adapter only passes this on.')
+      }),
       input,
       select(next: typeof first) {
         selected = next

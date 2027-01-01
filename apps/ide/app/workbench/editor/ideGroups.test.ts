@@ -541,7 +541,8 @@ it('admits immediate command queries while native publication replaces the focus
       groups.restoreLayout(
         [{ id: 'restored-pane', tabIds: [tab.id], activeTabId: tab.id }],
         [tab],
-        'restored-pane'
+        'restored-pane',
+        []
       )
     ).not.toThrow()
     await settledTick()
@@ -601,4 +602,24 @@ it('publishes only when the focused pane, a pin or the active document changes',
   expect(groups.pinTab(tab.id)).toBe(false)
   await settledTick()
   expect(groups.read()).toBe(pinned)
+})
+
+it('publishes the same tabs, groups and documents again until they change', async () => {
+  const groups = new EditorGroupStore()
+  const { tab: first, groupId } = groups.openFileInFocused('a.ts', 'a', { preview: false })
+  const { tab: second } = groups.openFileInFocused('b.ts', 'b', { preview: false })
+  await settledTick()
+  const before = groups.read()
+  groups.setActive(groupId, first.id)
+  await settledTick()
+  const selected = groups.read()
+  expect(selected.groups[0]!.activeTabId).toBe(first.id)
+  expect(selected.tabs).toBe(before.tabs)
+  expect(selected.tabGroups).toBe(before.tabGroups)
+  groups.unpinTab(second.id)
+  await settledTick()
+  const [same, changed] = groups.read().tabs
+  expect(same).toBe(before.tabs[0])
+  expect(changed).not.toBe(before.tabs[1])
+  expect(changed!.preview).toBe(true)
 })

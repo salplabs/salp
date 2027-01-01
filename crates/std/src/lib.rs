@@ -21,7 +21,6 @@ mod transformers;
 mod wasm_hooks;
 
 pub use loaders::LoaderError;
-pub use pack_contents::pack_contents;
 pub use pipeline::BuiltinPipeline;
 pub use plugins::PluginRegistry;
 pub use salp_pipeline::LoadOutput;

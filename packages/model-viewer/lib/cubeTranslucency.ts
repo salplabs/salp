@@ -124,7 +124,8 @@ export function readTexturePixels(texture: Texture): TexturePixels {
         : document.createElement('canvas')
     canvas.width = image.width
     canvas.height = image.height
-    const ctx = canvas.getContext('2d') as
+    // Without it the pixels go to the graphics card and back, which stalls the page for 30 to 140 ms.
+    const ctx = canvas.getContext('2d', { willReadFrequently: true }) as
       | CanvasRenderingContext2D
       | OffscreenCanvasRenderingContext2D
       | null

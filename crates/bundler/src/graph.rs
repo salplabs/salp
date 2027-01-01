@@ -20,6 +20,7 @@ use crate::{
 };
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_fs::ProjectFs;
+use salp_revision::Revision;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
@@ -48,7 +49,7 @@ pub(crate) struct GraphTopology {
     /// shared directly into [`ModuleInput`] without rebuilding on every emit.
     dep_maps: Vec<Arc<BTreeMap<String, Option<usize>>>>,
     /// Files `oxc_resolver` read (`package.json`, `tsconfig.json`).
-    consulted: BTreeSet<Utf8PathBuf>,
+    consulted: BTreeMap<Utf8PathBuf, Arc<[u8]>>,
     /// Every path `oxc_resolver` probed and its observed [`ProbeKind`].
     probed_meta: BTreeMap<Utf8PathBuf, ProbeKind>,
     /// Indices of nodes that contain `import.meta.glob*` calls.
@@ -61,14 +62,31 @@ pub(crate) struct GraphTopology {
     bundled_sources: BTreeSet<Utf8PathBuf>,
 }
 
+/// What bundling found at a path, so a host can tell later whether it would
+/// find the same again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Found<'a> {
+    pub kind: FoundKind,
+    /// Where the path leads when it is or lies behind a link.
+    pub link: Option<&'a Utf8Path>,
+    /// The contents, if the bundle depends on them.
+    pub read: Option<&'a [u8]>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FoundKind {
+    Missing,
+    File,
+    Dir,
+}
+
 #[derive(Debug, Clone)]
 struct NodePayload {
     path: Arc<str>,
-    /// Shared backing of the source text that produced `raw`.
-    /// When `from_host` is true, `Arc::ptr_eq` checks detect unchanged sources
-    /// in O(1); keeping the `Arc<str>` also lets native-ESM bundles lazily
+    /// The source text that produced `raw`. When `from_host` is true it is the
+    /// host's own text, so an unchanged source is found in O(1); keeping it also lets native-ESM bundles lazily
     /// materialize un-hoisted ESM from template-compiled nodes.
-    source_text: Arc<str>,
+    source_text: Revision,
     from_host: bool,
     /// Compiled module before glob expansion.
     raw: Arc<CompiledModule>,
@@ -90,14 +108,21 @@ struct NodeEdges {
     /// Dynamic pattern edges in deterministic order.
     dynamic_edges: Vec<(Arc<str>, Arc<str>)>,
     /// Subtree roots scanned by this node's globs.
-    glob_roots: Vec<Utf8PathBuf>,
+    glob_roots: Vec<chunks::Listing>,
     /// Subtree roots scanned by this node's dynamic imports.
-    dynamic_roots: Vec<Utf8PathBuf>,
+    dynamic_roots: Vec<chunks::Listing>,
     /// Non-config file probes made when resolving this node's dynamic edges.
     dynamic_probes: Vec<Utf8PathBuf>,
 }
 
 impl NodeEdges {
+    fn roots(&self) -> impl Iterator<Item = &Utf8PathBuf> {
+        self.glob_roots
+            .iter()
+            .chain(&self.dynamic_roots)
+            .map(|listing| &listing.root)
+    }
+
     fn all_file_probes(&self) -> impl Iterator<Item = &Utf8PathBuf> {
         self.static_edges
             .iter()
@@ -120,35 +145,35 @@ pub(crate) struct GraphUpdate {
     pub dirty_nodes: Vec<usize>,
 }
 
-/// Read source text as `Arc<str>` with zero copy when already held by the host.
+/// Read source text, without a copy when the host already holds it.
 async fn read_source_shared(
     fs: &dyn ProjectFs,
     path: &Utf8Path,
     entry_bytes: Option<&[u8]>,
     ctx: &BundleContext<'_>,
-) -> Result<(Arc<str>, bool), BundleError> {
-    // Prefer host-owned Arc<str> (zero copy, zero UTF-8 validation, pointer-comparable).
+) -> Result<(Revision, bool), BundleError> {
+    // The host's own text needs no copy and no validation, and is known again.
     if let Some(text) = ctx.source_text(path) {
         return Ok((text, true));
     }
     if let Some(bytes) = entry_bytes {
         let s =
             std::str::from_utf8(bytes).map_err(|e| BundleError::other(format!("{path}: {e}")))?;
-        return Ok((Arc::<str>::from(s), false));
+        return Ok((Revision::from(s), false));
     }
     if let Some(bytes) = ctx.sources.and_then(|sources| sources.bytes(path)) {
         let s =
             std::str::from_utf8(bytes).map_err(|e| BundleError::other(format!("{path}: {e}")))?;
-        return Ok((Arc::<str>::from(s), false));
+        return Ok((Revision::from(s), false));
     }
     let raw = fs.read(path).await?;
     let text = String::from_utf8(raw).map_err(|e| BundleError::other(format!("{path}: {e}")))?;
-    Ok((Arc::<str>::from(text), false))
+    Ok((Revision::from(text), false))
 }
 
 fn compile_modules<'a>(
     compiler: Option<&dyn crate::Compiler>,
-    items: impl ExactSizeIterator<Item = (&'a Utf8Path, &'a Arc<str>, bool)>,
+    items: impl ExactSizeIterator<Item = (&'a Utf8Path, &'a Revision)>,
     external: &BTreeSet<String>,
     options: ModuleOptions,
 ) -> CompiledBatch {
@@ -161,7 +186,7 @@ fn compile_modules<'a>(
             host.compile_batch(&inputs, external, options)
         }
         None => items
-            .map(|(path, source, _)| options.compile(path, source, external).map(Arc::new))
+            .map(|(path, source)| options.compile(path, source, external).map(Arc::new))
             .collect(),
     }
 }
@@ -172,7 +197,7 @@ async fn expand_module_globs(
     raw: &Arc<CompiledModule>,
     external: &BTreeSet<String>,
     ctx: &BundleContext<'_>,
-) -> Result<(Arc<CompiledModule>, Vec<Utf8PathBuf>), BundleError> {
+) -> Result<(Arc<CompiledModule>, Vec<chunks::Listing>), BundleError> {
     if let Some(error) = &raw.glob_error {
         return Err(BundleError::other(format!("{path}: {error}")));
     }
@@ -251,7 +276,7 @@ async fn resolve_dynamic_edges(
 ) -> Result<
     (
         Vec<(Arc<str>, Arc<str>)>,
-        Vec<Utf8PathBuf>,
+        Vec<chunks::Listing>,
         Vec<Utf8PathBuf>,
     ),
     BundleError,
@@ -287,9 +312,6 @@ async fn resolve_dynamic_edges(
         } else {
             chunks::dynamic_root(path, directory)?
         };
-        if dynamic_imports.is_none() {
-            roots.push(root.clone());
-        }
         let mut candidates = match &listed {
             Some(paths) => paths
                 .iter()
@@ -297,7 +319,7 @@ async fn resolve_dynamic_edges(
                 .filter(|path| path.starts_with(&root))
                 .map(Utf8Path::to_owned)
                 .collect(),
-            None => chunks::candidates(fs, &root).await?,
+            None => chunks::candidates(fs, &root, &mut roots).await?,
         };
         if dynamic_imports.is_none() {
             if let Some(compiler) = ctx.compiler {
@@ -350,7 +372,7 @@ async fn resolve_dynamic_edges(
         // ProjectFs only exposes a link's final target. An intermediate
         // link anywhere in the project can redirect a listed source.
         if roots.is_empty() {
-            roots.push(Utf8PathBuf::new());
+            roots.push(chunks::Listing::default());
         }
     }
     if !unlisted.is_empty() {
@@ -372,7 +394,7 @@ async fn build_node(
     let options = ModuleOptions::bundle(ctx.mapped);
     let raw = match ctx.compiler {
         Some(host) => host
-            .compile_batch(&[(path, &source, from_host)], external, options)
+            .compile_batch(&[(path, &source)], external, options)
             .pop()
             .expect("one module")?,
         None => Arc::new(options.compile(path, &source, external)?),
@@ -417,7 +439,7 @@ async fn refresh_node(
     fs: &dyn ProjectFs,
     old_payload: &NodePayload,
     old_edges: &NodeEdges,
-    (source_text, from_host): (Arc<str>, bool),
+    (source_text, from_host): (Revision, bool),
     raw: Arc<CompiledModule>,
     scope: RefreshScope,
     topo: &GraphTopology,
@@ -562,25 +584,60 @@ impl EntryGraph {
         &self.payloads[id].effective
     }
 
+    /// Subfolders per search, or `None` if links prevent reuse by timestamps.
+    pub fn listed_subfolders(&self) -> impl Iterator<Item = Option<&[Utf8PathBuf]>> {
+        let topology = &self.topology;
+        let globs = topology
+            .glob_nodes
+            .iter()
+            .flat_map(move |&id| &topology.edges[id].glob_roots);
+        let dynamic = topology
+            .dynamic_nodes
+            .iter()
+            .flat_map(move |&id| &topology.edges[id].dynamic_roots);
+        globs
+            .chain(dynamic)
+            .map(|listing| listing.subfolders.as_deref())
+    }
+
     /// Every `(path, subtree)` observation owned by this entry graph.
     pub fn observations(&self) -> BTreeSet<(Utf8PathBuf, bool)> {
         let mut obs = BTreeSet::new();
         for (payload, edges) in self.payloads.iter().zip(&self.topology.edges) {
             obs.insert((Utf8PathBuf::from(payload.path.as_ref()), false));
-            for root in &edges.glob_roots {
-                obs.insert((root.clone(), true));
-            }
-            for root in &edges.dynamic_roots {
+            for root in edges.roots() {
                 obs.insert((root.clone(), true));
             }
         }
         for path in self.topology.probed_meta.keys() {
             obs.insert((path.clone(), false));
         }
-        for path in &self.topology.consulted {
+        for path in self.topology.consulted.keys() {
             obs.insert((path.clone(), false));
         }
         obs
+    }
+
+    /// What bundling found at `path`, or `None` if it didn't look there.
+    pub fn found(&self, path: &Utf8Path) -> Option<Found<'_>> {
+        let module = self.find_node(path.as_str());
+        let text = module.map(|id| self.payloads[id].source_text.as_bytes());
+        let read = text.or_else(|| self.topology.consulted.get(path).map(AsRef::as_ref));
+        let (kind, link) = match self.topology.probed_meta.get(path) {
+            Some(ProbeKind::Missing) => (FoundKind::Missing, None),
+            Some(ProbeKind::Dir) => (FoundKind::Dir, None),
+            Some(ProbeKind::Symlink { is_dir, canonical }) => {
+                let kind = if *is_dir {
+                    FoundKind::Dir
+                } else {
+                    FoundKind::File
+                };
+                (kind, Some(canonical.as_path()))
+            }
+            Some(ProbeKind::File) => (FoundKind::File, None),
+            None => (read.map(|_| FoundKind::File)?, None),
+        };
+        Some(Found { kind, link, read })
     }
 
     fn find_node(&self, path: &str) -> Option<usize> {
@@ -650,13 +707,9 @@ impl EntryGraph {
             .collect();
         let compiled = compile_modules(
             compiler,
-            missing.iter().map(|node| {
-                (
-                    Utf8Path::new(node.path.as_ref()),
-                    &node.source_text,
-                    node.from_host,
-                )
-            }),
+            missing
+                .iter()
+                .map(|node| (Utf8Path::new(node.path.as_ref()), &node.source_text)),
             &self.topology.external,
             ModuleOptions::standard(self.topology.mapped),
         );
@@ -796,7 +849,9 @@ impl EntryGraph {
         let mut existence_changed_paths: Vec<Utf8PathBuf> = Vec::new();
 
         for path in changed {
-            if topo.consulted.contains(path) || topo.consulted.iter().any(|c| c.starts_with(path)) {
+            if topo.consulted.contains_key(path)
+                || topo.consulted.keys().any(|c| c.starts_with(path))
+            {
                 config_resolution_dirty = true;
             }
             let current_kind = resolve::probe_kind(fs, path, ctx).await?;
@@ -860,7 +915,7 @@ impl EntryGraph {
                 node_edges
                     .glob_roots
                     .iter()
-                    .any(|root| p.starts_with(root) || root.starts_with(p))
+                    .any(|listing| p.starts_with(&listing.root) || listing.root.starts_with(p))
             }) {
                 dirty_glob_nodes.insert(node_id);
             }
@@ -876,7 +931,7 @@ impl EntryGraph {
                 node_edges
                     .dynamic_roots
                     .iter()
-                    .any(|root| p.starts_with(root) || root.starts_with(p))
+                    .any(|listing| p.starts_with(&listing.root) || listing.root.starts_with(p))
             }) {
                 dirty_dynamic_nodes.insert(node_id);
             }
@@ -892,7 +947,7 @@ impl EntryGraph {
             || !dirty_glob_nodes.is_empty()
             || !dirty_dynamic_nodes.is_empty();
 
-        let mut to_compile: Vec<(usize, Arc<str>, bool)> =
+        let mut to_compile: Vec<(usize, Revision, bool)> =
             Vec::with_capacity(dirty_content_nodes.len());
         for &node_id in &dirty_content_nodes {
             let old = &prev.payloads[node_id];
@@ -909,12 +964,12 @@ impl EntryGraph {
                 };
             // Pointer-equal source text means zero work needed for this node.
             if from_host {
-                if old.from_host && Arc::ptr_eq(&old.source_text, &source) {
+                if old.from_host && old.source_text.same(&source) {
                     continue;
                 }
             } else if node_id == 0 {
                 // When entry came from raw bytes (not host Arc), skip if unchanged.
-                if old.source_text.as_ref() == source.as_ref() {
+                if old.source_text == source {
                     continue;
                 }
             }
@@ -923,15 +978,15 @@ impl EntryGraph {
 
         let compiled_results = compile_modules(
             ctx.compiler,
-            to_compile.iter().map(|(id, source, from_host)| {
+            to_compile.iter().map(|(id, source, _)| {
                 let path = Utf8Path::new(prev.payloads[*id].path.as_ref());
-                (path, source, *from_host)
+                (path, source)
             }),
             &topo.external,
             ModuleOptions::bundle(ctx.mapped),
         );
 
-        let mut recompiled: Vec<(usize, Arc<str>, bool, Arc<CompiledModule>)> =
+        let mut recompiled: Vec<(usize, Revision, bool, Arc<CompiledModule>)> =
             Vec::with_capacity(to_compile.len());
         for ((node_id, source, from_host), compiled) in to_compile.into_iter().zip(compiled_results)
         {
@@ -990,7 +1045,7 @@ impl EntryGraph {
         // Step 4: TOPOLOGY-CHANGED PATH — reuse all clean compiled nodes and clean edges,
         // re-evaluating only dirty/newly-discovered modules and running a fast DFS.
         let mut reusable: BTreeMap<Arc<str>, BuiltNode> = BTreeMap::new();
-        let recompiled_map: BTreeMap<usize, (Arc<str>, bool, Arc<CompiledModule>)> = recompiled
+        let recompiled_map: BTreeMap<usize, (Revision, bool, Arc<CompiledModule>)> = recompiled
             .into_iter()
             .map(|(id, src, fh, raw)| (id, (src, fh, raw)))
             .collect();
@@ -1033,10 +1088,10 @@ impl EntryGraph {
             }
             let (source_text, from_host, raw) = match recompiled_map.get(&node_id) {
                 Some((text, from_host, compiled)) => {
-                    (Arc::clone(text), *from_host, Arc::clone(compiled))
+                    (text.clone(), *from_host, Arc::clone(compiled))
                 }
                 None => (
-                    Arc::clone(&old_payload.source_text),
+                    old_payload.source_text.clone(),
                     old_payload.from_host,
                     Arc::clone(&old_payload.raw),
                 ),
@@ -1161,7 +1216,7 @@ async fn precompile_wavefront(
     let mut wave: Vec<(Arc<str>, bool)> = vec![(entry_key, true)];
 
     while !wave.is_empty() {
-        let mut loaded: Vec<(Arc<str>, Arc<str>, bool)> = Vec::with_capacity(wave.len());
+        let mut loaded: Vec<(Arc<str>, Revision, bool)> = Vec::with_capacity(wave.len());
         for (path_key, is_entry) in std::mem::take(&mut wave) {
             let utf8 = Utf8Path::new(path_key.as_ref());
             let explicit = is_entry.then_some(entry_bytes);
@@ -1174,9 +1229,9 @@ async fn precompile_wavefront(
         }
         let compiled_list = compile_modules(
             Some(compiler),
-            loaded.iter().map(|(path, source, from_host)| {
-                (Utf8Path::new(path.as_ref()), source, *from_host)
-            }),
+            loaded
+                .iter()
+                .map(|(path, source, _)| (Utf8Path::new(path.as_ref()), source)),
             external,
             ModuleOptions::bundle(ctx.mapped),
         );
@@ -1251,7 +1306,7 @@ fn flush_failed_obs(
         for path in resolver.probed().into_keys() {
             compiler.observe(ctx.entry, &path, false);
         }
-        for path in resolver.consulted() {
+        for path in resolver.consulted().into_keys() {
             compiler.observe(ctx.entry, &path, false);
         }
     }
@@ -1268,7 +1323,7 @@ fn finalize_graph(
     mut by_path: Vec<(Arc<str>, usize)>,
     order: Vec<usize>,
     cyclic: bool,
-    consulted: BTreeSet<Utf8PathBuf>,
+    consulted: BTreeMap<Utf8PathBuf, Arc<[u8]>>,
     probed_meta: BTreeMap<Utf8PathBuf, ProbeKind>,
 ) -> EntryGraph {
     by_path.sort_unstable_by(|a, b| a.0.cmp(&b.0));
@@ -1310,7 +1365,7 @@ fn finalize_graph(
         }
         dep_maps.push(Arc::new(deps));
     }
-    imports.extend(consulted.iter().cloned());
+    imports.extend(consulted.keys().cloned());
     imports.remove(Utf8Path::new(entry.as_ref()));
 
     EntryGraph {
@@ -1389,10 +1444,7 @@ async fn assemble_dfs(
             .await?
         }
     };
-    for root in &entry_built.edges.glob_roots {
-        failed_obs.push((root.clone(), true));
-    }
-    for root in &entry_built.edges.dynamic_roots {
+    for root in entry_built.edges.roots() {
         failed_obs.push((root.clone(), true));
     }
     let entry_targets: Vec<Arc<str>> = entry_built
@@ -1440,10 +1492,7 @@ async fn assemble_dfs(
                 build_node(fs, utf8, None, external, dynamic_imports, resolver, ctx).await?
             }
         };
-        for root in &built.edges.glob_roots {
-            failed_obs.push((root.clone(), true));
-        }
-        for root in &built.edges.dynamic_roots {
+        for root in built.edges.roots() {
             failed_obs.push((root.clone(), true));
         }
         let id = payloads.len();

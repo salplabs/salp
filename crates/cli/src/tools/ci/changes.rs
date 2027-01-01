@@ -216,10 +216,6 @@ fn count(
     files: &[ChangedFile],
 ) -> Result<Vec<CiChange>> {
     let catalog = BedrockCatalog::bundled().map_err(|error| miette::miette!("{error}"))?;
-    let categories = catalog
-        .file_feature_views()
-        .map(|(kind, view)| (kind, view.category.as_str()))
-        .collect::<BTreeMap<_, _>>();
     let roots = pack_roots(config);
     let mut kinds = BTreeMap::<&str, CiChange>::new();
     for ChangedFile { change, path, .. } in files {
@@ -237,7 +233,7 @@ fn count(
             };
             catalog
                 .classify_with_content(catalog.classify_pack_path(path, &roots), content)
-                .and_then(|id| categories.get(id).copied())
+                .and_then(|id| catalog.feature_category(id))
                 .unwrap_or("Other pack files")
         } else if path.starts_with("worlds/") {
             "World files"

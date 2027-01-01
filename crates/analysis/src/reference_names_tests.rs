@@ -135,7 +135,7 @@ fn completing_a_key_inserts_a_name_that_exists() {
         };
         let uri = join_workspace_uri(ROOT, PRESET);
         let (items, _) = analysis
-            .shared_completion_items_at(&uri, position, Some(&context), false)
+            .completion_items_at(&uri, position, Some(&context), false)
             .unwrap();
         let item = items.iter().find(|item| item.label == "categories");
         serde_json::to_string(item.unwrap()).unwrap()
@@ -183,7 +183,7 @@ fn typing_on_never_finds_what_fewer_letters_did_not() {
         let uri = join_workspace_uri(ROOT, ENTITY);
         let position = Position::new(0, at as u32);
         let (items, is_incomplete) = analysis
-            .shared_completion_items_at(&uri, position, None, false)
+            .completion_items_at(&uri, position, None, false)
             .unwrap();
         assert!(!is_incomplete, "{components}");
         let labels = items.iter().map(|item| item.label.clone());

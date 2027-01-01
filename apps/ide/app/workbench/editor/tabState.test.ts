@@ -11,19 +11,13 @@ function owned<T>(create: () => T): T {
 }
 
 describe('TabStateStore', () => {
-  it('keeps durable state pending until the editor registers its migration', () => {
+  it('drops pending state from a different version when the editor opens', () => {
     const store = owned(() => new TabStateStore())
-    store.seed({ restored: { version: 1, value: { oldZoom: 2 } } })
-    expect(store.snapshot().restored).toEqual({ version: 1, value: { oldZoom: 2 } })
-    expect(
-      store.getOrCreate('restored', {
-        version: 2,
-        create: () => ({ zoom: 1 }),
-        restore: (value: unknown, version: number) => ({
-          zoom: version === 1 ? (value as { oldZoom: number }).oldZoom : 1
-        })
-      })
-    ).toEqual({ zoom: 2 })
+    store.seed({ restored: { version: 1, value: { zoom: 2 } } })
+    expect(store.getOrCreate('restored', { version: 2, create: () => ({ zoom: 1 }) })).toEqual({
+      zoom: 1
+    })
+    expect(store.snapshot().restored).toEqual({ version: 2, value: { zoom: 1 } })
   })
   it('opens a closed file where its text was left', () => {
     const store = owned(() => new TabStateStore())
@@ -43,20 +37,15 @@ describe('TabStateStore', () => {
     const store = owned(() => new TabStateStore())
     const definition = {
       version: 2,
-      create: () => ({ tool: 'select', zoom: 1 }),
-      serialize: (value: { tool: string; zoom: number }) => value,
-      restore: (value: unknown, version: number) => {
-        const source = value as { tool?: string; zoom?: number }
-        return { tool: source.tool ?? (version === 1 ? 'orbit' : 'select'), zoom: source.zoom ?? 1 }
-      }
+      create: () => ({ tool: 'select', zoom: 1 })
     }
     expect(store.getOrCreate('tab-1', definition)).toEqual({ tool: 'select', zoom: 1 })
     store.set('tab-1', { tool: 'move', zoom: 2 })
     expect(store.serialize('tab-1')).toEqual({ version: 2, value: { tool: 'move', zoom: 2 } })
     const reopened = owned(() => new TabStateStore())
-    reopened.seed({ 'tab-2': { version: 1, value: { zoom: 3 } } })
+    reopened.seed({ 'tab-2': store.serialize('tab-1')! })
     const restored = reopened.getOrCreate('tab-2', definition)
-    expect(restored).toEqual({ tool: 'orbit', zoom: 3 })
+    expect(restored).toEqual({ tool: 'move', zoom: 2 })
   })
   it('removes state and its schema together', () => {
     const store = owned(() => new TabStateStore())

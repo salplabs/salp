@@ -15,9 +15,11 @@ rust-version = "1.101"
 
 [workspace.dependencies]
 # Bump these together. Oxfmt shares Oxc's allocator, parser and AST types.
-oxc = { git = "https://github.com/oxc-project/oxc", rev = "949033f39bff1314a434fd988df05c039f16fd1a", default-features = false }
-oxc_formatter = { git = "https://github.com/oxc-project/oxc", rev = "949033f39bff1314a434fd988df05c039f16fd1a" }
-oxc_formatter_core = { git = "https://github.com/oxc-project/oxc", rev = "949033f39bff1314a434fd988df05c039f16fd1a" }
+# Our fork is Oxc plus the few commits on its `salp` branch. They put code that Salp never
+# runs behind features. CONTRIBUTING.md explains how to move it to a newer Oxc.
+oxc = { git = "https://github.com/salplabs/oxc", rev = "cde570005d8320de4ebd9969a9e345db90cf5ae6", default-features = false }
+oxc_formatter = { git = "https://github.com/salplabs/oxc", rev = "cde570005d8320de4ebd9969a9e345db90cf5ae6", default-features = false }
+oxc_formatter_core = { git = "https://github.com/salplabs/oxc", rev = "cde570005d8320de4ebd9969a9e345db90cf5ae6" }
 
 salp_editor_types = { path = "crates/editor_types" }
 salp_host = { path = "crates/host" }
@@ -25,6 +27,7 @@ salp_image_codec = { path = "crates/image_codec" }
 salp_bundler = { path = "crates/bundler" }
 salp_language_analysis = { path = "crates/language_analysis" }
 smallvec = "1.16.7"
+self_cell = "1.3.0"
 memchr = "2.8.4"
 salp_protocol = { path = "crates/protocol" }
 salp_knowledge = { path = "crates/knowledge" }
@@ -43,6 +46,7 @@ salp_bedrock_bundle = { path = "crates/bedrock_bundle", default-features = false
 salp_bedrock_catalog = { path = "crates/bedrock_catalog" }
 salp_bedrock_formats = { path = "crates/bedrock_formats" }
 salp_bedrock_data = { path = "crates/bedrock_data" }
+salp_zstd = { path = "crates/zstd" }
 salp_analysis = { path = "crates/analysis", default-features = false }
 salp_typescript = { path = "crates/typescript" }
 salp_lsp = { path = "crates/lsp", default-features = false }
@@ -61,10 +65,10 @@ salp_world = { path = "crates/world" }
 salp_bds = { path = "crates/bds" }
 salp_text = { path = "crates/text" }
 salp_syntax = { path = "crates/syntax" }
+salp_revision = { path = "crates/revision" }
 salp_source = { path = "crates/source" }
 
 camino = "1.2.6"
-salsa = "0.29.0"
 globset = "0.4.22"
 icu_normalizer = { version = "=2.3.0", default-features = false, features = ["compiled_data"] }
 ignore = "0.4.35"
@@ -75,9 +79,8 @@ serde_json = { version = "1.0.157", features = ["preserve_order", "raw_value"] }
 sha2 = "0.11.3"
 xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
-# Bedrock bundles: the pure-Rust decoder runs everywhere; only the native
-# bundle compiler links the C encoder, since ruzstd only encodes its fastest level.
-ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
+# Build scripts and the bundle compiler link the C encoder. Hosts decode zstd
+# frames with `salp_zstd`.
 zstd = { version = "0.14.6", default-features = false }
 base64 = "0.23.1"
 thiserror = "2.0.24"
@@ -85,7 +88,7 @@ miette = { version = "7.6.0" }
 tokio = { version = "1.55.0", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "sync"] }
 clap = { version = "4.6.10", features = ["derive", "string"] }
 clap_complete = "4.6.12"
-zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 uuid = { version = "1.30.0", features = ["v4", "js"] }
 notify = "9.0.1"
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
@@ -124,6 +127,20 @@ strip = "symbols"
 # time. Only brotli runs long enough at build time, compressing the frontend.
 [profile.release.package.brotli]
 opt-level = 3
+
+# The command tree and CLI glue ship in the same executable as the LSP.
+# Keep the server, parsers and type checker at the release defaults.
+[profile.release.package.salp_cli]
+opt-level = "z"
+
+# Compiles Salp's data, once per `salp data` command. Its docs say how the
+# compile-only code of the runtime crates ends up in it.
+[profile.release.package.salp_bedrock_bundle]
+opt-level = "z"
+
+# Only used to generate shell completion scripts.
+[profile.release.package.clap_complete]
+opt-level = "z"
 
 # Optimized builds for iterating on performance work, never for shipping.
 # Release's thin LTO, single codegen unit and non-incremental builds make a
@@ -188,10 +205,10 @@ opt-level = 3
 [profile.wasm-release.package.salp_syntax]
 opt-level = 3
 
-[profile.wasm-release.package.ruzstd]
+[profile.wasm-release.package.salp_revision]
 opt-level = 3
 
-[profile.wasm-release.package.salsa]
+[profile.wasm-release.package.salp_zstd]
 opt-level = 3
 
 [profile.wasm-release.package.serde_json]

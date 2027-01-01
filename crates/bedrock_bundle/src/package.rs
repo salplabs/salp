@@ -133,7 +133,7 @@ mod tests {
         checkout::{resource_paths, source_directory},
         BedrockData,
     };
-    use std::sync::{Arc, OnceLock};
+    use std::sync::OnceLock;
 
     const VERSION: &str = "0.0.0-test";
 
@@ -156,8 +156,8 @@ mod tests {
             .iter()
             .filter(|path| path.contains("/studio/"))
             .all(|path| path.starts_with("bedrock/studio/voxel/")));
-        let data = BedrockData::from_versioned_bundle(Arc::from(compiled().bytes.clone()), VERSION)
-            .unwrap();
+        let data =
+            BedrockData::from_versioned_bundle(compiled().bytes.clone().into(), VERSION).unwrap();
         // Sources ship minified, except those a pass's artifacts replace,
         // which ship not at all.
         let mut replaced = 0;

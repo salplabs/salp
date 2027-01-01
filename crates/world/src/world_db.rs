@@ -725,7 +725,7 @@ impl WorldDb {
         response_rx.recv().map_err(|_| world_db_dropped())?
     }
 
-    pub fn get_many(&self, keys: &[Vec<u8>]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+    pub(crate) fn get_many(&self, keys: &[Vec<u8>]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
         let (response_tx, response_rx) = mpsc::channel();
         self.requests
             .send(DbRequest::GetMany {
@@ -837,10 +837,6 @@ impl WorldDb {
         self.preview_cache.get(dimension, x, z)
     }
 
-    pub fn has_cached_preview(&self, dimension: Dimension, x: i32, z: i32) -> bool {
-        self.preview_cache.contains(dimension, x, z)
-    }
-
     pub fn cache_preview(
         &mut self,
         dimension: Dimension,
@@ -858,9 +854,6 @@ impl WorldDb {
         z: i32,
     ) -> Option<Arc<crate::DecodedChunkColumn>> {
         self.decoded_column_cache.get(dimension, x, z)
-    }
-    pub fn has_cached_decoded_column(&self, dimension: Dimension, x: i32, z: i32) -> bool {
-        self.decoded_column_cache.contains(dimension, x, z)
     }
     pub fn cache_decoded_column(
         &mut self,
@@ -882,12 +875,7 @@ impl WorldDb {
             .invalidate_columns(dimension, columns);
     }
 
-    pub fn clear_preview_cache(&mut self) {
-        self.preview_cache.clear();
-        self.decoded_column_cache.clear();
-    }
-
-    pub fn list_sub_chunk_columns_from_index(
+    pub(crate) fn list_sub_chunk_columns_from_index(
         index: &SubChunkIndex,
         dimension: Option<Dimension>,
     ) -> Vec<((i32, i32), u32)> {
@@ -905,7 +893,7 @@ impl WorldDb {
     /// Commit records prepared in a retained editor session. Callers must
     /// derive these bytes through the shared edit engine; this method keeps
     /// the actual world write behind an explicit Save boundary.
-    pub fn commit_staged_records(&mut self, records: &[(Vec<u8>, Vec<u8>)]) -> Result<()> {
+    pub(crate) fn commit_staged_records(&mut self, records: &[(Vec<u8>, Vec<u8>)]) -> Result<()> {
         if records.is_empty() {
             return Ok(());
         }

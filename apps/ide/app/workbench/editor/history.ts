@@ -183,15 +183,16 @@ export function createHistoryController(options: {
   undo: () => void | Promise<void>
   redo: () => void | Promise<void>
 }): HistoryController {
-  const controller = {
+  return {
     undo: options.undo,
-    redo: options.redo
-  } as HistoryController
-  Object.defineProperties(controller, {
-    canUndo: { enumerable: true, get: options.canUndo },
-    canRedo: { enumerable: true, get: options.canRedo }
-  })
-  return controller
+    redo: options.redo,
+    get canUndo() {
+      return options.canUndo()
+    },
+    get canRedo() {
+      return options.canRedo()
+    }
+  }
 }
 
 export function historyControllerFor<T>(resource?: {

@@ -6,7 +6,8 @@ import { inferParticleDuration } from '@salplabs/editor-particle'
 import {
   BEDROCK_MODEL_UNITS_PER_BLOCK,
   parseParticleDocument,
-  type ParticleDocument
+  type ParticleDocument,
+  type ParticleTextureStatus
 } from '@salplabs/particle-renderer/core'
 import { ParticleRuntime } from '@salplabs/particle-renderer'
 import type {
@@ -81,13 +82,12 @@ type Context = {
   cameraQuaternion: StudioCell<[number, number, number, number]>
   frames: FrameLoop | null
   requestFrame: () => void
+  /** Whether something other than playing asked for the next frame. */
+  isFrameRequested: boolean
   resizeObserver: ResizeObserver | null
   canvasHostRef: StudioCell<HTMLElement | null>
   resize: () => void
-  previewStatus: (
-    texture: { state: string; reference?: string; reason?: string; missing?: boolean },
-    linkedPath: string | null
-  ) => string | null
+  showTextureStatus: (texture: ParticleTextureStatus, linkedPath: string | null) => void
 }
 /** Shared particle preview mount algorithms, retaining the controller's single state owner. */
 export function createParticlePreviewMount(bindings: Context) {
@@ -281,9 +281,10 @@ export function createParticlePreviewMount(bindings: Context) {
 
       let disposed = false
       let published = -Infinity
-      bindings.frames = frameLoop((seconds, now) => {
+      bindings.frames = frameLoop((seconds, now, immediate) => {
         if (
           disposed ||
+          bindings.props.isPanelShown?.() === false ||
           !bindings.runtimeSession.isCurrent(generation) ||
           !bindings.runtime() ||
           !bindings.renderer ||
@@ -303,7 +304,10 @@ export function createParticlePreviewMount(bindings: Context) {
         )
           bindings.cameraQuaternion[1]([q.x, q.y, q.z, q.w])
         const runtime = bindings.runtime()!
-        runtime.advance(seconds * bindings.previewSettings().playbackSpeed, bindings.camera)
+        const hasStepped = runtime.advance(
+          seconds * bindings.previewSettings().playbackSpeed,
+          bindings.camera
+        )
         const effect = runtime.effects.values().next().value
         if (effect && bindings.playing[0]()) {
           // A one-shot effect starts over once its last particle is gone.
@@ -325,9 +329,13 @@ export function createParticlePreviewMount(bindings: Context) {
           if (over && repeats && !effect.activeParticleCount && !waiting) bindings.replay()
           else if (effect.finished && !waiting) bindings.playing[1](false)
         }
-        bindings.onFrame(bindings.scene, effect?.elapsedTimeSeconds ?? 0)
-        bindings.renderer.render(bindings.scene, bindings.camera, runtime)
         const moving = gliding || bindings.playing[0]()
+        // Particles move 60 times a second. A faster screen keeps the picture in between.
+        if (hasStepped || gliding || immediate || !moving || bindings.isFrameRequested) {
+          bindings.isFrameRequested = false
+          bindings.onFrame(bindings.scene, effect?.elapsedTimeSeconds ?? 0)
+          bindings.renderer.render(bindings.scene, bindings.camera, runtime)
+        }
         // The readouts are text, which costs more to show than the frame and cannot be read faster.
         if (!moving || now - published >= 100) {
           published = now
@@ -347,7 +355,7 @@ export function createParticlePreviewMount(bindings: Context) {
         bindings.resizeObserver.observe(host)
       }
       bindings.loading[1](false)
-      bindings.status[1](bindings.previewStatus(instance.textureStatus, linkedTexturePath))
+      bindings.showTextureStatus(instance.textureStatus, linkedTexturePath)
       bindings.publishFrame(activeRuntime)
       bindings.requestFrame()
     } catch (err) {

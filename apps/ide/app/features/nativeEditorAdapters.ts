@@ -5,7 +5,7 @@ import { useCanonicalFeaturePane } from '../../solid/runtime/editor/remainders/u
 import { getContext } from '@solidjs/signals'
 import { TexturePreviewKey } from '../workbench/codeEditor/texturePreviewKey'
 import { GitChangesKey } from '../workbench/codeEditor/gitChangesKey'
-import { useScriptDebugger } from '../workbench/debugger/scriptDebugger'
+import { useScriptDebugger } from '../workbench/debugger/debuggerContext'
 import type { NativePaneAdapterInput } from '../../solid/runtime/editor/nativePaneInput'
 import type { NativeEditorContribution } from '../../solid/editor/nativeRegistrations'
 

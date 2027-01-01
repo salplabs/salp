@@ -392,6 +392,7 @@ mod result_tests {
         // Without an index nothing can be missing. Reading the project, even
         // an empty one, must invalidate that formerly unconstrained result.
         assert!(check(context(&[]).without_index()).is_empty());
+        assert!(check(context(&["demo:other"]).without_index()).is_empty());
         assert!(!check(context(&[])).is_empty());
         assert!(!check(context(&["demo:other"])).is_empty());
     }

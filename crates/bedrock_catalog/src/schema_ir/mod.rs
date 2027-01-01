@@ -41,6 +41,7 @@ mod builder;
 pub(crate) mod bundle;
 mod de;
 pub(crate) mod keywords;
+pub(crate) mod menus;
 pub(crate) mod project;
 pub(crate) mod tree;
 
@@ -200,8 +201,14 @@ pub(crate) struct Chunk {
     /// Where each string starts in the string bytes, and where the last ends,
     /// decoded from the stored lengths.
     offsets: Box<[u32]>,
-    /// A chunk of the process's bundle, kept until the process ends.
-    bundled: bool,
+    /// A chunk of the process's bundle, kept until the process ends, with its
+    /// place in the bundle.
+    bundled: Option<u32>,
+    /// The compiled property menus of the nodes here, after the words.
+    menus: std::sync::OnceLock<Option<Box<menus::Table>>>,
+    /// For a projection: the nodes it rebuilt, as words that link to them,
+    /// and what they became. Sorted.
+    rebuilt: Box<[(Word, Word)]>,
 }
 
 impl fmt::Debug for Chunk {
@@ -251,7 +258,9 @@ impl Chunk {
             links: links.into(),
             starts: Box::new([]),
             offsets: Box::new([]),
-            bundled: false,
+            bundled: None,
+            menus: Default::default(),
+            rebuilt: Box::new([]),
         };
         chunk.offsets = chunk.string_offsets()?;
         chunk.check_sections()?;
@@ -266,11 +275,52 @@ impl Chunk {
     /// Whether this is a chunk of the process's bundle, which lives until
     /// the process ends and reads alike in every context.
     pub(crate) fn is_bundled(&self) -> bool {
+        self.bundled.is_some()
+    }
+
+    /// Where the chunk is in the process's bundle.
+    pub(crate) fn bundle_place(&self) -> Option<u32> {
         self.bundled
     }
 
-    pub(crate) fn mark_bundled(&mut self) {
-        self.bundled = true;
+    pub(crate) fn mark_bundled(&mut self, place: u32) {
+        self.bundled = Some(place);
+    }
+
+    pub(crate) fn set_rebuilt(&mut self, mut rebuilt: Vec<(Word, Word)>) {
+        rebuilt.sort_unstable();
+        self.rebuilt = rebuilt.into();
+    }
+
+    /// The node `node` was authored as, if this projection rebuilt it.
+    pub(crate) fn authored<'a>(&'a self, node: Schema<'a>) -> Schema<'a> {
+        let node = node.canonical();
+        if !std::ptr::eq(node.chunk, self) {
+            return node;
+        }
+        self.rebuilt
+            .iter()
+            .find(|(_, to)| *to == node.word)
+            .map_or(node, |(from, _)| self.node(*from).canonical())
+    }
+
+    /// What this projection made of `node`, a node of a chunk it links to.
+    pub(crate) fn projected<'a>(&'a self, node: Schema<'a>) -> Option<Schema<'a>> {
+        let (chunk, at) = node.resolve();
+        let place = self
+            .links
+            .iter()
+            .position(|link| std::ptr::eq(&**link, chunk))?;
+        let from = word(node.tag(), place + 1, at);
+        let found = self.rebuilt.binary_search_by_key(&from, |(from, _)| *from);
+        Some(self.node(self.rebuilt[found.ok()?].1))
+    }
+
+    /// Every string the chunk itself has.
+    #[cfg(any(test, feature = "compile"))]
+    #[inline]
+    pub(crate) fn strings(&self) -> impl Iterator<Item = Schema<'_>> {
+        (0..self.sections.string_count as usize).map(|at| self.node(word(Tag::String, 0, at)))
     }
 
     pub(crate) fn links(&self) -> &[Arc<Chunk>] {
@@ -296,16 +346,6 @@ impl Chunk {
         // SAFETY: `check_sections`, which every decode and load runs,
         // checked the string section is UTF-8 and every offset is a
         // character boundary inside it.
-        unsafe { std::str::from_utf8_unchecked(bytes) }
-    }
-
-    /// Every string of the chunk, concatenated; [`Schema::string_span`]
-    /// says where one lies.
-    #[inline]
-    pub(crate) fn strings(&self) -> &str {
-        let start = self.sections.string_bytes as usize;
-        let bytes = &self.bytes[start..start + self.sections.string_bytes_len as usize];
-        // SAFETY: `load` checked the string section is UTF-8.
         unsafe { std::str::from_utf8_unchecked(bytes) }
     }
 
@@ -660,6 +700,8 @@ impl<'a> Schema<'a> {
     }
 
     /// The chunk that holds this node and the node's position in it.
+    #[cfg(any(test, feature = "compile"))]
+    #[inline]
     pub(crate) fn position(self) -> (&'a Chunk, u32) {
         let (chunk, at) = self.resolve();
         (chunk, at as u32)
@@ -772,16 +814,6 @@ impl<'a> Schema<'a> {
             Tag::Keyword => keywords::keyword_text(index(self.word)),
             _ => None,
         }
-    }
-
-    /// Where a string node's text lies in [`Chunk::strings`] of the chunk
-    /// that holds it, returned with it.
-    pub(crate) fn string_span(self) -> Option<(&'a Chunk, std::ops::Range<u32>)> {
-        if self.tag() != Tag::String {
-            return None;
-        }
-        let (chunk, at) = self.resolve();
-        Some((chunk, chunk.offsets[at]..chunk.offsets[at + 1]))
     }
 
     pub(crate) fn as_number(self) -> Option<Number> {
@@ -1067,6 +1099,17 @@ pub(crate) fn instance_equals<'v, I: salp_json::JsonRead<'v>>(
     }
 }
 
+/// Whether a JSON instance equals one of the literals of an `enum`.
+pub(crate) fn instance_is_one_of<'v, I: salp_json::JsonRead<'v>>(
+    instance: I,
+    values: Array<'_>,
+) -> bool {
+    match instance.as_str() {
+        Some(text) => values.contains_str(text),
+        None => values.iter().any(|value| instance_equals(instance, value)),
+    }
+}
+
 /// An array node's items.
 #[derive(Clone, Copy)]
 pub(crate) struct Array<'a> {
@@ -1118,19 +1161,35 @@ impl<'a> Array<'a> {
     }
 
     fn sorted_position(self, text: &str) -> Option<usize> {
-        let base = self.at + 1 + self.len;
+        let item = self.sorted_index(self.sorted_start(text))?;
+        (self.get(item)?.as_str() == Some(text)).then_some(item)
+    }
+
+    /// The item at `position` in text order, of an array with a sorted index.
+    /// Equal strings keep their authored order.
+    #[inline]
+    pub(crate) fn sorted_index(self, position: usize) -> Option<usize> {
+        debug_assert!(self.sorted);
+        (position < self.len)
+            .then(|| self.chunk.aggregate(self.at + 1 + self.len + position) as usize)
+    }
+
+    /// The first position in text order whose string is not below `text`, of
+    /// an array with a sorted index.
+    pub(crate) fn sorted_start(self, text: &str) -> usize {
         let (mut low, mut high) = (0, self.len);
         while low < high {
             let middle = (low + high) / 2;
-            let item = self.chunk.aggregate(base + middle) as usize;
-            let found = self.get(item)?.as_str()?;
-            match found.cmp(text) {
-                std::cmp::Ordering::Less => low = middle + 1,
-                std::cmp::Ordering::Greater => high = middle,
-                std::cmp::Ordering::Equal => return Some(item),
+            let found = self
+                .sorted_index(middle)
+                .and_then(|item| self.get(item)?.as_str());
+            if found.is_some_and(|found| found < text) {
+                low = middle + 1;
+            } else {
+                high = middle;
             }
         }
-        None
+        low
     }
 
     pub(crate) fn to_vec(self) -> Vec<Value> {
@@ -1294,6 +1353,7 @@ impl<'a> Object<'a> {
     /// [`SORTED_MEMBERS`] of them. A large object of a chunk loaded without
     /// [`Chunk::decode`]'s checks may lack its permutation; it iterates in
     /// authored order.
+    #[cfg(test)]
     pub(crate) fn iter_by_key(self) -> impl Iterator<Item = (&'a str, Schema<'a>)> + 'a {
         let mut order = [0u8; SORTED_MEMBERS];
         let unsorted_large = !self.sorted && self.len > SORTED_MEMBERS;
@@ -1329,6 +1389,8 @@ impl<'a> Object<'a> {
         (0..self.len).map(move |member| self.key_at(member))
     }
 
+    #[cfg(any(test, feature = "compile"))]
+    #[inline]
     pub(crate) fn values(self) -> impl Iterator<Item = Schema<'a>> + Clone {
         (0..self.len).map(move |member| self.value_at(member))
     }

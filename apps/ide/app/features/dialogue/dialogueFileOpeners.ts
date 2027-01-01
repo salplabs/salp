@@ -15,6 +15,7 @@ export const dialogueFileOpeners: readonly FileOpenerDefinition[] = [
     icon: 'i-lucide-messages-square',
     supports: isDialogue,
     opensByDefault: isDialogue,
+    readsText: true,
     open: (request, host) =>
       openSourceDocument(
         host,

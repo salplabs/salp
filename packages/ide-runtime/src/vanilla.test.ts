@@ -26,7 +26,6 @@ const {
   requestInstalledVanillaCatalog,
   downloadVanillaRelease,
   requestVanillaReleases,
-  removeStorage,
   requestStorage,
   requestVanillaCatalog,
   requestVanillaFile,
@@ -43,27 +42,15 @@ const version = {
 } as const
 const catalog = { version, files: [{ path: 'resource_pack/textures/blocks/stone.png', size: 3 }] }
 
-afterEach(async () => {
+afterEach(() => {
   runtime.answer = () => ({ type: 'empty' })
-  await removeStorage('vanilla:reset')
   runtime.native = false
   runtime.requests = []
 })
 
 describe('vanilla packs', () => {
-  it('shares installed revision catalogs across file opening and parallel texture reads', async () => {
+  it('installs a full ZIP using the binary protocol', async () => {
     runtime.answer = () => ({ type: 'catalog', ...catalog })
-    const first = requestInstalledVanillaCatalog(version)
-    expect(requestInstalledVanillaCatalog(version)).toBe(first)
-    await first
-    expect(requestInstalledVanillaCatalog(version)).toBe(first)
-    expect(
-      runtime.requests.filter(request => request.request.type === 'installedCatalog')
-    ).toHaveLength(1)
-  })
-  it('installs a full ZIP using the binary protocol and invalidates resolved catalogs', async () => {
-    runtime.answer = () => ({ type: 'catalog', ...catalog })
-    await requestVanillaCatalog({ version: version.version })
     const contents = new Uint8Array([1, 2, 3])
     await expect(
       requestVanillaInstallArchive(`bedrock-samples-v${version.version}-full.zip`, contents)
@@ -76,20 +63,29 @@ describe('vanilla packs', () => {
         contents
       }
     })
-    await requestVanillaCatalog({ version: version.version })
-    expect(runtime.requests.filter(request => request.request.type === 'catalog')).toHaveLength(2)
   })
 
-  it('resolves catalogs once per edition and version and retries failures', async () => {
+  it('lists the newest installed release each time, also when another window installed it', async () => {
     runtime.answer = () => ({ type: 'catalog', ...catalog })
     await expect(requestVanillaCatalog()).resolves.toEqual(catalog)
-    await expect(requestVanillaCatalog({ edition: 'stable', version: null })).resolves.toEqual(
-      catalog
-    )
-    expect(runtime.requests).toEqual([
-      { domain: 'vanilla', request: { type: 'catalog', edition: 'stable', version: null } }
-    ])
+    const newer = { ...catalog, version: { ...version, version: '1.26.70.1', revision: 'newer' } }
+    runtime.answer = () => ({ type: 'catalog', ...newer })
+    await expect(requestVanillaCatalog()).resolves.toEqual(newer)
+    // Removing it brings the one before back.
+    runtime.answer = () => ({ type: 'catalog', ...catalog })
+    await expect(requestVanillaCatalog()).resolves.toEqual(catalog)
+  })
 
+  it('says that an installed release is gone once it is', async () => {
+    runtime.answer = () => ({ type: 'catalog', ...catalog })
+    await requestInstalledVanillaCatalog(version)
+    runtime.answer = () => {
+      throw new Error('not installed')
+    }
+    await expect(requestInstalledVanillaCatalog(version)).rejects.toThrow('not installed')
+  })
+
+  it('asks for the edition and version it is given and passes failures on', async () => {
     runtime.answer = () => {
       throw new Error('offline')
     }
@@ -100,10 +96,12 @@ describe('vanilla packs', () => {
     await expect(
       requestVanillaCatalog({ edition: 'preview', version: ' 1.26.70.23 ' })
     ).resolves.toEqual(catalog)
-    expect(runtime.requests.at(-1)).toEqual({
-      domain: 'vanilla',
-      request: { type: 'catalog', edition: 'preview', version: '1.26.70.23' }
-    })
+    await requestVanillaCatalog()
+    expect(runtime.requests.map(request => request.request)).toEqual([
+      { type: 'catalog', edition: 'preview', version: '1.26.70.23' },
+      { type: 'catalog', edition: 'preview', version: '1.26.70.23' },
+      { type: 'catalog', edition: 'stable', version: null }
+    ])
   })
 
   it('answers layered queries without a session, raw bytes and cache entries without wire tags', async () => {
@@ -155,16 +153,6 @@ describe('vanilla packs', () => {
       { type: 'list', rootPath: '/projects/demo' },
       { type: 'status', edition: 'stable', version: '1.26.60.5' }
     ])
-  })
-
-  it('forgets resolved catalogs after removing a cache entry', async () => {
-    runtime.answer = () => ({ type: 'catalog', ...catalog })
-    await requestVanillaCatalog({ version: '1.26.60.5' })
-    runtime.answer = () => ({ type: 'empty' })
-    await removeStorage('vanilla:stable_1.26.60.5_15701fa9c13923f12662984c32c124327e40e3d3')
-    runtime.answer = () => ({ type: 'catalog', ...catalog })
-    await requestVanillaCatalog({ version: '1.26.60.5' })
-    expect(runtime.requests.filter(request => request.request.type === 'catalog')).toHaveLength(2)
   })
 })
 

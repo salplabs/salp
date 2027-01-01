@@ -1,87 +1,30 @@
-//! Compiler-owned Script API inputs and pure Oxc queries.
-//! Filesystem discovery stays in the host; these queries never perform I/O.
-use crate::queries::{Db, SourceCapture, SourceFile};
+//! Script API compilation, linking and emission of a build session.
+//! Filesystem discovery stays in the host; nothing here performs I/O.
+use super::script_output::EntryOutput;
+use super::SourceCapture;
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_bundler::{
     Bundle, BundleError, BundleInput, CompiledBatch, CompiledModule, Compiler, EntryGraph,
     FlatLinkCache, LinkedBody, ModuleInput, ModuleOptions, ScopedLinkPlan,
 };
 use salp_fs::{PathKey, PathMapExt, PathSetExt, SharedSource};
-use salsa::Setter;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, salsa::SalsaValue)]
-pub struct ModuleValue(pub Arc<CompiledModule>);
-#[derive(Debug, Clone, PartialEq, Eq, Hash, salsa::SalsaValue)]
-pub struct GraphValue(pub BundleInput);
-#[derive(Debug, Clone, PartialEq, Eq, Hash, salsa::SalsaValue)]
-pub struct BundleValue(pub Bundle);
-#[salsa::input]
-pub struct ScriptModule {
-    pub source: SourceFile,
-    #[returns(ref)]
-    pub external: BTreeSet<String>,
-    pub options: ModuleOptions,
-}
-#[salsa::input]
-pub struct ScriptEntry {
-    #[returns(ref)]
-    pub links: Vec<ScriptLinkModule>,
-    #[returns(ref)]
-    pub chunks: Vec<ScriptChunk>,
-    #[returns(ref)]
-    pub graph: GraphValue,
-}
-#[salsa::tracked]
-pub fn script_module(db: &dyn Db, input: ScriptModule) -> Result<ModuleValue, String> {
-    let source = input.source(db);
-    input
-        .options(db)
-        .compile(
-            Utf8Path::new(source.path(db)),
-            source.content(db),
-            input.external(db),
-        )
-        .map(|compiled| ModuleValue(Arc::new(compiled)))
-        .map_err(|error| error.to_string())
-}
-#[salsa::tracked]
-pub fn script_bundle(db: &dyn Db, entry: ScriptEntry) -> Result<BundleValue, String> {
-    let chunks: BTreeMap<_, _> = entry
-        .chunks(db)
-        .iter()
-        .map(|chunk| (chunk.input(db).0.outputs[0].clone(), *chunk))
-        .collect();
-    let queries = QueryLinker {
-        db,
-        modules: entry
-            .links(db)
-            .iter()
-            .map(|module| (Arc::clone(&module.input(db).0.module.path), *module))
-            .collect(),
-    };
-    salp_bundler::emit_bundle_with_queries(
-        &entry.graph(db).0,
-        &|input| {
-            let key = chunks[&input.outputs[0]];
-            script_chunk(db, key)
-                .clone()
-                .map(|value| value.0)
-                .map_err(BundleError::Message)
-        },
-        &queries,
-    )
-    .map(BundleValue)
-    .map_err(|error| error.to_string())
+/// The last compile of a module for one external set and output form, which
+/// entries that import it share.
+struct Compiled {
+    external: BTreeSet<String>,
+    options: ModuleOptions,
+    source: salp_revision::Revision,
+    module: Arc<CompiledModule>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub(crate) struct ScriptInputs {
-    modules: BTreeMap<PathKey, Vec<(BTreeSet<String>, ModuleOptions, ScriptModule)>>,
-    entries: BTreeMap<PathKey, ScriptEntry>,
-    chunks: BTreeMap<PathKey, ScriptChunk>,
-    links: BTreeMap<(PathKey, Arc<str>), ScriptLinkModule>,
+    modules: BTreeMap<PathKey, Vec<Compiled>>,
+    /// The last bundle of each entry that has no flat link cache.
+    outputs: BTreeMap<PathKey, EntryOutput>,
     ownership: BTreeMap<PathKey, Arc<BTreeSet<PathKey>>>,
     ownership_revision: u64,
     observations: BTreeMap<PathKey, Arc<BTreeSet<(Utf8PathBuf, bool)>>>,
@@ -93,6 +36,17 @@ pub(crate) struct ScriptInputs {
     /// Retained incremental flat-bundle link caches per entry.
     flat_links: BTreeMap<PathKey, Arc<FlatLinkCache>>,
     skip_output: bool,
+}
+
+#[cfg(test)]
+thread_local! {
+    static SUBTREE_COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn overlaps(root: &PathKey, path: &Utf8Path) -> bool {
+    #[cfg(test)]
+    SUBTREE_COMPARISONS.set(SUBTREE_COMPARISONS.get() + 1);
+    path.starts_with(root.as_path()) || root.as_path().starts_with(path)
 }
 
 impl ScriptInputs {
@@ -167,7 +121,7 @@ impl ScriptInputs {
     }
 }
 
-/// Compiler publication state. Query memos survive rollback, while source
+/// Compiler publication state. Compiled modules survive rollback, while source
 /// ownership and retained graphs are restored and old resolution observations
 /// remain retryable.
 #[derive(Clone)]
@@ -179,7 +133,7 @@ pub struct ScriptCheckpoint {
     flat_links: BTreeMap<PathKey, Arc<FlatLinkCache>>,
 }
 impl SourceCapture {
-    pub fn script_checkpoint(&self) -> ScriptCheckpoint {
+    pub(crate) fn script_checkpoint(&self) -> ScriptCheckpoint {
         ScriptCheckpoint {
             ownership: self.scripts.ownership.clone(),
             ownership_revision: self.scripts.ownership_revision,
@@ -188,7 +142,7 @@ impl SourceCapture {
             flat_links: self.scripts.flat_links.clone(),
         }
     }
-    pub fn rollback_scripts(&mut self, checkpoint: ScriptCheckpoint) {
+    pub(crate) fn rollback_scripts(&mut self, checkpoint: ScriptCheckpoint) {
         self.scripts.ownership = checkpoint.ownership;
         self.scripts.ownership_revision = checkpoint.ownership_revision;
         self.scripts.graphs = checkpoint.graphs;
@@ -205,33 +159,34 @@ impl SourceCapture {
     pub fn skip_script_output(&mut self) {
         self.scripts.skip_output = true;
     }
-    pub fn clear_script_ownership(&mut self) {
+    pub(crate) fn clear_script_ownership(&mut self) {
         if !self.scripts.ownership.is_empty() {
             self.scripts.ownership.clear();
             self.scripts.ownership_revision = self.scripts.ownership_revision.wrapping_add(1);
         }
     }
-    pub fn script_ownership_revision(&self) -> u64 {
+    pub(crate) fn script_ownership_revision(&self) -> u64 {
         self.scripts.ownership_revision
     }
-    pub fn script_ownership_snapshot(&self) -> BTreeMap<PathKey, Arc<BTreeSet<PathKey>>> {
+    pub(crate) fn script_ownership_snapshot(&self) -> BTreeMap<PathKey, Arc<BTreeSet<PathKey>>> {
         self.scripts.ownership.clone()
     }
-    pub fn is_script_bundled_source(&self, path: &Utf8Path) -> bool {
+    pub(crate) fn is_script_bundled_source(&self, path: &Utf8Path) -> bool {
         self.scripts
             .ownership
             .values()
             .any(|set| set.contains_path(path))
     }
-    pub fn script_bundled_sources(&self) -> BTreeSet<PathKey> {
+    pub(crate) fn script_bundled_sources(&self) -> BTreeSet<PathKey> {
         self.scripts
             .ownership
             .values()
             .flat_map(|set| set.iter().cloned())
             .collect()
     }
-    /// Keep query identities for reuse, but discard inactive publication traces.
-    pub fn retain_script_entries(&mut self, paths: &BTreeSet<PathKey>) {
+    /// Discard what was kept for entries outside `paths`, and compiled modules
+    /// no retained graph holds.
+    pub(crate) fn retain_script_entries(&mut self, paths: &BTreeSet<PathKey>) {
         let removed: Vec<_> = self
             .scripts
             .observations
@@ -254,13 +209,19 @@ impl SourceCapture {
         self.scripts
             .flat_links
             .retain(|path, _| paths.contains(path));
+        self.scripts.outputs.retain(|path, _| paths.contains(path));
+        self.scripts.modules.retain(|_, compiled| {
+            compiled.retain(|compiled| Arc::strong_count(&compiled.module) > 1);
+            !compiled.is_empty()
+        });
     }
-    pub fn remove_script_entry(&mut self, path: &Utf8Path) {
+    pub(crate) fn remove_script_entry(&mut self, path: &Utf8Path) {
         if self.scripts.ownership.remove_path(path).is_some() {
             self.scripts.ownership_revision = self.scripts.ownership_revision.wrapping_add(1);
         }
         self.scripts.graphs.remove_path(path);
         self.scripts.flat_links.remove_path(path);
+        self.scripts.outputs.remove_path(path);
         let key = PathKey::from(path);
         if let Some(old) = self.scripts.observations.remove(&key) {
             self.scripts.unindex_entry(&key, &old);
@@ -275,6 +236,12 @@ impl SourceCapture {
             .observations
             .iter()
             .map(|(entry, obs)| (entry, obs.as_ref()))
+    }
+
+    /// The modules `entry` bundled last, with every path their imports led to.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn script_graph(&self, entry: &Utf8Path) -> Option<&EntryGraph> {
+        self.scripts.graphs.get_path(entry).map(Arc::as_ref)
     }
 
     /// Whether `changed` affects any script entry (O(log M) via inverted index).
@@ -295,11 +262,11 @@ impl SourceCapture {
         self.scripts
             .observed_subtrees
             .keys()
-            .any(|root| changed.starts_with(root.as_path()) || root.as_path().starts_with(changed))
+            .any(|root| overlaps(root, changed))
     }
 
     /// Entries whose resolution or candidate enumeration observed a changed path.
-    pub fn script_affected_entries(&self, changed: &[Utf8PathBuf]) -> BTreeSet<PathKey> {
+    pub(crate) fn script_affected_entries(&self, changed: &[Utf8PathBuf]) -> BTreeSet<PathKey> {
         let mut affected = BTreeSet::new();
         for path in changed {
             let key = PathKey::from(path.as_path());
@@ -317,7 +284,7 @@ impl SourceCapture {
                 }
             }
             for (root, entries) in &self.scripts.observed_subtrees {
-                if path.starts_with(root.as_path()) || root.as_path().starts_with(path) {
+                if overlaps(root, path) {
                     affected.extend(entries.iter().cloned());
                 }
             }
@@ -325,8 +292,8 @@ impl SourceCapture {
         affected
     }
 }
-/// Borrows the existing authoritative database during asynchronous prepare effects.
-/// Query calls are synchronous; no lock is held across a filesystem await.
+/// Borrows the source store during asynchronous prepare effects.
+/// Compiler calls are synchronous; no lock is held across a filesystem await.
 pub struct ScriptSession<'a> {
     restricted_program: Option<&'a salp_bundler::RestrictedScriptProgram>,
     changed: Option<&'a [Utf8PathBuf]>,
@@ -346,7 +313,7 @@ impl<'a> ScriptSession<'a> {
             pending_flat_links: Mutex::new(BTreeMap::new()),
         }
     }
-    pub fn with_restricted_program(
+    pub(crate) fn with_restricted_program(
         capture: &'a mut SourceCapture,
         program: &'a salp_bundler::RestrictedScriptProgram,
     ) -> Self {
@@ -354,7 +321,7 @@ impl<'a> ScriptSession<'a> {
         session.restricted_program = Some(program);
         session
     }
-    pub fn with_incremental(
+    pub(crate) fn with_incremental(
         capture: &'a mut SourceCapture,
         program: &'a salp_bundler::RestrictedScriptProgram,
         changed: &'a [Utf8PathBuf],
@@ -363,49 +330,41 @@ impl<'a> ScriptSession<'a> {
         session.changed = Some(changed);
         session
     }
-    fn compile_query(
+    fn compile_one(
         &self,
         path: &Utf8Path,
-        source: &Arc<str>,
-        from_host: bool,
+        source: &salp_revision::Revision,
         external: &BTreeSet<String>,
         options: ModuleOptions,
     ) -> Result<Arc<CompiledModule>, BundleError> {
         let mut capture = self.capture.lock().unwrap();
-        let file = if from_host {
-            match capture.file(path.as_str()) {
-                Some(file) if Arc::ptr_eq(file.content(capture.db()), source) => file,
-                _ => capture.retain_source(path.as_str(), source),
-            }
-        } else {
-            capture.retain_source(path.as_str(), source)
-        };
-        let path_key = PathKey::from(path);
-        let module = match capture
+        let compiled = capture
             .scripts
             .modules
-            .get(&path_key)
-            .and_then(|list| {
-                list.iter()
-                    .find(|(ext, mode, _)| ext == external && *mode == options)
-            })
-            .map(|(_, _, input)| *input)
-        {
-            Some(input) => input,
-            None => {
-                let input = ScriptModule::new(capture.db(), file, external.clone(), options);
-                capture.scripts.modules.entry(path_key).or_default().push((
-                    external.clone(),
-                    options,
-                    input,
-                ));
-                input
+            .entry(PathKey::from(path))
+            .or_default();
+        let last = compiled
+            .iter()
+            .position(|last| last.options == options && last.external == *external);
+        if let Some(last) = last {
+            if compiled[last].source == *source {
+                return Ok(Arc::clone(&compiled[last].module));
             }
-        };
-        script_module(capture.db(), module)
-            .clone()
-            .map(|value| value.0)
-            .map_err(BundleError::Message)
+        }
+        let module = Arc::new(options.compile(path, source, external)?);
+        match last {
+            Some(last) => {
+                compiled[last].source = source.clone();
+                compiled[last].module = Arc::clone(&module);
+            }
+            None => compiled.push(Compiled {
+                external: external.clone(),
+                options,
+                source: source.clone(),
+                module: Arc::clone(&module),
+            }),
+        }
+        Ok(module)
     }
     /// On success replace the previous trace. Failed prepares retain both traces,
     /// so creating a previously missing import can recover without a full build.
@@ -425,6 +384,7 @@ impl<'a> ScriptSession<'a> {
         if let Some(flat_update) = pending_flat {
             match flat_update {
                 Some(cache) => {
+                    capture.scripts.outputs.remove(&entry_key);
                     capture.scripts.flat_links.insert(entry_key.clone(), cache);
                 }
                 None => {
@@ -481,6 +441,7 @@ impl<'a> ScriptSession<'a> {
                 }
                 capture.scripts.graphs.remove(&entry_key);
                 capture.scripts.flat_links.remove(&entry_key);
+                capture.scripts.outputs.remove(&entry_key);
                 true
             }
         }
@@ -495,7 +456,7 @@ impl Compiler for ScriptSession<'_> {
     }
     fn compile_batch(
         &self,
-        items: &[(&Utf8Path, &Arc<str>, bool)],
+        items: &[(&Utf8Path, &salp_revision::Revision)],
         external: &BTreeSet<String>,
         options: ModuleOptions,
     ) -> CompiledBatch {
@@ -504,15 +465,13 @@ impl Compiler for ScriptSession<'_> {
             use rayon::prelude::*;
             return items
                 .par_iter()
-                .map(|(path, source, _)| options.compile(path, source, external).map(Arc::new))
+                .map(|(path, source)| options.compile(path, source, external).map(Arc::new))
                 .collect::<Vec<_>>()
                 .into();
         }
         items
             .iter()
-            .map(|(path, source, from_host)| {
-                self.compile_query(path, source, *from_host, external, options)
-            })
+            .map(|(path, source)| self.compile_one(path, source, external, options))
             .collect()
     }
     fn link_many_scoped(
@@ -606,73 +565,12 @@ impl Compiler for ScriptSession<'_> {
     }
     fn emit(&self, graph: &BundleInput) -> Result<Bundle, BundleError> {
         let mut capture = self.capture.lock().unwrap();
-        let chunks = salp_bundler::native_chunk_inputs(graph)
-            .into_iter()
-            .map(|request| {
-                let path = request.outputs[0].clone();
-                let value = ChunkValue(request);
-                match capture.scripts.chunks.get_path(&path).copied() {
-                    Some(input) => {
-                        if *input.input(capture.db()) != value {
-                            input.set_input(capture.db_mut()).to(value);
-                        }
-                        input
-                    }
-                    None => {
-                        let input = ScriptChunk::new(capture.db(), value);
-                        capture.scripts.chunks.insert(PathKey::from(path), input);
-                        input
-                    }
-                }
-            })
-            .collect::<Vec<_>>();
-        let entry_key = PathKey::from(graph.source_entry.as_path());
-        let links = salp_bundler::link_inputs(graph)
-            .into_iter()
-            .map(|request| {
-                let key = (entry_key.clone(), Arc::clone(&request.module.path));
-                let value = NormalizeValue(request);
-                match capture.scripts.links.get(&key).copied() {
-                    Some(input) => {
-                        if *input.input(capture.db()) != value {
-                            input.set_input(capture.db_mut()).to(value);
-                        }
-                        input
-                    }
-                    None => {
-                        let input = ScriptLinkModule::new(capture.db(), value);
-                        capture.scripts.links.insert(key, input);
-                        input
-                    }
-                }
-            })
-            .collect::<Vec<_>>();
-        let entry = match capture.scripts.entries.get(&entry_key).copied() {
-            Some(input) => {
-                if *input.links(capture.db()) != links {
-                    input.set_links(capture.db_mut()).to(links);
-                }
-                if *input.chunks(capture.db()) != chunks {
-                    input.set_chunks(capture.db_mut()).to(chunks);
-                }
-                if input.graph(capture.db()).0 != *graph {
-                    input
-                        .set_graph(capture.db_mut())
-                        .to(GraphValue(graph.clone()));
-                }
-                input
-            }
-            None => {
-                let input =
-                    ScriptEntry::new(capture.db(), links, chunks, GraphValue(graph.clone()));
-                capture.scripts.entries.insert(entry_key, input);
-                input
-            }
-        };
-        script_bundle(capture.db(), entry)
-            .clone()
-            .map(|value| value.0)
-            .map_err(BundleError::Message)
+        capture
+            .scripts
+            .outputs
+            .entry(PathKey::from(graph.source_entry.as_path()))
+            .or_default()
+            .emit(graph)
     }
     fn skips_output(&self) -> bool {
         self.capture.lock().unwrap().scripts.skip_output
@@ -694,192 +592,22 @@ impl Compiler for ScriptSession<'_> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, salsa::SalsaValue)]
-pub struct ChunkValue(pub salp_bundler::ChunkInput);
-#[derive(Debug, Clone, PartialEq, Eq, Hash, salsa::SalsaValue)]
-pub struct ChunkOutput(pub salp_bundler::BundleChunk);
-#[salsa::input]
-pub struct ScriptChunk {
-    #[returns(ref)]
-    pub input: ChunkValue,
-}
-#[salsa::tracked]
-pub fn script_chunk(db: &dyn Db, chunk: ScriptChunk) -> Result<ChunkOutput, String> {
-    salp_bundler::emit_chunk(&chunk.input(db).0)
-        .map(ChunkOutput)
-        .map_err(|error| error.to_string())
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, salsa::SalsaValue)]
-pub struct NormalizeValue(pub salp_bundler::NormalizeInput);
-#[derive(Debug, Clone, PartialEq, Eq, Hash, salsa::SalsaValue)]
-pub struct NormalizedValue(pub salp_bundler::ModuleInput);
-#[derive(Debug, Clone, PartialEq, Eq, Hash, salsa::SalsaValue)]
-pub struct AnalysisValue(pub salp_bundler::ModuleAnalysis);
-#[derive(Debug, Clone, PartialEq, Eq, Hash, salsa::SalsaValue)]
-pub struct LinkedValue(pub salp_bundler::LinkedBody);
-#[derive(Debug, Clone, PartialEq, Eq, Hash, salsa::SalsaValue)]
-pub struct ExternalValue(pub salp_bundler::Externals);
-#[derive(Debug, Clone, PartialEq, Eq, Hash, salsa::SalsaValue)]
-pub struct ScopedPlanValue(pub ScopedLinkPlan);
-#[salsa::input]
-pub struct ScriptLinkModule {
-    #[returns(ref)]
-    pub input: NormalizeValue,
-}
-#[salsa::interned]
-struct ExternalSettings {
-    #[returns(ref)]
-    pub value: ExternalValue,
-}
-#[salsa::interned]
-struct PlanSettings {
-    #[returns(ref)]
-    pub value: ScopedPlanValue,
-}
-#[salsa::tracked]
-fn script_normalize(db: &dyn Db, module: ScriptLinkModule) -> Result<NormalizedValue, String> {
-    use salp_bundler::LinkQueries;
-    salp_bundler::DirectLinkQueries
-        .normalize(&module.input(db).0)
-        .map(NormalizedValue)
-        .map_err(|error| error.to_string())
-}
-#[salsa::tracked]
-fn script_interface(
-    db: &dyn Db,
-    module: ScriptLinkModule,
-    settings: ExternalSettings<'_>,
-) -> Result<AnalysisValue, String> {
-    use salp_bundler::LinkQueries;
-    let normalized = script_normalize(db, module)
-        .as_ref()
-        .map_err(Clone::clone)?;
-    let input = &module.input(db).0;
-    salp_bundler::DirectLinkQueries
-        .analyze(
-            &normalized.0,
-            input.id,
-            &input.prefix,
-            &settings.value(db).0,
-        )
-        .map(AnalysisValue)
-        .map_err(|error| error.to_string())
-}
-#[salsa::tracked]
-fn script_link_body(
-    db: &dyn Db,
-    module: ScriptLinkModule,
-    settings: PlanSettings<'_>,
-) -> Result<LinkedValue, String> {
-    let input = &module.input(db).0;
-    let normalized = if input.module.has_default_export {
-        script_normalize(db, module)
-            .as_ref()
-            .map_err(Clone::clone)?
-            .0
-            .clone()
-    } else {
-        input.module.clone()
-    };
-    salp_bundler::link_module_scoped(&normalized, input.id, &input.prefix, &settings.value(db).0)
-        .map(LinkedValue)
-        .map_err(|error| error.to_string())
-}
-struct QueryLinker<'a> {
-    db: &'a dyn Db,
-    modules: BTreeMap<Arc<str>, ScriptLinkModule>,
-}
-impl salp_bundler::LinkQueries for QueryLinker<'_> {
-    fn normalize(
-        &self,
-        input: &salp_bundler::NormalizeInput,
-    ) -> Result<salp_bundler::ModuleInput, BundleError> {
-        script_normalize(self.db, self.modules[&input.module.path])
-            .clone()
-            .map(|value| value.0)
-            .map_err(BundleError::Message)
-    }
-    fn analyze(
-        &self,
-        module: &salp_bundler::ModuleInput,
-        _id: usize,
-        _prefix: &str,
-        externals: &salp_bundler::Externals,
-    ) -> Result<salp_bundler::ModuleAnalysis, BundleError> {
-        let settings = ExternalSettings::new(self.db, ExternalValue(externals.clone()));
-        script_interface(self.db, self.modules[&module.path], settings)
-            .clone()
-            .map(|value| value.0)
-            .map_err(BundleError::Message)
-    }
-    fn link(
-        &self,
-        module: &salp_bundler::ModuleInput,
-        _id: usize,
-        _prefix: &str,
-        plan: &salp_bundler::LinkPlan,
-    ) -> Result<salp_bundler::LinkedBody, BundleError> {
-        // A body only consumes surfaces named by its own dependency edges.
-        // Store sparse `(id -> Arc<Surface>)` so cost is O(degree), not O(N).
-        let surfaces = module
-            .dependencies
-            .values()
-            .flatten()
-            .copied()
-            .map(|id| (id, Arc::clone(&plan.surfaces[id])))
-            .collect();
-        let externals = plan
-            .externals
-            .iter()
-            .filter(|((source, _), _)| module.dependencies.get(source).is_some_and(Option::is_none))
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect();
-        let scoped = ScopedLinkPlan {
-            surfaces,
-            externals,
-        };
-        let settings = PlanSettings::new(self.db, ScopedPlanValue(scoped));
-        script_link_body(self.db, self.modules[&module.path], settings)
-            .clone()
-            .map(|value| value.0)
-            .map_err(BundleError::Message)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc,
-    };
-
-    fn capture_with_counter() -> (SourceCapture, Arc<AtomicUsize>) {
-        let executions = Arc::new(AtomicUsize::new(0));
-        let counter = executions.clone();
-        let db = crate::queries::SalpDatabase::with_events(Box::new(move |event| {
-            if matches!(event.kind, salsa::EventKind::WillExecute { .. }) {
-                counter.fetch_add(1, Ordering::Relaxed);
-            }
-        }));
-        (SourceCapture::with_database(db), executions)
-    }
-
+    use salp_revision::Revision;
     #[test]
-    fn module_queries_and_parallel_batches_only_generate_requested_maps() {
-        let (mut capture, _) = capture_with_counter();
+    fn single_and_parallel_compiles_only_generate_requested_maps() {
+        let mut capture = SourceCapture::new();
         let session = ScriptSession::new(&mut capture);
         let items = [
             (
                 Utf8Path::new("a.ts"),
-                &Arc::from("export const x: number = 1;"),
-                false,
+                &Revision::from("export const x: number = 1;"),
             ),
             (
                 Utf8Path::new("b.ts"),
-                &Arc::from("export const y: number = 2;"),
-                false,
+                &Revision::from("export const y: number = 2;"),
             ),
         ];
         let external = BTreeSet::new();
@@ -894,7 +622,7 @@ mod tests {
                     if batch.len() == 1 {
                         assert!(!results.spilled());
                     }
-                    for ((path, source, _), result) in batch.iter().zip(results) {
+                    for ((path, source), result) in batch.iter().zip(results) {
                         let module = result.unwrap();
                         assert_eq!(module.map.is_empty(), !mapped);
                         assert_eq!(*module, options.compile(path, source, &external).unwrap());
@@ -913,7 +641,7 @@ mod tests {
             source_map: SourceMapMode::Off,
             ..Default::default()
         };
-        let (mut capture, _) = capture_with_counter();
+        let mut capture = SourceCapture::new();
         for name in ["a", "b", "missing"] {
             let source = format!("import {{ {name} as x }} from './dep'; export const value = x;");
             capture.set_disk_sources(BTreeMap::from([(
@@ -949,7 +677,7 @@ mod tests {
             "export { value } from './dep';",
             "export const load = () => import('./dep');",
         ] {
-            let (mut capture, _) = capture_with_counter();
+            let mut capture = SourceCapture::new();
             let mut session = ScriptSession::new(&mut capture);
             session.changed = Some(&[]);
             for source_map in [
@@ -981,183 +709,195 @@ mod tests {
         }
     }
 
-    fn compile(session: &ScriptSession<'_>, path: &str, source: &str) -> CompiledModule {
-        let items = [(Utf8Path::new(path), &Arc::from(source), false)];
+    fn compile(session: &ScriptSession<'_>, path: &str, source: &str) -> Arc<CompiledModule> {
+        let items = [(Utf8Path::new(path), &Revision::from(source))];
         let mut results =
             session.compile_batch(&items, &BTreeSet::new(), ModuleOptions::standard(true));
-        Arc::unwrap_or_clone(results.pop().unwrap().unwrap())
+        results.pop().unwrap().unwrap()
     }
 
     #[test]
-    fn module_queries_reuse_identities_and_only_recompile_changed_sources() {
-        let (mut capture, executions) = capture_with_counter();
+    fn unchanged_modules_share_one_compile_and_edits_replace_only_their_own() {
+        let mut capture = SourceCapture::new();
         let session = ScriptSession::new(&mut capture);
-        let a = "BP/a.ts";
-        let b = "node_modules/demo/index.js";
-        compile(&session, a, "export const a: number = 1;");
-        compile(&session, b, "export const b = 2;");
-        assert_eq!(executions.swap(0, Ordering::Relaxed), 2);
-        compile(&session, a, "export const a: number = 1;");
-        compile(&session, b, "export const b = 2;");
-        assert_eq!(executions.swap(0, Ordering::Relaxed), 0);
-        compile(&session, b, "export const b = 3;");
-        compile(&session, a, "export const a: number = 1;");
-        assert_eq!(executions.swap(0, Ordering::Relaxed), 1);
+        let (a, b) = ("BP/a.ts", "node_modules/demo/index.js");
+        let first_a = compile(&session, a, "export const a: number = 1;");
+        let first_b = compile(&session, b, "export const b = 2;");
+        assert!(Arc::ptr_eq(
+            &first_a,
+            &compile(&session, a, "export const a: number = 1;")
+        ));
+        let next_b = compile(&session, b, "export const b = 3;");
+        assert!(next_b.code.contains('3') && first_b.code.contains('2'));
+        assert!(Arc::ptr_eq(
+            &first_a,
+            &compile(&session, a, "export const a: number = 1;")
+        ));
+        // The same text in another form, or with other externals, is another module.
+        let source = Revision::from("export const b = 3;");
+        let items = [(Utf8Path::new(b), &source)];
+        let external = BTreeSet::from(["x".to_owned()]);
+        for (external, options) in [
+            (&BTreeSet::new(), ModuleOptions::standard(false)),
+            (&external, ModuleOptions::standard(true)),
+        ] {
+            let other = session.compile_batch(&items, external, options);
+            assert!(!Arc::ptr_eq(&next_b, other[0].as_ref().unwrap()));
+        }
+        // A module that failed compiles once its source is fixed.
+        let broken = Revision::from("export const =");
+        let items = [(Utf8Path::new(a), &broken)];
+        let failed = session.compile_batch(&items, &BTreeSet::new(), ModuleOptions::standard(true));
+        assert!(failed[0].is_err());
+        assert!(compile(&session, a, "export const a = 4;")
+            .code
+            .contains('4'));
         drop(session);
-        // A pack-inventory resync must not discard npm query identities.
-        capture.set_disk_sources(std::collections::BTreeMap::from([(
-            PathKey::from("BP/a.ts"),
+        // A pack-inventory resync keeps modules outside the inventory.
+        capture.set_disk_sources(BTreeMap::from([(
+            PathKey::from(a),
             "export const a: number = 1;".into(),
         )]));
         let session = ScriptSession::new(&mut capture);
-        compile(&session, b, "export const b = 3;");
-        assert_eq!(executions.load(Ordering::Relaxed), 0);
+        assert!(Arc::ptr_eq(
+            &next_b,
+            &compile(&session, b, "export const b = 3;")
+        ));
+        drop(session);
+        // Nothing else holds the other modules, so a full build lets them go.
+        capture.retain_script_entries(&BTreeSet::new());
+        let kept: Vec<_> = capture.scripts.modules.keys().cloned().collect();
+        assert_eq!(kept, [PathKey::from(b)]);
     }
 
-    #[test]
-    fn native_chunks_reuse_peer_emission_when_only_one_body_changes() {
-        let (mut capture, executions) = capture_with_counter();
-        let session = ScriptSession::new(&mut capture);
-        let paths = ["BP/scripts/main.ts", "BP/scripts/a.ts", "BP/scripts/b.ts"];
-        let sources = [
-            "export const load = () => import('./a.js');",
-            "export const a = 1;",
-            "export const b = 2;",
-        ];
-        let compiled = paths
-            .iter()
-            .zip(sources)
-            .map(|(path, source)| compile(&session, path, source))
-            .collect::<Vec<_>>();
-        let mut graph = BundleInput {
-            modules: paths
-                .iter()
-                .zip(compiled)
-                .map(|(path, compiled)| salp_bundler::ModuleInput {
-                    path: Arc::from(*path),
-                    computed: compiled.computed,
-                    has_default_export: compiled.has_default_export,
-                    code: compiled.code,
-                    map: compiled.map,
-                    exports: compiled.exports,
-                    link_template: compiled.link_template,
-                    dependencies: Arc::new(BTreeMap::new()),
-                })
-                .collect(),
-            order: vec![1, 2, 0],
-            cyclic: false,
-            native: true,
-            imports: BTreeSet::new(),
-            entry: 0,
-            source_entry: paths[0].into(),
-            options: Default::default(),
-        };
-        Arc::make_mut(&mut graph.modules[0].dependencies).insert("./a.js".into(), Some(1));
-        session.emit(&graph).unwrap();
-        // Three compiles, three link bodies (normalize + analyze skipped via
-        // pre-scanned ExportSummary), one entry, and three chunk emissions.
-        assert_eq!(executions.swap(0, Ordering::Relaxed), 10);
-        session.emit(&graph).unwrap();
-        assert_eq!(executions.swap(0, Ordering::Relaxed), 0);
-        let changed = compile(&session, paths[1], "export const a = 42;");
-        graph.modules[1].code = changed.code;
-        graph.modules[1].map = changed.map;
-        graph.modules[1].exports = changed.exports;
-        session.emit(&graph).unwrap();
-        // One compile, one entry, only the changed module's link body and chunk emission.
-        assert_eq!(executions.swap(0, Ordering::Relaxed), 4);
-        // Changing an unrelated export signature must not parse peer bodies.
-        let changed = compile(&session, paths[2], "export const renamed = 2;");
-        graph.modules[2].code = changed.code;
-        graph.modules[2].map = changed.map;
-        graph.modules[2].exports = changed.exports;
-        session.emit(&graph).unwrap();
-        assert_eq!(executions.swap(0, Ordering::Relaxed), 4);
-        // Inserting a peer before existing modules changes traversal IDs, but
-        // local chunk routing must preserve every unchanged emission memo.
-        let extra = compile(&session, "BP/scripts/extra.ts", "export const extra = 3;");
-        graph.modules.insert(
-            1,
-            salp_bundler::ModuleInput {
-                path: Arc::from("BP/scripts/extra.ts"),
-                code: extra.code,
-                map: extra.map,
-                exports: extra.exports,
-                link_template: extra.link_template,
-                has_default_export: extra.has_default_export,
-                dependencies: Arc::new(BTreeMap::new()),
-                computed: extra.computed,
-            },
+    #[tokio::test]
+    async fn native_edits_keep_peer_chunks_and_flat_output_drops_them() {
+        use salp_bundler::{bundle, bundle_with_compiler, BundleOptions};
+        let (entry, a, b) = (
+            Utf8Path::new("main.ts"),
+            Utf8Path::new("a.ts"),
+            Utf8Path::new("b.ts"),
         );
-        Arc::make_mut(&mut graph.modules[0].dependencies).insert("./a.js".into(), Some(2));
-        graph.order = vec![1, 2, 3, 0];
-        session.emit(&graph).unwrap();
-        // Only the new module's compile + chunk + renumbered link bodies + entry run;
-        // unchanged peers keep their chunk emission memos.
-        assert_eq!(executions.load(Ordering::Relaxed), 7);
+        let native = "import { b } from './b'; export const load = () => import('./a'); b;";
+        let flat = "import { a } from './a'; import { b } from './b'; export const sum = a + b;";
+        let options = BundleOptions::default();
+        // Written into the retained chunks, so only a reused chunk can carry it.
+        let mark = "/* kept */";
+        let mut capture = SourceCapture::new();
+        for (main, a_source, changed, is_native, kept) in [
+            (native, "export const a = 1;", vec![], true, vec![]),
+            (
+                native,
+                "export const a = 42;",
+                vec![a.to_owned()],
+                true,
+                vec![b],
+            ),
+            (
+                flat,
+                "export const a = 42;",
+                vec![entry.to_owned()],
+                false,
+                vec![],
+            ),
+        ] {
+            let fs = salp_fs::MemFs::with_files([
+                (entry.as_str(), main),
+                (a.as_str(), a_source),
+                (b.as_str(), "export const b = 2;"),
+            ]);
+            let mut session = ScriptSession::new(&mut capture);
+            session.changed = Some(&changed);
+            let bytes = main.as_bytes();
+            let mut actual =
+                bundle_with_compiler(&fs, entry, bytes, &options, None, Some(&session))
+                    .await
+                    .unwrap();
+            session.finish(entry);
+            drop(session);
+            let mut marked = Vec::new();
+            for chunk in actual.chunks.values_mut() {
+                if let Some(code) = chunk.code.strip_suffix(mark) {
+                    chunk.code = code.to_owned();
+                    // Chunk names are hashes; the map names the module.
+                    let map = chunk.map.as_deref().unwrap();
+                    marked.extend(
+                        [entry, a, b]
+                            .into_iter()
+                            .filter(|p| map.contains(p.as_str())),
+                    );
+                }
+            }
+            assert_eq!(marked, kept);
+            let cold = bundle(&fs, entry, bytes, &options, None).await.unwrap();
+            assert_eq!(actual, cold);
+            assert_eq!(!actual.chunks.is_empty(), is_native);
+            let key = PathKey::from(entry);
+            assert_eq!(capture.scripts.outputs.contains_key(&key), is_native);
+            assert_eq!(capture.scripts.flat_links.contains_key(&key), !is_native);
+            if let Some(output) = capture.scripts.outputs.get_mut(&key) {
+                for path in [a, b] {
+                    let code = output.chunk_code_mut(path.as_str()).unwrap();
+                    if !code.ends_with(mark) {
+                        code.push_str(mark);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
-    fn flat_linking_reuses_peers_but_revalidates_changed_exports() {
-        let (mut capture, executions) = capture_with_counter();
+    fn an_entry_without_a_bundle_keeps_no_output() {
+        let mut capture = SourceCapture::new();
+        let entry = Utf8Path::new("BP/main.ts");
+        for remove in [true, false] {
+            capture
+                .scripts
+                .outputs
+                .insert(PathKey::from(entry), EntryOutput::default());
+            if remove {
+                capture.remove_script_entry(entry);
+            } else {
+                capture.retain_script_entries(&BTreeSet::new());
+            }
+            assert!(capture.scripts.outputs.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn glob_events_compare_only_the_root_of_a_walk() {
+        let fs = salp_fs::MemFs::with_files(
+            (0..64).map(|i| (format!("BP/features/{i}/readme.txt"), "")),
+        );
+        let entry = Utf8Path::new("BP/main.ts");
+        let mut capture = SourceCapture::new();
         let session = ScriptSession::new(&mut capture);
-        let paths = ["BP/main.ts", "BP/leaf.ts"];
-        let sources = [
-            "import {value} from './leaf.js'; export const check = () => value;",
-            "export const value = 1;",
-        ];
-        let modules = paths
+        salp_bundler::bundle_with_compiler(
+            &fs,
+            entry,
+            br#"console.log(import.meta.globEager("./features/**/*.ts"));"#,
+            &Default::default(),
+            None,
+            Some(&session),
+        )
+        .await
+        .unwrap();
+        session.finish(entry);
+        drop(session);
+
+        let changes = (0..128)
+            .map(|i| Utf8PathBuf::from(format!("BP/elsewhere/{i}.ts")))
+            .collect::<Vec<_>>();
+        SUBTREE_COMPARISONS.set(0);
+        assert!(changes
             .iter()
-            .zip(sources)
-            .map(|(path, source)| {
-                let compiled = compile(&session, path, source);
-                salp_bundler::ModuleInput {
-                    path: Arc::from(*path),
-                    code: compiled.code,
-                    map: compiled.map,
-                    exports: compiled.exports,
-                    link_template: compiled.link_template,
-                    has_default_export: compiled.has_default_export,
-                    computed: compiled.computed,
-                    dependencies: Arc::new(BTreeMap::new()),
-                }
-            })
-            .collect();
-        let mut graph = BundleInput {
-            modules,
-            order: vec![1, 0],
-            cyclic: false,
-            native: false,
-            imports: BTreeSet::new(),
-            entry: 0,
-            source_entry: paths[0].into(),
-            options: Default::default(),
-        };
-        Arc::make_mut(&mut graph.modules[0].dependencies).insert("./leaf.js".into(), Some(1));
-        session.emit(&graph).unwrap();
-        // 2 compiles + 2 link bodies + 1 entry (normalize/analyze skipped via ExportSummary).
-        assert_eq!(executions.swap(0, Ordering::Relaxed), 5);
-        let changed = compile(&session, paths[1], "export const value = 2;");
-        graph.modules[1].code = changed.code;
-        graph.modules[1].map = changed.map;
-        graph.modules[1].exports = changed.exports;
-        assert!(session.emit(&graph).unwrap().code.contains("2"));
-        // Compile + entry + link body for the changed leaf only; importer retains its memo.
-        assert_eq!(executions.swap(0, Ordering::Relaxed), 3);
-        let changed = compile(&session, paths[1], "export const other = 3;");
-        graph.modules[1].code = changed.code;
-        graph.modules[1].map = changed.map;
-        graph.modules[1].exports = changed.exports;
-        assert!(session
-            .emit(&graph)
-            .unwrap_err()
-            .to_string()
-            .contains("does not export `value`"));
-        let changed = compile(&session, paths[1], "export const value = 4;");
-        graph.modules[1].code = changed.code;
-        graph.modules[1].map = changed.map;
-        graph.modules[1].exports = changed.exports;
-        assert!(session.emit(&graph).unwrap().code.contains("4"));
+            .all(|path| !capture.path_affects_script(path)));
+        assert!(capture.script_affected_entries(&changes).is_empty());
+        assert_eq!(SUBTREE_COMPARISONS.get(), 2 * changes.len());
+        assert_eq!(
+            capture.script_affected_entries(&["BP/features/17/new.ts".into()]),
+            BTreeSet::from([entry.into()])
+        );
     }
 
     #[test]

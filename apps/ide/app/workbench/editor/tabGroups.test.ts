@@ -107,7 +107,7 @@ describe('first-class workspace tab groups', () => {
     expect(groups.groupForTab(second.id)).toBe(record)
     expect(groups.renderSections(workspace.snapshot().focusedGroupId)).toEqual([
       expect.objectContaining({
-        key: record.id,
+        id: record.id,
         group: record,
         collapsed: false,
         tabs: [second, first]

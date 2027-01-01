@@ -1,12 +1,12 @@
 //! Reuse TypeScript's config parser and module resolver before acquiring npm
 //! declarations. Excludes affect root files, not modules imported by those roots.
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use tsrs_core::{arena::Region, ModuleKind};
 use tsrs_module::{new_resolver, ResolutionHost, ResolverOptions};
 use tsrs_tsoptions::ParseConfigHost;
-use tsrs_vfs::{bundled, FS};
+use tsrs_vfs::FS;
 
 use crate::{absolute, vfs, Sources};
 
@@ -56,12 +56,9 @@ pub(super) fn configured_files(sources: &Sources) -> Option<ConfiguredProgram> {
     let files = sources
         .files
         .iter()
-        .map(|(path, source)| (absolute(path), Arc::clone(source)))
+        .map(|(path, source)| (absolute(path), source.clone()))
         .collect();
-    let fs = Arc::new(bundled::wrap_fs(vfs::SnapshotFs::new(
-        files,
-        Arc::new(Mutex::new(vfs::JsonInputs::default())),
-    )));
+    let fs = Arc::new(vfs::SnapshotFs::new(files));
     let owner = OwnedHost(Box::into_raw(Box::new(InputHost(fs))));
     // SAFETY: upstream accepts a static host; `owner` outlives the parsed
     // config and resolver, and we return only owned project-relative paths.

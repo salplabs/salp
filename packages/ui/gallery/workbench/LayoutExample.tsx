@@ -2,7 +2,7 @@ import { createSignal } from 'solid-js'
 import {
   Card,
   Collapsible,
-  EmptyState,
+  Empty,
   Panel,
   ResizeHandle,
   Select,
@@ -104,7 +104,7 @@ export function LayoutExample() {
               />
               <div class="min-w-0 flex-1 overflow-hidden">
                 <Panel title="Editor">
-                  <EmptyState
+                  <Empty
                     title="A little room to create"
                     description="Open a resource to get started."
                   />

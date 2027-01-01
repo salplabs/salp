@@ -1,134 +1,263 @@
 //! Completion and completion-resolution requests.
 
-use crate::completion::{CompletionRequestOrigin, CompletionResolveData, ScriptCompletionOrigin};
-use crate::rpc::decode;
-use crate::Dispatcher;
-use crate::Language;
-use salp_analysis::CompletionOrigin;
+mod packed;
 
-use std::sync::Arc;
-
-use lsp_types::{Command, CompletionItem, CompletionParams, InsertTextFormat};
-use salp_analysis::{plain_snippet, TRIGGER_SUGGEST};
-use serde::ser::{SerializeSeq, SerializeStruct};
+use crate::completion::{CompletionResolveData, ItemDefaults, ScriptCompletionOrigin};
+use crate::{Dispatcher, Language};
+use lsp_types::{
+    Command, CompletionItem, CompletionParams, CompletionTextEdit, InsertTextFormat, TextEdit,
+};
+use salp_analysis::{
+    plain_snippet, CompletionItems, CompletionOrigin, PropertyMenu, TRIGGER_SUGGEST,
+};
 use serde_json::{json, Value};
+use std::borrow::Cow;
 
-/// Completion reply serialized directly from cached `Arc<Vec<CompletionItem>>`
-/// entries, injecting `command` and compact resolve `data` without cloning
-/// every item or allocating a `serde_json::Value` map per candidate.
 pub(crate) struct CompletionReply {
-    items: Arc<Vec<CompletionItem>>,
+    items: CompletionItems,
     language: Language,
     handle: u64,
     is_incomplete: bool,
+    defaults: ItemDefaults,
 }
 
 impl CompletionReply {
-    pub(crate) fn wire_capacity(&self) -> usize {
-        // The entity typing trace carries ~290 bytes per item. Reserve one
-        // bounded buffer without walking the list or sizing every string.
-        self.items.len().min(512) * 320
-    }
-}
-
-impl serde::Serialize for CompletionReply {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let items = EncodedCompletionItems {
-            items: &self.items,
-            language: self.language,
-            handle: self.handle,
+    pub(crate) fn response(
+        &self,
+        id: Option<Value>,
+        encoding: crate::outbound::Encoding,
+    ) -> Vec<crate::Outbound> {
+        let Some(id) = id else {
+            return Vec::new();
         };
-        // A list is only needed to say "incomplete"; complete results stay a
-        // plain array.
-        if self.is_incomplete {
-            let mut list = serializer.serialize_struct("CompletionList", 2)?;
-            list.serialize_field("isIncomplete", &true)?;
-            list.serialize_field("items", &items)?;
-            list.end()
+        let body = crate::Outbound::json(self.body(&id));
+        // A null id leaves the transport's value path to normalize the reply.
+        vec![match encoding {
+            crate::outbound::Encoding::Json if !id.is_null() => body,
+            _ => crate::Outbound::value(body.into_value()),
+        }]
+    }
+
+    fn body(&self, id: &Value) -> String {
+        // Reserve one bounded buffer, without scanning or sizing each item.
+        let per_item = if self.defaults.edit_range.is_some() {
+            224
         } else {
-            items.serialize(serializer)
-        }
-    }
-}
-
-struct EncodedCompletionItems<'a> {
-    items: &'a [CompletionItem],
-    language: Language,
-    handle: u64,
-}
-
-impl serde::Serialize for EncodedCompletionItems<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut seq = serializer.serialize_seq(Some(self.items.len()))?;
-        let suggest = trigger_suggest_command();
-        for (index, item) in self.items.iter().enumerate() {
-            let extra_command = (item.command.is_none()
-                && opens_completion_slot(self.language, item))
-            .then_some(&suggest);
-            let data = CompletionResolveData {
-                salp: (self.handle, index),
-            };
-            if item.data.is_none() {
-                seq.serialize_element(&BorrowedCompletionItem {
-                    item,
-                    command: extra_command,
-                    data,
-                })?;
-            } else {
-                let mut owned = item.clone();
-                if let Some(command) = extra_command {
-                    owned.command = Some(command.clone());
-                }
-                owned.data = serde_json::to_value(data).ok();
-                seq.serialize_element(&owned)?;
+            320
+        };
+        let mut out = Vec::with_capacity(128 + self.items.len().min(512) * per_item);
+        out.extend_from_slice(br#"{"jsonrpc":"2.0","id":"#);
+        write_json(&mut out, id);
+        out.extend_from_slice(br#","result":"#);
+        let defaults =
+            self.defaults.edit_range.is_some() || self.defaults.insert_text_format.is_some();
+        let list = self.is_incomplete || defaults;
+        if list {
+            out.extend_from_slice(br#"{"isIncomplete":"#);
+            write_json(&mut out, &self.is_incomplete);
+            if defaults {
+                out.extend_from_slice(br#","itemDefaults":"#);
+                write_json(&mut out, &self.defaults);
             }
+            out.extend_from_slice(br#","items":"#);
         }
-        seq.end()
+        out.push(b'[');
+        match &self.items {
+            CompletionItems::Properties(menu) => self.write_properties(menu, &mut out),
+            CompletionItems::Items(items) => self.write_items(items, &mut out),
+        }
+        out.extend_from_slice(if list { b"]}}" } else { b"]}" });
+        String::from_utf8(out).expect("JSON is UTF-8")
+    }
+
+    /// The end of an item up to its index, the only part that differs.
+    fn item_end(&self, opens_slot: bool) -> Vec<u8> {
+        let mut end = Vec::with_capacity(128);
+        if opens_slot {
+            end.extend_from_slice(br#","command":"#);
+            write_json(&mut end, &trigger_suggest_command());
+        }
+        end.extend_from_slice(br#","data":{"$salp":["#);
+        write_json(&mut end, &self.handle);
+        end.push(b',');
+        end
+    }
+
+    /// The names of a menu differ, but nearly all of them insert one of a few
+    /// values. Encode what follows a name once per value and copy it after.
+    fn write_properties(&self, menu: &PropertyMenu, out: &mut Vec<u8>) {
+        const MAX_TAILS: usize = 8;
+        let mut tails: Vec<(&str, std::ops::Range<usize>)> = Vec::new();
+        let mut open = Vec::with_capacity(160);
+        if self.defaults.insert_text_format.is_none() {
+            open.extend_from_slice(br#","insertTextFormat":"#);
+            write_json(&mut open, &menu.format());
+        }
+        let has_range = self.defaults.edit_range.is_none();
+        if has_range {
+            open.extend_from_slice(br#","textEdit":{"range":"#);
+            write_json(&mut open, &menu.range());
+            open.extend_from_slice(br#","newText":"\""#);
+        } else {
+            open.extend_from_slice(br#","textEditText":"\""#);
+        }
+        for (index, property) in menu.iter().enumerate() {
+            if index > 0 {
+                out.push(b',');
+            }
+            let key = menu.key(property);
+            out.extend_from_slice(br#"{"label":"#);
+            match key {
+                Cow::Borrowed(name) => write_plain(out, name),
+                Cow::Owned(_) => write_json(out, &property.name()),
+            }
+            out.extend_from_slice(br#","kind":10"#);
+            if let Some(detail) = PropertyMenu::detail(property) {
+                out.extend_from_slice(br#","detail":"#);
+                write_text(out, detail);
+            }
+            if property.deprecated() {
+                out.extend_from_slice(br#","deprecated":true"#);
+            }
+            if let Some(sort) = property.sort_text() {
+                out.extend_from_slice(br#","sortText":"#);
+                write_text(out, sort);
+            }
+            out.extend_from_slice(&open);
+            match key {
+                Cow::Borrowed(name) => out.extend_from_slice(name.as_bytes()),
+                Cow::Owned(key) => write_contents(out, &key),
+            }
+            let value = menu.value(property);
+            if let Some((_, tail)) = tails.iter().find(|(known, _)| *known == value) {
+                out.extend_from_within(tail.clone());
+            } else {
+                let start = out.len();
+                let tail = menu.tail(value);
+                out.extend_from_slice(br#"\""#);
+                write_contents(out, &tail);
+                out.push(b'"');
+                if has_range {
+                    out.push(b'}');
+                }
+                // A key has no stop or separator of its own to look for.
+                let opens = opens_slot(Language::Json, &tail, !tail.is_empty());
+                out.extend_from_slice(&self.item_end(opens));
+                if tails.len() < MAX_TAILS {
+                    tails.push((value, start..out.len()));
+                }
+            }
+            write_json(out, &index);
+            out.extend_from_slice(b"]}}");
+        }
+    }
+
+    fn write_items(&self, items: &[CompletionItem], out: &mut Vec<u8>) {
+        let ends = [self.item_end(false), self.item_end(true)];
+        for (index, item) in items.iter().enumerate() {
+            if index > 0 {
+                out.push(b',');
+            }
+            // The handle takes the place of a provider's own data.
+            if item.data.is_none() {
+                write_json(out, item);
+            } else {
+                let mut item = item.clone();
+                item.data = None;
+                write_json(out, &item);
+            }
+            // Reopen the object, which always has a label.
+            out.pop();
+            let opens = item.command.is_none() && opens_completion_slot(self.language, item);
+            out.extend_from_slice(&ends[usize::from(opens)]);
+            write_json(out, &index);
+            out.extend_from_slice(b"]}}");
+        }
     }
 }
 
+/// Protocol types have string keys, and a `Vec` takes every write.
+fn write_json(out: &mut Vec<u8>, value: &impl serde::Serialize) {
+    serde_json::to_writer(out, value).expect("protocol types serialize");
+}
+
+fn write_plain(out: &mut Vec<u8>, text: &str) {
+    out.push(b'"');
+    out.extend_from_slice(text.as_bytes());
+    out.push(b'"');
+}
+
+/// A JSON string. Catalog text hardly ever has something to escape, and
+/// looking for that without stopping early compiles to vector instructions.
+fn write_text(out: &mut Vec<u8>, text: &str) {
+    let escapes = text.bytes().fold(false, |found, byte| {
+        found | (byte < 0x20) | (byte == b'"') | (byte == b'\\')
+    });
+    if escapes {
+        write_json(out, &text);
+    } else {
+        write_plain(out, text);
+    }
+}
+
+/// `text` inside a JSON string that is already open.
+fn write_contents(out: &mut Vec<u8>, text: &str) {
+    let start = out.len();
+    write_json(out, &text);
+    out.pop();
+    out.remove(start);
+}
+
+/// lsp-types predates textEditText. Preserve it when a client resolves a
+/// compact item and the originating list or document has expired.
 #[derive(serde::Serialize)]
-struct BorrowedCompletionItem<'a> {
+pub(crate) struct ResolvedCompletion {
     #[serde(flatten)]
-    item: &'a CompletionItem,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    command: Option<&'a Command>,
-    data: CompletionResolveData,
+    item: CompletionItem,
+    #[serde(rename = "textEditText", skip_serializing_if = "Option::is_none")]
+    text_edit_text: Option<Value>,
 }
 
 impl Dispatcher {
     pub(crate) fn completion(&mut self, params: CompletionParams) -> CompletionReply {
         let uri = params.text_document_position.text_document.uri.to_string();
         let position = params.text_document_position.position;
-        let Some(document) = self
-            .analysis
-            .document_info(&uri)
-            .filter(|document| document.language.is_supported())
-        else {
+        let Some((language, version)) = self.analysis.supported_document(&uri) else {
             return CompletionReply {
-                items: Arc::default(),
+                items: CompletionItems::default(),
+                defaults: ItemDefaults::default(),
                 language: Language::Other,
                 handle: 0,
                 is_incomplete: false,
             };
         };
-        let version = document.version;
-        let language = document.language;
         let (items, is_incomplete) = self
             .analysis
-            .shared_completion_items_at(&uri, position, params.context.as_ref(), false)
-            .unwrap_or_else(|| (Arc::default(), false));
+            .completion_list_at(&uri, position, params.context.as_ref(), false)
+            .unwrap_or_default();
+        let defaults = match &items {
+            CompletionItems::Properties(menu) => ItemDefaults {
+                edit_range: self.completion_defaults.edit_range.then_some(menu.range()),
+                insert_text_format: self
+                    .completion_defaults
+                    .insert_text_format
+                    .then_some(menu.format()),
+            },
+            CompletionItems::Items(_) => ItemDefaults::default(),
+        };
         let handle = if items.is_empty() {
             0
         } else {
-            self.remember_completion(CompletionRequestOrigin {
+            let origin = CompletionOrigin {
                 uri,
                 version,
                 position,
                 context: params.context,
-            })
+            };
+            self.remember_completion(origin, defaults)
         };
         CompletionReply {
+            defaults,
             items,
             language,
             handle,
@@ -136,35 +265,38 @@ impl Dispatcher {
         }
     }
 
-    pub(crate) fn completion_item_resolve(&self, mut item: CompletionItem) -> CompletionItem {
-        let Some(data) = item.data.clone() else {
-            return item;
-        };
-        let origin = decode::<CompletionResolveData>(data.clone())
-            .ok()
-            .and_then(|data| {
-                let origin = self.completion_origins.get(&data.salp.0)?.clone();
-                Some(CompletionOrigin {
-                    uri: origin.uri,
-                    version: origin.version,
-                    position: origin.position,
-                    context: origin.context,
-                    index: data.salp.1,
-                })
-            })
-            // Accept items produced by an older server instance during a hot
-            // reload, but only emit compact handles for new responses.
-            .or_else(|| decode::<CompletionOrigin>(data).ok());
-        match origin {
-            Some(origin) => {
-                // The wire encoder may have added a trigger that the analysis
-                // candidate does not carry. Resolve must preserve that command.
-                let command = item.command.take();
-                let mut resolved = self.analysis.resolve_completion_item(origin, item);
-                resolved.command = command.or(resolved.command);
-                resolved
+    pub(crate) fn resolve_completion(
+        &self,
+        mut item: CompletionItem,
+        text: Option<Value>,
+    ) -> ResolvedCompletion {
+        let handle = item.data.as_ref().and_then(|data| {
+            let CompletionResolveData {
+                salp: (handle, index),
+            } = serde::Deserialize::deserialize(data).ok()?;
+            let made = self.completion_origins.get(&handle)?;
+            // A stale item goes back as it came.
+            (self.analysis.can_resolve_completion_item(&made.0, &item)).then_some((made, index))
+        });
+        if let Some(((origin, defaults), index)) = handle {
+            // Put back what the list said once for all of its items.
+            if let (None, Some(range), Some(text)) = (
+                &item.text_edit,
+                defaults.edit_range,
+                text.as_ref().and_then(Value::as_str),
+            ) {
+                let edit = TextEdit::new(range, text.to_owned());
+                item.text_edit = Some(CompletionTextEdit::Edit(edit));
             }
-            None => item,
+            item.insert_text_format = item.insert_text_format.or(defaults.insert_text_format);
+            // The wire encoder may have added a trigger to this candidate.
+            let command = item.command.take();
+            item = self.analysis.resolve_completion_item(origin, index, item);
+            item.command = command.or(item.command);
+        }
+        ResolvedCompletion {
+            text_edit_text: text.filter(|_| item.text_edit.is_none()),
+            item,
         }
     }
 }
@@ -294,31 +426,114 @@ fn opens_completion_slot(language: Language, item: &CompletionItem) -> bool {
         None => item.insert_text.as_deref().unwrap_or(&item.label),
     };
     let snippet = item.insert_text_format == Some(InsertTextFormat::SNIPPET);
+    opens_slot(language, text, snippet)
+}
+
+fn opens_slot(language: Language, text: &str, snippet: bool) -> bool {
     let before_stop = snippet
         .then(|| first_tab_stop(text))
         .flatten()
         .map(|stop| text[..stop].trim_end_matches(['"', '\'']));
-    let static_text = || {
+    let static_ends_with = |chars: &[char]| {
         if snippet {
-            plain_snippet(text)
+            ends_with_any(&plain_snippet(text), chars)
         } else {
-            text.to_owned()
+            ends_with_any(text, chars)
         }
     };
     if language == Language::Json {
         return match before_stop {
             Some(prefix) => ends_with_any(prefix, &[':']),
-            None => ends_with_any(&static_text(), &[':']),
+            None => static_ends_with(&[':']),
         };
     }
     const OPENERS: &[char] = &[':', '=', '{', '[', ','];
-    before_stop.is_some_and(|prefix| ends_with_any(prefix, OPENERS))
-        || ends_with_any(&static_text(), OPENERS)
+    before_stop.is_some_and(|prefix| ends_with_any(prefix, OPENERS)) || static_ends_with(OPENERS)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mixed_menus_keep_unusual_fields_and_individual_edits() {
+        use crate::outbound::Encoding;
+        use lsp_types::{CompletionItemKind, Range};
+        let item = CompletionItem {
+            label: "quote \" slash \\ 雪".into(),
+            kind: Some(CompletionItemKind::PROPERTY),
+            detail: Some("two\nlines".into()),
+            text_edit: Some(CompletionTextEdit::Edit(TextEdit::new(
+                Range::default(),
+                r#""name": "${1}""#.into(),
+            ))),
+            deprecated: Some(false),
+            insert_text_format: Some(InsertTextFormat::SNIPPET),
+            ..Default::default()
+        };
+        let mut items = vec![item; 32];
+        items[1].detail = None;
+        items[1].text_edit = Some(CompletionTextEdit::Edit(TextEdit::new(
+            Range::default(),
+            r#""obj": {${1}}"#.into(),
+        )));
+        items[2].data = Some(json!({ "provider": 1 }));
+        items[2].command = Some(Command {
+            title: "Own".into(),
+            command: "own".into(),
+            arguments: None,
+        });
+        let last = items.last_mut().unwrap();
+        last.sort_text = Some("custom".into());
+        let Some(CompletionTextEdit::Edit(edit)) = &mut last.text_edit else {
+            unreachable!()
+        };
+        edit.range.end.character = 1;
+        let reply = CompletionReply {
+            items: CompletionItems::Items(items),
+            language: Language::Json,
+            handle: u64::MAX,
+            is_incomplete: true,
+            defaults: ItemDefaults::default(),
+        };
+        for encoding in [Encoding::Json, Encoding::Value] {
+            let body = reply
+                .response(Some(json!("id雪")), encoding)
+                .remove(0)
+                .into_value();
+            let list = &body["result"];
+            assert!(list.get("itemDefaults").is_none());
+            assert_eq!(list["isIncomplete"], true);
+            assert_eq!(list["items"][31]["sortText"], "custom");
+            assert_eq!(
+                list["items"][31]["textEdit"]["range"]["end"]["character"],
+                1
+            );
+            assert_eq!(list["items"][0]["command"]["command"], TRIGGER_SUGGEST);
+            assert!(list["items"][1].get("command").is_none());
+            assert_eq!(list["items"][2]["command"]["command"], "own");
+            assert_eq!(list["items"][2]["data"], json!({ "$salp": [u64::MAX, 2] }));
+        }
+        assert!(reply.response(None, Encoding::Json).is_empty());
+        let normalized = reply.response(Some(Value::Null), Encoding::Json).remove(0);
+        assert!(normalized.into_encoded().is_err());
+    }
+
+    #[test]
+    fn text_escapes_match_serde_at_every_alignment() {
+        for special in ["", "\"", "\\", "\n", "\u{1f}", "\u{7f}", "雪", "😀"] {
+            for before in 0..34 {
+                let text = format!("{}{special}tail", "a".repeat(before));
+                let expected = serde_json::to_string(&text).unwrap();
+                let mut out = Vec::new();
+                write_text(&mut out, &text);
+                assert_eq!(out, expected.as_bytes());
+                let mut out = b"open".to_vec();
+                write_contents(&mut out, &text);
+                assert_eq!(out[4..], expected.as_bytes()[1..expected.len() - 1]);
+            }
+        }
+    }
 
     fn snippet(text: &str) -> CompletionItem {
         CompletionItem {

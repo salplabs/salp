@@ -1,5 +1,5 @@
 import { bindings, varyings, fragmentEntry, vertexEntry } from './pipeline'
-import { wg } from './shader'
+import { wg } from './fallback'
 // Feed both shader front ends the same projection, displacement and lighting math.
 // Each instance is a triangle strip. The first five close the back and edges.
 // P and C are world and clip positions. N is the local relief normal

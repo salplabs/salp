@@ -1,4 +1,4 @@
-import { createMemo, onCleanup, untrack } from '@solidjs/signals'
+import { onCleanup, untrack } from '@solidjs/signals'
 import type {
   DebuggerRequest,
   DebuggerResponse,
@@ -8,8 +8,6 @@ import type {
 import { writeClipboardText } from '@salplabs/ui'
 
 import type { PanelHost } from '../../../app/components/panel/panelHost'
-import { trackKeybinds } from '../../../app/utils/actions'
-import { debuggerShortcuts } from '../../../app/workbench/debugger/debuggerActions'
 import type { ScriptDebugger } from '../../../app/workbench/debugger/scriptDebugger'
 
 /** Minecraft on this computer, which live reload, the debugger and Performance share. */
@@ -40,7 +38,7 @@ async function performance(
 /** What the output panels show: the services themselves, whose state they read where they show it. */
 export function createOutput(options: {
   host: PanelHost
-  debugger: ScriptDebugger
+  debugger: ScriptDebugger | null
   minecraft: MinecraftLink
   project: () => unknown
   /** The project now, before readers of `project` heard of a change. */
@@ -65,14 +63,6 @@ export function createOutput(options: {
     minecraft: options.minecraft,
     /** The panels start over with another project. */
     project: options.project,
-    /** The keys of each debugger command, as the user set them. */
-    shortcuts: createMemo(
-      () => {
-        trackKeybinds()
-        return debuggerShortcuts()
-      },
-      { lazy: true }
-    ),
     performance,
     run(operation: () => unknown) {
       const report = reporter()

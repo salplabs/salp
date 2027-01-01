@@ -21,6 +21,16 @@ still supplies types for completion and hover. Configured include/exclude, paths
 extends and installed types are resolved from the capture. Generated Salp output
 and cache directories are excluded during capture.
 
+## Standard library
+
+`build.rs` takes TypeScript's `lib.*.d.ts` files from the pinned tsrs crate and
+stores each as a zstd frame of its own. `src/library.rs` decodes a file with
+`salp_zstd` when the compiler or editor reads it, and keeps no decoded copy.
+`lib.webworker.d.ts` is mostly text from `lib.dom.d.ts`, so its frame refers to
+that file. Every file, its comments and its positions stay identical to
+upstream, and no `lib` option is removed. The `noembed` feature of `tsrs_vfs`
+only drops the second, plain copy: Salp never reads libraries from disk.
+
 ## On-demand npm declarations
 
 Minecraft declarations are not embedded in Salp. The asynchronous acquisition

@@ -2,7 +2,7 @@
 //!
 //! Finding what is under the cursor and mapping it back to the document must
 //! not cost more with every command the document holds.
-use std::{cell::RefCell, hint::black_box, sync::atomic::AtomicBool, sync::Arc, time::Duration};
+use std::{cell::RefCell, hint::black_box, time::Duration};
 
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
 use lsp_types::{HoverParams, Position, TextDocumentIdentifier, TextDocumentPositionParams};
@@ -71,11 +71,7 @@ fn benchmarks(c: &mut Criterion) {
                 || {
                     analysis
                         .borrow_mut()
-                        .prepare_semantic_tokens(
-                            CONTROLLER,
-                            range,
-                            Arc::new(AtomicBool::new(false)),
-                        )
+                        .prepare_semantic_tokens(CONTROLLER, range)
                         .expect("job")
                 },
                 |job| black_box(run_semantic_tokens(job)),

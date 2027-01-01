@@ -1,5 +1,5 @@
 import { Strings } from '@salplabs/columns'
-import { changesTo, type EditorDocument, type Text, type Update } from '@salplabs/pegea/document'
+import type { EditorDocument, Text, Update } from '@salplabs/pegea/document'
 import type { Snapshot } from './snapshot'
 import { Tape, type Span, type Tags } from './tape'
 
@@ -13,6 +13,8 @@ export interface TextEdit {
 
 /** What a {@link SharedTape} needs of the document that owns it. */
 type Owner = Pick<EditorDocument, 'text' | 'version' | 'structure' | 'subscribe'>
+
+const EMPTY_CHANGES: readonly Span[] = []
 
 /**
  * The structure of a document that somebody edits, once for everything that shows it. The document
@@ -28,6 +30,8 @@ export class SharedTape {
   update = 0
   /** The file as plain objects, if somebody has asked for it. */
   snapshot: Snapshot | undefined
+  /** Exact spans of the last direct edit, or empty when inferred from a diff. */
+  lastChanges: readonly Span[] = EMPTY_CHANGES
   /** Never changes in place, because readers can come and go while others are told. */
   private readers: readonly TapeReader[] = []
   private stop: (() => void) | undefined
@@ -39,6 +43,13 @@ export class SharedTape {
 
   static of(document: Owner): SharedTape {
     return (document.structure ??= new SharedTape(document)) as SharedTape
+  }
+
+  /** The structure of a document as it is now, for somebody who wants to edit it. */
+  static tapeOf(document: Owner): Tape {
+    const shared = SharedTape.of(document)
+    shared.catchUp()
+    return shared.tape
   }
 
   /** Whether edits of the document arrive here as they happen. */
@@ -80,13 +91,14 @@ export class SharedTape {
     if (this.document.structure === this) this.document.structure = undefined
   }
 
-  private apply(text: Text, changes: readonly Span[], version: number): void {
+  private apply(text: Text, changes: readonly Span[], version: number, exact: boolean): void {
     this.version = version
     if (!changes.length) {
       // Another language only describes the same characters differently.
       this.tape.text = text
       return
     }
+    this.lastChanges = exact ? changes : EMPTY_CHANGES
     this.update++
     if (this.tape.update(text, changes)) this.snapshot?.outdate()
   }
@@ -101,19 +113,39 @@ export class SharedTape {
     const changes =
       edit?.base === this.version
         ? [{ from: edit.from, to: edit.to, insert: { length: edit.added } }]
-        : changesTo(tape.text, text.toString())
-    this.apply(text, changes, version)
+        : differenceOf(tape.text, text)
+    this.apply(text, changes, version, false)
+  }
+
+  /** Goes on to the next version with the exact changes that produced it. */
+  catchUpChanges(
+    { text, version }: Pick<Owner, 'text' | 'version'>,
+    changes: readonly Span[]
+  ): void {
+    if (text === this.tape.text) return
+    if (version === this.version + 1) this.apply(text, changes, version, true)
+    else this.catchUp({ text, version })
   }
 
   private readonly follow = ({ before, after, changes }: Update): void => {
     // A listener before this one can have edited the text again, which arrives here first.
     if (before === this.tape.text && after === this.document.text)
-      this.apply(after, changes, this.document.version)
+      this.apply(after, changes, this.document.version, true)
     else this.catchUp()
     // A preview may already have applied this edit. Each reader tracks its own last update.
     const { readers } = this
     for (let at = 0; at < readers.length; at++) readers[at]!.hear()
   }
+}
+
+/** The one place where two texts differ. Those that share chunks are told apart without a look. */
+function differenceOf(before: Text, after: Text): Span[] {
+  const shorter = Math.min(before.length, after.length)
+  const from = before.common(0, after, 0, shorter)
+  const same = before.common(before.length, after, after.length, shorter - from, true)
+  const to = before.length - same
+  const length = after.length - same - from
+  return from === to && !length ? [] : [{ from, to, insert: { length } }]
 }
 
 /** One view of a {@link SharedTape}, with numbers of its own for the entries. */
@@ -126,12 +158,13 @@ export class TapeReader {
 
   /**
    * `listener` runs after every edit of the text. {@link Tape.damage} says what is new if the text
-   * can be read, unless `isWhole` says that there was more than that. The numbers of entries that
-   * are gone wait in {@link Tags.lost} until it has seen to them.
+   * can be read, unless `isWhole` says that there was more than that. When `!isWhole`, `changes`
+   * holds the exact spans of that edit (or empty if inferred). The numbers of entries that are
+   * gone wait in {@link Tags.lost} until it has seen to them.
    */
   constructor(
     document: Owner,
-    private readonly listener: (isWhole: boolean) => void
+    private readonly listener: (isWhole: boolean, changes: readonly Span[]) => void
   ) {
     const shared = (this.shared = SharedTape.of(document))
     shared.wake()
@@ -160,10 +193,10 @@ export class TapeReader {
   }
 
   hear(): void {
-    const { update } = this.shared
+    const { update, lastChanges } = this.shared
     if (this.isPaused || this.heard === update) return
     const isWhole = this.heard !== update - 1
     this.heard = update
-    this.listener(isWhole)
+    this.listener(isWhole, isWhole ? EMPTY_CHANGES : lastChanges)
   }
 }

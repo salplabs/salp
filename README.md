@@ -164,7 +164,7 @@ A [mob](https://salp.app/guides/custom-mob) that is mostly teeth, a [lamp](https
 
 | Part               | How it works                                                                                                        |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| **Incrementality** | Builds and language features are [Salsa](https://github.com/salsa-rs/salsa) queries, so unchanged work is reused    |
+| **Incrementality** | Builds and language features share source revisions and update the affected parts of the project after an edit    |
 | **Scripts**        | [Oxc](https://oxc.rs) compiles TypeScript, and Salp's own bundler links it for the Script API                       |
 | **Type checking**  | [tsrs](https://github.com/oxc-project/tsrs), a TypeScript checker in Rust, runs in all three, including the browser |
 | **Extensions**     | [Extensions](https://salp.app/docs/extensions/overview) add build hooks, themes, app UI and whole languages         |

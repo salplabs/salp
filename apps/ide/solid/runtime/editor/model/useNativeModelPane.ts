@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, getOwner, onCleanup } from 'solid-js'
 import { createNativePaneOwner } from '../nativePaneOwner'
 import type { EditorPaneHandle } from '../../../../app/workbench/editor/editorRegistry'
-import { editorPanelCacheForSession } from '../../../../app/workbench/panels/editorPanelLayoutCache'
+import { rememberEditorPanels } from '../../../../app/workbench/panels/editorPanelLayoutCache'
 import type { ModelResource } from '../../../../app/features/model/modelEditorResource'
 import type { ModelPaneModel, ModelPaneSnapshot } from '../../../features/model/contracts'
 import type { NativeFeaturePane } from '../../../editor/nativePane'
@@ -54,7 +54,7 @@ export function useNativeModelPane(input: NativePaneAdapterInput) {
         updateViewState: edit => {
           if (lifetime.active) session.updateViewState?.(edit)
         },
-        panelCache: editorPanelCacheForSession(session),
+        panelMemory: rememberEditorPanels(session),
         emit(event, ...args) {
           if (!current()) return
           const name = {

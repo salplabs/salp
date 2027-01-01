@@ -1,4 +1,4 @@
-import { createMemo, createSignal, untrack } from '@solidjs/signals'
+import { createEffect, createMemo, createSignal, untrack, type Accessor } from '@solidjs/signals'
 import { extractPalette, flipbookIntervalMs } from '@salplabs/editor-texture'
 import {
   DEFAULT_TOOL_SETTINGS,
@@ -44,6 +44,8 @@ type TextureStudioOptions = {
   /** The colorable TGA layer this tab showed last. */
   tgaView?: TgaViewMode
   previewUpdated(objectUrl: string): void
+  /** Whether the studio shows. Behind another tab its frames stand still. */
+  isShown: Accessor<boolean>
 }
 
 /** Studio shortcuts, Aseprite-compatible where Aseprite has one. */
@@ -59,19 +61,6 @@ export const STUDIO_TOOL_KEYS: Readonly<Record<string, ToolId>> = {
   q: 'lasso',
   w: 'wand',
   v: 'move'
-}
-
-/** Old Texture Studio tool names, still used by IDE commands and agents. */
-const LEGACY_TOOLS: Readonly<Record<string, ToolId>> = {
-  brush: 'pencil',
-  bucket: 'bucket',
-  pipette: 'pick',
-  eraser: 'eraser',
-  select: 'marquee',
-  wand: 'wand',
-  line: 'line',
-  rectangle: 'rectangle',
-  ellipse: 'ellipse'
 }
 
 /** Tools whose strokes paint with the pressed button's color, so it becomes a recent color. */
@@ -174,7 +163,6 @@ export function createTextureStudio(options: TextureStudioOptions) {
   }
   /** A color filter preview is open, for the dialog to close when something else ends it. */
   const [filtering, setFiltering] = createSignal(false)
-  let playTimer: ReturnType<typeof setTimeout> | undefined
 
   const palettes = createStudioPalettes({
     store: () => options.context()?.paletteStore ?? null,
@@ -546,22 +534,23 @@ export function createTextureStudio(options: TextureStudioOptions) {
     setRedraw({ dirty: undefined })
   }
 
-  function play(next: boolean) {
-    clearTimeout(playTimer)
-    setPlaying(next)
-    if (!next) return
-    const tick = () => {
-      stepFrame(1)
-      playTimer = setTimeout(
-        tick,
-        flipbookIntervalMs(untrack(studioDocument.flipbook)?.entry.ticks_per_frame)
-      )
+  // Hidden, it waits on its frame and is still playing.
+  createEffect(
+    () => playing() && options.isShown(),
+    runs => {
+      if (!runs) return
+      let timer: ReturnType<typeof setTimeout>
+      const wait = () => {
+        const { ticks_per_frame } = untrack(studioDocument.flipbook)?.entry ?? {}
+        timer = setTimeout(() => {
+          stepFrame(1)
+          wait()
+        }, flipbookIntervalMs(ticks_per_frame))
+      }
+      wait()
+      return () => clearTimeout(timer)
     }
-    playTimer = setTimeout(
-      tick,
-      flipbookIntervalMs(untrack(studioDocument.flipbook)?.entry.ticks_per_frame)
-    )
-  }
+  )
 
   const orderedLayers = createMemo(() => sprite()?.layers)
   const layers = createMemo(() => [...(orderedLayers() ?? [])].reverse())
@@ -627,12 +616,11 @@ export function createTextureStudio(options: TextureStudioOptions) {
     flipbook: studioDocument.flipbook,
     document: studioDocument.document,
     commands: {
-      setTool(next: ToolId | string) {
-        const resolved = (LEGACY_TOOLS[next] ?? next) as ToolId
+      setTool(next: ToolId) {
         // A shortcut pressed mid-drag keeps what the drag drew, as a release would.
         const button = tools.button
         if (button) committed(tools.up(), button)
-        setToolSignal(resolved)
+        setToolSignal(next)
       },
       /** Discard the press in progress (Escape) and redraw what it had painted. */
       cancelGesture() {
@@ -675,12 +663,12 @@ export function createTextureStudio(options: TextureStudioOptions) {
         setLayerId(id)
       },
       selectFrame(id: string) {
-        play(false)
+        setPlaying(false)
         setFrameId(id)
         setRedraw({ dirty: undefined })
       },
       stepFrame,
-      play,
+      play: (next: boolean) => void setPlaying(next),
       edit,
       previewLayer,
       commitLayer,
@@ -809,7 +797,6 @@ export function createTextureStudio(options: TextureStudioOptions) {
     /** Whether a color filter preview is open; undo, redo and outside changes end it. */
     filtering,
     dispose() {
-      clearTimeout(playTimer)
       // A retained document must not keep an open gesture, or the next mount cannot begin one.
       settle()
       recent.dispose()

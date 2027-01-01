@@ -52,8 +52,8 @@ function worker() {
       addEventListener: (name, handler) => handlers.set(name, handler)
     }
   })
-  function dispatch(path, { destination, mode, method = 'GET' } = {}) {
-    const request = new Request(new URL(path, origin), { method })
+  function dispatch(path, { destination, mode, method = 'GET', cache } = {}) {
+    const request = new Request(new URL(path, origin), { method, cache })
     if (destination) Object.defineProperty(request, 'destination', { value: destination })
     if (mode) Object.defineProperty(request, 'mode', { value: mode })
     const pending = []
@@ -320,3 +320,26 @@ test('cross-origin and non-GET requests remain outside the service worker handle
   }
   assert.equal(scope.fetched.length, 0)
 })
+
+test.each([
+  '/assets/salp_wasm_workspace_bg-AbC12.wasm.gz',
+  '/assets/salp_wasm_workspace_bg-AbC12.wasm',
+  '/assets/salp-bedrock-AbC12.bin'
+])(
+  'runtime-owned %s avoids duplicate writes and can still recover older offline assets',
+  async path => {
+    const scope = worker()
+    scope.stored.set(origin + path, new Response('previous'))
+    scope.options.fetch = () => new Response('fresh')
+    const request = () => scope.dispatch(path, { cache: 'no-store' })
+    const first = request()
+    assert.equal(await (await first.response).text(), 'fresh')
+    assert.equal(first.pending.length, 0)
+    assert.equal(scope.writes.length, 0)
+    const offline = new Error('offline')
+    scope.options.fetch = () => Promise.reject(offline)
+    assert.equal(await (await request().response).text(), 'previous')
+    scope.stored.clear()
+    await assert.rejects(request().response, error => error === offline)
+  }
+)

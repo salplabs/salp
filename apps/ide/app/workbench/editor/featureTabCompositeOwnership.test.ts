@@ -64,9 +64,7 @@ async function fixture() {
   const model = session.resources.find(resource => resource.kind === 'collection') as ModelResource
   model.bindSources({
     geometryPath,
-    animationPath,
-    parseGeometry: async () => null,
-    parseAnimation: async () => null
+    animationPath
   })
   await model.flush()
   const note = workspace.open({ path: 'notes.txt', content: 'notes', preview: false }).tab

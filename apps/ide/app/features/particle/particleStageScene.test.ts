@@ -4,7 +4,7 @@ import {
 } from '@salplabs/editor-particle'
 import { parseParticleDocument } from '@salplabs/particle-renderer/core'
 import { traceParticleEffect } from '@salplabs/particle-renderer'
-import { createStore, flush } from '@solidjs/signals'
+import { createSignal, createStore, flush } from '@solidjs/signals'
 import { Group, Vector3 } from '@salplabs/scene'
 import { expect, it, vi } from 'vite-plus/test'
 import { createLifetime } from '~/runtime/owner'
@@ -134,5 +134,34 @@ it('loads the entity once, whichever locator is picked', async () => {
   pick('head')
   flush()
   expect(requestModelAssets).toHaveBeenCalledTimes(1)
+  lifetime.dispose()
+})
+
+it('names the geometry an entity lacks and looks again once files change', async () => {
+  const owner = {
+    path: 'RP/entity/imp.json',
+    kind: 'clientEntity',
+    geometries: [{ identifier: 'geometry.imp', path: null }],
+    texturePaths: [],
+    animationPaths: [],
+    unresolvedAnimationIdentifiers: [],
+    unresolvedRenderControllerIdentifiers: []
+  }
+  const requestModelAssets = vi.fn(async () => ({ owners: [owner] }))
+  const [revision, setRevision] = createSignal(0)
+  const context = { revision, entities: { requestModelAssets } } as never
+  const [settings] = createStore({
+    ...copyParticlePreviewSettings(DEFAULT_PARTICLE_PREVIEW_SETTINGS),
+    entity: { path: owner.path, identifier: 'demo:imp', locator: null }
+  })
+  const lifetime = createLifetime()
+  const stage = lifetime.run(() =>
+    createParticleStageEntity({ context: () => context, settings: settings as never })
+  )!
+  await vi.waitFor(() =>
+    expect(stage.missing()).toEqual([{ kind: 'geometry', name: 'geometry.imp' }])
+  )
+  setRevision(1)
+  await vi.waitFor(() => expect(requestModelAssets).toHaveBeenCalledTimes(2))
   lifetime.dispose()
 })

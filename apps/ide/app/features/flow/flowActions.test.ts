@@ -33,11 +33,18 @@ describe('Flow actions', () => {
 
   it('disables what the selection or a read-only file cannot do', () => {
     const no = () => false
-    const action = actionsOf({ canEdit: no, canDelete: no, canAlign: no, hasSelection: no })
+    const action = actionsOf({
+      canEdit: no,
+      canAddInside: no,
+      canDelete: no,
+      canAlign: no,
+      hasSelection: no
+    })
     for (const id of [
       'flow.addGroup',
       'flow.addEvent',
       'flow.quickAdd',
+      'flow.addInside',
       'flow.delete',
       'flow.duplicate',
       'flow.copy',

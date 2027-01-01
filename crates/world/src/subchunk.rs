@@ -13,7 +13,7 @@ use salp_bedrock_formats::nbt::NbtSequence;
 /// Blocks along one axis of a sub-chunk cube.
 pub use salp_protocol::WORLD_CHUNK_AXIS as SUBCHUNK_AXIS;
 /// Total block spaces in a sub-chunk (`16 × 16 × 16`).
-pub const SUBCHUNK_VOLUME: usize = SUBCHUNK_AXIS * SUBCHUNK_AXIS * SUBCHUNK_AXIS;
+pub(crate) const SUBCHUNK_VOLUME: usize = SUBCHUNK_AXIS * SUBCHUNK_AXIS * SUBCHUNK_AXIS;
 
 /// Bit-permitted palette widths for persistent (disk) storage. Runtime
 /// encodings also allow 16 bits but never reach the world database.
@@ -50,46 +50,12 @@ pub enum SubChunkError {
 /// One decoded block storage layer with its NBT palette entries.
 ///
 /// `indices` are palette indexes in the raw XZY voxel order used by Bedrock
-/// block storage; use [`BlockLayer::get_xyz`] or [`BlockLayer::indices_zyx`]
-/// for `.mcstructure`-style access.
+/// block storage: `x * 256 + z * 16 + y`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BlockLayer {
     pub indices: Vec<u16>,
     /// Raw NBT compound for each palette entry, preserving unknown tags.
     pub palette: Vec<NbtCompound>,
-}
-
-impl BlockLayer {
-    /// Palette index at coordinates within this sub-chunk cube.
-    pub fn get_xyz(&self, x: usize, y: usize, z: usize) -> Result<u16, SubChunkError> {
-        let index = self
-            .indices
-            .get(x * 256 + z * 16 + y)
-            .copied()
-            .ok_or(SubChunkError::PaletteIndexOutOfRange { index: 0 })?;
-        if index as usize >= self.palette.len() {
-            return Err(SubChunkError::PaletteIndexOutOfRange {
-                index: index as u32,
-            });
-        }
-        Ok(index)
-    }
-
-    /// The same storage re-ordered into the ZYX layout used by
-    /// `.mcstructure` documents and the shared preview mesher.
-    pub fn indices_zyx(&self) -> Vec<i32> {
-        let mut result = vec![0i32; SUBCHUNK_VOLUME];
-        for x in 0..SUBCHUNK_AXIS {
-            for y in 0..SUBCHUNK_AXIS {
-                for z in 0..SUBCHUNK_AXIS {
-                    let xzy = x * 256 + z * 16 + y;
-                    let zyx = (x * SUBCHUNK_AXIS + y) * SUBCHUNK_AXIS + z;
-                    result[zyx] = self.indices[xzy] as i32;
-                }
-            }
-        }
-        result
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,7 +169,7 @@ impl SubChunk {
     }
 
     /// Replace one voxel's palette index on the primary layer.
-    pub fn set_xyz(
+    pub(crate) fn set_xyz(
         &mut self,
         x: usize,
         y: usize,
@@ -227,7 +193,7 @@ impl SubChunk {
     }
 
     /// Palette index of the primary-layer voxel at these coordinates.
-    pub fn primary_index(&self, x: usize, y: usize, z: usize) -> Option<u16> {
+    pub(crate) fn primary_index(&self, x: usize, y: usize, z: usize) -> Option<u16> {
         if x >= SUBCHUNK_AXIS || y >= SUBCHUNK_AXIS || z >= SUBCHUNK_AXIS {
             return None;
         }
@@ -604,7 +570,7 @@ mod tests {
         assert!(secondary.indices.iter().all(|index| *index == 0));
         // Every secondary voxel resolves to the single water entry.
         assert_eq!(
-            secondary.palette[secondary.get_xyz(0, 0, 0).unwrap() as usize].get("name"),
+            secondary.palette[0].get("name"),
             Some(&salp_bedrock_formats::nbt::NbtTag::String(
                 "minecraft:water".into()
             ))
@@ -647,50 +613,6 @@ mod tests {
         assert_eq!(layer.palette.len(), 1);
         assert_eq!(layer.indices.len(), SUBCHUNK_VOLUME);
         assert!(layer.indices.iter().all(|index| *index == 0));
-        assert_eq!(layer.get_xyz(15, 15, 15).unwrap(), 0);
-    }
-
-    #[test]
-    fn get_xyz_reads_xzy_layout_correctly() {
-        let mut payload = vec![8u8, 1];
-        let mut indices = [0u16; SUBCHUNK_VOLUME];
-        // Distinct values along all three axes to catch transposition bugs.
-        for x in 0..SUBCHUNK_AXIS {
-            for y in 0..SUBCHUNK_AXIS {
-                for z in 0..SUBCHUNK_AXIS {
-                    indices[x * 256 + z * 16 + y] =
-                        (x + 4 * y + 64 * z / 16 % 4).clamp(0, 3) as u16;
-                }
-            }
-        }
-        payload.extend_from_slice(&packed_storage(&indices, &["a", "b", "c", "d"]));
-        let decoded = SubChunk::decode(&payload, 1).unwrap();
-        let layer = &decoded.layers[0];
-        assert_eq!(
-            layer.get_xyz(3, 2, 5).unwrap(),
-            indices[3 * 256 + 5 * 16 + 2]
-        );
-    }
-
-    #[test]
-    fn indices_zyx_matches_mcstructure_ordering() {
-        let mut payload = vec![8u8, 1];
-        let mut indices = [0u16; SUBCHUNK_VOLUME];
-        for (position, index) in indices.iter_mut().enumerate() {
-            *index = (position % 4) as u16;
-        }
-        payload.extend_from_slice(&packed_storage(&indices, &["a", "b", "c", "d"]));
-        let layer = &SubChunk::decode(&payload, 1).unwrap().layers[0];
-
-        let zyx = layer.indices_zyx();
-        for x in 0..SUBCHUNK_AXIS {
-            for y in 0..SUBCHUNK_AXIS {
-                for z in 0..SUBCHUNK_AXIS {
-                    let xzy_value = indices[x * 256 + z * 16 + y] as i32;
-                    assert_eq!(zyx[(x * 16 + y) * 16 + z], xzy_value);
-                }
-            }
-        }
     }
 
     #[test]

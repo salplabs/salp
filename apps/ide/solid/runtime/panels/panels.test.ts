@@ -1,5 +1,6 @@
 import { splitPublication } from '~/workbench/agent/agentState'
 import { whenSettled } from '~/runtime/settled'
+import { createLatePart } from '~/runtime/latePart'
 import { createLifetime } from '~/runtime/owner'
 import { createSignal } from '@solidjs/signals'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
@@ -21,6 +22,7 @@ import { followChanges } from '../../testState'
 import { createAgentThreads } from './agentThreads'
 import { bundledExtensions } from '../../../app/extensions/bundled'
 import { createExtensions } from './extensions'
+import { createPanels } from './index'
 import { createWorlds } from './worlds'
 import { createUiExtensionHost } from '@salplabs/ide-extension-api'
 
@@ -267,6 +269,22 @@ function fixture() {
 }
 
 describe('sidebar panels', () => {
+  it('loads the agent again when it shows again after a failure', async () => {
+    const test = fixture()
+    const load = vi.fn(async (): Promise<() => AgentController> => {
+      throw new Error('offline')
+    })
+    const [visible, setVisible] = createSignal<string[]>(['agent'])
+    const { model } = test.setup(() =>
+      createPanels({ ...test.options, agent: createLatePart(load), visible })
+    )
+    await vi.waitFor(() => expect(model.agent.error()).toBe('offline'))
+    setVisible([])
+    await whenSettled()
+    expect(load).toHaveBeenCalledTimes(1)
+    setVisible(['agent'])
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2))
+  })
   it('copies the full current line for a bounded search preview and retires pending copies', async () => {
     const test = fixture(),
       writeText = vi.fn(async () => {})

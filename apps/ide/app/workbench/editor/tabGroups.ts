@@ -1,8 +1,9 @@
 import { createContext, createSignal, runWithOwner, type Accessor } from '@solidjs/signals'
-import { createTabId, type IdeTab, type IdeTabFeatureSlot } from './ideTabs'
+import { createTabId, type IdeTab, type IdeTabGroupView } from './ideTabs'
 import type { EditorGroup } from './ideGroups'
 import { sameDocumentPath } from './documentIdentity'
 import { isRecoveryPath } from './editorTabRecovery'
+import { keepUnchanged, sameContents } from '~/utils/publication'
 
 /** A selected source can differ from a composite editor's primary owner. */
 export function tabGroupMemberPath(tab: IdeTab): string {
@@ -34,12 +35,15 @@ export type TabGroupMembershipChange = {
   isCurrent(): boolean
 }
 export type TabGroupSection = {
-  key: string
+  /** The id of the group, or of the only tab if there is no group. */
+  id: string
   group: TabGroupRecord | null
   tabs: IdeTab[]
   collapsed: boolean
 }
 export type SerializedTabGroup = TabGroupRecord
+/** The feature that a tab without a group was opened for. */
+type TabGroupContext = { id: string; key: string | null; label: string }
 
 type TabGroupStore = {
   changed?(): void
@@ -64,18 +68,31 @@ export class TabGroups {
   private membershipGeneration = 0
   private readonly membershipListeners = new Set<(change: TabGroupMembershipChange) => void>()
   private readonly closingGroups = new Map<string, number>()
-  private readonly nativeState = createSignal<{
-    groups: SerializedTabGroup[]
-    contexts: Array<readonly [string, { key: string | null; label: string }]>
-  }>({ groups: this.snapshot(), contexts: [...this.contexts] })
+  private published: { groups: SerializedTabGroup[]; contexts: TabGroupContext[] } = {
+    groups: [],
+    contexts: []
+  }
+  private readonly nativeState = createSignal(this.published)
   readonly read = this.nativeState[0]
   private publish(): void {
+    const before = this.published
     const groups = this.snapshot()
     const next = {
-      groups: this.store.presentGroups?.(groups) ?? groups,
-      contexts: [...this.contexts].map(([id, context]) => [id, { ...context }] as const)
+      groups: keepUnchanged(
+        before.groups,
+        this.store.presentGroups?.(groups) ?? groups,
+        'tabIds',
+        'recentTabIds'
+      ),
+      contexts: keepUnchanged(
+        before.contexts,
+        [...this.contexts].map(([id, context]) => ({ id, ...context }))
+      )
     }
-    runWithOwner(null, () => this.nativeState[1](next))
+    if (!sameContents(before, next)) {
+      this.published = next
+      runWithOwner(null, () => this.nativeState[1](next))
+    }
     this.store.changed?.()
   }
   constructor(private readonly store: TabGroupStore) {}
@@ -306,9 +323,9 @@ export class TabGroups {
   }
 
   didActivate(tabId: string): void {
+    const record = this.groupForTab(tabId)
+    if (!record) return
     try {
-      const record = this.groupForTab(tabId)
-      if (!record) return
       record.recentTabIds = [
         tabId,
         ...record.recentTabIds.filter(id => id !== tabId && record.tabIds.includes(id))
@@ -342,7 +359,7 @@ export class TabGroups {
       const canonicalGroup = this.groupForTab(id)
       const group = groups ? canonicalGroup && groups.get(canonicalGroup.id) : canonicalGroup
       if (!group) {
-        sections.push({ key: id, group: null, tabs: [tab], collapsed: false })
+        sections.push({ id, group: null, tabs: [tab], collapsed: false })
         continue
       }
       if (seen.has(group.id)) continue
@@ -352,7 +369,7 @@ export class TabGroups {
             .filter(member => this.membership.get(member) === group.id)
             .flatMap(member => this.store.getTab(member) ?? [])
         : [this.representative(group)].filter((member): member is IdeTab => !!member)
-      sections.push({ key: group.id, group, tabs: members, collapsed: !group.expanded })
+      sections.push({ id: group.id, group, tabs: members, collapsed: !group.expanded })
     }
     return sections
   }
@@ -744,13 +761,11 @@ export class TabGroups {
     }
   }
 
-  /** Restore explicit groups, migrating older per-tab feature membership when needed. */
-  normalize(serialized?: readonly SerializedTabGroup[]): void {
+  normalize(serialized: readonly SerializedTabGroup[]): void {
     try {
       this.clear()
       const occupied = new Set<string>()
-      const restored = serialized ?? this.legacyGroups()
-      for (const input of restored) {
+      for (const input of serialized) {
         if (
           !input ||
           typeof input.id !== 'string' ||
@@ -805,36 +820,11 @@ export class TabGroups {
       this.publish()
     }
   }
-
-  private legacyGroups(): SerializedTabGroup[] {
-    const records = new Map<string, SerializedTabGroup>()
-    for (const pane of this.store.groups())
-      for (const id of pane.tabIds) {
-        const tab = this.store.getTab(id)
-        const slot = tab?.featureSlot
-        if (!slot) continue
-        const prior = records.get(slot.id)
-        if (prior && prior.paneId !== pane.id) continue
-        const record = prior ?? {
-          id: slot.id,
-          paneId: pane.id,
-          label: slot.groupLabel || 'Tab Group',
-          featureKey: slot.groupKey,
-          tabIds: [],
-          expanded: false,
-          recentTabIds: []
-        }
-        record.tabIds.push(id)
-        if (slot.selected) record.recentTabIds.unshift(id)
-        records.set(record.id, record)
-      }
-    return [...records.values()]
-  }
 }
 
-export function recoveryFeatureSlot(value: unknown): IdeTabFeatureSlot | undefined {
+export function recoveryFeatureSlot(value: unknown): IdeTabGroupView | undefined {
   if (!value || typeof value !== 'object') return undefined
-  const stored = value as Partial<IdeTabFeatureSlot>
+  const stored = value as Partial<IdeTabGroupView>
   return typeof stored.id === 'string' &&
     stored.id.length > 0 &&
     stored.id.length <= 1024 &&

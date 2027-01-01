@@ -42,29 +42,56 @@ pub(crate) fn consume_array_value(containers: &mut [CompactContainer]) {
     }
 }
 
+// The same traversal handles standalone scans and shifted editor revisions.
+pub(crate) trait ReadTokens {
+    fn len(&self) -> usize;
+    fn at(&self, index: usize) -> JsonSourceToken;
+    fn partition_point(&self, pred: impl FnMut(&JsonSourceToken) -> bool) -> usize;
+}
+impl ReadTokens for [JsonSourceToken] {
+    fn len(&self) -> usize {
+        self.len()
+    }
+    fn at(&self, index: usize) -> JsonSourceToken {
+        self[index].clone()
+    }
+    fn partition_point(&self, pred: impl FnMut(&JsonSourceToken) -> bool) -> usize {
+        self.partition_point(pred)
+    }
+}
+impl ReadTokens for super::JsonTokens {
+    fn len(&self) -> usize {
+        self.len()
+    }
+    fn at(&self, index: usize) -> JsonSourceToken {
+        self.at(index)
+    }
+    fn partition_point(&self, pred: impl FnMut(&JsonSourceToken) -> bool) -> usize {
+        self.partition_point(pred)
+    }
+}
+
 pub(crate) fn token_at_offset(
     tokens: &[JsonSourceToken],
     offset: usize,
 ) -> Option<&JsonSourceToken> {
-    let token = tokens.get(token_index_at_offset(tokens, offset)?)?;
-    (offset <= token.range.end).then_some(token)
+    tokens.get(token_index_at_offset(tokens, offset)?)
 }
 
-pub(crate) fn token_index_at_offset(tokens: &[JsonSourceToken], offset: usize) -> Option<usize> {
+pub(crate) fn token_index_at_offset(
+    tokens: &(impl ReadTokens + ?Sized),
+    offset: usize,
+) -> Option<usize> {
     let index = tokens.partition_point(|token| token.range.start <= offset);
     let index = index.checked_sub(1)?;
-    tokens
-        .get(index)
-        .is_some_and(|token| offset <= token.range.end)
-        .then_some(index)
+    (offset <= tokens.at(index).range.end).then_some(index)
 }
 
-pub(crate) fn is_key_token(tokens: &[JsonSourceToken], index: usize) -> bool {
-    tokens
-        .get(index)
-        .is_some_and(|token| token.kind == JsonSourceTokenKind::String)
-        && tokens[index + 1..]
-            .iter()
+pub(crate) fn is_key_token(tokens: &(impl ReadTokens + ?Sized), index: usize) -> bool {
+    index < tokens.len()
+        && tokens.at(index).kind == JsonSourceTokenKind::String
+        && (index + 1..tokens.len())
+            .map(|i| tokens.at(i))
             .find(|token| token.kind != JsonSourceTokenKind::Comment)
             .is_some_and(|token| token.kind == JsonSourceTokenKind::Colon)
 }
@@ -72,7 +99,7 @@ pub(crate) fn is_key_token(tokens: &[JsonSourceToken], index: usize) -> bool {
 /// Build string-value indices, key indices and stride
 /// path checkpoints in one pass over `tokens`.
 pub(crate) fn build_source_metadata(
-    tokens: &[JsonSourceToken],
+    tokens: &(impl ReadTokens + ?Sized),
 ) -> (Vec<usize>, Vec<usize>, Vec<PathCheckpoint>) {
     const CHECKPOINT_STRIDE: usize = 128;
     let mut checkpoints = Vec::with_capacity(tokens.len() / CHECKPOINT_STRIDE + 2);
@@ -86,7 +113,8 @@ pub(crate) fn build_source_metadata(
     let mut string_value_tokens = Vec::new();
     let mut key_tokens = Vec::new();
 
-    for (index, token) in tokens.iter().enumerate() {
+    for index in 0..tokens.len() {
+        let token = tokens.at(index);
         advance_path_state(tokens, index, &mut containers, &mut pending_key_token);
         if token.kind == JsonSourceTokenKind::String {
             if pending_key_token == index as u32 {
@@ -121,14 +149,12 @@ pub(crate) fn build_source_metadata(
 }
 
 pub(crate) fn advance_path_state(
-    tokens: &[JsonSourceToken],
+    tokens: &(impl ReadTokens + ?Sized),
     index: usize,
     containers: &mut Vec<CompactContainer>,
     pending_key_token: &mut u32,
 ) {
-    let Some(token) = tokens.get(index) else {
-        return;
-    };
+    let token = tokens.at(index);
     match token.kind {
         JsonSourceTokenKind::Comment => {}
         JsonSourceTokenKind::String => {
@@ -191,8 +217,8 @@ pub(crate) fn advance_path_state(
     }
 }
 
-fn decode_key(source: &str, tokens: &[JsonSourceToken], key_token: u32) -> Option<String> {
-    let token = tokens.get(key_token as usize)?;
+fn decode_key(source: &str, tokens: &(impl ReadTokens + ?Sized), key_token: u32) -> Option<String> {
+    let token = tokens.at(key_token as usize);
     source
         .get(token.range.clone())
         .and_then(|raw| crate::decode_string_literal(raw).map(std::borrow::Cow::into_owned))
@@ -202,7 +228,7 @@ impl CompactContainer {
     pub(crate) fn segment(
         &self,
         source: &str,
-        tokens: &[JsonSourceToken],
+        tokens: &(impl ReadTokens + ?Sized),
     ) -> Option<JsonPathSegment> {
         if self.via_key_token != NO_TOKEN {
             decode_key(source, tokens, self.via_key_token).map(JsonPathSegment::Property)
@@ -215,7 +241,7 @@ impl CompactContainer {
 
 fn path_from_containers(
     source: &str,
-    tokens: &[JsonSourceToken],
+    tokens: &(impl ReadTokens + ?Sized),
     containers: &[CompactContainer],
 ) -> Vec<JsonPathSegment> {
     let mut path = Vec::with_capacity(containers.len());
@@ -230,7 +256,7 @@ fn path_from_containers(
 /// Replay only the tokens after the closest indexed checkpoint. Every source
 /// path query uses the same tolerant transitions, including incomplete input.
 pub(crate) fn path_state_at_token(
-    tokens: &[JsonSourceToken],
+    tokens: &(impl ReadTokens + ?Sized),
     end: usize,
     checkpoints: &[PathCheckpoint],
 ) -> PathCheckpoint {
@@ -259,7 +285,7 @@ pub(crate) fn path_state_at_token(
 
 pub(crate) fn path_state_at_offset(
     source: &str,
-    tokens: &[JsonSourceToken],
+    tokens: &(impl ReadTokens + ?Sized),
     offset: usize,
     checkpoints: &[PathCheckpoint],
 ) -> PathCheckpoint {
@@ -272,7 +298,7 @@ impl PathCheckpoint {
     pub(crate) fn object_path(
         &self,
         source: &str,
-        tokens: &[JsonSourceToken],
+        tokens: &(impl ReadTokens + ?Sized),
     ) -> Vec<JsonPathSegment> {
         let Some((index, _)) = self
             .containers
@@ -289,7 +315,7 @@ impl PathCheckpoint {
     fn next_value_path(
         &self,
         source: &str,
-        tokens: &[JsonSourceToken],
+        tokens: &(impl ReadTokens + ?Sized),
     ) -> Option<Vec<JsonPathSegment>> {
         let Some(container) = self.containers.last() else {
             return Some(Vec::new());
@@ -312,7 +338,7 @@ impl PathCheckpoint {
 
 pub(crate) fn path_at_tokens(
     source: &str,
-    tokens: &[JsonSourceToken],
+    tokens: &(impl ReadTokens + ?Sized),
     offset: usize,
 ) -> Vec<JsonPathSegment> {
     path_state_at_offset(source, tokens, offset, &[]).object_path(source, tokens)
@@ -320,7 +346,7 @@ pub(crate) fn path_at_tokens(
 
 pub(crate) fn value_path_at_tokens(
     source: &str,
-    tokens: &[JsonSourceToken],
+    tokens: &(impl ReadTokens + ?Sized),
     offset: usize,
     checkpoints: &[PathCheckpoint],
 ) -> Option<Vec<JsonPathSegment>> {
@@ -329,7 +355,7 @@ pub(crate) fn value_path_at_tokens(
     // This keeps explicit completion immediately after a scalar on that value.
     let index = tokens.partition_point(|token| token.range.start <= offset);
     let candidate = index.checked_sub(1).and_then(|index| {
-        let token = &tokens[index];
+        let token = tokens.at(index);
         if offset <= token.range.end
             && matches!(
                 token.kind,
@@ -342,9 +368,9 @@ pub(crate) fn value_path_at_tokens(
             Some(index)
         } else {
             index.checked_sub(1).filter(|&previous| {
-                tokens[previous].range.end == offset
+                tokens.at(previous).range.end == offset
                     && matches!(
-                        tokens[previous].kind,
+                        tokens.at(previous).kind,
                         JsonSourceTokenKind::String
                             | JsonSourceTokenKind::Number
                             | JsonSourceTokenKind::Keyword
@@ -371,7 +397,7 @@ pub(crate) fn value_path_at_tokens(
 #[cfg(test)]
 pub(super) fn object_keys_at_tokens(
     source: &str,
-    tokens: &[JsonSourceToken],
+    tokens: &(impl ReadTokens + ?Sized),
     offset: usize,
 ) -> std::collections::HashSet<String> {
     let end = tokens.partition_point(|token| token.range.start < offset.min(source.len()));
@@ -413,7 +439,8 @@ pub(super) fn object_keys_at_tokens(
 
 /// Return the JSON pointer of the string value token containing `offset`.
 /// Property names and non-string tokens intentionally return `None`.
-pub fn json_pointer_at(source: &str, offset: usize) -> Option<String> {
+#[cfg(test)]
+pub(crate) fn json_pointer_at(source: &str, offset: usize) -> Option<String> {
     json_pointer_at_with_tokens(
         source,
         &super::scan_tokens_before(source, offset.saturating_add(1)),

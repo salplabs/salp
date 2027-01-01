@@ -20,8 +20,6 @@ export interface CollapsibleProps extends Omit<
   contentId?: string
   /** Disables only the disclosure button, leaving sibling actions available. */
   triggerDisabled?: boolean
-  /** Compatibility alias for triggerDisabled. */
-  disabled?: boolean
   busy?: boolean
   variant?: 'plain' | 'card'
   density?: 'comfortable' | 'compact'
@@ -46,7 +44,6 @@ export function Collapsible(props: CollapsibleProps) {
     'ariaLabel',
     'contentId',
     'triggerDisabled',
-    'disabled',
     'busy',
     'variant',
     'density',
@@ -68,7 +65,7 @@ export function Collapsible(props: CollapsibleProps) {
   // A region that starts open is there at its full height; every later opening grows.
   const grows = createMemo<boolean>(previous => previous === true || !open())
   const card = createMemo(() => props.variant === 'card')
-  const unavailable = createMemo(() => !!(props.triggerDisabled || props.disabled || props.busy))
+  const unavailable = createMemo(() => !!(props.triggerDisabled || props.busy))
   const label = children(() => props.label)
   const description = children(() => props.description)
   const actions = children(() => props.actions)

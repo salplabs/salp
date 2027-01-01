@@ -138,8 +138,8 @@ impl<'d> Walk<'_, 'd> {
         value: salp_syntax::Span,
     ) {
         let known = self.automaton.labels(state).filter(|label| *label != ITEMS);
-        let suggestion = validator::suggest(name, known);
-        let message = validator::did_you_mean(format!("Unknown property `{name}`."), suggestion);
+        let suggestion = spelling::suggest(name, known);
+        let message = spelling::did_you_mean(format!("Unknown property `{name}`."), suggestion);
         let pointer = pointer_of(&self.path);
         // The member may be a new one: never offer to delete it.
         let fixes = suggestion
@@ -155,10 +155,10 @@ impl<'d> Walk<'_, 'd> {
         self.findings.push(BedrockSchemaDiagnostic {
             declare: None,
             severity: Severity::Warning,
-            code: UNKNOWN.into(),
+            code: UNKNOWN,
             instance_path: pointer,
             message,
-            help: HELP.into(),
+            help: HELP,
             fixes,
             accepts_string: false,
             span: Some(key),
@@ -204,12 +204,12 @@ pub(super) fn report_alike(
             return false;
         }
         finding.severity = Severity::Warning;
-        finding.help = HELP.into();
+        finding.help = HELP;
         // As in `report`, only a misspelling can be fixed.
         finding.fixes.retain(|fix| fix.rename.is_some());
         if declared(&finding.instance_path, name) {
             finding.message = format!("Property `{name}` is not available here.");
-            finding.help = ELSEWHERE_HELP.into();
+            finding.help = ELSEWHERE_HELP;
             finding.fixes.clear();
         }
         true
@@ -240,12 +240,13 @@ pub(super) fn catalog_covers(instance: JsonNode<'_>, target: Option<&str>) -> bo
     {
         return false;
     }
-    let versions = salp_bedrock_data::format_versions().unwrap_or_default();
+    let versions = salp_bedrock_data::format_version_slice().unwrap_or_default();
     // `beta` is no version to compare; the target bounds it.
     [format, target].into_iter().flatten().all(|version| {
         compare_versions(version, version).is_none()
             || versions
                 .iter()
+                .rev()
                 .any(|known| compare_versions(version, known).is_some_and(|order| !order.is_gt()))
     })
 }
@@ -267,6 +268,7 @@ pub(super) mod compile {
 
     impl BedrockCatalog {
         /// The automaton of every file definition's schema.
+        #[inline]
         pub(crate) fn compile_known_members(&self) -> Result<Vec<u8>, String> {
             let schemas: BTreeSet<&str> = self
                 .definitions
@@ -308,6 +310,7 @@ pub(super) mod compile {
         }
     }
 
+    #[inline]
     fn expand<'a>(
         graph: &mut SchemaGraph<'a>,
         value: Schema<'a>,
@@ -376,6 +379,7 @@ pub(super) mod compile {
     }
 
     /// Whether a reference or completion here proposes object keys.
+    #[inline]
     fn names_come_from_the_project(object: Object<'_>) -> bool {
         ["x-salp-reference", "x-salp-completion"]
             .into_iter()

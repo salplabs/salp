@@ -188,9 +188,6 @@ export function Input(source: InputProps) {
   )
 }
 
-export const TextField = Input
-export type TextFieldProps = InputProps
-
 export type TextareaProps = ControlChrome & {
   /** Plain composes into an existing surface without adding a nested field frame. */
   appearance?: 'default' | 'plain'

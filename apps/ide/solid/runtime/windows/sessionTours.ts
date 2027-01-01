@@ -1,18 +1,18 @@
 import { createMemo } from '@solidjs/signals'
 import type { useIdeIndexPage } from '~/pages/useIdeIndexPage'
-import type { TourEnvironment } from '~/shared/guidedTours'
+import type { TourEnvironment } from '~/shared/guidedTourSteps'
 import { compactKeybind, resolveKeybind } from '~/utils/actions'
 import { editorDefaultsStore } from '~/utils/editorDefaults'
 import { browserStorage } from '~/utils/persistentStorage'
-import type { WorkbenchHost } from '../host'
+import type { WorkbenchCommands } from '../hostContracts'
 import { tourOs, createGuidedTours } from './tours'
 
 /** Connects the guided tours to the open session: what it knows about this machine and its commands. */
 export function createSessionTours(options: {
   page: ReturnType<typeof useIdeIndexPage>
-  host: Pick<WorkbenchHost, 'commands'>
+  commands: WorkbenchCommands
 }) {
-  const { page, host } = options
+  const { page, commands } = options
   const os = tourOs()
   const editorDefaults = editorDefaultsStore()
   // Narrow reads, so a running build's output ticks never rebuild the open step.
@@ -64,11 +64,11 @@ export function createSessionTours(options: {
     }),
     storage: browserStorage(),
     run: command => {
-      if (command.kind === 'action') host.commands.runAction(command.id)
-      else if (command.kind === 'build') host.commands.runBuild()
-      else if (command.kind === 'quickOpen') host.commands.openCommandPalette('quickOpen')
+      if (command.kind === 'action') commands.runAction(command.id)
+      else if (command.kind === 'build') commands.runBuild()
+      else if (command.kind === 'quickOpen') commands.openCommandPalette('quickOpen')
       else if (command.kind === 'pane') page.shell.panels.showSidebar(command.id)
-      else host.commands.showLibrary()
+      else commands.showLibrary()
     }
   })
 }

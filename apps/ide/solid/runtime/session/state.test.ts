@@ -2,7 +2,13 @@ import { createSignal } from '@solidjs/signals'
 import { afterEach, expect, it, vi } from 'vitest'
 import { testEditorWorkspace } from '../../../test/editorGroup'
 import type { EditorWorkspace } from '../editor/group'
-import { RESTORE_PLAN_KEY, restorePlanFromEditor, saveRestorePlan } from './restorePlan'
+import {
+  loadRestorePlan,
+  RESTORE_PLAN_KEY,
+  RESTORE_SELECTION_KEY,
+  restoreLayoutOf,
+  saveRestoreLayout
+} from './restorePlan'
 import { createLifetime } from '~/runtime/owner'
 import { whenSettled } from '~/runtime/settled'
 import { createWorkbenchHost } from '../host'
@@ -21,6 +27,7 @@ function fixture(
     restorePhase?: () => 'idle' | 'opening' | 'tabs'
     project?: () => { id: string; name: string } | null
     editor?: () => EditorWorkspace | null
+    panes?: { left: string | null; right: string | null }
   } = {}
 ) {
   const scope = createLifetime()
@@ -40,7 +47,11 @@ function fixture(
     const editorSnapshot = vi.fn(options.editor ?? (() => null))
     const page = {
       shell: {
-        panels: { primarySide: () => 'left', activePanel: () => 'editor' },
+        panels: {
+          primarySide: () => 'left',
+          activePanel: () => 'editor',
+          regionPanes: () => options.panes ?? { left: null, right: null }
+        },
         actionContext: () => ({ hasProject: true, dirtyCount: dirty[0]() }),
         ideActions: {
           registry: { menuLabels: () => ['File'], menuEntries: menus, get: () => null },
@@ -54,7 +65,7 @@ function fixture(
           return options.restorePhase?.() ?? 'idle'
         },
         initialProjectId: 'current',
-        agent: { running: () => false },
+        agent: () => null,
         mobileViewport: false
       },
       library: {
@@ -84,6 +95,7 @@ function fixture(
         language: {
           indexing: createSignal(null),
           status: createSignal('ready'),
+          busy: () => false,
           error: createSignal(null)
         }
       },
@@ -122,7 +134,6 @@ function fixture(
     const context = {
       page,
       host,
-      activeSidebarPane: () => null,
       safely: vi.fn(),
       commandBar: {},
       explorer: null,
@@ -130,7 +141,8 @@ function fixture(
       panels: null,
       editorWorkspace: editorSnapshot,
       outputContent: null,
-      notices: { state: null }
+      notices: { state: null },
+      savedPlan: loadRestorePlan(page.shell.initialProjectId)
     } as unknown as SessionContext
     host.show(createSessionState(context))
     return { host, tick, dirty, cursor, menus, catalog, editorSnapshot, context }
@@ -186,8 +198,8 @@ const liveEditor = (tabIds: string[]) =>
   }))
 
 it('renders the saved project and tabs in place while the initial restore runs', async () => {
-  saveRestorePlan(
-    restorePlanFromEditor({ id: 'current', name: 'Current' }, liveEditor(['a.json', 'b.json']))
+  saveRestoreLayout(
+    restoreLayoutOf({ id: 'current', name: 'Current' }, liveEditor(['a.json', 'b.json']))
   )
   const phase = createSignal<'idle' | 'opening' | 'tabs'>('opening')
   const project = createSignal<{ id: string; name: string } | null>(null)
@@ -220,8 +232,19 @@ it('renders the saved project and tabs in place while the initial restore runs',
   expect(f.host.state.restore).toEqual({ phase: 'idle', project: null })
 })
 
+it('keeps the place of the sidebars while the saved project opens', async () => {
+  const panes = { left: 'explorer', right: null }
+  const opening = { restorePhase: () => 'opening' as const, project: () => null, panes }
+  const unknown = fixture(opening)
+  saveRestoreLayout(restoreLayoutOf({ id: 'current', name: 'Current' }, liveEditor(['a.json'])))
+  const saved = fixture(opening)
+  await whenSettled()
+  expect({ ...unknown.host.state.navigation.regions }).toEqual({ left: null, right: null })
+  expect({ ...saved.host.state.navigation.regions }).toEqual(panes)
+})
+
 it('ignores a saved plan for another project', async () => {
-  saveRestorePlan(restorePlanFromEditor({ id: 'other', name: 'Other' }, liveEditor(['x.json'])))
+  saveRestoreLayout(restoreLayoutOf({ id: 'other', name: 'Other' }, liveEditor(['x.json'])))
   const f = fixture({ restorePhase: () => 'opening', project: () => null })
   await whenSettled()
   const snapshot = f.host.state
@@ -236,11 +259,13 @@ it('saves the settled layout once the restore is done, never the placeholder', a
   fixture({ restorePhase: phase[0], editor: editor[0] })
   await vi.runAllTimersAsync()
   expect(localStorage.getItem(RESTORE_PLAN_KEY)).toBeNull()
+  expect(localStorage.getItem(RESTORE_SELECTION_KEY)).toBeNull()
   editor[1](liveEditor(['a.json', 'c.json']))
   phase[1]('idle')
   await vi.runAllTimersAsync()
   const saved = JSON.parse(localStorage.getItem(RESTORE_PLAN_KEY)!)
   expect(saved.projectId).toBe('current')
+  expect(JSON.parse(localStorage.getItem(RESTORE_SELECTION_KEY)!).projectId).toBe('current')
   expect(saved.groups[0].sections.map((section: { id: string }) => section.id)).toEqual([
     'a.json',
     'c.json'

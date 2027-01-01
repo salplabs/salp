@@ -126,6 +126,33 @@ it('asks once per word and filters the answer while typing goes on', async () =>
   expect(shown()).toBeNull()
 })
 
+it('accepts a shared JSON edit range and snippet format after more typing', async () => {
+  const { type, answer, press, model, requests } = await open('{ "" }', { caret: 3 })
+  type('f')
+  await answer(
+    [
+      {
+        label: 'format_version',
+        textEditText: '"format_version": ${1:1}${0}',
+        command: { title: 'Suggest', command: 'editor.action.triggerSuggest' }
+      }
+    ],
+    {
+      itemDefaults: {
+        editRange: { start: { line: 0, character: 2 }, end: { line: 0, character: 5 } },
+        insertTextFormat: 2
+      }
+    }
+  )
+  type('o')
+  expect(requests()).toBe(1)
+  expect(press('Enter')).toBe(true)
+  expect(model.text.toString()).toBe('{ "format_version": 1 }')
+  expect(requests()).toBe(2)
+  typeText(model, '2')
+  expect(model.text.toString()).toBe('{ "format_version": 2 }')
+})
+
 it('replaces the range of an item where it is now, along with its other edits', async () => {
   const { type, answer, press, model } = await open('import a\nfo', { languageId: 'javascript' })
   type('o')
@@ -227,6 +254,176 @@ it('asks again when nothing in a list matches any more, and keeps it for deletin
   type('a')
   await answer([{ label: 'blightbound:seal_wound' }])
   expect(shown()).toEqual(['blightbound:seal_wound'])
+})
+
+it('asks again when more is deleted than was typed since the list was made', async () => {
+  const { type, answer, requests, shown, model } = await open('{\n  \n}', { caret: 4 })
+  const deleteLast = () => {
+    const { head } = mainRange(model.selection)
+    model.edit({ changes: [{ from: head - 1, to: head, insert: model.text.create('') }] })
+  }
+  type('a')
+  await answer([{ label: 'animations' }, { label: 'spawn_category' }])
+  type('nim')
+  for (let count = 0; count < 3; count++) deleteLast()
+  expect(shown()).toEqual(['animations', 'spawn_category'])
+  expect(requests()).toBe(1)
+  deleteLast()
+  expect(requests()).toBe(2)
+  // What was there stays until the answer comes, so nothing flickers.
+  expect(shown()).toEqual(['animations', 'spawn_category'])
+  await answer([{ label: 'animations' }, { label: 'properties' }, { label: 'spawn_category' }])
+  expect(shown()).toEqual(['animations', 'properties', 'spawn_category'])
+  expect(requests()).toBe(2)
+})
+
+it('asks about the text that the server has, also right after a deletion', async () => {
+  const { type, answer, server, model, press } = await open('{"":1}', { caret: 2 })
+  const edit = (line: number, character: number) => ({
+    label: 'format_version',
+    textEdit: {
+      newText: '"format_version"',
+      range: { start: { line: 0, character: 1 }, end: { line, character } }
+    }
+  })
+  type('f')
+  await answer([edit(0, 4)])
+  model.edit({ changes: [{ from: 2, to: 3, insert: model.text.create('') }] })
+  const sent = server.methods().filter(name => !name.startsWith('$/'))
+  expect(sent.slice(-2)).toEqual(['textDocument/didChange', 'textDocument/completion'])
+  expect(server.texts.get(URI)).toBe('{"":1}')
+  await answer([edit(0, 3)])
+  press('Enter')
+  expect(model.text.toString()).toBe('{"format_version":1}')
+})
+
+it('narrows a complete list of names behind their namespace without asking', async () => {
+  const { type, answer, requests, shown, press, model } = await open('{ "": 1 }', { caret: 3 })
+  type('m')
+  await answer([{ label: 'minecraft:pig' }, { label: 'minecraft:cow' }, { label: 'my:a/b' }])
+  type('inecraft:')
+  expect(requests()).toBe(1)
+  expect(shown()).toEqual(['minecraft:cow', 'minecraft:pig'])
+  type('p')
+  press('Enter')
+  expect(model.text.toString()).toBe('{ "minecraft:pig": 1 }')
+  expect(requests()).toBe(1)
+})
+
+it('asks again when something else in the object changes, and not for the word', async () => {
+  const { type, answer, requests, shown, model } = await open('{ "": 1, "cow": 2 }', { caret: 3 })
+  type('c')
+  await answer([{ label: 'cat' }, { label: 'cap' }])
+  type('a')
+  expect(requests()).toBe(1)
+  // Someone else renames the other member.
+  const at = model.text.toString().indexOf('cow')
+  model.edit({ changes: [{ from: at, to: at + 3, insert: model.text.create('cat') }] })
+  expect(requests()).toBe(2)
+  expect(shown()).toEqual(['cap', 'cat'])
+  await answer([{ label: 'cap' }, { label: 'cow' }])
+  expect(shown()).toEqual(['cap'])
+  type('p')
+  expect(requests()).toBe(2)
+})
+
+it.each([
+  ['the list is incomplete', 'm', 'inecraft:', { isIncomplete: true }, '{ "" }'],
+  ['no name goes on like that', 'p', ':', {}, '{ "" }'],
+  ['the names are not of a whole string', 'm', 'inecraft:', {}, '{ x }']
+])('asks at a namespace if %s', async (_, first, rest, list, text) => {
+  const { type, answer, server } = await open(text, { caret: 3 })
+  type(first)
+  await answer([{ label: 'minecraft:pig' }], list)
+  type(rest)
+  expect(server.last('textDocument/completion').context.triggerCharacter).toBe(':')
+})
+
+it('asks once for a word that the server knows nothing for', async () => {
+  const { type, answer, requests, model } = await open('{ "" }', { caret: 3 })
+  type('m')
+  await answer([])
+  type('y')
+  type('cow')
+  expect(requests()).toBe(1)
+  // Another word, a changed one and one that starts a list can have something.
+  type(' p')
+  expect(requests()).toBe(2)
+  await answer([])
+  type('i')
+  expect(requests()).toBe(2)
+  const { head } = mainRange(model.selection)
+  model.edit({ changes: [{ from: head - 1, to: head, insert: model.text.create('') }] })
+  type('i')
+  expect(requests()).toBe(3)
+  type('g')
+  await answer([])
+  expect(requests()).toBe(3)
+  type('s')
+  expect(requests()).toBe(3)
+  type('/')
+  expect(requests()).toBe(4)
+})
+
+it.each([
+  ['before it', 0],
+  ['there', 1],
+  ['behind a letter', 2]
+])('asks again on the next line if a word got an empty answer %s', async (_, at) => {
+  const { type, answer, model, requests } = await open('', { languageId: 'mcfunction' })
+  const steps = [() => type('zz'), () => typeText(model, '\n'), () => type('s')]
+  for (const [index, step] of steps.entries()) {
+    step()
+    if (index === at) await answer([])
+  }
+  expect(requests()).toBe(2)
+})
+
+it('takes an empty answer at the end of the text', async () => {
+  const { type, answer, features, requests } = await open('', { languageId: 'mcfunction' })
+  features.completion.open()
+  await answer([])
+  type('s')
+  expect(requests()).toBe(2)
+})
+
+it('asks again for a word if a request failed, or if an extension decides', async () => {
+  const { type, server, requests } = await open('{ "" }', { caret: 3 })
+  type('m')
+  server.fail('textDocument/completion', -32801)
+  await vi.advanceTimersByTimeAsync(0)
+  type('y')
+  expect(requests()).toBe(2)
+  const other = await open('', { languageId: 'own' })
+  other.type('m')
+  await other.answer([])
+  other.type('y')
+  expect(other.requests()).toBe(2)
+})
+
+it('makes only the items of a shared list that someone looks at', async () => {
+  const { type, server, press, model, shown } = await open('{ "" }', { caret: 3 })
+  type('a')
+  const range = { start: { line: 0, character: 2 }, end: { line: 0, character: 5 } }
+  const shape = { label: '', textEdit: { range, newText: '' }, insertTextFormat: 2 as const }
+  const labels = Array.from({ length: 5000 }, (_, index) => `a${index}`)
+  const at = vi.fn((index: number) => ({
+    ...shape,
+    label: labels[index]!,
+    textEdit: { range, newText: `"${labels[index]}": $1` },
+    data: index
+  }))
+  const items = { length: 5000, labels, isSorted: true, shapeAt: () => shape, at }
+  server.answer('textDocument/completion', { isIncomplete: false, items })
+  await vi.advanceTimersByTimeAsync(20)
+  expect(shown()).toHaveLength(12)
+  expect(at.mock.calls.length).toBeLessThan(30)
+  await vi.advanceTimersByTimeAsync(100)
+  expect(server.last('completionItem/resolve').data).toBe(0)
+  type('4999')
+  expect(shown()).toEqual(['a4999'])
+  press('Enter')
+  expect(model.text.toString()).toBe('{ "a4999":  }')
 })
 
 it('goes on through names with more than a word, and closes behind them', async () => {

@@ -5,7 +5,23 @@
 //! bundle it ended up in decodes. Artifacts are opaque bytes under
 //! `compiled/`; their encoders and decoders live in the crate that reads
 //! them. Passes read the process's Bedrock data, so one process compiles one
-//! bundle. Nothing at runtime depends on this crate.
+//! bundle. Only `salp data` depends on this crate, no host that loads a bundle.
+//!
+//! # Why compile-only functions are `#[inline]`
+//!
+//! The shipped CLI has the compiler in it, for `salp data`. The crates a pass
+//! lives in are built for speed, as typing and checking run them, and the
+//! passes would grow the CLI by 1 MB that way. This crate is built for size
+//! instead (`[profile.release.package.salp_bedrock_bundle]`).
+//!
+//! rustc compiles an `#[inline]` function in the crate that calls it, with
+//! that crate's settings, and not in its own. So `#[inline]` on everything
+//! only a pass runs moves that code here, where it takes half the space.
+//! Nothing is meant to be inlined into its caller.
+//!
+//! A new function behind the `compile` feature gets `#[inline]` too. Generic
+//! functions don't need it. One that was forgotten still works, but counts
+//! toward its own crate in `.github/scripts/cli-size.mjs`.
 
 mod checks;
 #[cfg(feature = "package")]
@@ -57,6 +73,13 @@ pub const PASSES: &[Pass] = &[
         section: |_, _| None,
         check: salp_bedrock::compiled::check,
     },
+    Pass {
+        owner: "salp_mcfunction",
+        compile: salp_mcfunction::compiled::compile,
+        replaces: salp_mcfunction::compiled::REPLACED_SOURCES,
+        section: salp_mcfunction::compiled::section,
+        check: salp_mcfunction::compiled::check,
+    },
 ];
 
 /// A compiled bundle and the stamp of the checkout it came from.
@@ -69,7 +92,7 @@ pub struct Compiled {
 /// section of its own, so the others never decompress it.
 fn source_section(path: &str) -> Option<String> {
     // The voxel models answer the language service's vanilla block model
-    // request; `language/` holds the mcfunction command data.
+    // request; the compiled command table joins `language/`.
     ["studio", "language"]
         .into_iter()
         .find(|folder| salp_bedrock_data::in_folder(path, &format!("{folder}/")))

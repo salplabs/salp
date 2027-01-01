@@ -192,7 +192,7 @@ impl RestrictedScriptProgram {
             external: external.clone(),
         };
         match self.memo(key, || {
-            link::link_isolated(module, id, prefix, |dep| surfaces[dep].as_ref(), external)
+            link::link_isolated(module, id, prefix, surfaces, external)
                 .map(|(body, locals)| Value::Link(body, locals))
         })? {
             Value::Link(body, locals) => Ok((body, locals)),

@@ -1,7 +1,8 @@
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 
 import { describe, expect, it, vi } from 'vite-plus/test'
-import { configuredWorldDirectories, trashProjectPath } from '@salplabs/ide-runtime/browser/shell'
+import { configuredWorldDirectories } from '@salplabs/ide-runtime/browser/shell'
+import { trashProjectPath } from '@salplabs/ide-runtime/browser/trash'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { WorkspaceController } from '@salplabs/ide-core/workspace'
 import { useIdeFileMutations } from './useIdeFileMutations'
@@ -9,7 +10,9 @@ import type { useIdeDocuments } from './useIdeDocuments'
 
 vi.mock('@salplabs/ide-runtime/browser/shell', async original => ({
   ...(await original<typeof import('@salplabs/ide-runtime/browser/shell')>()),
-  configuredWorldDirectories: vi.fn(async () => ['worlds']),
+  configuredWorldDirectories: vi.fn(async () => ['worlds'])
+}))
+vi.mock('@salplabs/ide-runtime/browser/trash', () => ({
   trashProjectPath: vi.fn(async (fs: { remove(path: string): Promise<void> }, path: string) =>
     fs.remove(path)
   )
@@ -52,7 +55,8 @@ function fixture() {
     workspace: project,
     documents,
     build: { scheduleWatchBuild: vi.fn() },
-    captureFileChangeNotifications: () => (path, source) => notifyWorkspaceFileChange(path, source),
+    captureFileChangeNotifications: () => (path, source) =>
+      notifyWorkspaceFileChange(path, source?.toString() ?? null),
     updateFileReferences,
     markProjectIndexDirty,
     refreshGitStatusQuietly: vi.fn(),

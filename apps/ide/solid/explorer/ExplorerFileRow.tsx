@@ -39,14 +39,16 @@ type Look = {
 
 type Decorations = ReturnType<Explorer['decorations']>
 
-function readLook({ path, kind }: ExplorerEntryRow, decorations: Decorations): Look {
-  const { problems, git, agentChanged, unused, dirty, cut } = decorations
+function readLook(
+  { path, kind }: ExplorerEntryRow,
+  { problems, git, unused, cut, agentPaths, unsavedPaths }: Decorations
+): Look {
   return {
     problem: problems.get(path),
     git: lookupGitDecoration(git, path, kind),
-    agentChanged: agentChanged.has(path),
+    agentChanged: !!agentPaths[path],
     unused: kind === 'file' ? unused?.get(path) : undefined,
-    dirty: dirty.has(path),
+    dirty: !!unsavedPaths[path],
     cut: !!cut?.has(path)
   }
 }
@@ -84,7 +86,10 @@ export function ExplorerFileRow(props: {
 }) {
   // It follows the file and where its pack is, which change far less than the decorations.
   const icon = createMemo(
-    () => props.explorer.resolveIcon(props.row.path, props.row.kind, props.row.expanded),
+    () => {
+      const { path, kind, expanded } = props.row
+      return props.explorer.resolveIcon(path, kind, expanded)
+    },
     { equals: shallowEqual }
   )
   // One memo for everything around the name: publishing decorations changes few rows, and the
@@ -94,7 +99,11 @@ export function ExplorerFileRow(props: {
     const { agentChanged, unused, problem, git, dirty } = look()
     return agentChanged || unused !== undefined || !!problem || !!git || dirty
   })
-  const renaming = createMemo(() => props.explorer.input.renaming() === props.row.path)
+  // Without a name being typed, a row that shows another file has nothing to do here.
+  const renaming = () => {
+    const path = props.explorer.input.renaming()
+    return path !== null && path === props.row.path
+  }
   return (
     <TreeRow
       label={props.row.name}

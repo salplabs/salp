@@ -1,4 +1,5 @@
 import { Alert, EditorPanelHost, Empty, LoadingState } from '@salplabs/ui'
+import { valueOf } from '@salplabs/json-source/tape'
 import {
   Errored,
   For,
@@ -70,29 +71,43 @@ function CoordinateContent(props: { model: CanonicalFeatureModel<ServerCoordinat
     input = feature.props
   const [reloadRevision, invalidate] = createSignal(0)
   const request = createMemo(
-    () => ({
-      path: input.path,
-      context: input.context,
-      extractor: input.extractor,
-      source: feature.runtime.document()?.source.value,
-      revision: input.context?.revision?.(),
-      reload: reloadRevision()
-    }),
+    () => {
+      const doc = feature.runtime.document()
+      return {
+        path: input.path,
+        context: input.context,
+        extractor: input.extractor,
+        document: doc,
+        docRevision: doc?.revision.value,
+        revision: input.context?.revision?.(),
+        reload: reloadRevision()
+      }
+    },
     {
       equals: (a, b) =>
         a.path === b.path &&
         a.context === b.context &&
         a.extractor === b.extractor &&
-        a.source === b.source &&
+        a.document === b.document &&
+        a.docRevision === b.docRevision &&
         a.revision === b.revision &&
         a.reload === b.reload
     }
   )
   const data = createMemo<ServerCoordinatePreviewData>(
     async () => {
-      const { path, context, extractor, source } = request()
+      const { path, context, extractor, document } = request()
       try {
-        const text = source?.trim() ? source : await context?.readText(path)
+        if (document?.document.text.length) {
+          let value: unknown
+          try {
+            value = valueOf(document.document, document.document)
+          } catch {
+            value = {}
+          }
+          return extractor(value)
+        }
+        const text = await context?.readText(path)
         if (!text?.trim()) return extractor({})
         let value: unknown
         try {
@@ -115,11 +130,11 @@ function CoordinateContent(props: { model: CanonicalFeatureModel<ServerCoordinat
       return Reflect.get(input, key)
     }
   })
-  const ports: ModelRuntime = {
+  const ports: Omit<ModelRuntime, 'panels'> = {
+    isShown: () => true,
     resource: () => null,
     viewState: feature.runtime.viewState,
     updateViewState: feature.runtime.updateViewState,
-    panels: feature.runtime.panels,
     footerHints: feature.runtime.footerHints,
     preview: feature.runtime.preview,
     biomeTint: useBiomeTintPreviewState
@@ -133,9 +148,7 @@ function CoordinateContent(props: { model: CanonicalFeatureModel<ServerCoordinat
       ports
     )
   )
-  const layout = untrack(() =>
-    feature.runtime.panels(PANELS, feature.runtime.viewState()?.panels as never)
-  )
+  const layout = untrack(() => feature.runtime.panels(PANELS))
   createEffect(data, value =>
     untrack(() => {
       // The data resource is separate from the WebGL viewer's generation owner.

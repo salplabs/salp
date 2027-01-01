@@ -1,113 +1,38 @@
-import { Accessor, createEffect, createSignal, untrack } from '@solidjs/signals'
-import { whenSettled } from '~/runtime/settled'
-
+import type { Accessor } from '@solidjs/signals'
 import type { ShellRegionId } from '@salplabs/ide-core/layout'
-import { readStored, writeStored, type PersistentStorage } from '../utils/persistentStorage'
-import type { SidebarPaneId as IdeSidebarPaneId } from '../utils/sidebarPanes'
-
-export type { SidebarPaneId as IdeSidebarPaneId } from '../utils/sidebarPanes'
+import type { SidebarPaneId } from '../utils/sidebarPanes'
 
 type SidebarPanels = {
-  regionPanes: Accessor<Record<ShellRegionId, IdeSidebarPaneId | null>>
-  isPaneVisible: (id: IdeSidebarPaneId) => boolean
-  paneRegion: (id: IdeSidebarPaneId) => ShellRegionId
-  regionReopenPane: (region: ShellRegionId) => IdeSidebarPaneId | null
-  showSidebar: (id: IdeSidebarPaneId) => void
-  hideSidebar: (id?: IdeSidebarPaneId) => void
+  regionPanes: Accessor<Record<ShellRegionId, SidebarPaneId | null>>
+  isPaneVisible: (id: SidebarPaneId) => boolean
+  regionReopenPane: (region: ShellRegionId) => SidebarPaneId | null
+  showSidebar: (id: SidebarPaneId) => void
+  hideSidebar: (id?: SidebarPaneId) => void
 }
 
-const REGIONS: ShellRegionId[] = ['left', 'right']
-
-/**
- * Sidebar open/collapse persistence for both island regions, extracted from
- * the IDE shell so the application composition owns less layout policy. Dragging an
- * island below its minimum width hides its pane.
- */
+/** Opens and closes sidebar panes, alone or by the side they are on. */
 export function useIdeSidebarLayout(options: {
   panels: SidebarPanels
-  persistentStorage: PersistentStorage | null
-  storageKey: (region: ShellRegionId) => string
-  canOpen: (id: IdeSidebarPaneId) => boolean
+  canOpen: (id: SidebarPaneId) => boolean
 }) {
-  const sidebarCollapsed = createSignal<Partial<Record<IdeSidebarPaneId, boolean>>>({})
-  const ignoreSidebarCollapse = createSignal(false)
+  const { panels } = options
 
-  function prepareSidebarOpen(id: IdeSidebarPaneId) {
-    try {
-      const key = options.storageKey(options.panels.paneRegion(id))
-      const raw = readStored(options.persistentStorage, key)
-      if (raw) {
-        const data = JSON.parse(raw) as { size?: number; collapsed?: boolean }
-        writeStored(options.persistentStorage, key, JSON.stringify({ ...data, collapsed: false }))
-      }
-    } catch {
-      // ignore corrupt layout storage
-    }
-    sidebarCollapsed[1](() => ({ ...sidebarCollapsed[0](), [id]: false }))
+  function openSidebarPane(id: SidebarPaneId) {
+    if (options.canOpen(id)) panels.showSidebar(id)
   }
 
-  for (const region of REGIONS) {
-    createEffect(
-      () =>
-        (() => {
-          const id = options.panels.regionPanes()[region]
-          return id ? !!sidebarCollapsed[0]()[id] : false
-        })(),
-      (_nativeNext, _nativePrevious) => {
-        untrack(() => {
-          const collapsed = _nativeNext
-
-          if (untrack(ignoreSidebarCollapse[0]) || !collapsed) return
-          const id = options.panels.regionPanes()[region]
-          if (!id) return
-          options.panels.hideSidebar(id)
-          sidebarCollapsed[1](() => ({ ...sidebarCollapsed[0](), [id]: false }))
-        })
-      },
-      { defer: true }
-    )
-  }
-
-  function openSidebarPane(id: IdeSidebarPaneId) {
-    if (!options.canOpen(id)) return
-    ignoreSidebarCollapse[1](() => true)
-    prepareSidebarOpen(id)
-    options.panels.showSidebar(id)
-    void whenSettled(() => {
-      sidebarCollapsed[1](() => ({ ...sidebarCollapsed[0](), [id]: false }))
-      ignoreSidebarCollapse[1](() => false)
-    })
-  }
-
-  function toggleSidebarPane(id: IdeSidebarPaneId) {
-    if (options.panels.isPaneVisible(id)) {
-      options.panels.hideSidebar(id)
-      sidebarCollapsed[1](() => ({ ...sidebarCollapsed[0](), [id]: false }))
-      return
-    }
-    openSidebarPane(id)
+  function toggleSidebarPane(id: SidebarPaneId) {
+    if (panels.isPaneVisible(id)) panels.hideSidebar(id)
+    else openSidebarPane(id)
   }
 
   /** Hide a region's island, or reopen the pane it showed last. */
   function toggleSidebarRegion(region: ShellRegionId) {
-    const open = options.panels.regionPanes()[region]
-    if (open) {
-      toggleSidebarPane(open)
-      return
-    }
-    const pane = options.panels.regionReopenPane(region)
+    const open = panels.regionPanes()[region]
+    if (open) return toggleSidebarPane(open)
+    const pane = panels.regionReopenPane(region)
     if (pane) openSidebarPane(pane)
   }
 
-  function onSidebarCollapsedUpdate(id: IdeSidebarPaneId, collapsed: boolean) {
-    sidebarCollapsed[1](() => ({ ...sidebarCollapsed[0](), [id]: collapsed }))
-  }
-
-  return {
-    sidebarCollapsed,
-    openSidebarPane,
-    toggleSidebarPane,
-    toggleSidebarRegion,
-    onSidebarCollapsedUpdate
-  }
+  return { openSidebarPane, toggleSidebarPane, toggleSidebarRegion }
 }

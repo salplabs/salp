@@ -43,7 +43,14 @@ const exportedResponse = (archives: Array<{ name: string; bytes: Uint8Array }>) 
   response: {
     type: 'exported',
     stats: {},
-    exports: [{ archives, format: 'mcaddon', exportAllocation: allocation }]
+    exports: [
+      {
+        archives,
+        report: { archives: [], packs: [], largest: [], warnings: [] },
+        format: 'mcaddon',
+        exportAllocation: allocation
+      }
+    ]
   }
 })
 

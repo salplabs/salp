@@ -95,6 +95,8 @@ export type WorkbenchState = {
     cursor: { line: number; column: number } | null
     problems: { errors: number; warnings: number; infos: number }
     languageStatus: 'idle' | 'connecting' | 'ready' | 'error' | 'recovering'
+    /** The server is ready, but computes and answers nothing meanwhile. */
+    languageBusy: boolean
     languageError: string | null
     indexing: { percentage: number | null; message: string | null; label?: string } | null
     branch: string | null
@@ -149,7 +151,6 @@ export type WorkbenchCommands = {
   selectOutputTab(id: string): void
   setOutputMaximized(maximized: boolean): void
   setOutputSize(size: number): void
-  setSidebarCollapsed(collapsed: boolean): void
   showProblems(): void
   restartLanguage(): void
   showLanguageLog(): void
@@ -174,7 +175,7 @@ export type WorkbenchHost = {
 
 export type WorkbenchSessionServices = {
   notifications?: Notifications
-  agent?: AgentView
+  agent?: () => AgentView | null
   windows?: Windows
 }
 

@@ -7,7 +7,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use oxc::{
     allocator::Allocator,
     ast::ast::*,
-    ast_visit::{walk, Visit},
+    ast_visit::{walk_js, VisitJs},
     parser::Parser,
     span::SourceType,
 };
@@ -28,6 +28,8 @@ pub struct RestrictedScriptPolicy;
 pub struct ScriptBundle {
     pub source: String,
     pub dependencies: BTreeSet<Utf8PathBuf>,
+    /// Files that weren't there and would change what an import finds.
+    pub absent: BTreeSet<Utf8PathBuf>,
     pub exports: BTreeSet<String>,
 }
 
@@ -72,6 +74,7 @@ pub async fn bundle_script_with_program(
         pending: BTreeSet::new(),
         order: Vec::new(),
         imports: BTreeSet::new(),
+        absent: BTreeSet::new(),
         external: SALP_MODULES.iter().map(|name| (*name).to_owned()).collect(),
     };
     let context = BundleContext {
@@ -210,7 +213,7 @@ fn is_package_import(specifier: &str) -> bool {
     }
 }
 
-impl<'a> Visit<'a> for PolicyVisitor<'_> {
+impl<'a> VisitJs<'a> for PolicyVisitor<'_> {
     fn visit_import_declaration(&mut self, node: &ImportDeclaration<'a>) {
         let Some(specifier) = node.source.value.as_str() else {
             self.reject(
@@ -228,7 +231,7 @@ impl<'a> Visit<'a> for PolicyVisitor<'_> {
             );
         }
         self.dependencies.push(specifier.to_owned());
-        walk::walk_import_declaration(self, node);
+        walk_js::walk_import_declaration(self, node);
     }
     fn visit_import_expression(&mut self, node: &ImportExpression<'a>) {
         self.reject(
@@ -260,12 +263,12 @@ impl<'a> Visit<'a> for PolicyVisitor<'_> {
     }
     fn visit_function(&mut self, node: &Function<'a>, flags: oxc::syntax::scope::ScopeFlags) {
         self.depth += 1;
-        walk::walk_function(self, node, flags);
+        walk_js::walk_function(self, node, flags);
         self.depth -= 1;
     }
     fn visit_arrow_function_expression(&mut self, node: &ArrowFunctionExpression<'a>) {
         self.depth += 1;
-        walk::walk_arrow_function_expression(self, node);
+        walk_js::walk_arrow_function_expression(self, node);
         self.depth -= 1;
     }
     fn visit_await_expression(&mut self, node: &AwaitExpression<'a>) {
@@ -276,7 +279,7 @@ impl<'a> Visit<'a> for PolicyVisitor<'_> {
                 "top-level await is not supported in synchronous scripts",
             );
         }
-        walk::walk_await_expression(self, node);
+        walk_js::walk_await_expression(self, node);
     }
     fn visit_for_of_statement(&mut self, node: &ForOfStatement<'a>) {
         if node.r#await && self.depth == 0 {
@@ -286,7 +289,7 @@ impl<'a> Visit<'a> for PolicyVisitor<'_> {
                 "top-level await is not supported in synchronous scripts",
             );
         }
-        walk::walk_for_of_statement(self, node);
+        walk_js::walk_for_of_statement(self, node);
     }
 }
 
@@ -463,13 +466,7 @@ fn emit(
     for &id in &graph.order {
         let linked = match program {
             Some(program) => program.link(&modules[id], id, &prefix, &runtime, &plan.externals),
-            None => link::link_isolated(
-                &modules[id],
-                id,
-                &prefix,
-                |dep| runtime[dep].as_ref(),
-                &plan.externals,
-            ),
+            None => link::link_isolated(&modules[id], id, &prefix, &runtime, &plan.externals),
         };
         let (linked, locals) = linked.map_err(|error| {
             import_error(
@@ -531,12 +528,20 @@ fn emit(
     source.push('\n');
     let exports = plan.surfaces[entry].exports.keys().cloned().collect();
     let entry_path = Utf8PathBuf::from(graph.modules[entry].path.as_ref());
+    let mut absent = graph.absent;
+    let probed = graph.resolver.probed().into_iter();
+    absent.extend(
+        probed.filter_map(|(path, kind)| {
+            (kind == super::resolve::ProbeKind::Missing).then_some(path)
+        }),
+    );
     let mut dependencies = graph.imports;
-    dependencies.extend(graph.resolver.consulted());
+    dependencies.extend(graph.resolver.consulted().into_keys());
     dependencies.remove(&entry_path);
     Ok(ScriptBundle {
         source,
         dependencies,
+        absent,
         exports,
     })
 }

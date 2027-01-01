@@ -8,6 +8,7 @@ import { Icon } from '../primitives'
 import { Divider } from '../layout'
 import { firstTabStop, trackSurface } from './focus'
 import { classes } from '../classes'
+import { onViewHidden } from '../view-shown'
 
 export type DialogProps = {
   open: boolean
@@ -40,6 +41,8 @@ export type DialogProps = {
   returnFocus?: () => HTMLElement | undefined
   /** Set false for a dialog beside the page: no backdrop, Tab can leave, outside presses don't close it. */
   modal?: boolean
+  /** For a dialog about its view. Any other stays when the view that opened it hides. */
+  closesWithView?: boolean
   /** Files dropped on the dialog or its backdrop belong to the page beneath (`data-drop-through`). */
   dropThrough?: boolean
   /** Host geometry for the dialog, like a dragged offset. */
@@ -94,6 +97,7 @@ function DialogLayer(own: { dialog: DialogProps; open: () => boolean }) {
       return props.onClosePrevented?.()
     props.onOpenChange(false)
   }
+  if (untrack(() => props.closesWithView)) onViewHidden(() => props.onOpenChange(false))
   // While it fades out it takes no keys or presses any more, and it can open again.
   createEffect(open, isOpen => {
     if (!isOpen) return

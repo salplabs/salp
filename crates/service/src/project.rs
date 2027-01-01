@@ -5,7 +5,7 @@ use salp_project::{scaffold_project, ScaffoldOptions};
 use salp_project_config::parse_ide_project_config;
 use salp_protocol::{
     HostCapability, HostError, ProjectLibraryScaffoldRequest, ProjectRequest, ProjectResponse,
-    ScaffoldLibraryResult, ScaffoldResult,
+    ProjectScaffoldRequest, ScaffoldLibraryResult, ScaffoldResult,
 };
 
 use crate::error::{self, invalid};
@@ -28,21 +28,35 @@ pub(crate) async fn handle<H: Host>(
         ProjectRequest::ParseConfig(req) => parse_ide_project_config(&req.source)
             .map(ProjectResponse::Config)
             .map_err(|failure| error::host(salp_project::host_error_from_config(failure))),
-        ProjectRequest::Scaffold(req) => {
-            let options = ScaffoldOptions::try_from(req.options).map_err(invalid)?;
-            let fs = host.admit_project(&req.path)?.source_fs;
-            let namespace = scaffold_project(fs.as_ref(), &options)
-                .await
-                .map_err(error::internal)?;
-            Ok(ProjectResponse::Scaffolded(ScaffoldResult {
-                namespace,
-                pack_types: options.pack_types.into_iter().collect(),
-            }))
-        }
+        ProjectRequest::Scaffold(req) => scaffold(host, req).await.map(ProjectResponse::Scaffolded),
         ProjectRequest::ScaffoldLibrary(req) => scaffold_library(host, req)
             .await
             .map(ProjectResponse::ScaffoldLibrary),
     }
+}
+
+impl<H: Host> crate::Service<H> {
+    pub async fn scaffold(
+        &self,
+        request: ProjectScaffoldRequest,
+    ) -> Result<ScaffoldResult, HostError> {
+        scaffold(&self.host, request).await
+    }
+}
+
+async fn scaffold<H: Host>(
+    host: &H,
+    req: ProjectScaffoldRequest,
+) -> Result<ScaffoldResult, HostError> {
+    let options = ScaffoldOptions::try_from(req.options).map_err(invalid)?;
+    let fs = host.admit_project(&req.path)?.source_fs;
+    let namespace = scaffold_project(fs.as_ref(), &options)
+        .await
+        .map_err(error::internal)?;
+    Ok(ScaffoldResult {
+        namespace,
+        pack_types: options.pack_types.into_iter().collect(),
+    })
 }
 
 async fn scaffold_library<H: Host + ?Sized>(

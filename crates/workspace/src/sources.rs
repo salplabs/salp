@@ -3,29 +3,102 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use crate::coverage::Coverage;
+use crate::saved_sources::{host_prefix, SavedSources, SourcePages};
 use camino::{Utf8Path, Utf8PathBuf};
+use salp_fs::{canonical_path_str, remove_subtree, PathKey, PathMapExt, PathStr};
 use salp_fs::{DirEntry, FsError, FsFuture, FsMetadata, ProjectFs, SharedRead, SharedSource};
-use salp_fs::{PathKey, PathMapExt};
 
 use crate::{SourceContent, SourceExclusions, SourceSnapshot};
 use salp_project_config::ProjectConfig;
+use salp_revision::Revision;
 
 #[derive(Default)]
-struct Sources {
-    /// Shared saved-source map so `snapshot(None)` is O(1) and edits mutate in
-    /// place via `Arc::make_mut` whenever no external snapshot retains it.
-    saved_sources: Arc<BTreeMap<PathKey, SourceContent>>,
-    /// Filesystem metadata observed with the current `saved_sources` entry.
-    /// Kept separate so metadata invalidation never triggers copy-on-write on
-    /// `saved_sources`.
-    saved_meta: BTreeMap<PathKey, FsMetadata>,
-    overlays: BTreeMap<String, BTreeMap<PathKey, SourceContent>>,
-    revision: u64,
+pub(crate) struct Sources {
+    pub(crate) saved: SavedSources,
+    overlays: BTreeMap<String, Arc<SourcePages>>,
+    pub(crate) revision: u64,
     generation: u64,
     reads: BTreeMap<PathKey, u64>,
     config: Option<ProjectConfig>,
     config_path: Option<Utf8PathBuf>,
-    exclusions: Option<SourceExclusions>,
+    exclusions: Option<Arc<SourceExclusions>>,
+    pub(crate) coverage: Coverage,
+}
+
+/// Read tickets are consecutive within a batch. On cancellation or a host
+/// error discard only this batch's still-pending tickets, never a later read.
+struct ReadTickets<'a> {
+    owner: &'a WorkspaceSources,
+    range: std::ops::Range<u64>,
+}
+
+impl ReadTickets<'_> {
+    fn settle(mut self) {
+        self.range.end = self.range.start;
+    }
+}
+
+impl Drop for ReadTickets<'_> {
+    fn drop(&mut self) {
+        if !self.range.is_empty() {
+            self.owner
+                .lock()
+                .reads
+                .retain(|_, ticket| !self.range.contains(ticket));
+        }
+    }
+}
+
+impl Sources {
+    pub(crate) fn retain_saved(&mut self, keep: impl Fn(&Utf8Path) -> bool) {
+        self.reads.retain(|path, _| keep(path));
+        if self.saved.retain(keep) {
+            self.revision += 1;
+        }
+    }
+
+    fn previous(
+        &self,
+        path: &Utf8Path,
+        ticket: u64,
+        excluded: bool,
+    ) -> Option<(SourceContent, Option<FsMetadata>)> {
+        if excluded || self.saved.view.is_empty() {
+            return None;
+        }
+        let path = canonical_path_str(path.as_str());
+        let key = PathStr::new(&path);
+        if self.reads.get(key) != Some(&ticket) {
+            return None;
+        }
+        let (source, stamp) = self.saved.get(key)?;
+        // An unknown timestamp can never validate a read. Skip the
+        // preliminary stat and get the next stamp with the file itself.
+        let stamp = stamp.filter(|stamp| stamp.modified_ns.is_some());
+        Some((source.clone(), stamp))
+    }
+
+    /// Revoke the pending reads in `scope`, visiting only those. Volume and
+    /// absolute paths have several spellings that do not sort together.
+    fn revoke_reads(&mut self, scope: &PathKey) {
+        if host_prefix(scope) {
+            self.reads.retain(|path, _| !path.starts_with(&**scope));
+        } else {
+            remove_subtree(&mut self.reads, scope);
+        }
+    }
+
+    /// Have the next reads in `scope` take the files from the disk.
+    pub(crate) fn expire(&mut self, scope: &PathKey) {
+        self.revoke_reads(scope);
+        self.saved.invalidate(scope);
+    }
+
+    /// Have the next search look at `scope` again.
+    pub(crate) fn note_change(&mut self, scope: &PathKey) {
+        self.coverage.change(scope, self.config_path.as_deref());
+    }
 }
 
 /// One saved-source owner, with independent editor lanes. Search overlays remain
@@ -35,72 +108,127 @@ struct Sources {
 pub struct WorkspaceSources(Mutex<Sources>);
 
 impl WorkspaceSources {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Sources> {
+    pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, Sources> {
         self.0.lock().expect("workspace source owner poisoned")
     }
 
     /// An allocation another lane of this root holds for `path` with exactly
     /// `text` (an editor's overlay, or the saved text), so a second consumer
     /// of the same edit shares it instead of copying.
-    pub fn equal_text(&self, path: &Utf8Path, text: &str) -> Option<Arc<str>> {
+    pub fn equal_text(&self, path: &Utf8Path, text: &str) -> Option<Revision> {
+        let path = canonical_path_str(path.as_str());
+        let key = PathStr::new(&path);
         let state = self.lock();
         state
             .overlays
             .values()
-            .filter_map(|lane| lane.get_path(path))
-            .chain(state.saved_sources.get_path(path))
-            .find_map(|source| source.shared_text().filter(|held| held.as_ref() == text))
+            .filter_map(|lane| lane.get(key))
+            .chain(state.saved.view.get(key))
+            .find_map(|source| match source {
+                SourceContent::Text(s) if s.equals(text) => Some(s.clone()),
+                _ => None,
+            })
     }
 
     pub fn set_saved(&self, path: Utf8PathBuf, source: Option<SourceContent>) {
         let mut state = self.lock();
-        state.reads.remove_path(&path);
-        if SourceExclusions::from_config(state.config.as_ref()).contains_path(&path) {
+        let refresh = state.config_path.as_deref() == Some(&path);
+        let excluded = SourceExclusions::excludes_save(
+            state.exclusions.as_deref(),
+            state.config.as_ref(),
+            &path,
+        );
+        let key = PathKey::from(path);
+        state.reads.remove(&key);
+        if excluded {
             return;
         }
-        if state.saved_sources.get_path(&path) != source.as_ref() {
-            state.revision += 1;
+        state.note_change(&key);
+        let changed = match source {
+            Some(source) => state.saved.insert(key, source, None),
+            None => state.saved.remove(key.as_path_str()),
+        };
+        state.revision += u64::from(changed);
+        if refresh {
+            Self::refresh_config(&mut state);
         }
-        match source {
-            Some(source) => {
-                let key = PathKey::from(path.clone());
-                state.saved_meta.remove(&key);
-                Arc::make_mut(&mut state.saved_sources).insert(key, source);
-            }
-            None => {
-                state.saved_meta.remove_path(&path);
-                if state.saved_sources.contains_path(&path) {
-                    Arc::make_mut(&mut state.saved_sources).remove_path(&path);
-                }
-            }
-        }
-        Self::refresh_config(&mut state, &path);
     }
 
     /// Update one existing document without rebuilding this owner's other
     /// overlays. A missing entry asks the host to reconcile membership.
     pub fn replace_overlay(&self, owner: &str, path: &Utf8Path, content: SourceContent) -> bool {
         let mut state = self.lock();
-        let Some(previous) = state
-            .overlays
-            .get_mut(owner)
-            .and_then(|lane| lane.get_path_mut(path))
-        else {
+        let Some(lane) = state.overlays.get_mut(owner) else {
             return false;
         };
-        if *previous != content {
-            *previous = content;
-            state.revision += 1;
-        }
+        let path = canonical_path_str(path.as_str());
+        let Some(changed) = SourcePages::replace(lane, PathStr::new(&path), content) else {
+            return false;
+        };
+        state.revision += u64::from(changed);
         true
     }
 
     pub fn set_overlays(&self, owner: &str, sources: BTreeMap<PathKey, SourceContent>) {
+        self.publish(owner, SourcePages::from_sorted(sources.into_iter()));
+    }
+
+    /// Replace what `owner` has unsaved at the given paths, `None` for nothing.
+    pub fn update_overlays(
+        &self,
+        owner: &str,
+        changes: impl Iterator<Item = (PathKey, Option<SourceContent>)>,
+    ) {
+        let mut overlays = self.overlays_of(owner);
+        for (path, source) in changes {
+            match source {
+                Some(source) => overlays.insert(path, source),
+                None => overlays.remove(&path),
+            };
+        }
+        self.set_overlays(owner, overlays);
+    }
+
+    /// Reconcile open documents in URI order. When aliases share a path,
+    /// use the last document's project revision if it has one. The native
+    /// host also needs to know when single-document updates are ambiguous.
+    pub fn sync_documents<'a>(
+        &self,
+        owner: &str,
+        documents: impl Iterator<Item = (PathKey, &'a Revision, Option<&'a Revision>)>,
+    ) -> bool {
+        let (min, max) = documents.size_hint();
+        let mut entries = Vec::with_capacity(max.unwrap_or(min));
+        entries.extend(documents);
+        // Path order can differ from URI order after decoding. Stable sort
+        // keeps the host's tie-breaking order for aliases.
+        if !entries.is_sorted_by(|a, b| a.0 <= b.0) {
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+        }
+        let count = entries.len();
+        entries.dedup_by(|later, first| {
+            if later.0 != first.0 {
+                return false;
+            }
+            first.1 = later.2.unwrap_or(later.1);
+            true
+        });
+        let aliased = count != entries.len();
+        let edits = entries
+            .into_iter()
+            .map(|(key, text, _)| (key, SourceContent::Text(text.clone())));
+        self.publish(owner, SourcePages::from_sorted(edits));
+        aliased
+    }
+
+    fn publish(&self, owner: &str, sources: SourcePages) {
         let mut state = self.lock();
         if state
             .overlays
             .get(owner)
-            .map_or(sources.is_empty(), |current| *current == sources)
+            .map_or(sources.is_empty(), |current| {
+                current.len() == sources.len() && current.iter().eq(sources.iter())
+            })
         {
             return;
         }
@@ -108,7 +236,7 @@ impl WorkspaceSources {
         if sources.is_empty() {
             state.overlays.remove(owner);
         } else {
-            state.overlays.insert(owner.to_owned(), sources);
+            state.overlays.insert(owner.to_owned(), Arc::new(sources));
         }
     }
 
@@ -119,45 +247,45 @@ impl WorkspaceSources {
 
     /// The current saved text at a path, when the workspace has observed it.
     pub fn saved_text(&self, path: &Utf8Path) -> Option<Arc<str>> {
-        self.lock().saved_sources.get_path(path)?.shared_text()
+        Some(self.saved_revision(path)?.to_arc())
+    }
+
+    pub fn saved_revision(&self, path: &Utf8Path) -> Option<Revision> {
+        match self.lock().saved.view.get_path(path)? {
+            SourceContent::Text(text) => Some(text.clone()),
+            SourceContent::Binary(_) => None,
+        }
     }
 
     /// Metadata observed with exactly this saved text, in whichever allocation:
     /// overlapping reads of a file and copying consumers hold their own. Never
     /// pair a captured document with a newer read of other text or an unstamped
     /// editor save.
-    pub fn saved_text_metadata(&self, path: &Utf8Path, text: &Arc<str>) -> Option<FsMetadata> {
+    pub fn saved_text_metadata(&self, path: &Utf8Path, text: &Revision) -> Option<FsMetadata> {
         let state = self.lock();
-        let SourceContent::Text(saved) = state.saved_sources.get_path(path)? else {
-            return None;
-        };
-        // Pointer first, then length, then bytes.
-        if !Arc::ptr_eq(saved, text) && saved != text {
-            return None;
-        }
-        state.saved_meta.get_path(path).cloned()
+        let path = canonical_path_str(path.as_str());
+        let (source, metadata) = state.saved.get(PathStr::new(&path))?;
+        metadata.filter(|_| source.revision() == Some(text))
     }
 
     /// The editor overlays `owner` published, without saved text.
     pub fn overlays_of(&self, owner: &str) -> BTreeMap<PathKey, SourceContent> {
-        self.lock().overlays.get(owner).cloned().unwrap_or_default()
+        let lane = self.lock().overlays.get(owner).cloned();
+        lane.map(|lane| {
+            lane.iter()
+                .map(|(key, value)| (PathKey::new(key.as_str()), value.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
     }
 
     pub fn snapshot(&self, owner: Option<&str>) -> SourceSnapshot {
         let state = self.lock();
-        let Some(overlays) = owner
-            .and_then(|owner| state.overlays.get(owner))
-            .filter(|overlays| !overlays.is_empty())
-        else {
-            return SourceSnapshot::from_shared(state.revision, Arc::clone(&state.saved_sources));
-        };
-        let mut sources = (*state.saved_sources).clone();
-        sources.extend(
-            overlays
-                .iter()
-                .map(|(path, source)| (path.clone(), source.clone())),
-        );
-        SourceSnapshot::new(state.revision, sources)
+        SourceSnapshot {
+            revision: state.revision,
+            saved: state.saved.view.clone(),
+            overlays: owner.and_then(|owner| state.overlays.get(owner)).cloned(),
+        }
     }
 
     /// Explicit watch events invalidate even same-length edits with unchanged
@@ -165,43 +293,18 @@ impl WorkspaceSources {
     pub fn invalidate(&self, path: &Utf8Path) {
         let scope = scope_of(path);
         let mut state = self.lock();
-        state
-            .reads
-            .retain(|candidate, _| !candidate.starts_with(&*scope));
-        state
-            .saved_meta
-            .retain(|candidate, _| !candidate.starts_with(&*scope));
+        state.expire(&scope);
+        state.note_change(&scope);
     }
 
     pub fn forget(&self, path: &Utf8Path) {
         let scope = scope_of(path);
         let mut state = self.lock();
-        state
-            .reads
-            .retain(|candidate, _| !candidate.starts_with(&*scope));
-        state
-            .saved_meta
-            .retain(|candidate, _| !candidate.starts_with(&*scope));
-        if state
-            .saved_sources
-            .keys()
-            .any(|candidate| candidate.starts_with(&*scope))
-        {
-            Arc::make_mut(&mut state.saved_sources)
-                .retain(|candidate, _| !candidate.starts_with(&*scope));
+        state.revoke_reads(&scope);
+        if state.saved.forget(&scope) {
             state.revision += 1;
         }
-    }
-
-    /// Reconcile a discovered scope without copying retained source payloads or maps.
-    pub fn retain_saved(&self, keep: impl Fn(&Utf8Path) -> bool) {
-        let mut state = self.lock();
-        state.reads.retain(|path, _| keep(path));
-        state.saved_meta.retain(|path, _| keep(path));
-        if state.saved_sources.keys().any(|path| !keep(path)) {
-            Arc::make_mut(&mut state.saved_sources).retain(|path, _| keep(path));
-            state.revision += 1;
-        }
+        state.note_change(&scope);
     }
 
     fn configure(state: &mut Sources, config: ProjectConfig) {
@@ -209,18 +312,9 @@ impl WorkspaceSources {
             return;
         }
         let exclusions = SourceExclusions::from_config(Some(&config));
-        state
-            .saved_meta
-            .retain(|path, _| !exclusions.contains_path(path));
-        if state
-            .saved_sources
-            .keys()
-            .any(|path| exclusions.contains_path(path))
-        {
-            Arc::make_mut(&mut state.saved_sources)
-                .retain(|path, _| !exclusions.contains_path(path));
-        }
+        state.saved.retain(|path| !exclusions.contains_path(path));
         state.reads.clear();
+        state.coverage.lose();
         state.config = Some(config);
         state.exclusions = None;
         state.revision += 1;
@@ -233,12 +327,16 @@ impl WorkspaceSources {
     pub fn set_config_from_source(&self, path: &Utf8Path, source: &str, config: ProjectConfig) {
         let mut state = self.lock();
         if state
-            .saved_sources
+            .saved
+            .view
             .get_path(path)
             .and_then(SourceContent::text)
             == Some(source)
         {
-            state.config_path = Some(path.to_owned());
+            if state.config_path.as_deref() != Some(path) {
+                state.config_path = Some(path.to_owned());
+                state.coverage.lose();
+            }
             Self::configure(&mut state, config);
         }
     }
@@ -247,12 +345,13 @@ impl WorkspaceSources {
         self.lock().config.clone()
     }
 
-    fn refresh_config(state: &mut Sources, path: &Utf8Path) {
-        if state.config_path.as_deref() != Some(path) {
+    fn refresh_config(state: &mut Sources) {
+        let Some(path) = state.config_path.as_deref() else {
             return;
-        }
+        };
         if let Some(config) = state
-            .saved_sources
+            .saved
+            .view
             .get_path(path)
             .and_then(SourceContent::text)
             .and_then(|source| salp_project_config::parse_project_config(source).ok())
@@ -261,7 +360,7 @@ impl WorkspaceSources {
         }
     }
 
-    pub async fn exclusions(&self, fs: &(impl ProjectFs + ?Sized)) -> SourceExclusions {
+    pub async fn exclusions(&self, fs: &(impl ProjectFs + ?Sized)) -> Arc<SourceExclusions> {
         let config = {
             let state = self.lock();
             if let Some(exclusions) = &state.exclusions {
@@ -269,7 +368,7 @@ impl WorkspaceSources {
             }
             state.config.clone()
         };
-        let exclusions = SourceExclusions::new(fs, config.as_ref()).await;
+        let exclusions = Arc::new(SourceExclusions::new(fs, config.as_ref()).await);
         let mut state = self.lock();
         if state.config == config {
             state.exclusions = Some(exclusions.clone());
@@ -293,7 +392,7 @@ impl WorkspaceSources {
         let mut exclusions = match crate::ProjectIgnore::load_project_config(fs).await {
             Some(config) if !custom => SourceExclusions::new(fs, Some(&config)).await,
             Some(config) => {
-                let mut exclusions = self.exclusions(fs).await;
+                let mut exclusions = (*self.exclusions(fs).await).clone();
                 exclusions.include_project_ignore(&config);
                 exclusions
             }
@@ -304,10 +403,24 @@ impl WorkspaceSources {
             {
                 SourceExclusions::new(fs, None).await
             }
-            None => self.exclusions(fs).await,
+            None => (*self.exclusions(fs).await).clone(),
         };
         exclusions.include_listed_outputs(fs).await;
         exclusions
+    }
+
+    fn admit<'a>(&self, paths: impl IntoIterator<Item = &'a Utf8Path>) -> ReadTickets<'_> {
+        let mut state = self.lock();
+        let first = state.generation;
+        for path in paths {
+            let ticket = state.generation;
+            state.generation += 1;
+            state.reads.insert(PathKey::from(path), ticket);
+        }
+        ReadTickets {
+            owner: self,
+            range: first..state.generation,
+        }
     }
 
     /// Admit before the first host effect. A completion may only update the
@@ -327,48 +440,24 @@ impl WorkspaceSources {
         fs: &(impl ProjectFs + ?Sized),
         path: &Utf8Path,
     ) -> Result<(SourceContent, FsMetadata), FsError> {
-        let ticket = {
-            let mut state = self.lock();
-            state.generation += 1;
-            let ticket = state.generation;
-            state.reads.insert(PathKey::from(path.to_owned()), ticket);
-            ticket
-        };
+        let tickets = self.admit([path]);
+        let ticket = tickets.range.start;
         let excluded = self.exclusions(fs).await.contains(fs, path).await;
-        let previous = {
-            let state = self.lock();
-            (!excluded && state.reads.get_path(path) == Some(&ticket))
-                .then(|| {
-                    state
-                        .saved_sources
-                        .get_path(path)
-                        .cloned()
-                        .map(|source| (source, state.saved_meta.get_path(path).cloned()))
-                })
-                .flatten()
-        };
-        // Bytes equal to the held text keep its allocation, so every
-        // consumer of the root keeps one copy (and one parse) of it.
-        let held = previous.as_ref().map(|(source, _)| source.clone());
-        let keep = |bytes: Vec<u8>| match &held {
-            Some(source) if source.bytes() == bytes.as_slice() => source.clone(),
-            _ => SourceContent::from(bytes),
-        };
+        let previous = self.lock().previous(path, ticket, excluded);
+        let held = previous.as_ref().map(|(source, _)| source);
         let result: Result<_, FsError> = async {
-            if let Some((source, Some(previous))) = previous {
+            if let Some((source, Some(previous))) = &previous {
                 let metadata = fs.metadata(path).await?;
-                if metadata.modified_ns.is_some()
-                    && previous == metadata
-                    && self.lock().reads.get_path(path) == Some(&ticket)
-                {
-                    return Ok((source, metadata));
+                if *previous == metadata && self.lock().reads.get_path(path) == Some(&ticket) {
+                    return Ok((source.clone(), metadata));
                 }
-                return Ok((keep(fs.read(path).await?), metadata));
+                return Ok((reuse_source(held, fs.read(path).await?), metadata));
             }
             let (bytes, metadata) = fs.read_with_metadata(path).await?;
-            Ok((keep(bytes), metadata))
+            Ok((reuse_source(held, bytes), metadata))
         }
         .await;
+        tickets.settle();
         Self::settle_read(&mut self.lock(), path, ticket, excluded, result)
     }
 
@@ -393,55 +482,52 @@ impl WorkspaceSources {
             .await
     }
 
+    /// [`Self::read_shared_batch`] for files that source discovery just
+    /// listed. It left out links into generated output, so only the paths
+    /// themselves are checked, without asking the file system about each.
+    pub async fn read_shared_listed(
+        &self,
+        fs: &(impl ProjectFs + ?Sized),
+        paths: &[Utf8PathBuf],
+    ) -> Result<Vec<Result<(SourceContent, FsMetadata), FsError>>, FsError> {
+        let exclusions = self.exclusions(fs).await;
+        let excluded = paths.iter().map(|path| exclusions.contains_path(path));
+        self.read_batch(fs, paths, Some(excluded.collect())).await
+    }
+
     async fn read_batch(
         &self,
         fs: &(impl ProjectFs + ?Sized),
         paths: &[Utf8PathBuf],
         excluded: Option<Vec<bool>>,
     ) -> Result<Vec<Result<(SourceContent, FsMetadata), FsError>>, FsError> {
-        let tickets = {
-            let mut state = self.lock();
-            paths
-                .iter()
-                .map(|path| {
-                    state.generation += 1;
-                    let ticket = state.generation;
-                    state.reads.insert(PathKey::from(path.clone()), ticket);
-                    ticket
-                })
-                .collect::<Vec<_>>()
-        };
+        let tickets = self.admit(paths.iter().map(|path| path.as_path()));
+        let first = tickets.range.start;
         let excluded = match excluded {
             Some(excluded) => excluded,
             None => self.exclusions(fs).await.contains_batch(fs, paths).await,
         };
-        let previous =
-            {
-                let state = self.lock();
-                paths
-                    .iter()
-                    .zip(&tickets)
-                    .zip(&excluded)
-                    .map(|((path, ticket), excluded)| {
-                        (!excluded && state.reads.get_path(path) == Some(ticket))
-                            .then(|| {
-                                state.saved_sources.get_path(path).cloned().map(|source| {
-                                    (source, state.saved_meta.get_path(path).cloned())
-                                })
-                            })
-                            .flatten()
-                    })
-                    .collect::<Vec<_>>()
-            };
+        let previous = {
+            let state = self.lock();
+            paths
+                .iter()
+                .zip(&excluded)
+                .enumerate()
+                .map(|(i, (path, &excluded))| state.previous(path, first + i as u64, excluded))
+                .collect::<Vec<_>>()
+        };
         // Held sources whose metadata is unchanged are kept without a read.
         let stamped = (0..paths.len())
             .filter(|&index| matches!(&previous[index], Some((_, Some(_)))))
             .collect::<Vec<_>>();
-        let stamped_paths = stamped
-            .iter()
-            .map(|&index| paths[index].clone())
-            .collect::<Vec<_>>();
-        let metadata = fs.metadata_batch(&stamped_paths).await?;
+        // A fresh capture or a watch burst has none.
+        let metadata = if stamped.is_empty() {
+            Vec::new()
+        } else {
+            let paths = crate::discover::selected_paths(paths, &stamped);
+            fs.metadata_batch(&paths).await?
+        };
+        let mut refresh_config = false;
         let mut results = (0..paths.len()).map(|_| None).collect::<Vec<_>>();
         {
             let state = self.lock();
@@ -450,10 +536,10 @@ impl WorkspaceSources {
                     continue;
                 };
                 if let Some(metadata) = metadata.filter(|metadata| {
-                    metadata.modified_ns.is_some()
-                        && metadata == held
-                        && state.reads.get_path(&paths[index]) == Some(&tickets[index])
+                    metadata == held
+                        && state.reads.get_path(&paths[index]) == Some(&(first + index as u64))
                 }) {
+                    refresh_config |= state.config_path.as_ref() == Some(&paths[index]);
                     results[index] = Some(Ok((source.clone(), metadata)));
                 }
             }
@@ -461,19 +547,27 @@ impl WorkspaceSources {
         let unread = (0..paths.len())
             .filter(|&index| results[index].is_none())
             .collect::<Vec<_>>();
-        let unread_paths = unread
-            .iter()
-            .map(|&index| paths[index].clone())
-            .collect::<Vec<_>>();
-        let reads = fs.read_batch_with_metadata(&unread_paths).await?;
+        // The owner already holds these sources and stamps. Only the
+        // configuration may still have to be read from its source.
+        if unread.is_empty() && !refresh_config {
+            return Ok(results.into_iter().flatten().collect());
+        }
+        let reads = if unread.is_empty() {
+            Vec::new()
+        } else {
+            let paths = crate::discover::selected_paths(paths, &unread);
+            fs.read_batch_with_metadata(&paths).await?
+        };
+        if reads.len() != unread.len() {
+            return Err(FsError::Other("incomplete batch read".into()));
+        }
         for (&index, read) in unread.iter().zip(reads) {
             // Bytes equal to the held text keep its allocation.
             let held = previous[index].as_ref().map(|(source, _)| source);
-            results[index] = Some(read.map(|(bytes, metadata)| match held {
-                Some(source) if source.bytes() == bytes.as_slice() => (source.clone(), metadata),
-                _ => (SourceContent::from(bytes), metadata),
-            }));
+            results[index] =
+                Some(read.map(|(bytes, metadata)| (reuse_source(held, bytes), metadata)));
         }
+        tickets.settle();
         let mut state = self.lock();
         Ok(results
             .into_iter()
@@ -483,7 +577,7 @@ impl WorkspaceSources {
                 Self::settle_read(
                     &mut state,
                     &paths[index],
-                    tickets[index],
+                    first + index as u64,
                     excluded[index],
                     result,
                 )
@@ -500,35 +594,39 @@ impl WorkspaceSources {
         excluded: bool,
         result: Result<(SourceContent, FsMetadata), FsError>,
     ) -> Result<(SourceContent, FsMetadata), FsError> {
-        if state.reads.get_path(path) == Some(&ticket) {
-            state.reads.remove_path(path);
+        let canonical = canonical_path_str(path.as_str());
+        let key = PathStr::new(&canonical);
+        if state.reads.get(key) == Some(&ticket) {
+            let (owned, _) = state.reads.remove_entry(key).unwrap();
             match &result {
                 Ok((source, metadata)) if !excluded => {
-                    let changed = state.saved_sources.get_path(path) != Some(source);
-                    let key = PathKey::from(path.to_owned());
-                    state.saved_meta.insert(key.clone(), metadata.clone());
-                    if changed {
-                        state.revision += 1;
-                        Arc::make_mut(&mut state.saved_sources).insert(key, source.clone());
+                    let changed = state
+                        .saved
+                        .insert(owned, source.clone(), Some(metadata.clone()));
+                    state.revision += u64::from(changed);
+                    if state.config_path.as_deref() == Some(path) {
+                        Self::refresh_config(state);
                     }
-                    Self::refresh_config(state, path);
+                    // A current ticket still owns its original entry.
+                    // Matching bytes already reused it before settlement.
+                    return result;
                 }
-                Ok(_) | Err(FsError::NotFound { .. })
-                    if state.saved_sources.contains_path(path) =>
-                {
-                    state.saved_meta.remove_path(path);
-                    Arc::make_mut(&mut state.saved_sources).remove_path(path);
-                    state.revision += 1;
+                Ok(_) | Err(FsError::NotFound { .. }) => {
+                    if state.saved.remove(key) {
+                        state.revision += 1;
+                    }
                 }
                 _ => {}
             }
         }
         result.map(|(source, metadata)| {
             let source = state
-                .saved_sources
-                .get_path(path)
+                .saved
+                .view
+                .get(key)
                 .filter(|entry| *entry == &source)
-                .map_or(source.clone(), Clone::clone);
+                .cloned()
+                .unwrap_or(source);
             (source, metadata)
         })
     }
@@ -541,9 +639,30 @@ impl WorkspaceSources {
     }
 }
 
+/// Compare file bytes against the original pieces without joining a split
+/// editor revision just to discover that the bytes have not changed.
+fn reuse_source(held: Option<&SourceContent>, bytes: Vec<u8>) -> SourceContent {
+    match held {
+        Some(SourceContent::Text(text)) if text.len() == bytes.len() => {
+            let mut rest = Some(bytes.as_slice());
+            text.for_each_chunk(|chunk| {
+                rest = rest.and_then(|tail| tail.strip_prefix(chunk.as_bytes()))
+            });
+            if rest == Some(&[]) {
+                return SourceContent::Text(text.clone());
+            }
+        }
+        Some(SourceContent::Binary(data)) if data.as_ref() == bytes => {
+            return SourceContent::Binary(data.clone());
+        }
+        _ => {}
+    }
+    SourceContent::from(bytes)
+}
+
 /// `path` as the held sources spell theirs. The root holds all of them.
-fn scope_of(path: &Utf8Path) -> PathKey {
-    match PathKey::from(path.to_owned()) {
+pub(crate) fn scope_of(path: &Utf8Path) -> PathKey {
+    match PathKey::from(path) {
         root if root.as_str() == "." => PathKey::from(Utf8PathBuf::new()),
         scope => scope,
     }
@@ -585,7 +704,7 @@ impl ProjectFs for SourceFs {
                 .sources
                 .read_shared_with_metadata(self.inner.as_ref(), path)
                 .await?;
-            Ok(Some((source.into(), metadata)))
+            Ok(Some((source, metadata)))
         })
     }
     fn read_shared_sources<'a>(
@@ -597,12 +716,19 @@ impl ProjectFs for SourceFs {
                 .sources
                 .read_shared_batch(self.inner.as_ref(), paths)
                 .await?;
-            Ok(Some(
-                reads
-                    .into_iter()
-                    .map(|read| read.map(|(source, metadata)| (source.into(), metadata)))
-                    .collect(),
-            ))
+            Ok(Some(reads))
+        })
+    }
+    fn read_listed_sources<'a>(
+        &'a self,
+        paths: &'a [Utf8PathBuf],
+    ) -> FsFuture<'a, Option<Vec<SharedRead>>> {
+        Box::pin(async move {
+            let reads = self
+                .sources
+                .read_shared_listed(self.inner.as_ref(), paths)
+                .await?;
+            Ok(Some(reads))
         })
     }
     fn lock_file<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, salp_fs::WriteLock> {
@@ -630,6 +756,14 @@ impl ProjectFs for SourceFs {
                 self.sources
                     .set_saved(path.to_owned(), Some(SourceContent::from(bytes.to_vec())));
             }
+            Ok(())
+        })
+    }
+    fn append<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
+        Box::pin(async move {
+            self.sources.invalidate(path);
+            self.inner.append(path, bytes).await?;
+            self.sources.forget(path);
             Ok(())
         })
     }
@@ -720,11 +854,24 @@ impl ProjectFs for SourceFs {
     ) -> FsFuture<'a, Vec<Option<Utf8PathBuf>>> {
         self.inner.canonicalize_batch(paths)
     }
+    fn read_dir_with_links<'a>(
+        &'a self,
+        path: &'a Utf8Path,
+    ) -> FsFuture<'a, (Vec<DirEntry>, bool)> {
+        self.inner.read_dir_with_links(path)
+    }
     fn read_dir<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<DirEntry>> {
         self.inner.read_dir(path)
     }
     fn walk_files<'a>(&'a self, root: &'a Utf8Path) -> FsFuture<'a, Vec<Utf8PathBuf>> {
         self.inner.walk_files(root)
+    }
+    fn walk_files_with_identity<'a>(
+        &'a self,
+        root: &'a Utf8Path,
+        ignored: &'a [&'a str],
+    ) -> FsFuture<'a, salp_fs::Walk> {
+        self.inner.walk_files_with_identity(root, ignored)
     }
     fn walk_files_filtered<'a>(
         &'a self,
@@ -875,24 +1022,21 @@ mod tests {
         };
         let first = text(fs.read_shared_source(path).await.unwrap());
         let second = text(fs.read_shared_source(path).await.unwrap());
-        assert!(Arc::ptr_eq(&first, &second));
+        assert!(first.same(&second));
         let held = sources.read_shared(inner.as_ref(), path).await.unwrap();
-        assert!(Arc::ptr_eq(&held.shared_text().unwrap(), &first));
+        assert!(held.revision().unwrap().same(&first));
 
-        let draft: Arc<str> = Arc::from("{\"draft\":1}");
+        let draft = Revision::from("{\"draft\":1}");
         sources.set_overlays(
             "editor",
-            BTreeMap::from([(path.into(), SourceContent::Text(Arc::clone(&draft)))]),
+            BTreeMap::from([(path.into(), SourceContent::Text(draft.clone()))]),
         );
-        assert!(Arc::ptr_eq(
-            &sources.equal_text(path, "{\"draft\":1}").unwrap(),
-            &draft
-        ));
+        assert!(sources
+            .equal_text(path, "{\"draft\":1}")
+            .unwrap()
+            .same(&draft));
         assert!(sources.equal_text(path, "{\"other\":1}").is_none());
-        assert!(Arc::ptr_eq(
-            &sources.equal_text(path, "{}").unwrap(),
-            &first
-        ));
+        assert!(sources.equal_text(path, "{}").unwrap().same(&first));
     }
 
     #[tokio::test]
@@ -929,15 +1073,20 @@ mod tests {
             let sources = Arc::new(WorkspaceSources::default());
             let fs = sources.filesystem(Arc::new(MemFs::with_files([("BP/a.json", "{}")])));
             fs.read(Utf8Path::new("BP/a.json")).await.unwrap();
-            assert_eq!(sources.snapshot(None).sources().len(), 1);
+            assert_eq!(sources.snapshot(None).len(), 1);
             sources.invalidate(Utf8Path::new(path));
-            assert!(sources.lock().saved_meta.is_empty(), "{path}");
+            assert!(
+                sources
+                    .saved_text_metadata("BP/a.json".into(), &Revision::from("{}"))
+                    .is_none(),
+                "{path}"
+            );
             if folder {
                 fs.remove_dir_all(Utf8Path::new(path)).await.unwrap();
             } else {
                 fs.remove_file(Utf8Path::new(path)).await.unwrap();
             }
-            assert!(sources.snapshot(None).sources().is_empty(), "{path}");
+            assert!(sources.snapshot(None).is_empty(), "{path}");
         }
     }
 
@@ -951,23 +1100,25 @@ mod tests {
             .read_shared(retained.as_ref(), path)
             .await
             .unwrap()
-            .shared_text()
+            .revision()
+            .cloned()
             .unwrap();
         let second = sources
             .read_shared(retained.as_ref(), path)
             .await
             .unwrap()
-            .shared_text()
+            .revision()
+            .cloned()
             .unwrap();
-        assert!(Arc::ptr_eq(&first, &second));
+        assert!(first.same(&second));
         assert_eq!(fs.snapshot_reads.load(Ordering::SeqCst), 1);
         assert_eq!(fs.reads.load(Ordering::SeqCst), 1);
         assert_eq!(sources.saved_text_metadata(path, &first).unwrap().len, 3);
         // Equal text in another allocation gets the same metadata.
-        let copy = Arc::from("old");
+        let copy = Revision::from("old");
         assert_eq!(sources.saved_text_metadata(path, &copy).unwrap().len, 3);
         for other in ["new", "older"] {
-            let other = Arc::from(other);
+            let other = Revision::from(other);
             assert!(sources.saved_text_metadata(path, &other).is_none());
         }
         // The filesystem's combined operation also retains the saved source.
@@ -991,6 +1142,177 @@ mod tests {
             Some("new")
         );
         assert_eq!(fs.reads.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn matching_disk_reads_preserve_split_editor_text() {
+        let path = Utf8Path::new("BP/test.json");
+        let text = Revision::from("a".repeat(9000))
+            .replace(3..3, "雪")
+            .unwrap();
+        let fs = MemFs::with_files([(path.as_str(), format!("aaa雪{}", "a".repeat(8997)))]);
+        let sources = WorkspaceSources::default();
+        sources.set_saved(path.to_owned(), Some(SourceContent::Text(text.clone())));
+        let single = sources.read_shared(&fs, path).await.unwrap();
+        let batch = sources
+            .read_shared_found(&fs, &[path.to_owned()])
+            .await
+            .unwrap();
+        assert!(single.revision().unwrap().same(&text));
+        assert!(batch[0].as_ref().unwrap().0.revision().unwrap().same(&text));
+        let mut chunks = 0;
+        text.for_each_chunk(|_| chunks += 1);
+        assert_eq!(chunks, 3);
+    }
+
+    #[cfg(all(unix, feature = "native"))]
+    #[tokio::test]
+    async fn listed_sources_are_read_without_resolving_them_again() {
+        struct Unresolved(salp_fs::NativeFs, AtomicUsize);
+        impl ProjectFs for Unresolved {
+            salp_fs::delegate_project_fs!(0; read, write, metadata, remove_file, create_dir_all, remove_dir_all, exists, is_dir, read_dir);
+            fn walk_files_with_identity<'a>(
+                &'a self,
+                root: &'a Utf8Path,
+                ignored: &'a [&'a str],
+            ) -> FsFuture<'a, salp_fs::Walk> {
+                self.0.walk_files_with_identity(root, ignored)
+            }
+            fn canonicalize_batch<'a>(
+                &'a self,
+                paths: &'a [Utf8PathBuf],
+            ) -> FsFuture<'a, Vec<Option<Utf8PathBuf>>> {
+                self.1.fetch_add(1, Ordering::SeqCst);
+                self.0.canonicalize_batch(paths)
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        for folder in ["BP", "target/packs"] {
+            std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+        }
+        std::fs::write(dir.path().join("BP/a.json"), "{}").unwrap();
+        std::fs::write(dir.path().join("target/packs/built.json"), "{}").unwrap();
+        let link = dir.path().join("BP/link.json");
+        std::os::unix::fs::symlink("../target/packs/built.json", link).unwrap();
+        let config = salp_project_config::parse_project_config(
+            r#"{"name":"p","packs":{"behaviorPack":"BP"}}"#,
+        )
+        .unwrap();
+        let sources = Arc::new(WorkspaceSources::default());
+        sources.set_config(config.clone());
+        let native = Arc::new(Unresolved(
+            salp_fs::NativeFs::new(dir.path()),
+            AtomicUsize::new(0),
+        ));
+        let fs = sources.filesystem(native.clone());
+
+        // The listing already leaves out the link into the output.
+        let listed = crate::discover_source_files(fs.as_ref(), &config)
+            .await
+            .unwrap();
+        assert_eq!(listed, ["BP/a.json"]);
+        let reads = fs.read_listed_sources(&listed).await.unwrap().unwrap();
+        assert_eq!(reads[0].as_ref().unwrap().0.text(), Some("{}"));
+        assert_eq!(native.1.load(Ordering::SeqCst), 0);
+        assert_eq!(sources.snapshot(None).source(&listed[0]), Some("{}"));
+
+        // A link named by anyone else is still resolved, and not kept.
+        let link = [Utf8PathBuf::from("BP/link.json")];
+        fs.read_shared_sources(&link).await.unwrap();
+        assert_eq!(native.1.load(Ordering::SeqCst), 1);
+        assert_eq!(sources.snapshot(None).source(&link[0]), None);
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_batch_releases_only_its_own_tickets() {
+        use std::{
+            future::Future,
+            task::{Context, Waker},
+        };
+        let mut cx = Context::from_waker(Waker::noop());
+        let fs = TestFs::new(3, true);
+        let sources = WorkspaceSources::default();
+        let paths = ["BP/a.json".into(), "BP/b.json".into()];
+        let mut pending = Box::pin(sources.read_shared_found(&fs, &paths));
+        assert!(pending.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(sources.lock().reads.len(), 2);
+
+        fs.hold.store(3, Ordering::SeqCst);
+        let mut newer = Box::pin(sources.read_shared(&fs, &paths[0]));
+        assert!(newer.as_mut().poll(&mut cx).is_pending());
+        drop(pending);
+        assert_eq!(sources.lock().reads.len(), 1);
+        fs.release.notify_one();
+        assert_eq!(newer.await.unwrap().text(), Some("old"));
+        assert!(sources.lock().reads.is_empty());
+        assert_eq!(sources.snapshot(None).source(&paths[0]), Some("old"));
+    }
+
+    #[tokio::test]
+    async fn a_folder_event_during_a_batch_spares_siblings_and_old_snapshots() {
+        use std::{
+            future::Future,
+            task::{Context, Waker},
+        };
+        let mut cx = Context::from_waker(Waker::noop());
+        let sources = WorkspaceSources::default();
+        let fs = TestFs::new(3, true);
+        let paths = ["BP/a.json", "BP-old/a.json"].map(Utf8PathBuf::from);
+        fs.inner.write(&paths[1], b"sibling").await.unwrap();
+        sources.set_saved(paths[0].clone(), Some("before".into()));
+        let before = sources.snapshot(None);
+        let mut batch = Box::pin(sources.read_shared_found(&fs, &paths));
+        assert!(batch.as_mut().poll(&mut cx).is_pending());
+        sources.forget(Utf8Path::new("./BP/"));
+        assert_eq!(sources.lock().reads.len(), 1);
+        fs.release.notify_one();
+        let reads = batch.await.unwrap();
+        assert_eq!(reads[0].as_ref().unwrap().0.text(), Some("old"));
+        assert_eq!(before.source(&paths[0]), Some("before"));
+        let after = sources.snapshot(None);
+        assert_eq!(after.source(&paths[0]), None);
+        assert_eq!(after.source(&paths[1]), Some("sibling"));
+        assert!(sources.lock().reads.is_empty());
+
+        // Saving the same text clears the stamp and keeps the shared map.
+        let text = Revision::from("sibling");
+        assert!(sources.saved_text_metadata(&paths[1], &text).is_some());
+        sources.set_saved(paths[1].clone(), Some("sibling".into()));
+        assert!(sources.saved_text_metadata(&paths[1], &text).is_none());
+        assert!(Arc::ptr_eq(&after.saved, &sources.snapshot(None).saved));
+    }
+
+    #[tokio::test]
+    async fn an_unchanged_batch_reads_nothing_and_retires_its_tickets() {
+        let sources = WorkspaceSources::default();
+        let fs = TestFs::new(0, true);
+        let config = r#"{"name":"p","packs":{"behaviorPack":"BP"}}"#;
+        let config_path = Utf8Path::new("config.json");
+        fs.inner
+            .write(config_path, config.as_bytes())
+            .await
+            .unwrap();
+        let paths = ["BP/a.json".into(), config_path.to_owned()];
+        sources.read_shared_batch(&fs, &paths).await.unwrap();
+        let reads = fs.reads.load(Ordering::SeqCst);
+        let before = sources.snapshot(None);
+        let again = sources.read_shared_batch(&fs, &paths).await.unwrap();
+        assert_eq!(again[0].as_ref().unwrap().0.text(), Some("old"));
+        assert_eq!(fs.reads.load(Ordering::SeqCst), reads);
+        assert!(sources.lock().reads.is_empty());
+        let after = sources.snapshot(None);
+        assert_eq!(after.revision, before.revision);
+        assert!(Arc::ptr_eq(&before.saved, &after.saved));
+
+        // A batch that validates the selected config still applies it.
+        let parse = |text: &str| salp_project_config::parse_project_config(text).unwrap();
+        sources.set_config_from_source(config_path, config, parse(config));
+        let other = r#"{"name":"other","packs":{"behaviorPack":"BP"}}"#;
+        sources.set_config(parse(other));
+        sources.read_shared_batch(&fs, &paths).await.unwrap();
+        assert_eq!(fs.reads.load(Ordering::SeqCst), reads);
+        assert_eq!(sources.config(), Some(parse(config)));
+        assert!(sources.lock().reads.is_empty());
     }
 
     #[tokio::test]
@@ -1027,15 +1349,17 @@ mod tests {
             .read_shared(&fs, Utf8Path::new("BP/a.json"))
             .await
             .unwrap()
-            .shared_text()
+            .revision()
+            .cloned()
             .unwrap();
         let b = sources
             .read_shared(&fs, Utf8Path::new("BP/a.json"))
             .await
             .unwrap()
-            .shared_text()
+            .revision()
+            .cloned()
             .unwrap();
-        assert!(Arc::ptr_eq(&a, &b));
+        assert!(a.same(&b));
         assert_eq!(fs.reads.load(Ordering::SeqCst), 1);
         sources.invalidate(Utf8Path::new("BP"));
         fs.inner
@@ -1070,7 +1394,8 @@ mod tests {
             .read_shared(fs.as_ref(), Utf8Path::new("BP/a.json"))
             .await
             .unwrap()
-            .shared_text()
+            .revision()
+            .cloned()
             .unwrap();
         let reads = fs.reads.load(Ordering::SeqCst);
         let paths = [
@@ -1086,7 +1411,7 @@ mod tests {
             .unwrap();
 
         let (a, _) = batch[0].as_ref().unwrap();
-        assert!(Arc::ptr_eq(&a.shared_text().unwrap(), &held));
+        assert!(a.revision().unwrap().same(&held));
         assert_eq!(batch[1].as_ref().unwrap().0.text(), Some("b"));
         assert!(matches!(batch[2], Err(FsError::NotFound { .. })));
         assert_eq!(batch[3].as_ref().unwrap().0.text(), Some("{}"));
@@ -1176,6 +1501,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn loading_gitignore_does_not_change_config_only_save_rules() {
+        let fs = MemFs::with_files([(".gitignore", "BP/ignored.json")]);
+        let sources = WorkspaceSources::default();
+        let config = salp_project_config::parse_project_config(
+            r#"{"name":"p","packs":{"behaviorPack":"BP"},"salp":{"profiles":{"dev":{"target":"out"}}}}"#
+        ).unwrap();
+        sources.set_config(config);
+        sources.exclusions(&fs).await;
+        sources.set_saved("BP/ignored.json".into(), Some("saved".into()));
+        sources.set_saved(r"out\x.json".into(), Some("generated".into()));
+        assert_eq!(sources.snapshot(None).len(), 1);
+        assert_eq!(
+            sources.snapshot(None).source("BP/ignored.json".into()),
+            Some("saved")
+        );
+    }
+
+    #[tokio::test]
     async fn retained_filesystem_refreshes_output_exclusions_after_config_save() {
         let fs = Arc::new(TestFs::new(0, true));
         let sources = Arc::new(WorkspaceSources::default());
@@ -1228,6 +1571,153 @@ mod tests {
     }
 
     #[test]
+    fn capturing_an_edit_shares_both_maps_and_keeps_split_text() {
+        let sources = WorkspaceSources::default();
+        for path in ["b", "c"] {
+            sources.set_saved(path.into(), Some(SourceContent::from("on disk")));
+        }
+        let rev = Revision::from("a".repeat(9000))
+            .replace(3..3, "雪")
+            .unwrap();
+        sources.set_overlays(
+            "editor",
+            [
+                ("a".into(), SourceContent::from("first")),
+                ("b".into(), SourceContent::Text(rev.clone())),
+                ("d".into(), SourceContent::from("last")),
+            ]
+            .into(),
+        );
+        let snapshot = sources.snapshot(Some("editor"));
+        let next = sources.snapshot(Some("editor"));
+        assert!(Arc::ptr_eq(&snapshot.saved, &sources.snapshot(None).saved));
+        assert!(Arc::ptr_eq(
+            snapshot.overlays.as_ref().unwrap(),
+            next.overlays.as_ref().unwrap()
+        ));
+        assert_eq!(snapshot.len(), 4);
+        assert!(snapshot
+            .entries()
+            .map(|(p, _)| p.as_str())
+            .eq(["a", "b", "c", "d"]));
+        let path = Utf8Path::new("b");
+        assert!(sources.replace_overlay("editor", path, SourceContent::from("new")));
+        sources.set_saved("b".into(), Some(SourceContent::Text(rev.clone())));
+        for view in [&snapshot, &sources.snapshot(None)] {
+            let Some(SourceContent::Text(text)) = view.content(path) else {
+                panic!()
+            };
+            assert!(rev.same(text));
+            let mut chunks = 0;
+            text.for_each_chunk(|_| chunks += 1);
+            assert_eq!(chunks, 3);
+        }
+        assert_eq!(sources.snapshot(Some("editor")).source(path), Some("new"));
+    }
+
+    #[test]
+    fn open_documents_keep_the_active_revision_across_uri_aliases() {
+        let sources = WorkspaceSources::default();
+        let first = Revision::from("first");
+        let later = Revision::from("later");
+        let active = Revision::from("active");
+        let alias = Utf8Path::new("BP/雪.json");
+        let documents = [
+            (PathKey::new("BP/雪.json"), &first, None),
+            (PathKey::new("BP-old/a"), &first, Some(&active)),
+            (PathKey::new("BP/./雪.json"), &later, Some(&active)),
+            (PathKey::new("BP/a.json"), &first, None),
+        ];
+        assert!(sources.sync_documents("e", documents.into_iter()));
+        let held = sources.snapshot(Some("e"));
+        assert_eq!(held.source(alias), Some("active"));
+        assert_eq!(held.source("BP-old/a".into()), Some("first"));
+        assert!(held.entries().map(|(key, _)| key.as_str()).eq([
+            "BP/a.json",
+            "BP/雪.json",
+            "BP-old/a"
+        ]));
+        assert!(sources.sync_documents(
+            "e",
+            [(alias.into(), &first, None), (alias.into(), &later, None)].into_iter()
+        ));
+        assert_eq!(sources.snapshot(Some("e")).source(alias), Some("later"));
+        assert!(!sources.sync_documents("e", std::iter::empty()));
+        assert!(sources.snapshot(Some("e")).is_empty());
+        assert_eq!(held.source(alias), Some("active"));
+    }
+
+    fn rows<'a>(
+        entries: impl Iterator<Item = (&'a PathStr, &'a SourceContent)>,
+    ) -> impl Iterator<Item = (&'a str, &'a SourceContent)> {
+        entries.map(|(path, source)| (path.as_str(), source))
+    }
+
+    #[test]
+    fn sparse_multi_page_lanes_merge_like_an_ordered_map() {
+        let sources = WorkspaceSources::default();
+        let mut expected = BTreeMap::<PathKey, SourceContent>::new();
+        for i in 0..4096 {
+            let path = PathKey::new(format!("BP/{i:05}"));
+            if i % 5 != 0 {
+                sources.set_saved(path.to_path_buf(), Some("disk".into()));
+                expected.insert(path, "disk".into());
+            }
+        }
+        let edits = (0..4096)
+            .step_by(5)
+            .chain((1..4096).step_by(17))
+            .map(|i| {
+                (
+                    PathKey::new(format!("BP/{i:05}")),
+                    SourceContent::from(format!("edit{i}")),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        sources.set_overlays("e", edits.clone());
+        expected.extend(edits);
+        let before = sources.snapshot(Some("e"));
+        assert_eq!(before.len(), expected.len());
+        assert!(rows(before.entries()).eq(rows(expected.iter().map(|(p, s)| (p.as_path_str(), s)))));
+        for i in (0..4096).step_by(95) {
+            let path = PathKey::new(format!("BP/{i:05}"));
+            assert!(sources.replace_overlay("e", &path, "changed".into()));
+            assert_eq!(before.source(&path), expected[&path].text());
+            expected.insert(path, "changed".into());
+        }
+        assert!(rows(sources.snapshot(Some("e")).entries())
+            .eq(rows(expected.iter().map(|(p, s)| (p.as_path_str(), s)))));
+        sources.set_overlays("e", Default::default());
+        assert!(sources
+            .snapshot(Some("e"))
+            .entries()
+            .eq(sources.snapshot(None).entries()));
+    }
+
+    #[test]
+    fn overlays_survive_saved_deletion_and_reopen_without_changing_held_views() {
+        let sources = WorkspaceSources::default();
+        let path = Utf8Path::new("BP/雪.json");
+        sources.set_saved(path.into(), Some("saved".into()));
+        let mut edits = (0..1000)
+            .map(|i| (PathKey::new(format!("BP/{i}.json")), "other".into()))
+            .collect::<BTreeMap<_, _>>();
+        edits.insert(path.into(), "first".into());
+        sources.set_overlays("e", edits);
+        let before = sources.snapshot(Some("e"));
+        sources.forget("BP".into());
+        assert!(sources.replace_overlay("e", r"BP\雪.json".into(), "edited".into()));
+        let edit = sources.snapshot(Some("e"));
+        assert_eq!(edit.len(), 1001);
+        sources.set_overlays("e", BTreeMap::new());
+        assert!(sources.snapshot(Some("e")).is_empty());
+        sources.set_overlays("e", [(path.into(), "again".into())].into());
+        assert_eq!(sources.snapshot(Some("e")).source(path), Some("again"));
+        assert_eq!(before.source(path), Some("first"));
+        assert_eq!(edit.source(path), Some("edited"));
+    }
+
+    #[test]
     fn snapshots_share_saved_map_and_copy_on_write_only_when_held() {
         let sources = WorkspaceSources::default();
         sources.set_saved("BP/a.json".into(), Some(SourceContent::from("v1")));
@@ -1236,18 +1726,24 @@ mod tests {
         let first = sources.snapshot(None);
         let second = sources.snapshot(None);
         let unoverlaid = sources.snapshot(Some("editor"));
-        assert!(std::ptr::eq(first.sources(), second.sources()));
-        assert!(std::ptr::eq(first.sources(), unoverlaid.sources()));
+        assert!(std::ptr::eq(first.saved.as_ref(), second.saved.as_ref()));
+        assert!(std::ptr::eq(
+            first.saved.as_ref(),
+            unoverlaid.saved.as_ref()
+        ));
 
         // Editing while `first` is held copies on write so `first` stays immutable.
         sources.set_saved("BP/a.json".into(), Some(SourceContent::from("v2")));
         assert_eq!(first.source(Utf8Path::new("BP/a.json")), Some("v1"));
         let after_cow = sources.snapshot(None);
         assert_eq!(after_cow.source(Utf8Path::new("BP/a.json")), Some("v2"));
-        assert!(!std::ptr::eq(first.sources(), after_cow.sources()));
+        assert!(!std::ptr::eq(
+            first.saved.as_ref(),
+            after_cow.saved.as_ref()
+        ));
 
         // Dropping all snapshots lets subsequent edits mutate in place.
-        let addr_before = std::ptr::from_ref(after_cow.sources());
+        let addr_before = std::ptr::from_ref(after_cow.saved.as_ref());
         drop(first);
         drop(second);
         drop(unoverlaid);
@@ -1258,6 +1754,9 @@ mod tests {
             after_in_place.source(Utf8Path::new("BP/a.json")),
             Some("v3")
         );
-        assert_eq!(std::ptr::from_ref(after_in_place.sources()), addr_before);
+        assert_eq!(
+            std::ptr::from_ref(after_in_place.saved.as_ref()),
+            addr_before
+        );
     }
 }

@@ -20,7 +20,7 @@
 
 | Task | Command |
 | --- | --- |
-| Set up a new worktree | `pnpm install --frozen-lockfile`; for Rust, `cargo seed` (reuses another worktree's compiled third-party crates), then `cargo bedrock-data` (downloads the pinned data once for all worktrees) |
+| Set up a new worktree | `pnpm install --frozen-lockfile`; for Rust, first `node .github/scripts/fetch-crates.mjs` on Windows (long file names in Oxc), `cargo seed` (reuses another worktree's compiled third-party crates), then `cargo bedrock-data` (downloads the pinned data once for all worktrees) |
 | Rust focused test | `cargo test-crate <crate> <filter>`; select `--lib`, `--bin <binary>` or `--test <target>` where appropriate; run `cargo bedrock-data` first when `data.json`, `data.local.json` or the data compiler changed |
 | Rust check; run the CLI | `cargo check-crate <crate>`; `cargo run -- <args>`. Plain `cargo <command> -p <crate>` recompiles shared dependencies: keep it for release builds, benches and a crate's own features |
 | JS/component test file | `pnpm -C <package-dir> test <test-file>` |
@@ -37,8 +37,9 @@
 
 - Write every commit message (merge and squash commits too) and PR title as a conventional commit: `type: summary` or `type(scope): summary`, e.g. `feat(core): ...`, `fix: ...`, `perf: ...`. Use `upd: ...` or `upd(scope): ...` for changes to existing behavior. Never keep the default `Merge branch ...` message. Never add `Co-Authored-By` or other agent attribution lines to commits, even if your harness tells you to.
 - When you merge a PR, delete the worktree attached to its branch as your last step: from the main checkout, run `git worktree remove <path>` (this also frees its `target` and `node_modules`). Never delete the main checkout or add `--force`: if Git refuses, or the worktree has unmerged commits or is in use by another session, keep it and say why.
-- Put tooling with its owner: Cargo for Rust (aliases in `.cargo/config.toml`), Oxlint rules for import boundaries, Vitest or `cargo test` for checks, `.github/scripts` for CI-only Node ESM. Never add a root `scripts/` tool.
+- Put tooling with its owner: Cargo for Rust (aliases in `.cargo/config.toml`), Oxlint rules for import boundaries, Vitest or `cargo test` for checks, `.github/scripts` for CI-only Node ESM. Never add a root `scripts/` tool. The lists in `lint/exceptions.mjs` only get shorter.
 - Extend or refactor existing shared code for a new use; do not write a second implementation of the same job.
+- Before you split or move code that saves, closes or restores files, write a test for what must not get lost.
 - Schemas, commands and other data live in [`salplabs/data`](https://github.com/salplabs/data), not here. Import them from `@salplabs/data` in packages and through `salp_bedrock_data` in Rust. A pull request may pin an open data change; merge that one first and pin its commit on `main`.
 - Fix slow code with better data structures, shared allocations or fewer allocations. Add a cache only when no structural fix exists, and say why.
 - Keep async code reachable from `salp_service` `Send`. Only the desktop crate catches violations: run `cargo check --locked -p salp_desktop` (in a fresh worktree, first `node apps/desktop/scripts/prepare-resources.mjs`). Keep Tauri dependencies in `apps/desktop`, outside `crates/`.
@@ -46,7 +47,7 @@
 - Keep IDE feature registration in `apps/ide/app/features`; reusable editor packages expose models/UI without registration wrappers.
 - Keep tooltips to 1–3 words naming the action (`Reset`, not `Reset shortcut for Import files`); put context in `label`/`aria-label`, keys in `shortcuts`, and explanations in visible text.
 - Solid 2 is neither Solid 1 nor React. Before your first edit to Solid code (`apps/ide`, `packages/ui`), use the `solid-2.0` skill and read `docs/solid-frontend.md`, which wins where they differ. For a `[CODE]` warning, use the `reactivity-diagnostics` skill and fix the cause. Both skills are links into the installed `solid-js`, so run `pnpm install` first.
-- For ui-sdk work (owned by `packages/ui`), use the `ui-sdk` skill; its docs are in `packages/ui/node_modules/@ui-sdk/solid/docs/`. Style parts with our Tailwind utilities; do not import `@ui-sdk/core/web.css`. Validation above overrides the skill where it wants tests for every task; do its agent-ready step only when the task is about agent access.
+- For ui-sdk work (owned by `packages/ui`), use the `ui-sdk` skill; its docs are in `packages/ui/node_modules/@ui-sdk/solid/docs/`. Our own dialogs, menus, popovers and tabs open faster than its parts, so keep them even where the skill says otherwise. Style parts with our Tailwind utilities; do not import `@ui-sdk/core/web.css`. Validation above overrides the skill where it wants tests for every task; do its agent-ready step only when the task is about agent access.
 - Keep `AGENTS.md` to about 60 lines; link reference docs instead of copying them.
 
 ## External References
@@ -57,6 +58,7 @@
 | Architecture, ownership and verification policy | `docs/architecture.md`, `crates/README.md`, `.github/workflows/ci.yml` |
 | Service API contracts | `crates/protocol/src/lib.rs`, `crates/protocol/src/service.rs` |
 | Catalog policy | `docs/catalog-policy.md` |
+| Speed and size: goals, how to measure, limits | `docs/backend-performance.md`, `docs/ui-performance.md` |
 | Security | `SECURITY.md` |
 | Release process | `docs/cli-release.md`, `.github/workflows/release.yml` |
 | App and Solid rules | `docs/ide.md`, `docs/solid-frontend.md` |

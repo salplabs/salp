@@ -1,6 +1,6 @@
 //! Language diagnostics retain UTF-8 byte spans until a protocol adapter needs positions.
 use crate::LineIndex;
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Severity {
@@ -16,10 +16,11 @@ pub enum Severity {
 pub struct SourceDiagnostic {
     pub range: Range<usize>,
     pub severity: Severity,
-    pub code: Option<String>,
-    pub source: Option<String>,
+    // Mostly fixed text, so most findings own only their message.
+    pub code: Option<Cow<'static, str>>,
+    pub source: Option<Cow<'static, str>>,
     pub message: String,
-    pub help: Option<String>,
+    pub help: Option<Cow<'static, str>>,
     /// For a name nothing defines: the list of `salp.check.definedElsewhere` in config.json
     /// that can hold it, and the name.
     pub undeclared: Option<(String, String)>,
@@ -32,8 +33,11 @@ impl SourceDiagnostic {
         lsp_types::Diagnostic {
             range: lines.byte_range_to_lsp(source, self.range.clone()),
             severity: Some(self.severity.to_lsp()),
-            code: self.code.clone().map(lsp_types::NumberOrString::String),
-            source: self.source.clone(),
+            code: self
+                .code
+                .as_deref()
+                .map(|code| lsp_types::NumberOrString::String(code.to_owned())),
+            source: self.source.as_deref().map(str::to_owned),
             message: self.message.clone(),
             ..Default::default()
         }

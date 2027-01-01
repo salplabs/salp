@@ -59,23 +59,28 @@ async fn a_project_extension_language_is_loaded_listed_and_used() {
 }
 
 #[tokio::test]
-async fn a_missing_guest_is_reported_and_left_out() {
-    let fs = salp_fs::MemFs::with_files([(
-        "salp/extensions/notes/manifest.json",
-        br##"{"id":"notes","name":"Notes","version":"1.0.0","contributes":{"languages":[{"id":"notes","extensions":[".notes"],"path":"notes.wasm"}]}}"##
-            .as_slice(),
-    )]);
+async fn broken_extensions_are_reported_and_left_out() {
+    let fs = salp_fs::MemFs::with_files([
+        (
+            "salp/extensions/broken/manifest.json",
+            br#"{"id":"broken","name":"Broken","version":"1","author":"me","contributes":{"languages":[{"id":"broken","extensions":[".broken"]}]}}"#
+                .as_slice(),
+        ),
+        (
+            "salp/extensions/notes/manifest.json",
+            br#"{"id":"notes","name":"Notes","version":"1.0.0","contributes":{"languages":[{"id":"notes","extensions":[".notes"],"path":"notes.wasm"}]}}"#,
+        ),
+    ]);
     let languages = salp_lsp::Languages::load(&fs).await;
-    assert_eq!(languages.errors().len(), 1);
+    assert_eq!(languages.errors().len(), 2);
     assert!(languages.detect("file:///a.notes", "").is_none());
     let mut server = Dispatcher::try_new().unwrap();
     server.set_languages(languages);
     let listed = server.handle(request(0, "initialize", json!({"capabilities": {}})));
     let listed = &listed[1..];
-    assert_eq!(
-        listed[0]["params"]["errors"][0]["manifest"],
-        "salp/extensions/notes/manifest.json"
-    );
+    let error = |index: usize| listed[0]["params"]["errors"][index].as_str().unwrap();
+    assert!(error(0).starts_with("invalid salp/extensions/broken/manifest.json: "));
+    assert!(error(1).starts_with("extension `notes`: salp/extensions/notes/notes.wasm: "));
 }
 
 #[tokio::test]
@@ -100,7 +105,7 @@ async fn the_yaml_guest_loads_with_its_standalone_manifest() {
     let language = languages.detect("example.YML", "").unwrap();
     let projection = language
         .module
-        .project("num: 9007199254740993".into(), None)
+        .project("num: 9007199254740993", None)
         .unwrap();
     assert_eq!(
         projection

@@ -223,8 +223,8 @@ impl ProjectFs for UnsavedFs {
         Box::pin(async move {
             // Only the caches themselves; the note about a publication is
             // saved before any output changes.
-            let cache = path.as_str().contains("cache/build/debug.json")
-                || path.as_str().contains("cache/build/production.json");
+            let cache = path.as_str().contains("cache/build/debug.outputs")
+                || path.as_str().contains("cache/build/production.outputs");
             if cache && self.failing.load(std::sync::atomic::Ordering::SeqCst) {
                 return Err(salp_fs::FsError::Other("disk full".into()));
             }

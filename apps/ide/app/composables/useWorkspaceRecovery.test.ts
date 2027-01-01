@@ -16,6 +16,7 @@ import { jsonFormEditorDefinition } from '~/features/json-form/jsonFormEditorDef
 import { workbenchEditorDefinitions } from '~/workbench/editor/builtinEditorDefinitions'
 import { configureIdeFeatureEditors } from '~/workbench/editor/ideComposition'
 import { createBinaryResource } from '~/workbench/resources/editorResources'
+import { storedSnapshot } from '../../test/recoverySnapshot'
 import type {
   WorkspaceRecoverySnapshot,
   WorkspaceRecoveryStore
@@ -64,7 +65,7 @@ function fixture(
   const memory: WorkspaceRecoveryStore = store ?? {
     load: vi.fn(async () => (snapshot ? structuredClone(snapshot) : null)),
     save: vi.fn(async value => {
-      snapshot = structuredClone(value)
+      snapshot = storedSnapshot(value)
     })
   }
   const report = vi.fn()
@@ -345,7 +346,7 @@ describe('workspace recovery', () => {
       {
         load: async key => structuredClone(snapshots.get(key) ?? null),
         save: async value => {
-          snapshots.set(value.projectKey, structuredClone(value))
+          snapshots.set(value.projectKey, storedSnapshot(value))
         }
       },
       async () => {
@@ -734,7 +735,7 @@ describe('workspace recovery', () => {
     const test = fixture({
       load: async () => structuredClone(snapshot),
       save: async value => {
-        written = value
+        written = storedSnapshot(value)
       }
     })
     await test.recovery.open(test.project.currentProject()!)
@@ -765,7 +766,7 @@ describe('workspace recovery', () => {
     const test = fixture({
       load: async () => structuredClone(snapshot),
       save: async value => {
-        written = value
+        written = storedSnapshot(value)
       }
     })
     await test.recovery.open(test.project.currentProject()!)
@@ -841,7 +842,10 @@ describe('workspace recovery', () => {
     const { tab } = first.documents.open({ path: 'a.ts', content: 'const a = 1', preview: false })
     first.documents.tabHost.acquire(tab)
     let line = 1
-    first.documents.tabState.connect(tab.id, () => ({ textScroll: { line, offset: 0, left: 0 } }))
+    first.documents.tabState.connect(tab.id, () => ({
+      textScroll: { line, offset: 0, left: 0 },
+      jsonForm: { scroll: line }
+    }))
     await first.recovery.checkpoint()
     // Nothing notices that the text was scrolled, until the page goes away.
     line = 7
@@ -851,7 +855,10 @@ describe('workspace recovery', () => {
     const second = fixture({ load: async () => structuredClone(stored), save: vi.fn() })
     await second.recovery.open(second.project.currentProject()!)
     second.documents.tabHost.acquire(second.documents.tabs().find(({ id }) => id === tab.id)!)
-    expect(second.documents.tabState.current(tab.id)).toMatchObject({ textScroll: { line: 7 } })
+    expect(second.documents.tabState.current(tab.id)).toMatchObject({
+      textScroll: { line: 7 },
+      jsonForm: { scroll: 7 }
+    })
     expect(left.size).toBe(0)
     await first.close()
     await second.close()

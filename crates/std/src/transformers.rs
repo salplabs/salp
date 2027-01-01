@@ -51,6 +51,15 @@ mod tests {
         }
     }
 
+    /// Editors report an option that isn't in the catalog as unknown.
+    #[test]
+    fn import_and_extend_offer_the_options_they_know() {
+        for entry in &transformer_catalog()[..2] {
+            let options: Vec<&str> = entry.options.iter().map(|o| o.name.as_str()).collect();
+            assert_eq!(options, ["omit", "array"], "{}", entry.name);
+        }
+    }
+
     #[test]
     fn import_merges_dependency() {
         let content = ModuleContent::json(json!({"a": 1}));
@@ -109,21 +118,20 @@ mod tests {
     /// their own shared segments until the module is encoded.
     #[test]
     fn lang_import_appends_shared_segments_without_copying_text() {
-        use std::sync::Arc;
-        let file: Arc<str> = "demo.self=Self\n".into();
-        let base: Arc<str> = "demo.base=Base\n".into();
+        let file: salp_revision::Revision = "demo.self=Self\n".into();
+        let base: salp_revision::Revision = "demo.base=Base\n".into();
         let args = vec!["base.lang".to_string()];
         let mut session = TransformSession {
             dependencies: [(
                 "base.lang".to_string(),
-                ModuleContent::shared_lang(Arc::clone(&base)),
+                ModuleContent::shared_lang(base.clone()),
             )]
             .into(),
             ..Default::default()
         };
         let out = apply(
             "import",
-            ModuleContent::shared_lang(Arc::clone(&file)),
+            ModuleContent::shared_lang(file.clone()),
             "self.lang",
             &args,
             &BTreeMap::new(),
@@ -135,8 +143,8 @@ mod tests {
         };
         let segments = text.segments();
         assert_eq!(segments.len(), 2);
-        assert!(Arc::ptr_eq(&segments[0], &file));
-        assert!(Arc::ptr_eq(&segments[1], &base));
+        assert!(segments[0].same(&file));
+        assert!(segments[1].same(&base));
         assert_eq!(*text, *"demo.self=Self\ndemo.base=Base\n");
     }
 

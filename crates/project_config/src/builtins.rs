@@ -164,6 +164,11 @@ pub struct TransformerArgumentsSpec {
     pub required: bool,
 }
 
+const OMIT_OPTION: (&str, &str, &[&str]) = (
+    "omit",
+    "Leave the other files out of the output pack.",
+    &["true", "false"],
+);
 const ARRAY_OPTION: (&str, &str, &[&str]) = (
     "array",
     "How lists merge: `concat` appends them, `replace` keeps only this file's list.",
@@ -193,21 +198,14 @@ pub fn transformer_catalog() -> Vec<TransformerCatalogEntry> {
                 snippet:
                     "@import<omit=${1|true,false|}, array=${2|concat,replace|}>(${3:./base.json})"
                         .into(),
-                options: vec![
-                    option((
-                        "omit",
-                        "Leave the imported files out of the output pack.",
-                        &["true", "false"],
-                    )),
-                    option(ARRAY_OPTION),
-                ],
+                options: vec![option(OMIT_OPTION), option(ARRAY_OPTION)],
                 arguments: files("Files merged under this one."),
             },
             BuiltinTransformer::Extend => TransformerCatalogEntry {
                 name: builtin.name().into(),
                 detail: "Merge this JSON over dependency paths.".into(),
                 snippet: "@extend<array=${1|concat,replace|}>(${2:./base.json})".into(),
-                options: vec![option(ARRAY_OPTION)],
+                options: vec![option(OMIT_OPTION), option(ARRAY_OPTION)],
                 arguments: files("Files this one is merged over."),
             },
             BuiltinTransformer::Omit => TransformerCatalogEntry {

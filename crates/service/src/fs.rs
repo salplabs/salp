@@ -35,9 +35,13 @@ pub(crate) async fn handle<H: Host + ?Sized>(
     match request {
         FsRequest::ListEntries(req) => list_entries(host, req).await,
         FsRequest::DiscoverFiles(ProjectRootRequest { root_path }) => {
-            discover_files(host, &root_path).await
+            discover_files(host, &root_path)
+                .await
+                .map(|paths| FsResponse::Paths { paths })
         }
-        FsRequest::ReadText(req) => read_text(host, req).await,
+        FsRequest::ReadText(req) => read_text(host, &req.root_path, &req.path)
+            .await
+            .map(|contents| FsResponse::Text { contents }),
         FsRequest::ReadBytes(req) => read_bytes(host, req).await,
         FsRequest::WriteText(req) => write_text(host, req).await,
         FsRequest::CreateFile(req) => create_file(host, req).await,
@@ -135,10 +139,20 @@ fn same_entry(_root_path: &str, _left: &Utf8Path, _right: &Utf8Path) -> bool {
     false
 }
 
+impl<H: Host> crate::Service<H> {
+    pub async fn discover_files(&self, root_path: &str) -> Result<Vec<String>, HostError> {
+        discover_files(&self.host, root_path).await
+    }
+
+    pub async fn read_text(&self, root_path: &str, path: &str) -> Result<String, HostError> {
+        read_text(&self.host, root_path, path).await
+    }
+}
+
 async fn discover_files<H: Host + ?Sized>(
     host: &H,
     root_path: &str,
-) -> Result<FsResponse, HostError> {
+) -> Result<Vec<String>, HostError> {
     let fs = host.admit_project(root_path)?.source_fs;
     let config_source = fs
         .read_to_string(camino::Utf8Path::new("config.json"))
@@ -146,25 +160,23 @@ async fn discover_files<H: Host + ?Sized>(
         .map_err(service_fs)?;
     let config = parse_project_config(&config_source)
         .map_err(|error| HostError::new(ErrorCode::InvalidInput, error.to_string()))?;
-    let files = discover_source_files(fs.as_ref(), &config)
+    discover_source_files(fs.as_ref(), &config)
         .await
-        .map(|files| files.into_iter().map(|path| path.to_string()).collect())
-        .map_err(|error| HostError::new(ErrorCode::Internal, error.to_string()))?;
-    Ok(FsResponse::Paths { paths: files })
+        .map(|files| files.into_iter().map(Utf8PathBuf::into_string).collect())
+        .map_err(|error| HostError::new(ErrorCode::Internal, error.to_string()))
 }
 
 async fn read_text<H: Host + ?Sized>(
     host: &H,
-    ProjectPathRequest { root_path, path }: ProjectPathRequest,
-) -> Result<FsResponse, HostError> {
-    let relative = project_relative(&root_path, &path)?;
-    let content = host
-        .admit_project(&root_path)?
+    root_path: &str,
+    path: &str,
+) -> Result<String, HostError> {
+    let relative = project_relative(root_path, path)?;
+    host.admit_project(root_path)?
         .source_fs
         .read_to_string(&relative)
         .await
-        .map_err(service_fs)?;
-    Ok(FsResponse::Text { contents: content })
+        .map_err(service_fs)
 }
 
 async fn read_bytes<H: Host + ?Sized>(
@@ -963,7 +975,7 @@ mod tests {
         let root = dir.path().to_string_lossy().into_owned();
         let host = NativeHost::new();
         for path in ["../etc/passwd", "/absolute", "BP/../../outside"] {
-            let error = read_text(&host, request(&root, path)).await.unwrap_err();
+            let error = read_text(&host, &root, path).await.unwrap_err();
             assert_eq!(error.code, ErrorCode::InvalidInput, "{path}");
         }
     }
@@ -1274,13 +1286,9 @@ mod tests {
         )
         .await
         .unwrap();
-        let FsResponse::Text { contents } =
-            read_text(&host, request(&root, "RP/entities-copy/demo.json"))
-                .await
-                .unwrap()
-        else {
-            panic!("expected text");
-        };
+        let contents = read_text(&host, &root, "RP/entities-copy/demo.json")
+            .await
+            .unwrap();
         assert_eq!(contents, "{\"ok\":true}\n");
         let FsResponse::Entries { entries } =
             list_entries(&host, request(&root, "BP")).await.unwrap()
@@ -1412,17 +1420,15 @@ mod tests {
         .unwrap();
         let root_path = root.to_string_lossy().into_owned();
         let service = crate::Service::new(NativeHost::new());
-        let export = |mode, world: &str| {
-            salp_protocol::BuildRequest::export(salp_protocol::ExportRequest {
-                path: root_path.clone(),
-                mode: Some(mode),
-                format: Some(salp_protocol::ExportFormat::Mctemplate),
-                world_path: Some(world.into()),
-                ..Default::default()
-            })
+        let export = |mode, world: &str| salp_protocol::ExportRequest {
+            path: root_path.clone(),
+            mode: Some(mode),
+            format: Some(salp_protocol::ExportFormat::Mctemplate),
+            world_path: Some(world.into()),
+            ..Default::default()
         };
         let result = service
-            .request(export(salp_protocol::BuildMode::Production, "worlds/demo"))
+            .export(export(salp_protocol::BuildMode::Production, "worlds/demo"))
             .await
             .unwrap();
         let [major, minor, patch] = result.exports[0].version.unwrap();
@@ -1448,12 +1454,12 @@ mod tests {
         assert!(!names.iter().any(|path| path.starts_with("worlds/")));
 
         service
-            .request(export(salp_protocol::BuildMode::Debug, "worlds/demo"))
+            .export(export(salp_protocol::BuildMode::Debug, "worlds/demo"))
             .await
             .unwrap();
 
         let escaped = service
-            .request(export(salp_protocol::BuildMode::Production, "BP"))
+            .export(export(salp_protocol::BuildMode::Production, "BP"))
             .await
             .unwrap_err();
         assert_eq!(escaped.code, ErrorCode::InvalidInput);

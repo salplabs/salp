@@ -547,20 +547,6 @@ impl BedrockCatalog {
         crate::compiled::embedded_languages()?.languages(definition_id)
     }
 
-    /// Return the pinned bridge-core mcfunction command schema source (JSONC).
-    pub fn mcfunction_command_data() -> Result<Arc<str>, BedrockSchemaError> {
-        static TEXT: OnceLock<Result<Arc<str>, BedrockSchemaError>> = OnceLock::new();
-        if let Some(text) = TEXT.get() {
-            return text.clone();
-        }
-        let data = salp_bedrock_data::BedrockDataHandle::current()?;
-        TEXT.get_or_init(|| {
-            data.text("bedrock/language/mcfunction/main.json")
-                .map_err(Into::into)
-        })
-        .clone()
-    }
-
     /// Values from an authored schema using the existing project's index snapshot.
     pub fn values_for_schema_reference(
         &self,
@@ -571,17 +557,20 @@ impl BedrockCatalog {
             schemas: self.schemas.with_context(Arc::new(context.clone())),
             ..self.clone()
         };
-        let Some((schema_key, pointer)) = normalize_schema_reference(reference) else {
-            return Vec::new();
-        };
-        let Ok(schema) = catalog.schemas.get(&schema_key) else {
-            return Vec::new();
-        };
-        let node = pointer
-            .as_deref()
-            .and_then(|pointer| schema.pointer(pointer))
-            .unwrap_or(schema);
-        collect_enum_values(&catalog, &schema_key, node, 0)
+        catalog
+            .referenced_schema(reference)
+            .map(|(key, schema)| collect_enum_values(&catalog, key, schema, 0))
+            .unwrap_or_default()
+    }
+
+    /// The schema `reference` names, as this catalog's context sees it, with
+    /// the key of its document.
+    pub(super) fn referenced_schema(&self, reference: &str) -> Option<(&str, Schema<'_>)> {
+        let (key, pointer) = normalize_schema_reference(reference)?;
+        let key = self.schemas.document_key(&key)?;
+        let document = self.schemas.get(key).ok()?;
+        let schema = pointer.and_then(|pointer| document.pointer(&pointer));
+        Some((key, schema.unwrap_or(document)))
     }
 
     /// The lists behind [`Self::values_for_schema_reference`], for testing or
@@ -599,74 +588,13 @@ impl BedrockCatalog {
                 ..self.clone()
             };
             let mut lists = Vec::new();
-            if let Some((schema_key, pointer)) = normalize_schema_reference(reference) {
-                if let Ok(schema) = catalog.schemas.get(&schema_key) {
-                    let node = pointer
-                        .as_deref()
-                        .and_then(|pointer| schema.pointer(pointer))
-                        .unwrap_or(schema);
-                    collect_value_lists(&catalog, &schema_key, node, 0, &mut lists);
-                }
+            if let Some((key, schema)) = catalog.referenced_schema(reference) {
+                collect_value_lists(&catalog, key, schema, 0, &mut lists);
             }
             SchemaReferenceValues {
                 lists: lists.into(),
             }
         })
-    }
-
-    /// [`Self::values_for_schema_reference`] plus the display detail of each
-    /// lightning-backed value: `Label · path` for a unique definition,
-    /// `Family · N behaviors` for a shared membership.
-    pub fn described_values_for_schema_reference(
-        &self,
-        reference: &str,
-        context: &crate::BedrockSchemaContext,
-    ) -> Vec<(String, Option<String>)> {
-        let catalog = Self {
-            schemas: self.schemas.with_context(Arc::new(context.clone())),
-            ..self.clone()
-        };
-        let Some((schema_key, pointer)) = normalize_schema_reference(reference) else {
-            return Vec::new();
-        };
-        let Ok(schema) = catalog.schemas.get(&schema_key) else {
-            return Vec::new();
-        };
-        let node = pointer
-            .as_deref()
-            .and_then(|pointer| schema.pointer(pointer))
-            .unwrap_or(schema);
-        let mut descriptions = BTreeMap::new();
-        collect_value_descriptions(&catalog, &schema_key, node, 0, &mut descriptions);
-        collect_enum_values(&catalog, &schema_key, node, 0)
-            .into_iter()
-            .map(|value| {
-                let detail = descriptions.get(&value).cloned();
-                (value, detail)
-            })
-            .collect()
-    }
-
-    /// Values of one `x-salp-reference` query with their display detail, for
-    /// consumers that declare a query directly instead of naming a schema.
-    pub fn described_reference_values(
-        &self,
-        query: &crate::IndexQuery,
-        context: &crate::BedrockSchemaContext,
-    ) -> Vec<(String, Option<String>)> {
-        let values = context.recorded_reference_set(query);
-        if values.is_empty() {
-            return Vec::new();
-        }
-        let descriptions = context.reference_set_descriptions(
-            query,
-            &|kind| self.feature_label(kind).to_owned(),
-            &|kind| self.feature_unit(kind).to_ascii_lowercase(),
-        );
-        values
-            .iter()
-            .map(|value| (value.clone(), descriptions.get(value).cloned()))
-            .collect()
     }
 
     /// The `x-salp-reference` queries an authored schema reaches through
@@ -758,75 +686,6 @@ impl BedrockCatalog {
             total,
             docs_url,
         )
-    }
-
-    #[cfg(any(test, feature = "compile"))]
-    /// One dependency walk serves both embedded languages for a root schema.
-    pub(super) fn embedded_reachable_schemas(
-        &self,
-        root_schema: &str,
-    ) -> Result<Arc<EmbeddedReachableSchemas>, BedrockSchemaError> {
-        if let Some(reachable) = self
-            .embedded_reachable
-            .lock()
-            .expect("embedded reachability cache lock poisoned")
-            .get(root_schema)
-        {
-            return Ok(Arc::clone(reachable));
-        }
-        let mut pending = vec![root_schema.to_owned()];
-        let mut visited = BTreeSet::new();
-        let mut reverse_dependencies = BTreeMap::<String, BTreeSet<String>>::new();
-        let mut direct_markers: [Vec<String>; 2] = Default::default();
-
-        while let Some(schema_key) = pending.pop() {
-            if !visited.insert(schema_key.clone()) {
-                continue;
-            }
-            // Embedded markers are authored on immutable schemas; completion
-            // projections do not determine their locations or options.
-            let schema = self.schemas.raw(&schema_key)?;
-            let mut dependencies = BTreeSet::new();
-            let mut markers = [false; 2];
-            collect_embedded_schema_dependencies(
-                schema,
-                &schema_key,
-                &mut dependencies,
-                &mut markers,
-            );
-            for (language, marked) in markers.into_iter().enumerate() {
-                if marked {
-                    direct_markers[language].push(schema_key.clone());
-                }
-            }
-            for dependency in dependencies {
-                reverse_dependencies
-                    .entry(dependency.clone())
-                    .or_default()
-                    .insert(schema_key.clone());
-                pending.push(dependency);
-            }
-        }
-
-        let reachable = Arc::new(EmbeddedReachableSchemas(direct_markers.map(
-            |mut pending| {
-                let mut reachable = BTreeSet::new();
-                while let Some(schema_key) = pending.pop() {
-                    if !reachable.insert(schema_key.clone()) {
-                        continue;
-                    }
-                    if let Some(parents) = reverse_dependencies.get(&schema_key) {
-                        pending.extend(parents.iter().cloned());
-                    }
-                }
-                reachable
-            },
-        )));
-        self.embedded_reachable
-            .lock()
-            .expect("embedded reachability cache lock poisoned")
-            .insert(root_schema.to_owned(), Arc::clone(&reachable));
-        Ok(reachable)
     }
 }
 

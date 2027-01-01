@@ -14,26 +14,18 @@ test('the external preflight runs before startup CSS and application modules', (
   assert.equal(html.indexOf('src="/salp-theme.js"') < html.indexOf('type="module"'), true)
 })
 
-for (const [label, saved, legacy, systemDark, expected] of [
-  ['saved light', 'light', null, true, 'light'],
-  ['saved dark', 'dark', null, false, 'dark'],
-  ['system dark', 'auto', null, true, 'dark'],
-  ['system light', 'auto', null, false, 'light'],
-  ['legacy light', null, 'light', true, 'light'],
-  ['legacy dark', null, 'dark', false, 'dark'],
-  ['legacy system', null, 'system', true, 'dark']
+for (const [label, saved, systemDark, expected] of [
+  ['saved light', 'light', true, 'light'],
+  ['saved dark', 'dark', false, 'dark'],
+  ['system dark', 'auto', true, 'dark'],
+  ['system light', 'auto', false, 'light']
 ]) {
   test(`prepaint theme preserves ${label} before application startup`, () => {
-    const storage = new Map([
-      ['vueuse-color-scheme', saved],
-      ['nuxt-color-mode', legacy]
-    ])
     const classes = new Set(),
       meta = { content: '' }
     runInNewContext(script, {
       localStorage: {
-        getItem: key => storage.get(key),
-        setItem: (key, value) => storage.set(key, value)
+        getItem: key => (key === 'vueuse-color-scheme' ? saved : null)
       },
       matchMedia: () => ({ matches: systemDark }),
       document: {
@@ -47,8 +39,6 @@ for (const [label, saved, legacy, systemDark, expected] of [
     })
     assert.deepEqual([...classes], [expected])
     assert.equal(meta.content, expected === 'dark' ? '#171717' : '#ffffff')
-    if (legacy)
-      assert.equal(storage.get('vueuse-color-scheme'), legacy === 'system' ? 'auto' : legacy)
   })
 }
 

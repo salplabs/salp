@@ -33,7 +33,7 @@ function setup() {
       return null
     })
   }
-  const selection = { setNotice: vi.fn() } as unknown as PartsSelection
+  const selection = { tell: vi.fn() } as unknown as PartsSelection
   render(() => (
     <ModelEntity preview={{ exposed } as unknown as ModelPreviewController} selection={selection} />
   ))

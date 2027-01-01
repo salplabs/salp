@@ -39,24 +39,21 @@ const FORM_TYPES = {
 const AREA_PATHS = [
   [
     'ide',
-    /^(?:apps\/ide\/|packages\/(?:ide-[^/]+|agent-host|asset-source|editor-[^/]+|model-viewer|particle-renderer|texture-renderer)\/)/
+    /^(?:apps\/ide\/|packages\/(?:ide-[^/]+|agent-host|asset-source|editor-[^/]+|model-viewer|particle-renderer)\/)/
   ],
   [
     'editors',
-    /^(?:apps\/ide\/app\/features\/(?:model|texture|particle|flow|dialogue|biome|json-form|world|structure)\/|crates\/image_codec(?:_wasm)?\/|packages\/(?:editor-[^/]+|image-codec|model-viewer|particle-renderer|texture-renderer)\/)/
+    /^(?:apps\/ide\/app\/features\/(?:model|texture|particle|flow|dialogue|biome|json-form|world|structure|voxel-studio)\/|crates\/image_codec(?:_wasm)?\/|packages\/(?:editor-[^/]+|image-codec|model-viewer|particle-renderer)\/)/
   ],
   ['desktop', /^apps\/desktop\//],
-  ['cli', /^(?:crates\/cli\/|scripts\/(?:install\.(?:sh|ps1)|package_cli[^/]*))/],
-  ['build', /^crates\/(?:project|project_config|pipeline|std|script|bundler|dash_compat|cache)\//],
+  ['cli', /^(?:crates\/cli\/|scripts\/install\.(?:sh|ps1)$|\.github\/scripts\/package-cli\.mjs$)/],
+  ['build', /^crates\/(?:project|project_config|pipeline|std|script|bundler|dash|cache)\//],
   [
     'languages',
     /^(?:crates\/(?:analysis|language_analysis|lint|lsp|json|molang|molang_compiler|mcfunction|typescript)\/|packages\/(?:pegea-lsp|json-source|molang)\/)/
   ],
   ['bedrock', /^(?:crates\/(?:bedrock\w*)\/|packages\/data\/|data\.json$)/],
-  [
-    'worlds',
-    /^(?:crates\/world\/|packages\/editor-world\/|apps\/ide\/app\/features\/(?:world|structure)\/)/
-  ],
+  ['worlds', /^(?:crates\/world\/|apps\/ide\/app\/features\/(?:world|structure|voxel-studio)\/)/],
   ['vscode', /^apps\/vscode\//],
   ['site', /^apps\/site\//],
   ['ci', /^(?:\.github\/|scripts\/)/]
@@ -69,10 +66,7 @@ const AREA_TEXT = [
     /\b(?:visual editor|model editor|texture editor|particle editor|flow editor|dialogue editor|studio)\b/i
   ],
   ['desktop', /\b(?:desktop|tauri|native app)\b/i],
-  [
-    'cli',
-    /\b(?:cli|command.line|salp (?:lint|check|build|fmt|init|create|dev|export|bundle|world|lsp))\b/i
-  ],
+  ['cli', /\b(?:cli|command.line|salp (?:check|build|fmt|create|dev|export|world|lsp))\b/i],
   [
     'build',
     /\b(?:build pipeline|bundl(?:e|er|ing)|transformers?|generators?|build cache|pack exports?)\b/i

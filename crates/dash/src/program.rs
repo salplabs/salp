@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use camino::Utf8PathBuf;
-use salp_bundler::{transpile_typescript_module, SourceMapMode};
+use salp_bundler::{transpile_typescript, SourceMapMode};
 use salp_json::JsonSourceTokenKind;
 use salp_script::Program;
 use salp_script::{Loaded, ProgramHost, ProgramOutput, ProgramValue};
@@ -71,7 +71,7 @@ impl ProgramHost for DashHost {
 
     fn call(&self, what: &str, first: &str, second: &str) -> Result<String, String> {
         let transpile = |maps| {
-            transpile_typescript_module(first, second, false, maps)
+            transpile_typescript(first, second, false, maps, &[])
                 .map(|result| result.code)
                 .map_err(|error| error.to_string())
         };
@@ -163,7 +163,7 @@ fn normalize_json(source: &str) -> String {
 fn module(path: &str, source: &str) -> Result<String, String> {
     let javascript;
     let source = if path.ends_with(".ts") {
-        javascript = transpile_typescript_module(path, source, false, SourceMapMode::Off)
+        javascript = transpile_typescript(path, source, false, SourceMapMode::Off, &[])
             .map_err(|error| error.to_string())?
             .code;
         &javascript

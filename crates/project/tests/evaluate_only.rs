@@ -50,11 +50,8 @@ async fn evaluate(files: &[(&str, &str)]) -> (Result<Vec<String>, BuildError>, V
         .prepare_build(&BuiltinPipeline::new())
         .await
         .map(|_| {
-            let (outputs, _) = session.effective_outputs(false);
-            outputs
-                .into_iter()
-                .map(|output| output.path.to_string())
-                .collect()
+            let outputs = session.effective_outputs(false);
+            outputs.iter().map(|output| output.path.clone()).collect()
         });
     let reads = std::mem::take(&mut *source.reads.lock().unwrap());
     (outputs, reads)

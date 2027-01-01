@@ -4,7 +4,7 @@ import { attachmentPath } from '../../app/workbench/agent/attachmentPaths'
 import { dragOnto } from '../../app/workbench/editor/dndTesting'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen, waitFor } from '@testing-library/dom'
-import { createSignal, Show } from 'solid-js'
+import { createSignal, Loading, Show } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import { whenSettled } from '~/runtime/settled'
 import { AgentContext } from './AgentContext'
@@ -687,6 +687,30 @@ describe('shared Agent controls', () => {
     await whenSettled()
     expect(screen.queryByRole('button', { name: /Connecting to the agent/ })).toBeNull()
     expect(screen.queryByRole('textbox', { name: 'Ask the agent' })).toBeNull()
+  })
+
+  it('opens for someone who asked before it was there, once the agent is connected', async () => {
+    const [arrived, setArrived] = createSignal(false)
+    const f = fixture('thread', () => (
+      <Show when={arrived()}>
+        <Loading>
+          <AgentSummon />
+        </Loading>
+      </Show>
+    ))
+    let connected!: () => void
+    const handle = f.actions.getMockImplementation()!
+    f.actions.mockImplementation((name, ...args) =>
+      name === 'refreshStatus'
+        ? new Promise<void>(resolve => (connected = resolve))
+        : handle(name, ...args)
+    )
+    f.update({ providers: [], summonSignal: 1 })
+    setArrived(true)
+    await whenSettled()
+    await screen.findByRole('button', { name: /Connecting to the agent/ })
+    connected()
+    expect(await screen.findByRole('textbox', { name: 'Ask the agent' })).toBeTruthy()
   })
 
   it('updates the same floating pill from thinking to the current tool while later status rows arrive', async () => {

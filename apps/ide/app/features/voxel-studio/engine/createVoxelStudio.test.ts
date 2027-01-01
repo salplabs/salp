@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSignal } from '@solidjs/signals'
+import { useToast } from '~/composables/useToast'
 import { whenSettled } from '~/runtime/settled'
 import { flushPromises, mountOwner } from '../../../../test/owner'
 import type { StudioEdit } from './studioTypes'
@@ -38,7 +39,10 @@ vi.mock('./voxelRenderer', () => ({
 
 let app: ReturnType<typeof mountOwner> | null = null
 
+const message = () => useToast().snapshot().at(-1)
+
 afterEach(() => {
+  useToast().clear()
   app?.unmount()
   app = null
   vi.unstubAllGlobals()
@@ -120,7 +124,7 @@ describe('world studio commits', () => {
       const { studio } = mountStudio(viewState)
       studio.canvas[1](document.createElement('canvas'))
       studio.viewport[1](document.createElement('div'))
-      await vi.waitFor(() => expect(studio.ready[0](), studio.notice[0]()?.message).toBe(true))
+      await vi.waitFor(() => expect(studio.ready[0](), message()?.title).toBe(true))
       return studio
     }
     const first = await open()
@@ -160,7 +164,7 @@ describe('world studio commits', () => {
     studio.canvas[1](canvas)
     studio.viewport[1](document.createElement('div'))
     await flushPromises()
-    await vi.waitFor(() => expect(studio.ready[0](), studio.notice[0]()?.message).toBe(true))
+    await vi.waitFor(() => expect(studio.ready[0](), message()?.title).toBe(true))
     const press = (clientX: number) =>
       canvas.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, clientX }))
     const send = (type: string, pointerId: number, clientX: number) =>
@@ -289,7 +293,7 @@ describe('world studio commits', () => {
     await studio.jumpHistory(2)
     await whenSettled()
     expect(source.redo).toHaveBeenCalledOnce()
-    expect(studio.notice[0]()).toMatchObject({ tone: 'error' })
+    expect(message()).toMatchObject({ color: 'error' })
   })
 
   it('records the staged count and reports a partial edit failure', async () => {
@@ -299,9 +303,9 @@ describe('world studio commits', () => {
     await studio.selectionOps.clear()
     await whenSettled()
     expect(studio.persisted.history.entries).toEqual([{ label: 'Delete', count: 1 }])
-    expect(studio.notice[0]()).toMatchObject({
-      tone: 'error',
-      message: expect.stringContaining('write failed')
+    expect(message()).toMatchObject({
+      color: 'error',
+      title: expect.stringContaining('write failed')
     })
   })
 

@@ -1,5 +1,6 @@
 import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { emptyFormSchema } from '@salplabs/editor-json-form'
+import { ViewShown } from '@salplabs/ui'
 import { createMemo, createSignal, flush, OBSERVE, untrack } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createJsonFormTab } from '../../../../app/features/json-form/jsonFormContracts'
@@ -8,6 +9,7 @@ import type { JsonPane } from '../../../../app/features/json-form/jsonPane'
 import { KeptPane } from '../../../../app/features/json-form/keptPane'
 import { createLifetime } from '../../../../app/runtime/owner'
 import { whenSettled } from '../../../../app/runtime/settled'
+import { useToast } from '../../../../app/composables/useToast'
 import type { EditorSession } from '../../../../app/workbench/editor/editorDefinitions'
 import type { EditorPaneRenderContext } from '../../../../app/workbench/editor/editorRegistry'
 import { createDocumentResource } from '../../../../app/workbench/resources/editorResources'
@@ -26,6 +28,7 @@ const geometry = rangeGeometry()
 beforeEach(geometry.install)
 const cleanups: (() => void)[] = []
 afterEach(() => {
+  useToast().clear()
   for (const cleanup of cleanups.splice(0).reverse()) cleanup()
   geometry.restore()
 })
@@ -41,7 +44,8 @@ async function open(
   resource?: Awaited<ReturnType<typeof resourceOf>>,
   id = 'json-view',
   viewState = {},
-  kept?: KeptPane
+  kept?: KeptPane,
+  connectViewState?: EditorSession['connectViewState']
 ) {
   resource ??= await resourceOf()
   const tab = createJsonFormTab({ id, path: 'BP/entity.json', documentId: 'canonical' })
@@ -49,7 +53,8 @@ async function open(
     tab,
     resources: [resource],
     viewState,
-    context: kept,
+    connectViewState,
+    context: { kept },
     definition: jsonFormEditorDefinition
   } as unknown as EditorSession)
   const [readonly, setReadonly] = createSignal(false)
@@ -99,8 +104,12 @@ async function open(
     if (pane?.type !== 'feature') throw new Error('The Visual Editor is not open.')
     return pane.model as unknown as { getSnapshot(): JsonPane }
   }
-  const show = () => {
-    const view = render(() => <JsonVisualEditor model={model() as never} />)
+  const show = (isShown = () => true) => {
+    const view = render(() => (
+      <ViewShown value={isShown}>
+        <JsonVisualEditor model={model() as never} />
+      </ViewShown>
+    ))
     flush()
     return view.container
   }
@@ -159,9 +168,14 @@ describe('reference fields', () => {
     })
     form.setModels(form.wanted(0, 0), [root], form.document.version)
     form.reveal(form.tape.find('/name'))
-    const container = f.show()
+    const [isShown, setShown] = createSignal(true)
+    const container = f.show(isShown)
+    const hide = () => {
+      setShown(false)
+      flush()
+    }
     const go = () => fireEvent.keyDown(view.element, { key: 'F12' })
-    return { f, pane, form, server, project, go, container }
+    return { f, pane, form, server, project, go, hide, container }
   }
 
   it('uses the unsaved string token and opens a cross-file target without another edit', async () => {
@@ -201,50 +215,58 @@ describe('reference fields', () => {
   })
 
   it('reports missing definitions and ignores ordinary fields', async () => {
-    const { form, server, go, container } = await reference()
+    const { form, server, go } = await reference()
     go()
     server.answer(method, null)
-    await waitFor(() => expect(container.textContent).toContain('No definition found.'))
+    await waitFor(() => expect(useToast().snapshot().at(-1)?.title).toBe('No definition found'))
     form.reveal(form.tape.find('/enabled'))
     go()
     expect(server.methods().filter(m => m === method)).toHaveLength(1)
   })
 
-  it.each(['edit', 'move', 'project', 'pause'])('discards a late answer after %s', async change => {
-    const { pane, form, server, project, go } = await reference()
-    go()
-    if (change === 'edit') form.commit(form.active, 'Fox')
-    if (change === 'move') {
-      form.reveal(form.tape.find('/enabled'))
-      form.reveal(form.tape.find('/name'))
+  it.each(['edit', 'move', 'project', 'pause', 'hide'])(
+    'discards a late answer after %s',
+    async change => {
+      const { pane, form, server, project, go, hide } = await reference()
+      go()
+      if (change === 'edit') form.commit(form.active, 'Fox')
+      if (change === 'move') {
+        form.reveal(form.tape.find('/enabled'))
+        form.reveal(form.tape.find('/name'))
+      }
+      if (change === 'project') pane.connect({})
+      if (change === 'pause') pane.pause()
+      if (change === 'hide') hide()
+      server.answer(method, [remote])
+      await whenSettled()
+      expect(project.openLocation).not.toHaveBeenCalled()
     }
-    if (change === 'project') pane.connect({})
-    if (change === 'pause') pane.pause()
-    server.answer(method, [remote])
-    await whenSettled()
-    expect(project.openLocation).not.toHaveBeenCalled()
-  })
+  )
 
-  it.each(['edit', 'project', 'pause', 'Escape'])('closes the choice with %s', async change => {
-    const { f, pane, form, server, project, go } = await reference()
-    go()
-    server.answer(method, [remote, local])
-    const picker = () => document.querySelector('input[placeholder="Filter definitions"]')
-    await waitFor(() => expect(picker()).toBeTruthy())
-    const [choice] = pane.definitions.now
-    if (change === 'edit')
-      f.resource.document.edit({
-        changes: [{ from: 0, to: 0, insert: form.document.text.create(' ') }]
-      })
-    if (change === 'project') pane.connect({})
-    if (change === 'pause') pane.pause()
-    if (change === 'Escape') fireEvent.keyDown(picker()!, { key: 'Escape' })
-    await waitFor(() => expect(picker()).toBeNull())
-    expect(pane.definitions.now).toHaveLength(0)
-    choice!.open()
-    expect(project.openLocation).not.toHaveBeenCalled()
-    expect(f.openSource).not.toHaveBeenCalled()
-  })
+  it.each(['edit', 'project', 'pause', 'hide', 'Escape'])(
+    'closes the choice with %s',
+    async change => {
+      const { f, pane, form, server, project, go, hide } = await reference()
+      go()
+      server.answer(method, [remote, local])
+      const picker = () => document.querySelector('input[placeholder="Filter definitions"]')
+      await waitFor(() => expect(picker()).toBeTruthy())
+      const [choice] = pane.definitions.now
+      if (change === 'edit')
+        f.resource.document.edit({
+          changes: [{ from: 0, to: 0, insert: form.document.text.create(' ') }]
+        })
+      if (change === 'project') pane.connect({})
+      if (change === 'pause') pane.pause()
+      if (change === 'hide') hide()
+      if (change === 'Escape') fireEvent.keyDown(picker()!, { key: 'Escape' })
+      await waitFor(() => expect(picker()).toBeNull())
+      expect(pane.definitions.now).toHaveLength(0)
+      choice!.open()
+      expect(project.openLocation).not.toHaveBeenCalled()
+      expect(f.openSource).not.toHaveBeenCalled()
+    }
+  )
 
   it('tells the server that nobody waits for an answer any more', async () => {
     const { form, server, go } = await reference()
@@ -288,17 +310,29 @@ describe('the Visual Editor of a file', () => {
     expect(f.adapter.pane()).toBe(pane)
   })
 
-  it('says what is wrong with a file that cannot be read', async () => {
+  it('says what is wrong with a file that cannot be read, and reads it again on request', async () => {
     const resource = createDocumentResource({
       identity: 'gone',
       parse,
-      initialRead: () => Promise.reject(new Error('The file is gone.'))
+      initialRead: () => Promise.reject(new Error('The file is gone.')),
+      revert: vi.fn(async () => SOURCE).mockRejectedValueOnce(new Error('The file is still gone.'))
     })
     cleanups.push(() => resource.dispose())
     const f = await open(resource)
     await resource.flush().catch(() => {})
     await whenSettled()
+    const retry = async () => {
+      const pane = f.adapter.pane()
+      if (pane?.type !== 'error') throw new Error('The editor shows no failure.')
+      pane.retry!()
+      await resource.flush().catch(() => {})
+      await whenSettled()
+    }
     expect(f.adapter.pane()).toMatchObject({ type: 'error', message: 'The file is gone.' })
+    await retry()
+    expect(f.adapter.pane()).toMatchObject({ type: 'error' })
+    await retry()
+    expect(valueOf(f.show(), 'Name')).toBe('Bee')
   })
 
   it('edits the text of the file, and shares its history with other views', async () => {
@@ -338,6 +372,26 @@ describe('the Visual Editor of a file', () => {
     const { count } = pane.json.form.tape
     await f.resource.commitSource('{}')
     expect(pane.json.form.tape.count).toBe(count)
+  })
+
+  it('has the rows of its problems at once when it opens again', async () => {
+    let read!: () => object
+    const stopped = vi.fn()
+    const connect = (next: typeof read) => ((read = next), stopped)
+    const first = await open(await resourceOf(), 'problems', {}, undefined, connect)
+    const { form } = first.model().getSnapshot().json
+    const issue = { message: 'Too low', severity: 'warning' as const }
+    form.setIssues(new Map([['/settings/health', [{ ...issue, fixes: [] }]]]))
+    const rows = [...form.rows.kind.subarray(0, form.rows.count)]
+    const left = JSON.parse(JSON.stringify(read())) as object
+    first.setSession(null)
+    await whenSettled()
+    expect(stopped).toHaveBeenCalledOnce()
+    const again = await open(await resourceOf(), 'problems-again', left)
+    const pane = again.model().getSnapshot()
+    expect(pane.problems.now).toEqual([issue])
+    const { rows: now } = pane.json.form
+    expect([...now.kind.subarray(0, now.count)]).toEqual(rows)
   })
 
   it('keeps the form of a hidden tab, and follows what happened to the file since', async () => {

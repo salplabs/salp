@@ -751,6 +751,18 @@ pub enum HubResponse {
 pub type Routes = &'static [(&'static str, &'static [&'static str])];
 
 macro_rules! routes {
+    // Declare tagged request enums together with their response routes.
+    (enum $request:ident => $response:ident {
+        $($variant:ident $(($input:ty))? => $answer:ident,)+
+    }) => {
+        #[derive(Debug, Clone, Serialize, Deserialize)]
+        #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+        #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+        pub enum $request { $($variant $(($input))?,)+ }
+
+        routes!($request => $response { $($variant => $answer,)+ });
+    };
+
     ($request:ident => $response:ident { $($req:ident => $($resp:ident)|+,)+ }) => {
         impl $request {
             /// `(request variant, response variants)` in declaration order.
@@ -767,104 +779,34 @@ macro_rules! routes {
     };
 }
 
-/// An in-process request whose response payload is fixed by the route declaration.
-/// Hosts retain the same wire dispatch entry point; native callers avoid envelope matching.
-pub struct TypedRequest<T> {
-    request: Request,
-    decode: fn(Response) -> Result<T, Box<Response>>,
-}
-
-impl<T> TypedRequest<T> {
-    pub async fn dispatch<F: std::future::Future<Output = Result<Response, HostError>>>(
-        self,
-        handle: impl FnOnce(Request) -> F,
-    ) -> Result<T, HostError> {
-        (self.decode)(handle(self.request).await?).map_err(|response| {
-            HostError::new(
-                ErrorCode::Internal,
-                format!("service answered with an unexpected response: {response:?}"),
-            )
-        })
-    }
-}
-
-macro_rules! route_payload_type {
-    (()) => { () };
-    (($ty:ty)) => { $ty };
-    ({ $($field:ident: $ty:ty),+ }) => { ($($ty,)+) };
-}
-
-macro_rules! route_payload {
-    ($value:expr, $domain:ident, $response:ident, $variant:ident, ()) => {
-        match $value { Response::$domain($response::$variant) => Ok(()), other => Err(Box::new(other)) }
-    };
-    ($value:expr, $domain:ident, $response:ident, $variant:ident, ($ty:ty)) => {
-        match $value { Response::$domain($response::$variant(value)) => Ok(value), other => Err(Box::new(other)) }
-    };
-    ($value:expr, $domain:ident, $response:ident, $variant:ident, { $($field:ident: $ty:ty),+ }) => {
-        match $value { Response::$domain($response::$variant { $($field,)+ }) => Ok(($($field,)+)), other => Err(Box::new(other)) }
-    };
-}
-
-macro_rules! route_request {
-    ($request:ident, $variant:ident) => {
-        $request::$variant
-    };
-    ($request:ident, $variant:ident, $input:ty, $body:ident) => {
-        $request::$variant($body)
-    };
-}
-
-/// Generate native request constructors alongside the authoritative response route.
-macro_rules! typed_routes {
-    ($domain:ident: $request:ident => $response:ident {
-        $($variant:ident $(($input:ty))? as $method:ident => $answer:ident $payload:tt,)+
-    }) => {
-        #[derive(Debug, Clone, Serialize, Deserialize)]
-        #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-        #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-        pub enum $request { $($variant $(($input))?,)+ }
-
-        routes!($request => $response { $($variant => $answer,)+ });
-        impl $request {
-            $(pub fn $method($(body: $input)?) -> TypedRequest<route_payload_type!($payload)> {
-                TypedRequest {
-                    request: Request::$domain(route_request!($request, $variant $(, $input, body)?)),
-                    decode: |value| route_payload!(value, $domain, $response, $answer, $payload),
-                }
-            })+
-        }
-    };
-}
-
-typed_routes!(Project: ProjectRequest => ProjectResponse {
-    Scaffold(ProjectScaffoldRequest) as scaffold => Scaffolded(ScaffoldResult),
-    ScaffoldLibrary(ProjectLibraryScaffoldRequest) as scaffold_library => ScaffoldLibrary(ScaffoldLibraryResult),
-    ParseConfig(SourceRequest) as parse_config => Config(IdeProjectConfigSnapshot),
-    Capabilities as capabilities => Capabilities(SalpCapabilities),
-    Version as version => Version { version: String },
-    ProtocolInfo as protocol_info => ProtocolInfo(ProtocolInfo),
+routes!(enum ProjectRequest => ProjectResponse {
+    Scaffold(ProjectScaffoldRequest) => Scaffolded,
+    ScaffoldLibrary(ProjectLibraryScaffoldRequest) => ScaffoldLibrary,
+    ParseConfig(SourceRequest) => Config,
+    Capabilities => Capabilities,
+    Version => Version,
+    ProtocolInfo => ProtocolInfo,
 });
 
-typed_routes!(Fs: FsRequest => FsResponse {
-    ListEntries(ProjectPathRequest) as list_entries => Entries { entries: Vec<FsEntry> },
-    DiscoverFiles(ProjectRootRequest) as discover_files => Paths { paths: Vec<String> },
-    ReadText(ProjectPathRequest) as read_text => Text { contents: String },
-    ReadBytes(ProjectPathRequest) as read_bytes => Bytes { contents: Blob },
-    WriteText(ProjectWriteRequest) as write_text => Empty(),
+routes!(enum FsRequest => FsResponse {
+    ListEntries(ProjectPathRequest) => Entries,
+    DiscoverFiles(ProjectRootRequest) => Paths,
+    ReadText(ProjectPathRequest) => Text,
+    ReadBytes(ProjectPathRequest) => Bytes,
+    WriteText(ProjectWriteRequest) => Empty,
     // Write a new file. If `exists`, something was there, and it stays as it is.
-    CreateFile(ProjectWriteRequest) as create_file => Exists { exists: bool },
-    WriteBytes(ProjectBytesWriteRequest) as write_bytes => Empty(),
-    WriteFiles(ProjectFilesWriteRequest) as write_files => Empty(),
-    CreateDirectory(ProjectPathRequest) as create_directory => Empty(),
-    RemovePath(ProjectPathRequest) as remove_path => Empty(),
-    RenamePath(ProjectPathTransferRequest) as rename_path => Empty(),
-    CopyPath(ProjectPathTransferRequest) as copy_path => Empty(),
-    PathExists(ProjectPathRequest) as path_exists => Exists { exists: bool },
-    ImportMcaddon(ProjectImportRequest) as import_mcaddon => Paths { paths: Vec<String> },
+    CreateFile(ProjectWriteRequest) => Exists,
+    WriteBytes(ProjectBytesWriteRequest) => Empty,
+    WriteFiles(ProjectFilesWriteRequest) => Empty,
+    CreateDirectory(ProjectPathRequest) => Empty,
+    RemovePath(ProjectPathRequest) => Empty,
+    RenamePath(ProjectPathTransferRequest) => Empty,
+    CopyPath(ProjectPathTransferRequest) => Empty,
+    PathExists(ProjectPathRequest) => Exists,
+    ImportMcaddon(ProjectImportRequest) => Paths,
     // The packs of a folder without a config, which `AdoptPacks` makes a project of.
-    FindPacks(ProjectRootRequest) as find_packs => Paths { paths: Vec<String> },
-    AdoptPacks(ProjectAdoptRequest) as adopt_packs => Paths { paths: Vec<String> },
+    FindPacks(ProjectRootRequest) => Paths,
+    AdoptPacks(ProjectAdoptRequest) => Paths,
 });
 
 routes!(SearchRequest => SearchResponse {
@@ -875,27 +817,27 @@ routes!(SearchRequest => SearchResponse {
     PlanReplace => Replacements,
 });
 
-typed_routes!(Build: BuildRequest => BuildResponse {
-    Export(ExportRequest) as export => Exported(ExportResult),
-    DependencyGraph(BuildSessionRequest) as dependency_graph => DependencyGraph(BuildDependencyGraph),
-    OpenSession(BuildSessionOpenRequest) as open_session => SessionOpened(BuildSessionOpened),
-    ApplyChanges(BuildSessionChangesRequest) as apply_changes => SourceDelta(SourceDelta),
-    DisposeSession(BuildSessionRequest) as dispose_session => Empty(),
+routes!(enum BuildRequest => BuildResponse {
+    Export(ExportRequest) => Exported,
+    DependencyGraph(BuildSessionRequest) => DependencyGraph,
+    OpenSession(BuildSessionOpenRequest) => SessionOpened,
+    ApplyChanges(BuildSessionChangesRequest) => SourceDelta,
+    DisposeSession(BuildSessionRequest) => Empty,
     // Follow the project's files (native hosts); `NextChanges` reports them.
-    WatchSession(BuildWatchRequest) as watch_session => Empty(),
+    WatchSession(BuildWatchRequest) => Empty,
     // Wait for the next files changed by something else and tell the session.
-    NextChanges(BuildSessionRequest) as next_changes => SourceDelta(SourceDelta),
-    FlushSession(BuildSessionRequest) as flush_session => Empty(),
-    CancelSession(BuildSessionRequest) as cancel_session => Empty(),
-    BuildSession(BuildRunRequest) as build_session => Stats(BuildStats),
-    PrepareSession(BuildRunRequest) as prepare_session => Prepared { stats: BuildStats, permit: CommitPermit },
-    CommitSession(BuildCommitRequest) as commit_session => Stats(BuildStats),
+    NextChanges(BuildSessionRequest) => SourceDelta,
+    FlushSession(BuildSessionRequest) => Empty,
+    CancelSession(BuildSessionRequest) => Empty,
+    BuildSession(BuildRunRequest) => Stats,
+    PrepareSession(BuildRunRequest) => Prepared,
+    CommitSession(BuildCommitRequest) => Stats,
     // Abandon publication while carrying unpublished outputs into the next prepare.
-    AbandonPrepared(BuildSessionRequest) as abandon_prepared => Empty(),
+    AbandonPrepared(BuildSessionRequest) => Empty,
     // Switch debug/production in place; the next build runs in the new mode.
-    SetMode(BuildSessionModeRequest) as set_mode => Empty(),
+    SetMode(BuildSessionModeRequest) => Empty,
     // Switch profile or targets in place; the next build publishes to the new destinations.
-    SetProfile(BuildSessionProfileRequest) as set_profile => Empty(),
+    SetProfile(BuildSessionProfileRequest) => Empty,
 });
 
 routes!(WorldRequest => WorldResponse {
@@ -1003,7 +945,6 @@ pub enum MinecraftHandover {
     Busy,
     /// The local world must be unlocked before another device can connect.
     UnlockLocal,
-    UpdateRequired,
     Multiple,
     Rejoin {
         offer: String,
@@ -1272,10 +1213,10 @@ routes!(ContentLogRequest => ContentLogResponse {
     Read => Snapshot,
 });
 
-typed_routes!(Lint: LintRequest => LintResponse {
-    Run(LintRunRequest) as run => Report(LintReport),
+routes!(enum LintRequest => LintResponse {
+    Run(LintRunRequest) => Report,
     // Check, export and report as `salp ci` does (native hosts).
-    Ci(CiRequest) as ci => Ci(CiReport),
+    Ci(CiRequest) => Ci,
 });
 
 /// Answers of the Bedrock Dedicated Server test-runtime domain.
@@ -1295,52 +1236,52 @@ pub enum BdsResponse {
     Empty,
 }
 
-typed_routes!(Bds: BdsRequest => BdsResponse {
-    Status(BdsProjectRequest) as status => Status(BdsStatus),
-    AcceptEula(BdsProjectRequest) as accept_eula => Status(BdsStatus),
-    Settings(BdsProjectRequest) as settings => Settings(BdsSettings),
-    UpdateSettings(BdsUpdateSettingsRequest) as update_settings => Settings(BdsSettings),
-    Versions(BdsVersionsRequest) as versions => Versions(BdsVersions),
-    Start(BdsStartRequest) as start => Status(BdsStatus),
-    Stop(BdsProjectRequest) as stop => Status(BdsStatus),
-    Restart(BdsStartRequest) as restart => Status(BdsStatus),
-    Command(BdsCommandRequest) as command => Empty(),
-    Logs(BdsLogsRequest) as logs => Logs(BdsLogs),
-    Worlds(BdsProjectRequest) as worlds => Worlds(BdsWorlds),
-    PushWorld(BdsPushWorldRequest) as push_world => Worlds(BdsWorlds),
-    CreateWorld(BdsCreateWorldRequest) as create_world => Worlds(BdsWorlds),
-    SelectWorld(BdsSelectWorldRequest) as select_world => Worlds(BdsWorlds),
-    DeleteWorld(BdsSelectWorldRequest) as delete_world => Worlds(BdsWorlds),
+routes!(enum BdsRequest => BdsResponse {
+    Status(BdsProjectRequest) => Status,
+    AcceptEula(BdsProjectRequest) => Status,
+    Settings(BdsProjectRequest) => Settings,
+    UpdateSettings(BdsUpdateSettingsRequest) => Settings,
+    Versions(BdsVersionsRequest) => Versions,
+    Start(BdsStartRequest) => Status,
+    Stop(BdsProjectRequest) => Status,
+    Restart(BdsStartRequest) => Status,
+    Command(BdsCommandRequest) => Empty,
+    Logs(BdsLogsRequest) => Logs,
+    Worlds(BdsProjectRequest) => Worlds,
+    PushWorld(BdsPushWorldRequest) => Worlds,
+    CreateWorld(BdsCreateWorldRequest) => Worlds,
+    SelectWorld(BdsSelectWorldRequest) => Worlds,
+    DeleteWorld(BdsSelectWorldRequest) => Worlds,
 });
 
-typed_routes!(Vanilla: VanillaRequest => VanillaResponse {
-    Releases as releases => Releases { releases: Vec<VanillaRelease> },
-    Progress as progress => Progress { progress: Option<VanillaDownloadProgress> },
-    Download(VanillaCatalogRequest) as download => Catalog(VanillaCatalog),
-    InstalledCatalog(VanillaVersion) as installed_catalog => Catalog(VanillaCatalog),
-    Catalog(VanillaCatalogRequest) as catalog => Catalog(VanillaCatalog),
-    InstallArchive(VanillaInstallRequest) as install_archive => Catalog(VanillaCatalog),
-    FeatureCatalog(VanillaFeatureCatalogRequest) as feature_catalog => FeatureCatalog { entries: Vec<FeatureCatalogEntry> },
-    File(VanillaPathRequest) as file => File { bytes: Blob },
-    Status(VanillaCatalogRequest) as status => Status(VanillaStatus),
+routes!(enum VanillaRequest => VanillaResponse {
+    Releases => Releases,
+    Progress => Progress,
+    Download(VanillaCatalogRequest) => Catalog,
+    InstalledCatalog(VanillaVersion) => Catalog,
+    Catalog(VanillaCatalogRequest) => Catalog,
+    InstallArchive(VanillaInstallRequest) => Catalog,
+    FeatureCatalog(VanillaFeatureCatalogRequest) => FeatureCatalog,
+    File(VanillaPathRequest) => File,
+    Status(VanillaCatalogRequest) => Status,
 });
 
-typed_routes!(Storage: StorageRequest => StorageResponse {
-    List(StorageListRequest) as list => Entries { entries: Vec<StorageEntry> },
-    Remove(StorageRemoveRequest) as remove => Empty(),
+routes!(enum StorageRequest => StorageResponse {
+    List(StorageListRequest) => Entries,
+    Remove(StorageRemoveRequest) => Empty,
 });
 
-typed_routes!(Draft: DraftRequest => DraftResponse {
-    Open(DraftOpenRequest) as open => Draft(DraftSummary),
-    List(ProjectRootRequest) as list => Drafts { drafts: Vec<DraftSummary> },
-    Changes(DraftChangesRequest) as changes => Changes { changes: Vec<DraftFileChange> },
-    Apply(DraftApplyRequest) as apply => Applied { paths: Vec<String>, check: Option<DraftCheck> },
-    Check(ProjectRootRequest) as check => Checked(DraftCheck),
-    Keep(DraftKeepRequest) as keep => Kept(DraftKept),
-    Discard(DraftDiscardRequest) as discard => Empty(),
-    Checkpoint(DraftCheckpointRequest) as checkpoint => Empty(),
-    Restore(DraftCheckpointRequest) as restore => Empty(),
-    Materialize(ProjectRootRequest) as materialize => Materialized { path: String, taken: Vec<String> },
+routes!(enum DraftRequest => DraftResponse {
+    Open(DraftOpenRequest) => Draft,
+    List(ProjectRootRequest) => Drafts,
+    Changes(DraftChangesRequest) => Changes,
+    Apply(DraftApplyRequest) => Applied,
+    Check(ProjectRootRequest) => Checked,
+    Keep(DraftKeepRequest) => Kept,
+    Discard(DraftDiscardRequest) => Empty,
+    Checkpoint(DraftCheckpointRequest) => Empty,
+    Restore(DraftCheckpointRequest) => Empty,
+    Materialize(ProjectRootRequest) => Materialized,
 });
 
 routes!(KnowledgeRequest => KnowledgeResponse {
@@ -1352,24 +1293,8 @@ routes!(KnowledgeRequest => KnowledgeResponse {
 });
 
 #[cfg(test)]
-mod typed_request_tests {
+mod route_tests {
     use super::*;
-    use std::{
-        future::Future,
-        task::{Context, Poll, Waker},
-    };
-
-    fn answer<T>(call: TypedRequest<T>, response: Response) -> Result<T, HostError> {
-        let future = call.dispatch(|_| std::future::ready(Ok(response)));
-        let mut future = std::pin::pin!(future);
-        match future
-            .as_mut()
-            .poll(&mut Context::from_waker(Waker::noop()))
-        {
-            Poll::Ready(result) => result,
-            Poll::Pending => panic!("ready service handler unexpectedly suspended"),
-        }
-    }
 
     #[test]
     fn diagnostics_handover_is_optional_and_consent_is_explicit() {
@@ -1392,38 +1317,40 @@ mod typed_request_tests {
     }
 
     #[test]
-    fn typed_routes_extract_named_payloads_and_unit_responses() {
-        let call = FsRequest::read_text(ProjectPathRequest {
+    fn named_payload_and_unit_routes_accept_their_wire_answers() {
+        let read = FsRequest::ReadText(ProjectPathRequest {
             root_path: "/project".into(),
             path: "config.json".into(),
         });
-        let (contents,) = answer(
-            call,
-            Response::Fs(FsResponse::Text {
-                contents: "{}".into(),
-            }),
-        )
-        .unwrap();
+        let answer: FsResponse =
+            serde_json::from_str(r#"{"type":"text","contents":"{}"}"#).unwrap();
+        assert!(read.expects()(&answer));
+        let FsResponse::Text { contents } = answer else {
+            panic!("expected text")
+        };
         assert_eq!(contents, "{}");
-        let call = BuildRequest::dispose_session(BuildSessionRequest {
+
+        let dispose = BuildRequest::DisposeSession(BuildSessionRequest {
             session_id: BuildSessionId::from("session"),
         });
-        answer(call, Response::Build(BuildResponse::Empty)).unwrap();
+        assert!(dispose.expects()(&BuildResponse::Empty));
     }
 
     #[test]
-    fn typed_routes_reject_wrong_response_domains_and_variants() {
-        let wrong_domain =
-            answer(ProjectRequest::version(), Response::Fs(FsResponse::Empty)).unwrap_err();
-        assert_eq!(wrong_domain.code, ErrorCode::Internal);
-        let wrong_variant = answer(
-            ProjectRequest::version(),
-            Response::Project(ProjectResponse::ProtocolInfo(ProtocolInfo {
+    fn routes_reject_wrong_response_domains_and_variants() {
+        struct ProjectOnly;
+        impl ServedDomains for ProjectOnly {
+            const DOMAINS: &'static [Domain] = &[Domain::Project];
+        }
+        assert!(Response::Fs(FsResponse::Empty)
+            .encode_served::<ProjectOnly>()
+            .is_err());
+        let version = ProjectRequest::Version;
+        assert!(!version.expects()(&ProjectResponse::ProtocolInfo(
+            ProtocolInfo {
                 protocol_version: PROTOCOL_VERSION,
                 capabilities: vec![],
-            })),
-        )
-        .unwrap_err();
-        assert_eq!(wrong_variant.code, ErrorCode::Internal);
+            }
+        )));
     }
 }

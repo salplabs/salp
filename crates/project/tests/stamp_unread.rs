@@ -36,6 +36,18 @@ impl ProjectFs for ReadLog {
         self.inner.read_dir(path)
     }
 
+    fn walk_files_with_identity<'a>(
+        &'a self,
+        root: &'a Utf8Path,
+        ignored: &'a [&'a str],
+    ) -> FsFuture<'a, salp_fs::Walk> {
+        Box::pin(async move {
+            let walk = self.inner.walk_files_with_identity(root, ignored).await?;
+            *self.listings.lock().unwrap() += walk.folders.as_ref().map_or(1, Vec::len);
+            Ok(walk)
+        })
+    }
+
     fn read<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<u8>> {
         self.reads.lock().unwrap().push(path.to_string());
         self.inner.read(path)

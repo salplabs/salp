@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { resolveActionValue, flattenActionGroups } from '~/utils/actions'
+import { resolveActionBadge, resolveActionValue, flattenActionGroups } from '~/utils/actions'
 import { ideActionMetadata } from '~/workbench/editor/ideComposition'
 import { JSON_FORM_COMMANDS } from './jsonFormContracts'
 import { createJsonFormActionGroups } from './jsonFormActions'
@@ -67,4 +67,34 @@ it('retains live view toggles and diagnostics badge metadata', () => {
   count = 0
   expect(resolveActionValue(diagnostics.badge, null)).toBe(0)
   expect(resolveActionValue(diagnostics.disabled, false)).toBe(true)
+})
+
+it('counts the build settings, and shows when one has a problem', () => {
+  let count = 0
+  let isUnreadable = false
+  let worstProblem: 'error' | 'warning' | null = null
+  const toggle = vi.fn()
+  const build = {
+    isAvailable: () => true,
+    count: () => count,
+    isUnreadable: () => isUnreadable,
+    worstProblem: () => worstProblem,
+    isOpen: () => false,
+    toggle,
+    isAtBottom: () => false
+  }
+  const action = flattenActionGroups(createJsonFormActionGroups({ build })).find(
+    ({ id }) => id === 'jsonForm.build'
+  )!
+  const badge = () => [resolveActionBadge(action), resolveActionValue(action.badgeColor, undefined)]
+  expect(badge()[0]).toBeUndefined()
+  count = 2
+  expect(badge()).toEqual(['2', 'neutral'])
+  worstProblem = 'error'
+  expect(badge()).toEqual(['2', 'error'])
+  isUnreadable = true
+  expect(badge()).toEqual(['!', 'error'])
+  expect(action.keywords).toContain('transformer')
+  action.run?.()
+  expect(toggle).toHaveBeenCalled()
 })

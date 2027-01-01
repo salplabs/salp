@@ -176,38 +176,36 @@ fn builds_copy_files_without_a_loader() {
 }
 
 #[test]
-fn check_and_legacy_lint_preserve_reports_and_exit_status() {
-    let cwd = unique_test_dir("check-compatibility");
+fn check_preserves_reports_and_exit_status() {
+    let cwd = unique_test_dir("check-reports");
     copy_tree(
         &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/testdata/builtins"),
         &cwd,
     );
-    for name in ["check", "lint"] {
-        let output = isolated(Command::new(binary_path()))
-            .args([name, "--category", "project", "--json", "--no-cache"])
-            .current_dir(&cwd)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{name}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(report["errors"], 0);
-        assert!(report["diagnostics"].is_array());
+    let output = isolated(Command::new(binary_path()))
+        .args(["check", "--category", "project", "--json", "--no-cache"])
+        .current_dir(&cwd)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["errors"], 0);
+    assert!(report["diagnostics"].is_array());
 
-        let output = isolated(Command::new(binary_path()))
-            .args([name, "--config", "missing.json", "--json"])
-            .current_dir(&cwd)
-            .output()
-            .unwrap();
-        assert!(!output.status.success());
-        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(report["version"], 1);
-        assert_eq!(report["command"], name);
-        assert_eq!(report["success"], false);
-    }
+    let output = isolated(Command::new(binary_path()))
+        .args(["check", "--config", "missing.json", "--json"])
+        .current_dir(&cwd)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["version"], 1);
+    assert_eq!(report["command"], "check");
+    assert_eq!(report["success"], false);
     fs::remove_dir_all(cwd).unwrap();
 }
 
@@ -325,6 +323,62 @@ export default files;"#;
         )
     );
     fs::remove_dir_all(project).unwrap();
+}
+
+/// An extension that only contributes a language takes no part in a build, but
+/// a broken one is still reported, not only in the editor.
+#[test]
+fn check_and_build_report_a_broken_language_extension() {
+    let project = tempfile::tempdir().unwrap();
+    let extension = project.path().join("salp/extensions/notes");
+    fs::create_dir_all(&extension).unwrap();
+    fs::create_dir(project.path().join("BP")).unwrap();
+    fs::write(
+        project.path().join("config.json"),
+        r#"{"name":"demo","namespace":"demo","authors":["Salp"],"targetVersion":"1.21.60",
+            "packs":{"behaviorPack":"BP"},"salp":{}}"#,
+    )
+    .unwrap();
+    // A WebAssembly component, which Salp refuses.
+    fs::write(extension.join("notes.wasm"), b"\0asm\x0d\0\x01\0").unwrap();
+    let run = |args: &[&str]| {
+        isolated(Command::new(binary_path()))
+            .args(args)
+            .current_dir(project.path())
+            .output()
+            .unwrap()
+    };
+    let language = r#""contributes":{"languages":[{"id":"notes","extensions":[".notes"],"path":"notes.wasm"}]}"#;
+    for (manifest, problem) in [
+        (
+            format!(r#"{{"id":"notes","name":"Notes","version":"1",{language}}}"#),
+            "extension `notes`: salp/extensions/notes/notes.wasm: ",
+        ),
+        (
+            format!(r#"{{"id":"notes","name":"Notes","version":"1","author":"me",{language}}}"#),
+            "invalid salp/extensions/notes/manifest.json: unknown field `author`",
+        ),
+    ] {
+        fs::write(extension.join("manifest.json"), manifest).unwrap();
+
+        let check = run(&["check", "--json"]);
+        assert!(!check.status.success());
+        let report: serde_json::Value = serde_json::from_slice(&check.stdout).unwrap();
+        let findings = report["diagnostics"].as_array().unwrap();
+        let errors: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding["severity"] == "error")
+            .collect();
+        assert_eq!(errors.len(), 1, "{findings:#?}");
+        assert_eq!(errors[0]["rule"], "std/plugin/load");
+        let message = errors[0]["message"].as_str().unwrap();
+        assert!(message.contains(problem), "{message}");
+
+        let build = run(&["build"]);
+        assert!(!build.status.success());
+        let stderr = String::from_utf8_lossy(&build.stderr);
+        assert!(stderr.contains(problem), "{stderr}");
+    }
 }
 
 /// Without Minecraft, a new project checks clean; the commands that need the
@@ -773,8 +827,8 @@ fn project_utilities_work_without_bedrock_resources() {
     );
     fs::create_dir_all(cwd.join("target/release")).unwrap();
     fs::write(cwd.join("target/release/marker.txt"), "output").unwrap();
-    fs::create_dir_all(cwd.join("salp/.local/cache/lint")).unwrap();
-    fs::write(cwd.join("salp/.local/cache/lint/marker.txt"), "cache").unwrap();
+    fs::create_dir_all(cwd.join("salp/.local/cache/db")).unwrap();
+    fs::write(cwd.join("salp/.local/cache/db/lint.json"), "cache").unwrap();
     fs::create_dir_all(cwd.join("salp/.local/cache/build")).unwrap();
     fs::write(cwd.join("salp/.local/cache/build/marker.txt"), "ownership").unwrap();
 
@@ -803,7 +857,7 @@ fn project_utilities_work_without_bedrock_resources() {
         .join("salp/extensions/example/loaders/hello.ts")
         .is_file());
     assert!(!cwd.join("target").exists());
-    assert!(!cwd.join("salp/.local/cache/lint").exists());
+    assert!(!cwd.join("salp/.local/cache/db").exists());
     assert!(cwd.join("salp/.local/cache/build/marker.txt").is_file());
     fs::remove_dir_all(cwd).unwrap();
 }
@@ -888,6 +942,13 @@ fn check_data_rejects_invalid_artifacts_and_voxel_catalogs() {
         bytes.extend(automaton);
         bytes
     };
+    // Index graphs whose first definition starts in the middle of the header.
+    let unknown_root = {
+        let mut bytes = files["compiled/schema/indexGraphs.bin"].clone();
+        // Two lengths and four words come first, then its name and root.
+        bytes[20..22].copy_from_slice(&1_u16.to_le_bytes());
+        bytes
+    };
     for (path, replacement, expected) in [
         (
             "compiled/catalog/fileDefinitions.json",
@@ -900,9 +961,9 @@ fn check_data_rejects_invalid_artifacts_and_voxel_catalogs() {
             "an unknown embedded-language rule",
         ),
         (
-            "compiled/schema/inventory.json",
-            Some(r#"{"version":3,"value":{"reach":{"keys":"x","ends":[2],"reaches":[0],"edges":[],"kinds":[],"overrides":[]}}}"#.as_bytes()),
-            "key range out of bounds",
+            "compiled/schema/indexGraphs.bin",
+            Some(unknown_root.as_slice()),
+            "invalid node",
         ),
         (
             "compiled/schema/ir/index.bin",
@@ -1277,7 +1338,7 @@ fn ci_compares_a_pull_request_with_its_base() {
 }
 
 #[test]
-fn build_and_bundle_preserve_crlf_passthrough_bytes() {
+fn build_and_export_preserve_crlf_passthrough_bytes() {
     let cwd = unique_test_dir("crlf-passthrough");
     copy_tree(
         &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/testdata/no_salp"),
@@ -2103,7 +2164,7 @@ fn formatting_checks_without_writing_and_preserves_comments() {
     let outputs = [
         "target/release/output.json",
         "custom-output/output.json",
-        "salp/.local/cache/build/production.json",
+        "salp/.local/cache/build/production_stamp.json",
     ];
     let source = "{\n// Keep this comment\n\"nested\":{\"value\":1}}";
     fs::write(cwd.join("BP/source.jsonc"), source).unwrap();
@@ -2684,6 +2745,9 @@ fn automation_commands_emit_one_json_envelope_and_keep_exit_status() {
         assert_eq!(report["command"], command);
         assert_eq!(report["success"], true);
         assert!(report["result"].is_object());
+        if command == "build" {
+            assert!(report["result"]["stats"]["profile"]["cacheMs"].is_u64());
+        }
     }
     fs::write(cwd.join("config.json"), "{").unwrap();
     let output = isolated(Command::new(binary_path()))
@@ -2896,7 +2960,7 @@ fn new_project_opens_without_initial_language_server_diagnostics() {
             &fs,
             "file:///new-project-diagnostics",
             salp_analysis::CapturePolicy::packs(Utf8Path::new("config.json"), true),
-            |_, _| {},
+            &|_, _| {},
         )
         .await
         .unwrap();

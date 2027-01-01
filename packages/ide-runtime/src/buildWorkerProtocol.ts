@@ -12,6 +12,7 @@ import type {
   LintRunRequest
 } from '@salplabs/protocol'
 import type { SessionConfiguration } from './contracts'
+import type { DraftEdit } from './sessionChanges'
 
 export type WorkerRequest =
   | { type: 'warm'; requestId: number }
@@ -20,7 +21,7 @@ export type WorkerRequest =
       type: 'apply'
       requestId: number
       session: string
-      changes: Array<SessionChange>
+      changes: Array<SessionChange | DraftEdit>
       expectedRevision?: number
     }
   | { type: 'dependencyGraph'; requestId: number; session: string }

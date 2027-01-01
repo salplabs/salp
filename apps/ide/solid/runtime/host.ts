@@ -73,6 +73,7 @@ export function initialWorkbenchState(): WorkbenchState {
       cursor: null,
       problems: { errors: 0, warnings: 0, infos: 0 },
       languageStatus: 'idle',
+      languageBusy: false,
       languageError: null,
       indexing: null,
       branch: null,
@@ -133,7 +134,7 @@ export function createWorkbenchHost(): WorkbenchHostController {
       uiExtensions = runtime
     },
     getWindows: () => activeServices.windows ?? null,
-    getAgent: () => activeServices.agent ?? null,
+    getAgent: () => activeServices.agent?.() ?? null,
     getNotifications: () => activeServices.notifications ?? null,
     commands: {
       resolveWorkflow: (id, choice) => call('resolveWorkflow', id, choice),
@@ -157,7 +158,6 @@ export function createWorkbenchHost(): WorkbenchHostController {
       selectOutputTab: id => call('selectOutputTab', id),
       setOutputMaximized: maximized => call('setOutputMaximized', maximized),
       setOutputSize: size => call('setOutputSize', size),
-      setSidebarCollapsed: collapsed => call('setSidebarCollapsed', collapsed),
       showProblems: () => call('showProblems'),
       restartLanguage: () => call('restartLanguage'),
       showLanguageLog: () => call('showLanguageLog'),

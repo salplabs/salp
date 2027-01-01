@@ -24,6 +24,6 @@ Known gaps and ideas. None of this is promised. Remove an entry when it is done.
 
 **Engine**
 
-- `ModuleGraph::get_mut` and `clear_import_refs` rely on the caller to keep the index correct.
+- `ModuleGraph::get_mut` and `clear_import_refs_at` rely on the caller to keep the index correct.
 - Builds hash assets twice when they finish.
 - Block states: suggestions for vanilla blocks list the states of all blocks, because the data doesn't say which block has which.

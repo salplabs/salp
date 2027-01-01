@@ -1,6 +1,6 @@
-import type { SerializedTabState, TextPlace } from './tabState'
+import type { SerializedTabState } from './tabState'
 
-const KEY = 'salp-text-places'
+const KEY = 'salp-open-places'
 
 /** Of this window, and only until it closes. */
 function storage(): Storage | null {
@@ -15,7 +15,7 @@ function storage(): Storage | null {
  * Scrolling and moving the caret do not write to the journal, which would encode every draft. A
  * page that goes away has no time for that either, so it leaves only its places, all at once.
  */
-export function leavePlaces(project: string, places: Record<string, TextPlace>): void {
+export function leavePlaces(project: string, places: Record<string, object>): void {
   try {
     storage()?.setItem(KEY, JSON.stringify({ project, places }))
   } catch {
@@ -31,7 +31,7 @@ export function withLeftPlaces(
   try {
     const left = JSON.parse(storage()?.getItem(KEY) ?? 'null') as {
       project: string
-      places: Record<string, TextPlace>
+      places: Record<string, object>
     } | null
     if (left?.project !== project) return states
     storage()!.removeItem(KEY)

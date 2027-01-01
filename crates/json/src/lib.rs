@@ -13,19 +13,25 @@ mod fuzzy;
 pub mod json;
 pub mod source;
 pub mod transformer;
+mod value_de;
 
 mod line_comment;
 pub mod pointer_automaton;
 mod read;
 
 pub use document::{
-    decode_string_literal, from_node, from_str, write_quoted, DocRef, DocumentBuilder, EditSource,
-    EditedValue, JsRewrites, JsonArray, JsonDeError, JsonDocument, JsonElements, JsonEntries,
-    JsonIndex, JsonIssue, JsonIssueKind, JsonKey, JsonKind, JsonMember, JsonMembers, JsonNode,
-    JsonObject, JsonReadError, JsonWriteOptions, NodeId, ProjectionError, Reparsed, StringWriter,
-    TextChange, MAX_NESTING,
+    decode_string_literal, from_node, from_str, write_quoted, ChangedValue, DocRef,
+    DocumentBuilder, DocumentChange, EditSource, EditedValue, JsRewrites, JsonArray, JsonDeError,
+    JsonDocument, JsonElements, JsonEntries, JsonIndex, JsonIssue, JsonIssueKind, JsonKey,
+    JsonKind, JsonMember, JsonMembers, JsonNode, JsonObject, JsonPath, JsonPathPart, JsonReadError,
+    JsonWriteOptions, NodeId, ProjectionError, StringWriter, TextChange, TextChanges, ValueWalk,
+    Within, MAX_NESTING,
 };
-pub use fuzzy::{ascii_letters, fuzzy_completion_score, FuzzyQuery};
+/// Said by both decoders, so it reads the same for a config and a request.
+pub(crate) const ARRAY_FOR_OBJECT: &str =
+    "expected an object with named fields (`{ ... }`), found an array (`[ ... ]`)";
+
+pub use fuzzy::{ascii_letters, fuzzy_completion_score, letters_twice, FuzzyQuery};
 pub use salp_syntax::{Comment, CommentKind, Severity, Span, Trivia};
 
 pub(crate) use json::push_pointer_segment;
@@ -39,11 +45,12 @@ pub use pointer_automaton::{PointerAutomaton, PointerNfa, PointerRule, PointerSt
 pub use read::{JsonRead, JsonView};
 pub use source::{
     for_each_token, format_jsonc, format_jsonc_with_strings, format_jsonc_with_tokens,
-    json_path_at, json_pointer_at, json_pointer_at_with_tokens, minify_json, Indent,
-    JsonPathSegment, JsonSource, JsonSourceIndex, JsonSourceToken, JsonSourceTokenKind,
+    json_pointer_at_with_tokens, minify_json, Indent, JsonPathSegment, JsonSource, JsonSourceIndex,
+    JsonSourceToken, JsonSourceTokenKind, JsonTokens,
 };
 pub use transformer::{
-    parse_top_level_comment, parse_transformer_statements, ParseError, TextRange,
-    TransformerArgument, TransformerComment, TransformerParseDiagnostic, TransformerStatement,
-    TransformerSyntax,
+    parse_revision_comment, parse_top_level_comment, parse_transformer_statements, ParseError,
+    TextRange, TransformerArgument, TransformerComment, TransformerParseDiagnostic,
+    TransformerStatement, TransformerSyntax,
 };
+pub use value_de::from_value;

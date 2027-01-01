@@ -13,7 +13,6 @@ struct Payload {
     map: Option<String>,
     output: String,
     omit: bool,
-    #[serde(default)]
     children: BTreeMap<String, String>,
 }
 #[allow(clippy::result_large_err)]
@@ -64,7 +63,7 @@ async fn read_text(
 ) -> Result<std::sync::Arc<str>, PipelineError> {
     if let Some(source) = ctx.compiler.and_then(|c| c.source(path)) {
         return match source {
-            salp_fs::SharedSource::Text(text) => Ok(text),
+            salp_fs::SharedSource::Text(text) => Ok(text.to_arc()),
             salp_fs::SharedSource::Binary(bytes) => std::str::from_utf8(&bytes)
                 .map(std::sync::Arc::from)
                 .map_err(|e| PipelineError::other(e.to_string())),
@@ -157,8 +156,7 @@ pub(crate) async fn prepare(
                         "{manifest_path}: invalid script entry `{entry}`"
                     )));
                 }
-                let entry = normalize_pack_path(entry);
-                let entry = directory.join(entry);
+                let entry = salp_fs::project_child(directory, &normalize_pack_path(entry));
                 if entry.extension() != Some("js") {
                     return Err(PipelineError::other(format!(
                         "{manifest_path}: script entry must end in .js"
@@ -318,19 +316,17 @@ fn payload(
 mod tests {
     use super::*;
     use salp_fs::MemFs;
-    use std::collections::BTreeMap;
     #[tokio::test]
     async fn minecraft_imports_remain_external() {
         let fs = MemFs::with_files([
         ("BP/manifest.json", br#"{"modules":[{"type":"script","entry":"scripts/main.js"}],"dependencies":[{"module_name":"@minecraft/server","version":"2.0.0"}]}"#.as_slice()),
         ("BP/scripts/main.ts", b"import {system} from '@minecraft/server'; system.run(() => {});".as_slice()),
     ]);
-        let fingerprints = BTreeMap::<Utf8PathBuf, String>::new();
         let prepared = prepare(
             &fs,
             Utf8Path::new("BP/scripts/main.ts"),
             &fs.read(Utf8Path::new("BP/scripts/main.ts")).await.unwrap(),
-            &PrepareContext::new(&fingerprints),
+            &PrepareContext::new(),
         )
         .await
         .unwrap();

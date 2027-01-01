@@ -9,7 +9,7 @@ fn nested_asset_folders_do_not_become_pack_root_scopes() {
     ] {
         assert_eq!(
             catalog.classify(path, r#"{"nineslice_size":4,"base_size":[16,16]}"#),
-            None,
+            Some("uiTexture"),
             "{path}"
         );
     }
@@ -33,6 +33,11 @@ fn nested_asset_folders_do_not_become_pack_root_scopes() {
     }
     assert_eq!(
         catalog.classify("RP/subpacks/high/textures/ui/example.json", "{}"),
+        Some("uiTexture")
+    );
+    // A nested ui folder does not make an unrelated document a UI screen.
+    assert_eq!(
+        catalog.classify("RP/textures/ui/example.json", r#"{"frames":[]}"#),
         None
     );
 }

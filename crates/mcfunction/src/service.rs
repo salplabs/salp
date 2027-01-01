@@ -2,11 +2,11 @@
 
 use std::sync::Arc;
 
-use lsp_types::{CompletionItem, Diagnostic, DocumentSymbol, FoldingRange, Hover, Position};
+use lsp_types::{CompletionList, Diagnostic, Hover, Position};
 use salp_project_config::{load_standard_config, RequiresContext, StandardProjectConfig};
 
 use crate::catalog::CommandCatalog;
-use crate::features::{CommandDocument, McfunctionPresentation};
+use crate::features::CommandDocument;
 use crate::schema::{EmptySchemaProvider, SchemaValueProvider};
 use crate::validate::validate_retained_line;
 use crate::{scan_jsonc_commands, ParsedEmbeddedMcfunction};
@@ -25,29 +25,24 @@ pub struct EmbeddedJsonArgument {
 #[derive(Debug, Clone)]
 pub struct McfunctionSchema {
     pub context: RequiresContext,
-    pub extra_commands: Vec<crate::catalog::Command>,
 }
 
 impl Default for McfunctionSchema {
     fn default() -> Self {
         Self {
             context: RequiresContext::modern_default(),
-            extra_commands: Vec::new(),
         }
     }
 }
 
 impl McfunctionSchema {
-    pub fn from_project_config(config: &StandardProjectConfig) -> Self {
+    pub(crate) fn from_project_config(config: &StandardProjectConfig) -> Self {
         let context = RequiresContext::from_standard_config(
             config,
             std::iter::empty::<String>(),
             std::iter::empty::<String>(),
         );
-        Self {
-            context,
-            extra_commands: Vec::new(),
-        }
+        Self { context }
     }
 }
 
@@ -85,15 +80,12 @@ impl Default for McfunctionLanguageService {
 
 impl McfunctionLanguageService {
     pub fn new(schema: McfunctionSchema) -> Self {
-        let catalog = installed_catalog(&schema.context, &schema.extra_commands);
+        let catalog = installed_catalog(&schema);
         Self { catalog, schema }
     }
 
     pub fn with_context(context: RequiresContext) -> Self {
-        Self::new(McfunctionSchema {
-            context,
-            extra_commands: Vec::new(),
-        })
+        Self::new(McfunctionSchema { context })
     }
 
     pub fn with_target_version(mut self, target_version: Option<String>) -> Self {
@@ -114,14 +106,14 @@ impl McfunctionLanguageService {
         self
     }
 
-    pub fn with_extra_commands(mut self, commands: Vec<crate::catalog::Command>) -> Self {
-        self.schema.extra_commands = commands;
-        self.refresh_catalog();
+    /// Use `catalog` until the context changes.
+    pub fn with_catalog(mut self, catalog: CommandCatalog) -> Self {
+        self.catalog = Arc::new(catalog);
         self
     }
 
     fn refresh_catalog(&mut self) {
-        self.catalog = installed_catalog(&self.schema.context, &self.schema.extra_commands);
+        self.catalog = installed_catalog(&self.schema);
     }
 
     pub fn catalog(&self) -> &CommandCatalog {
@@ -192,7 +184,7 @@ impl McfunctionLanguageService {
             for (token, slot) in tokens.iter().zip(traced) {
                 let Some(argument) = slot
                     .iter()
-                    .find(|argument| argument.argument_type == crate::ArgumentType::JsonData)
+                    .find(|argument| argument.argument_type() == crate::ArgumentType::JsonData)
                 else {
                     continue;
                 };
@@ -201,12 +193,9 @@ impl McfunctionLanguageService {
                     arguments.push(EmbeddedJsonArgument {
                         range,
                         schema_reference: argument
-                            .additional
-                            .schema_reference
-                            .clone()
-                            .unwrap_or_else(|| {
-                                "bedrock/schema/general/commandJson.json".to_owned()
-                            }),
+                            .schema_reference()
+                            .unwrap_or("bedrock/schema/general/commandJson.json")
+                            .to_owned(),
                     });
                 }
             }
@@ -217,7 +206,7 @@ impl McfunctionLanguageService {
     pub fn findings(&self, source: &str) -> Vec<salp_text::SourceDiagnostic> {
         self.findings_with_provider(source, &EmptySchemaProvider)
     }
-    pub fn findings_with_provider(
+    pub(crate) fn findings_with_provider(
         &self,
         source: &str,
         provider: &dyn SchemaValueProvider,
@@ -342,6 +331,7 @@ impl McfunctionLanguageService {
                             "salp::mcfunction::embedded::{}",
                             code.strip_prefix("salp::mcfunction::").unwrap_or(&code)
                         )
+                        .into()
                     },
                 ));
             }
@@ -379,7 +369,7 @@ impl McfunctionLanguageService {
         findings_to_lsp(source, self.document_findings(document, provider))
     }
 
-    pub fn completions(&self, source: &str, position: Position) -> Vec<CompletionItem> {
+    pub fn completions(&self, source: &str, position: Position) -> CompletionList {
         self.completions_with_provider(source, position, &EmptySchemaProvider)
     }
 
@@ -388,7 +378,7 @@ impl McfunctionLanguageService {
         source: &str,
         position: Position,
         provider: &dyn SchemaValueProvider,
-    ) -> Vec<CompletionItem> {
+    ) -> CompletionList {
         let index = CommandDocument::new(source);
         self.completions_with_index(source, &index, position, provider)
     }
@@ -399,7 +389,7 @@ impl McfunctionLanguageService {
         index: &CommandDocument,
         position: Position,
         provider: &dyn SchemaValueProvider,
-    ) -> Vec<CompletionItem> {
+    ) -> CompletionList {
         self.completions_with_index_and_options(source, index, position, provider, false)
     }
 
@@ -411,7 +401,7 @@ impl McfunctionLanguageService {
         index: &CommandDocument,
         position: Position,
         provider: &dyn SchemaValueProvider,
-    ) -> Vec<CompletionItem> {
+    ) -> CompletionList {
         self.completions_with_index_and_options(source, index, position, provider, true)
     }
 
@@ -422,7 +412,7 @@ impl McfunctionLanguageService {
         position: Position,
         provider: &dyn SchemaValueProvider,
         include_documentation: bool,
-    ) -> Vec<CompletionItem> {
+    ) -> CompletionList {
         let line = index.line(source, position.line).unwrap_or_default();
         let tokens = index
             .lines()
@@ -449,7 +439,7 @@ impl McfunctionLanguageService {
         document: McfunctionSource<'_>,
         position: Position,
         provider: &dyn SchemaValueProvider,
-    ) -> Vec<CompletionItem> {
+    ) -> CompletionList {
         self.document_completions_with_options(document, position, provider, false)
     }
 
@@ -458,7 +448,7 @@ impl McfunctionLanguageService {
         document: McfunctionSource<'_>,
         position: Position,
         provider: &dyn SchemaValueProvider,
-    ) -> Vec<CompletionItem> {
+    ) -> CompletionList {
         self.document_completions_with_options(document, position, provider, true)
     }
 
@@ -468,7 +458,7 @@ impl McfunctionLanguageService {
         position: Position,
         provider: &dyn SchemaValueProvider,
         include_documentation: bool,
-    ) -> Vec<CompletionItem> {
+    ) -> CompletionList {
         match document {
             McfunctionSource::Standalone { source } => {
                 let index = CommandDocument::new(source);
@@ -518,20 +508,21 @@ impl McfunctionLanguageService {
         position: Position,
         provider: &dyn SchemaValueProvider,
         include_documentation: bool,
-    ) -> Vec<CompletionItem> {
+    ) -> CompletionList {
         let offset = lines.offset(source.len(), position);
         let Some(entry) = active_entry_at(entries, offset) else {
-            return Vec::new();
+            return CompletionList::default();
         };
         let positions = entry.embedded.positions(source, lines);
-        let items = self.completions_with_index_and_options(
+        let mut list = self.completions_with_index_and_options(
             entry.embedded.command(),
             &entry.index,
             positions.command_position(offset),
             provider,
             include_documentation,
         );
-        positions.map_completion_items(items)
+        list.items = positions.map_completion_items(list.items);
+        list
     }
 
     pub fn hover(&self, source: &str, position: Position) -> Option<Hover> {
@@ -612,7 +603,7 @@ impl McfunctionLanguageService {
         Some(positions.map_hover(hover))
     }
 
-    pub fn signature_help_with_provider(
+    pub(crate) fn signature_help_with_provider(
         &self,
         source: &str,
         position: Position,
@@ -726,25 +717,6 @@ impl McfunctionLanguageService {
         crate::semantic_tokens::semantic_tokens_for_index(source, index, &self.catalog, line_range)
     }
 
-    pub fn semantic_tokens_with_index_positions<F>(
-        &self,
-        source: &str,
-        index: &CommandDocument,
-        line_range: Option<(u32, u32)>,
-        position: F,
-    ) -> lsp_types::SemanticTokens
-    where
-        F: FnMut(usize) -> Position,
-    {
-        crate::semantic_tokens::semantic_tokens_for_index_with_positions(
-            source,
-            index,
-            &self.catalog,
-            line_range,
-            position,
-        )
-    }
-
     /// Highlight a standalone document and visit the byte range of each JSON
     /// argument using the same overload decisions, including incomplete input.
     pub fn semantic_tokens_with_json_ranges(
@@ -800,22 +772,6 @@ impl McfunctionLanguageService {
         crate::semantic_tokens::for_entries(source, lines, entries, range, &self.catalog)
     }
 
-    pub fn document_symbols_with_index(
-        &self,
-        source: &str,
-        index: &CommandDocument,
-    ) -> Vec<DocumentSymbol> {
-        index.document_symbols(source)
-    }
-
-    pub fn folding_ranges_with_index(&self, index: &CommandDocument) -> Vec<FoldingRange> {
-        index.folding_ranges()
-    }
-
-    pub fn formatting_with_index(&self, index: &CommandDocument) -> String {
-        index.formatted()
-    }
-
     pub fn function_reference_at(
         &self,
         index: &CommandDocument,
@@ -835,27 +791,11 @@ fn active_entry_at(
         .find(|entry| entry.embedded.contains_host_offset(offset) && entry.embedded.is_active())
 }
 
-fn installed_catalog(
-    context: &RequiresContext,
-    extra: &[crate::catalog::Command],
-) -> Arc<CommandCatalog> {
-    let catalog = CommandCatalog::for_context(context)
-        .unwrap_or_else(|_| CommandCatalog::bundled().expect("bundled command catalog"));
-    if extra.is_empty() {
-        catalog
-    } else {
-        Arc::new(merge_extra_commands(catalog.as_ref().clone(), extra))
-    }
-}
-
-fn merge_extra_commands(
-    mut catalog: CommandCatalog,
-    extra: &[crate::catalog::Command],
-) -> CommandCatalog {
-    for command in extra {
-        catalog.push_command(command.clone());
-    }
-    catalog
+fn installed_catalog(schema: &McfunctionSchema) -> Arc<CommandCatalog> {
+    let catalog = CommandCatalog::for_context(&schema.context);
+    Arc::new(
+        catalog.unwrap_or_else(|_| CommandCatalog::bundled().expect("bundled command catalog")),
+    )
 }
 
 fn findings_to_lsp(source: &str, findings: Vec<salp_text::SourceDiagnostic>) -> Vec<Diagnostic> {
@@ -887,31 +827,14 @@ mod tests {
     }
 
     #[test]
-    fn default_service_shares_the_bundled_catalog_until_commands_are_added() {
-        use crate::{AdditionalData, ArgumentType, Command, CommandArgument};
-
-        let bundled = CommandCatalog::bundled().expect("catalog");
+    fn a_replacement_catalog_serves_requests() {
+        let source = r#"{"vanilla":[{"commands":[{"commandName":"custom_probe","arguments":[{"type":"string"}]}]}]}"#;
         let service = McfunctionLanguageService::default();
-        assert!(std::ptr::eq(service.catalog(), bundled.as_ref()));
-
-        let versioned = service.clone().with_target_version(Some("1.19.0".into()));
-        assert!(!std::ptr::eq(versioned.catalog(), bundled.as_ref()));
-
-        let custom = McfunctionLanguageService::default().with_extra_commands(vec![Command {
-            command_name: "custom_probe".into(),
-            description: String::new(),
-            arguments: vec![CommandArgument {
-                argument_name: "payload".into(),
-                description: String::new(),
-                argument_type: ArgumentType::String,
-                is_optional: false,
-                allow_multiple: false,
-                additional: AdditionalData::default(),
-            }],
-        }]);
-        assert!(!std::ptr::eq(custom.catalog(), bundled.as_ref()));
-        assert!(custom.catalog().command_names.contains("custom_probe"));
-        assert!(custom.catalog().command_names.contains("say"));
+        assert!(!service.findings("custom_probe hello").is_empty());
+        let context = RequiresContext::modern_default();
+        let service = service.with_catalog(CommandCatalog::from_jsonc(source, &context).unwrap());
+        assert!(service.findings("custom_probe hello").is_empty());
+        assert!(!service.findings("say hello").is_empty());
     }
 
     #[test]
@@ -979,19 +902,15 @@ mod tests {
         );
 
         let partial = source.find("tprt").unwrap() + 4;
-        let completions = service.document_completions(
-            document,
-            position_at(source, partial),
-            &EmptySchemaProvider,
-        );
+        let completions = service
+            .document_completions(document, position_at(source, partial), &EmptySchemaProvider)
+            .items;
         assert!(completions.iter().any(|item| item.label == "teleport"));
 
         let empty = source.rfind("\"\"").unwrap() + 1;
-        let completions = service.document_completions(
-            document,
-            position_at(source, empty),
-            &EmptySchemaProvider,
-        );
+        let completions = service
+            .document_completions(document, position_at(source, empty), &EmptySchemaProvider)
+            .items;
         assert!(completions.is_empty());
 
         let slashless = source.find("event:name").unwrap() + "event".len();
@@ -1001,6 +920,7 @@ mod tests {
                 position_at(source, slashless),
                 &EmptySchemaProvider,
             )
+            .items
             .is_empty());
         assert!(service
             .document_hover(
@@ -1067,11 +987,9 @@ mod tests {
             .any(|diagnostic| diagnostic.message.contains("must not start with `/`")));
 
         let empty = source.find("\"\"").unwrap() + 1;
-        let completions = service.document_completions(
-            document,
-            position_at(source, empty),
-            &EmptySchemaProvider,
-        );
+        let completions = service
+            .document_completions(document, position_at(source, empty), &EmptySchemaProvider)
+            .items;
         let say = completions
             .iter()
             .find(|item| item.label == "say")

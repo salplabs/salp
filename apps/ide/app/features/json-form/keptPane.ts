@@ -4,6 +4,13 @@ import type { JsonPane, JsonPaneOptions } from './jsonPane'
 const MOST_KEPT = 4
 const kept: KeptPane[] = []
 
+/** What the session of a tab has for its form. */
+export interface JsonFormSession {
+  readonly kept: KeptPane
+  /** Every file of the project. */
+  readonly listFiles?: () => Promise<string[]> | string[]
+}
+
 /** The form of a tab while nobody looks at it, so that it is there at once when they come back. */
 export class KeptPane {
   private pane: JsonPane | null = null

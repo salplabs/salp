@@ -46,6 +46,7 @@ const shape = vi.fn(() => ({
 let loseDevice: () => void
 const duringOpen = vi.fn<() => void>()
 const releasePass = vi.fn()
+const restPass = vi.fn()
 vi.mock('@salplabs/pyrosome/world', async importOriginal => ({
   ...(await importOriginal<typeof import('@salplabs/pyrosome/world')>()),
   openWorld: async (_canvas: HTMLCanvasElement, lost: () => void) => {
@@ -55,6 +56,7 @@ vi.mock('@salplabs/pyrosome/world', async importOriginal => ({
       maxLayers: 4,
       shape,
       end() {},
+      rest: restPass,
       dispose: releasePass
     }
   }
@@ -153,6 +155,7 @@ describe('voxel renderer model batching', () => {
     renderer?.dispose()
     shape.mockClear()
     releasePass.mockClear()
+    restPass.mockClear()
     renderer = undefined
     terrainCalls.sections.clear()
     terrainCalls.removed.length = 0
@@ -170,6 +173,53 @@ describe('voxel renderer model batching', () => {
     })
     return renderer
   }
+
+  it.each([
+    ['complete', { key: 'k', pixels: new Uint8Array(4 * 64 * 64), size: 64, tint: 'none' }, []],
+    [
+      'missing',
+      null,
+      [
+        { kind: 'texture', name: 'textures/custom/model' },
+        { kind: 'block', name: 'minecraft:stone' }
+      ]
+    ]
+  ])('tells once what %s textures leave as placeholders', async (_, texture, told) => {
+    const onMissing = vi.fn()
+    renderer = await createVoxelRenderer({
+      canvas: new EventTarget() as HTMLCanvasElement,
+      textures: {
+        load: async () => texture,
+        loadModel: async () => texture,
+        missing: ({ name }: { name: string }) => ({ kind: 'block', name })
+      } as unknown as BlockTextureStore,
+      library: () => library,
+      onMissing
+    })
+    renderer.setRegion(upload('first'))
+    renderer.setRegion(upload('second'))
+    await Promise.resolve()
+    expect(onMissing.mock.calls.map(([asset]) => asset)).toEqual(told)
+    renderer.removeRegion('first')
+    expect(onMissing).toHaveBeenCalledTimes(told.length)
+
+    const stoneOnly = upload('second')
+    stoneOnly.mesh.modelInstances = undefined
+    stoneOnly.mesh.groups = stoneOnly.mesh.groups.slice(0, 1)
+    renderer.setRegion(stoneOnly)
+    if (!texture) expect(onMissing).toHaveBeenLastCalledWith(null, onMissing.mock.calls[0]![1])
+    renderer.clearRegions()
+    if (!texture) expect(onMissing).toHaveBeenLastCalledWith(null, onMissing.mock.calls[1]![1])
+
+    onMissing.mockClear()
+    renderer.setRegion(upload('again'))
+    expect(onMissing.mock.calls.map(([asset]) => asset)).toEqual(told)
+    renderer.refreshMaterials()
+    renderer.clearRegions()
+    onMissing.mockClear()
+    await Promise.resolve()
+    expect(onMissing).not.toHaveBeenCalled()
+  })
 
   it('replaces a device lost before the world finishes opening', async () => {
     duringOpen.mockImplementationOnce(() => loseDevice())
@@ -202,6 +252,15 @@ describe('voxel renderer model batching', () => {
     render.dispose()
     await vi.waitFor(() => expect(releasePass).toHaveBeenCalledTimes(2))
     expect(shape).toHaveBeenCalledOnce()
+  })
+
+  it('gives up the memory of its frames, but not of a device that is gone', async () => {
+    const render = await create()
+    render.rest()
+    expect(restPass).toHaveBeenCalledOnce()
+    loseDevice()
+    render.rest()
+    expect(restPass).toHaveBeenCalledOnce()
   })
 
   it('projects all handles with one layout read and keeps zoom rays independent', async () => {

@@ -149,9 +149,23 @@ await servePage(root, async url => {
         throw new Error('Too many bytes per edit')
       if (timestamps && times.length < frames) throw new Error('Missing GPU passes')
     }
-    await evaluate('bench.close()')
-    const { buffer, texture, errors } = await evaluate('measure')
-    if (buffer || texture || errors.length)
+    // The letters stay for the next graph, but a graph of the same kind adds nothing to them.
+    const afterClose = async () => {
+      await evaluate('bench.close()')
+      return evaluate('measure')
+    }
+    const first = await afterClose()
+    await evaluate('bench.open(4800,true).then(bench.nextFrame)')
+    await pause(300)
+    const { buffer, texture, errors } = await afterClose()
+    console.log('after close', { buffer, texture })
+    if (
+      buffer > first.buffer ||
+      texture > first.texture ||
+      texture > 1e6 ||
+      buffer > 2e4 ||
+      errors.length
+    )
       throw new Error(`After close: ${buffer} buffer bytes, ${texture} texture bytes, ${errors}`)
   } finally {
     await browser.close()

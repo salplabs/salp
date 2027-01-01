@@ -1,8 +1,6 @@
 //! `std/schema/unknown-reference`: which missing names are reported, and when
 //! the project cannot tell that a name is missing.
 
-use std::sync::{atomic::AtomicBool, Arc};
-
 use crate::jobs::run_diagnostics;
 use crate::{Analysis, WorkspaceSnapshot};
 
@@ -21,11 +19,10 @@ fn analysis(files: &[(&str, &str)]) -> Analysis {
 
 /// The name of every unknown reference in the open or project file at `uri`.
 fn unknown_in(analysis: &Analysis, uri: &str, open: bool) -> Vec<String> {
-    let cancelled = Arc::new(AtomicBool::new(false));
     let job = if open {
-        analysis.prepare_document_diagnostics(uri, cancelled)
+        analysis.prepare_document_diagnostics(uri)
     } else {
-        analysis.prepare_project_diagnostics(uri, cancelled)
+        analysis.prepare_project_diagnostics(uri)
     };
     run_diagnostics(job.unwrap())
         .findings
@@ -33,6 +30,7 @@ fn unknown_in(analysis: &Analysis, uri: &str, open: bool) -> Vec<String> {
         .into_iter()
         .filter(|finding| finding.rule == "std/schema/unknown-reference")
         .map(|finding| {
+            assert_eq!(finding.severity, crate::Severity::Error);
             // `Expected …; found "name"…` or `"name" is not defined…`.
             let message = &finding.message;
             let from = message.find("found \"").map_or(1, |at| at + 7);
@@ -191,9 +189,10 @@ fn captured_projects_keep_the_sources_only_a_build_reads() {
 
 #[test]
 fn nothing_is_reported_without_a_project_index() {
+    // The open file already supplies one group, but the project isn't loaded.
     let source = looted("loot_tables/entities/nope.json").replace(
         r#""components""#,
-        r#""events":{"demo:grow":{"add":{"component_groups":["demo:missing"]}}},"components""#,
+        r#""component_groups":{"demo:other":{}},"events":{"demo:grow":{"add":{"component_groups":["demo:missing"]}}},"components""#,
     );
     let uri = format!("{ROOT}/{GOBLIN}");
     let open = |analysis: &mut Analysis| {
@@ -565,7 +564,7 @@ fn undeclared(config: &str, files: &[(&str, &str)]) -> Vec<String> {
     let mut analysis = Analysis::try_new().unwrap();
     analysis.install_project(snapshot).unwrap();
     let uri = format!("{ROOT}/{}", files.last().unwrap().0);
-    let job = analysis.prepare_project_diagnostics(&uri, Arc::new(AtomicBool::new(false)));
+    let job = analysis.prepare_project_diagnostics(&uri);
     run_diagnostics(job.unwrap())
         .findings
         .unwrap()
@@ -801,8 +800,7 @@ fn functions_have_to_exist_in_the_project() {
     let caller = ("BP/functions/run.mcfunction", calls);
     let missing = |files: &[(&str, &str)]| {
         let uri = format!("{ROOT}/{}", files.last().unwrap().0);
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let job = analysis(files).prepare_project_diagnostics(&uri, cancelled);
+        let job = analysis(files).prepare_project_diagnostics(&uri);
         run_diagnostics(job.unwrap())
             .findings
             .unwrap()
@@ -827,7 +825,7 @@ fn commands_know_the_spawn_eggs_of_entities() {
     let findings = |command: &str| {
         let analysis = analysis(&[goblin, (run, command)]);
         let job = analysis
-            .prepare_project_diagnostics(&format!("{ROOT}/{run}"), Arc::new(AtomicBool::new(false)))
+            .prepare_project_diagnostics(&format!("{ROOT}/{run}"))
             .unwrap();
         run_diagnostics(job).findings.unwrap()
     };
@@ -864,9 +862,11 @@ fn commands_complete_the_spawn_eggs_of_entities() {
             "/data/bedrock/schema/general/reference/identifiers.json#/definitions/{definition}"
         );
         provider
-            .completion_values(&reference)
+            .name_page(Some(&reference), &[], "", usize::MAX)
+            .unwrap()
+            .options
             .into_iter()
-            .filter(|value| value.label == "demo:goblin_spawn_egg")
+            .filter(|option| option.value == "demo:goblin_spawn_egg")
             .count()
     };
     assert_eq!(eggs("item_identifiers"), 1);
@@ -1002,9 +1002,11 @@ fn names_in_server_controllers_belong_to_the_entities_that_run_them() {
 /// an animation spells it.
 #[test]
 fn declaring_a_reported_name_accepts_it() {
+    let rule = spawned("other:zombie");
     let run = "BP/functions/run.mcfunction";
     let animation = r#"{"format_version":"1.10.0","animations":{"animation.goblin.hit":{"animation_length":1,"timeline":{"0.0":["@s other:hit"]}}}}"#;
     for (run, source, expected) in [
+        (RULE, rule.as_str(), ("entities", "other:zombie")),
         (run, "function other:run", ("functions", "other/run")),
         (
             run,
@@ -1029,8 +1031,7 @@ fn declaring_a_reported_name_accepts_it() {
             );
             let mut analysis = Analysis::try_new().unwrap();
             analysis.install_project(snapshot).unwrap();
-            let cancelled = Arc::new(AtomicBool::new(false));
-            let job = analysis.prepare_project_diagnostics(&format!("{ROOT}/{run}"), cancelled);
+            let job = analysis.prepare_project_diagnostics(&format!("{ROOT}/{run}"));
             run_diagnostics(job.unwrap())
                 .findings
                 .unwrap()
@@ -1050,17 +1051,16 @@ fn declaring_a_reported_name_accepts_it() {
 #[test]
 fn commands_may_use_names_a_failed_build_would_add() {
     let run = "BP/functions/run.mcfunction";
-    let findings = |built: Option<&[salp_source::EffectiveOutput]>| {
+    let findings = |built: Option<&salp_source::OutputList>| {
         let mut analysis = analysis(&[
             ("BP/items/gems.gen.js", "throw new Error();"),
             (run, "give @s demo:ruby"),
         ]);
         analysis.set_build(built);
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let job = analysis.prepare_project_diagnostics(&format!("{ROOT}/{run}"), cancelled);
+        let job = analysis.prepare_project_diagnostics(&format!("{ROOT}/{run}"));
         run_diagnostics(job.unwrap()).findings.unwrap()
     };
-    assert_eq!(findings(Some(&[])).len(), 1);
+    assert_eq!(findings(Some(&Default::default())).len(), 1);
     assert!(findings(None).is_empty());
 }
 
@@ -1088,8 +1088,7 @@ fn events_in_animations_and_controllers_are_checked() {
     };
     let report = |(path, source): (&str, String)| {
         let analysis = analysis(&[entity, (path, &source)]);
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let job = analysis.prepare_project_diagnostics(&format!("{ROOT}/{path}"), cancelled);
+        let job = analysis.prepare_project_diagnostics(&format!("{ROOT}/{path}"));
         let findings = run_diagnostics(job.unwrap()).findings.unwrap();
         findings
             .into_iter()

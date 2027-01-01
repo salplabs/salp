@@ -59,6 +59,15 @@ fn resolve(base: &str, reference: &str) -> String {
     parts.join("/")
 }
 
+/// The file and the place in it that `reference` in the file at `path` names.
+fn target<'r>(path: &str, reference: &'r str) -> (String, &'r str) {
+    let (file, pointer) = reference.split_once('#').unwrap_or((reference, ""));
+    match file {
+        "" => (path.to_owned(), pointer),
+        file => (resolve(path, file), pointer),
+    }
+}
+
 fn owner(path: &str) -> &str {
     path.split_once('/').map_or(path, |(owner, _)| owner)
 }
@@ -123,6 +132,15 @@ impl Authored {
                 let mut error = |message: String| {
                     errors.push(at(path, document.source(), node.span().start, message));
                 };
+                if schema && node.get("default").and_then(JsonNode::as_array).is_some() {
+                    let types = self.types(path, node);
+                    if !types.is_empty() && !types.contains(&"array") {
+                        let types = types.join(" or ");
+                        error(format!(
+                            "`default` is a list, but the value is {types}: the editor would offer the whole list as one value"
+                        ));
+                    }
+                }
                 if named == Some("x-salp-reference") && owner(path) == SHARED {
                     let kind = node.get("kind").and_then(JsonNode::as_str);
                     if let Some(kind) = kind.filter(|kind| !shared_kinds.contains(kind)) {
@@ -162,12 +180,32 @@ impl Authored {
             .collect()
     }
 
+    /// The types `schema` in the file at `path` names itself or through the
+    /// references it follows.
+    fn types<'a>(&'a self, path: &str, mut schema: JsonNode<'a>) -> Vec<&'a str> {
+        let mut path = path.to_owned();
+        let mut types = Vec::new();
+        // References that lead in a circle end too.
+        for _ in 0..8 {
+            if let Some(named) = schema.get("type") {
+                let several = named.as_array().into_iter().flat_map(|list| list.iter());
+                types.extend(several.chain([named]).filter_map(JsonNode::as_str));
+            }
+            let Some(reference) = schema.get("$ref").and_then(JsonNode::as_str) else {
+                break;
+            };
+            let (file, pointer) = target(&path, reference);
+            let root = self.0.get(&file).and_then(JsonDocument::root);
+            let Some(next) = root.and_then(|root| root.pointer(pointer)) else {
+                break;
+            };
+            (path, schema) = (file, next);
+        }
+        types
+    }
+
     fn follow(&self, path: &str, reference: &str) -> Result<(), String> {
-        let (file, pointer) = reference.split_once('#').unwrap_or((reference, ""));
-        let target = match file {
-            "" => path.to_owned(),
-            file => resolve(path, file),
-        };
+        let (target, pointer) = target(path, reference);
         let (from, to) = (owner(path), owner(&target));
         if to != from && to != SHARED {
             return Err(match from == SHARED {
@@ -451,6 +489,36 @@ mod tests {
                 "{error}"
             );
             assert!(error.contains(message), "{error}");
+        }
+    }
+
+    #[test]
+    fn only_lists_have_lists_as_their_default() {
+        let check = |schema: &str| {
+            errors(&[
+                ("bedrock/schema/a.json", schema),
+                (
+                    "bedrock/schema/name.json",
+                    r##"{"$ref": "#/definitions/name", "definitions": {"name": {"type": "string"}}}"##,
+                ),
+            ])
+        };
+        for schema in [
+            r#"{"type": "array", "items": {"$ref": "name.json"}, "default": ["a"]}"#,
+            r#"{"type": ["string", "array"], "default": ["a"]}"#,
+            r#"{"default": ["a"]}"#,
+            r#"{"properties": {"default": {"type": "string"}}}"#,
+            r##"{"default": ["a"], "$ref": "#"}"##,
+        ] {
+            assert_eq!(check(schema), "", "{schema}");
+        }
+        for schema in [
+            r#"{"type": "array", "items": {"$ref": "name.json", "default": ["a"]}}"#,
+            r#"{"type": "string", "default": ["a"]}"#,
+        ] {
+            let error = check(schema);
+            assert!(error.starts_with("bedrock/schema/a.json:1:"), "{error}");
+            assert!(error.contains("the value is string"), "{error}");
         }
     }
 

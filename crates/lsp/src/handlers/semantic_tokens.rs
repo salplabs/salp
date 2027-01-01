@@ -38,12 +38,7 @@ impl Dispatcher {
         range: Option<Range>,
         previous_result_id: Option<String>,
     ) -> Vec<Value> {
-        let Some(version) = self
-            .analysis
-            .document_info(&uri)
-            .filter(|document| document.language.is_supported())
-            .map(|document| document.version)
-        else {
+        let Some((_, version)) = self.analysis.supported_document(&uri) else {
             return typed_response(id, lsp_types::SemanticTokens::default());
         };
         if self.defer_diagnostics {
@@ -75,6 +70,7 @@ impl Dispatcher {
         self.finish_semantic_tokens(
             CompletedTokens {
                 replies: vec![TokenReply {
+                    packed: false,
                     id,
                     previous_result_id,
                 }],

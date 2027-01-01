@@ -12,9 +12,12 @@ native = ["salp_fs/native", "dep:rayon"]
 wasm = ["salp_fs/wasm"]
 
 [dependencies]
+salp_revision.workspace = true
+salp_syntax.workspace = true
 salp_bundled_extensions.workspace = true
 salp_protocol = { workspace = true }
 regex = { workspace = true }
+memchr = { workspace = true }
 rayon = { workspace = true, optional = true }
 miette = { workspace = true }
 salp_project_config = { workspace = true }
@@ -27,10 +30,11 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 futures-util = { workspace = true }
 web-time = { workspace = true }
-similar = { version = "3.3.0", default-features = false, features = ["text"] }
 camino = { workspace = true }
 
 [dev-dependencies]
+# The line diff must make the same choices.
+similar = { version = "3.3.0", default-features = false, features = ["text"] }
 tempfile = "3.27.0"
 salp_fs = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

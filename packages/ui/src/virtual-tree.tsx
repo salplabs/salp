@@ -4,6 +4,7 @@ import {
   createEffect,
   createMemo,
   createProjection,
+  createRenderEffect,
   createSignal,
   For,
   onSettled,
@@ -13,6 +14,7 @@ import type { JSX } from '@solidjs/web'
 import { hintRef } from './overlays/hint'
 import { keyboardPlatform, type KeyboardPlatform } from './keyboard-key'
 import { createRowPool } from './row-pool'
+import { arrayRows, type TreeRows } from './tree-rows'
 import { virtualTree, type TreeAgentItem } from './virtual-tree.primitive'
 import { classes } from './classes'
 import { whileShown } from './view-shown'
@@ -52,7 +54,8 @@ export type VirtualTreeRow<T> = {
 }
 export type VirtualTreeProps<T> = {
   id?: string
-  items: readonly T[]
+  /** From top to bottom. {@link TreeRows} are for lists too long to make an item for every row. */
+  items: readonly T[] | TreeRows<T>
   itemKey: (item: T) => string
   label: string
   rowHeight?: number
@@ -64,6 +67,7 @@ export type VirtualTreeProps<T> = {
   /** Disabled rows are unavailable; nonselectable rows may still contain enabled input controls. */
   rowDisabled?: (item: T) => boolean
   typeAheadLabel?: (item: T) => string
+  /** From 1 for the outermost rows. Only for an array: {@link TreeRows} know their places. */
   rowLevel?: (item: T) => number | undefined
   rowExpanded?: (item: T) => boolean | undefined
   focused?: string | null
@@ -100,37 +104,23 @@ const interactive = (target: EventTarget | null, root?: HTMLElement) =>
     'input,textarea,select,button,a[href],[contenteditable=""],[contenteditable="true"],[data-tree-action]'
   )
 
-/** Where each row stands in the hierarchy, by row. Rows only name their level. */
-type Hierarchy = {
-  levels: Uint16Array
-  /** The row that contains this one, or -1. */
-  parents: Int32Array
-  /** From 1, among the rows with the same parent. */
-  positions: Int32Array
-  /** How many rows a parent has; those without one count at 0, those of row `n` at `n + 1`. */
-  counts: Int32Array
+/** `Array.isArray` alone does not recognize an array that is read-only. */
+const isArray = <T,>(items: readonly T[] | TreeRows<T>): items is readonly T[] =>
+  Array.isArray(items)
+
+type Attributes = Record<string, string | number | undefined>
+/** Writes the attributes that differ from `before`. Those that are undefined go away. */
+function writeAttributes(element: Element, next: Attributes, before: Attributes = {}) {
+  for (const name in next) {
+    const value = next[name]
+    if (value === before[name]) continue
+    if (value === undefined) element.removeAttribute(name)
+    else element.setAttribute(name, String(value))
+  }
 }
 
-function readHierarchy<T>(items: readonly T[], levelOf?: (item: T) => number | undefined) {
-  const count = items.length
-  const hierarchy: Hierarchy = {
-    levels: new Uint16Array(count),
-    parents: new Int32Array(count),
-    positions: new Int32Array(count),
-    counts: new Int32Array(count + 1)
-  }
-  const path: number[] = []
-  for (let row = 0; row < count; row++) {
-    const level = Math.min(path.length + 1, Math.max(1, levelOf?.(items[row]!) ?? 1))
-    const parent = level > 1 ? path[level - 2]! : -1
-    path.length = level - 1
-    path.push(row)
-    hierarchy.levels[row] = level
-    hierarchy.parents[row] = parent
-    hierarchy.positions[row] = ++hierarchy.counts[parent + 1]!
-  }
-  return hierarchy
-}
+const ariaState = (state: boolean | undefined) =>
+  state === undefined ? undefined : state ? 'true' : 'false'
 
 /** How a row looks now, in bits. */
 const SELECTED = 1
@@ -160,27 +150,31 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
   /** The row that holds the page's focus, itself or in one of its controls. It keeps its element. */
   const [held, setHeld] = createSignal<string | null>(null)
   const items = whileShown(() => props.items)
+  const rows = createMemo(() => {
+    const all = items()
+    return isArray(all) ? arrayRows(all, props.itemKey, props.rowLevel) : all
+  })
   const height = () => Math.max(1, props.rowHeight ?? 24)
   const focused = () => (props.focused === undefined ? localFocused() : props.focused)
   const selection = () => props.selection ?? localSelection()
   const selected = createMemo(() => new Set(selection()))
-  const indexByKey = createMemo(
-    () => new Map(items().map((item, index) => [props.itemKey(item), index]))
-  )
-  const focusedIndex = () => (focused() == null ? -1 : (indexByKey().get(focused()!) ?? -1))
+  const rowOfKey = (key: string | null | undefined) => (key == null ? -1 : rows().rowOf(key))
+  const keyOfRow = (row: number) => props.itemKey(rows().at(row)!)
+  /** Every item. Only for what the user asks of the whole tree. */
+  const allItems = () => Array.from({ length: rows().length }, (_, row) => rows().at(row)!)
+  const focusedIndex = () => rowOfKey(focused())
   const selectable = (item: T | undefined): item is T =>
     item !== undefined && !props.rowDisabled?.(item) && (props.isSelectable?.(item) ?? true)
-  const hierarchy = createMemo(() => readHierarchy(items(), props.rowLevel))
-  const enabled = (row: number) => row >= 0 && !props.rowDisabled?.(items()[row]!)
+  const enabled = (row: number) => row >= 0 && !props.rowDisabled?.(rows().at(row)!)
   const nextEnabled = (from: number, step: 1 | -1) => {
-    for (let row = from; row >= 0 && row < items().length; row += step) if (enabled(row)) return row
+    for (let row = from; row >= 0 && row < rows().length; row += step) if (enabled(row)) return row
     return -1
   }
   /** Where Tab enters the tree. */
   const tabStop = createMemo(() => {
     for (const key of [held(), focused(), selection()[0]]) {
-      const row = key == null ? undefined : indexByKey().get(key)
-      if (row !== undefined && enabled(row)) return row
+      const row = rowOfKey(key)
+      if (enabled(row)) return row
     }
     return nextEnabled(0, 1)
   })
@@ -194,20 +188,20 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
   }
   const selectedItems = (keys: readonly string[] = selection()) =>
     keys.flatMap(key => {
-      const index = indexByKey().get(key)
-      return index === undefined ? [] : [items()[index]!]
+      const item = rows().at(rowOfKey(key))
+      return item === undefined ? [] : [item]
     })
   const pool = createRowPool({
-    count: () => items().length,
+    count: () => rows().length,
     rowHeight: height,
     scrollTop,
     viewportHeight,
     overscan: () => Math.max(0, props.overscan ?? 8),
     // Giving the element of the focused row to another one would move the focus.
-    pinned: () => indexByKey().get(held() ?? '') ?? -1,
+    pinned: () => rowOfKey(held()),
     keys: {
-      keyOf: row => props.itemKey(items()[row]!),
-      rowOf: key => indexByKey().get(key)
+      keyOf: keyOfRow,
+      rowOf: rowOfKey
     }
   })
   /** The key and look of each slot when `looks` last ran. Reading them from the store costs more. */
@@ -218,14 +212,14 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
    * those that changed, so moving the cursor updates the row it leaves and the row it enters.
    */
   const looks = createProjection<number[]>(draft => {
-    const rows = pool.shown()
-    const all = items()
+    const shown = pool.shown()
+    const all = rows()
     const chosen = selected()
     const cursor = focused()
     const stop = tabStop()
-    for (let slot = 0; slot < rows.length; slot++) {
-      const row = rows[slot]!
-      const item = row < 0 ? undefined : all[row]
+    for (let slot = 0; slot < shown.length; slot++) {
+      const row = shown[slot]!
+      const item = row < 0 ? undefined : all.at(row)
       let look = 0
       let key: string | undefined
       if (item !== undefined) {
@@ -246,7 +240,7 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
     }
   }, [])
   function scrollToIndex(index: number, align: 'auto' | 'center' | 'start' = 'auto') {
-    if (!element || index < 0 || index >= items().length) return
+    if (!element || index < 0 || index >= rows().length) return
     const viewport = measured ? viewportHeight() : element.clientHeight || viewportHeight()
     const top = index * height() + 4
     const bottom = top + height()
@@ -263,8 +257,7 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
     setScrollTop(element.clientHeight ? element.scrollTop : to)
   }
   function scrollToKey(key: string, align: 'auto' | 'center' | 'start' = 'auto') {
-    const index = indexByKey().get(key)
-    if (index !== undefined) scrollToIndex(index, align)
+    scrollToIndex(rowOfKey(key), align)
   }
   function rowElement(key: string) {
     return element?.querySelector<HTMLElement>(`[data-tree-key="${CSS.escape(key)}"]`) ?? null
@@ -279,7 +272,7 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
   }
   const focus = () => {
     const row = focusedIndex() < 0 ? tabStop() : focusedIndex()
-    if (row >= 0) focusRow(props.itemKey(items()[row]!))
+    if (row >= 0) focusRow(keyOfRow(row))
   }
   createEffect(pool.shown, () => {
     if (pendingFocus === null) return
@@ -293,7 +286,7 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
   createEffect(
     () => {
       const key = held()
-      return key === null ? null : { key, row: indexByKey().get(key) ?? -1 }
+      return key === null ? null : { key, row: rowOfKey(key) }
     },
     place => {
       if (place === null || place.row >= 0) {
@@ -307,17 +300,17 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
         setHeld(null)
         const lost = document.activeElement
         if (lost !== document.body && !element?.contains(lost)) return
-        const row = Math.min(before, items().length - 1)
+        const row = Math.min(before, rows().length - 1)
         const next = focusedIndex() >= 0 ? focusedIndex() : nextEnabled(row, -1)
-        if (next >= 0) focusRow(props.itemKey(items()[next]!))
+        if (next >= 0) focusRow(keyOfRow(next))
       })
     }
   )
   function reveal(key: string, options: VirtualTreeRevealOptions = {}) {
-    const index = indexByKey().get(key)
-    if (index === undefined) return false
+    const index = rowOfKey(key)
+    if (index < 0) return false
     changeFocus(key)
-    if (options.select !== false && selectable(items()[index])) {
+    if (options.select !== false && selectable(rows().at(index))) {
       changeSelection([key], key)
       anchor = key
     }
@@ -329,14 +322,12 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
     const row =
       event.target instanceof Element ? event.target.closest<HTMLElement>('[data-tree-key]') : null
     if (!row || !element?.contains(row)) return null
-    const index = indexByKey().get(row.dataset.treeKey!)
-    return index === undefined ? null : items()[index]!
+    return rows().at(rowOfKey(row.dataset.treeKey)) ?? null
   }
   function rangeKeys(key: string, target: string) {
-    const from = indexByKey().get(key) ?? indexByKey().get(target) ?? 0
-    const to = indexByKey().get(target) ?? from
-    return items()
-      .slice(Math.min(from, to), Math.max(from, to) + 1)
+    const ends = [key, target].map(rowOfKey).filter(row => row >= 0)
+    return allItems()
+      .slice(Math.min(...ends), Math.max(...ends) + 1)
       .filter(selectable)
       .map(props.itemKey)
   }
@@ -416,7 +407,7 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
   /** Moves the cursor to a row, and with it the selection unless a modifier keeps that in place. */
   function moveTo(row: number, event: KeyboardEvent) {
     event.preventDefault()
-    const item = items()[row]!
+    const item = rows().at(row)!
     const key = props.itemKey(item)
     changeFocus(key)
     scrollToIndex(row)
@@ -440,21 +431,28 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
         to = nextEnabled(0, 1)
         break
       case 'End':
-        to = nextEnabled(items().length - 1, -1)
+        to = nextEnabled(rows().length - 1, -1)
         break
       case 'ArrowRight': {
         const child = nextEnabled(from + 1, 1)
-        if (props.rowExpanded?.(items()[from]!) && hierarchy().parents[child] === from) to = child
+        if (
+          props.rowExpanded?.(rows().at(from)!) &&
+          child >= 0 &&
+          rows().placeOf(child).parent === from
+        )
+          to = child
         break
       }
       case 'ArrowLeft':
-        to = hierarchy().parents[from]!
+        to = rows().placeOf(from).parent
         break
       default:
         if (isTypeaheadKey(event))
           to = typeahead(
             event.key,
-            items().map((item, row) => (enabled(row) ? (props.typeAheadLabel?.(item) ?? '') : '')),
+            allItems().map((item, row) =>
+              enabled(row) ? (props.typeAheadLabel?.(item) ?? '') : ''
+            ),
             from
           )
     }
@@ -466,7 +464,7 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
    */
   function keyDown(event: KeyboardEvent) {
     const index = focusedIndex()
-    const item = items()[index] ?? null
+    const item = rows().at(index) ?? null
     props.onKeyDown?.(event, item, selectedItems())
     if (event.defaultPrevented) return
     const primary = event.ctrlKey || event.metaKey
@@ -476,14 +474,14 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
       case 'PageUp': {
         event.preventDefault()
         const direction = event.key === 'PageDown' ? 1 : -1
-        let next = Math.max(0, Math.min(items().length - 1, Math.max(0, index) + direction * page))
-        while (next >= 0 && next < items().length && !selectable(items()[next])) next += direction
-        if (next < 0 || next >= items().length) {
+        let next = Math.max(0, Math.min(rows().length - 1, Math.max(0, index) + direction * page))
+        while (next >= 0 && next < rows().length && !selectable(rows().at(next))) next += direction
+        if (next < 0 || next >= rows().length) {
           next -= direction
-          while ((next - index) * direction > 0 && !selectable(items()[next])) next -= direction
+          while ((next - index) * direction > 0 && !selectable(rows().at(next))) next -= direction
           if ((next - index) * direction <= 0) return
         }
-        const target = items()[next]
+        const target = rows().at(next)
         if (!selectable(target)) return
         const targetKey = props.itemKey(target)
         if (!primary || event.shiftKey) select(targetKey, event)
@@ -556,12 +554,12 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
     }
     if (primary && event.key.toLowerCase() === 'a' && props.multiselect) {
       event.preventDefault()
-      changeSelection(items().filter(selectable).map(props.itemKey))
+      changeSelection(allItems().filter(selectable).map(props.itemKey))
     }
   }
   // The browser moves a list that got shorter one frame late, which would show an empty tree.
   createEffect(
-    () => Math.max(0, items().length * height() + 8 - viewportHeight()),
+    () => Math.max(0, rows().length * height() + 8 - viewportHeight()),
     limit => {
       if (!element || untrack(scrollTop) <= limit) return
       element.scrollTop = limit
@@ -594,8 +592,8 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
     // Inline controls own their keys.
     if (row ? interactive(event.target, row) : event.target !== element) return
     keyDown(event)
-    const from = row ? indexByKey().get(row.dataset.treeKey!) : undefined
-    if (!event.defaultPrevented && from !== undefined) navigate(event, from)
+    const from = rowOfKey(row?.dataset.treeKey)
+    if (!event.defaultPrevented && from >= 0) navigate(event, from)
   }
   /** `inert` only stops people. Scripts and agents that click an action of a disabled row stop here. */
   function blockInert(event: Event) {
@@ -663,8 +661,7 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
   })
 
   function agentRows(): TreeAgentItem[] {
-    const { parents } = hierarchy()
-    const nodes = items().map((item): TreeAgentItem => {
+    const nodes = allItems().map((item): TreeAgentItem => {
       const expanded = props.rowExpanded?.(item)
       return {
         value: props.itemKey(item),
@@ -675,7 +672,7 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
       }
     })
     return nodes.filter((node, row) => {
-      const parent = nodes[parents[row]!]
+      const parent = nodes[rows().placeOf(row).parent]
       if (parent) (parent.children ??= []).push(node)
       return !parent
     })
@@ -685,11 +682,8 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
     const index = createMemo(() => pool.rowAt(row.slot))
     const shown = () => index() >= 0
     // A hidden row keeps what it showed last.
-    const item = createMemo<T>(before => (shown() ? items()[index()]! : before!))
-    const key = createMemo<string | undefined>(() => (shown() ? props.itemKey(item()) : undefined))
-    const expanded = createMemo(() => props.rowExpanded?.(item()))
+    const item = createMemo<T>(before => (shown() ? rows().at(index())! : before!))
     const look = () => looks[row.slot] ?? 0
-    const isTabStop = createMemo(() => (look() & TAB_STOP) !== 0)
     const isSelected = createMemo(() => (look() & SELECTED) !== 0)
     const isFocused = createMemo(() => (look() & FOCUSED) !== 0)
     const hint = props.rowTooltip
@@ -699,24 +693,15 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
           }
         })
       : undefined
-    return (
+    let self!: HTMLDivElement
+    const view = (
       <div
-        ref={hint ?? (() => {})}
+        ref={(node: HTMLDivElement) => {
+          self = node
+          hint?.(node)
+        }}
         role="treeitem"
-        hidden={!shown()}
-        tabindex={isTabStop() ? 0 : -1}
-        aria-level={hierarchy().levels[index()]}
-        aria-posinset={hierarchy().positions[index()]}
-        aria-setsize={shown() ? hierarchy().counts[hierarchy().parents[index()]! + 1] : undefined}
-        aria-expanded={expanded() === undefined ? undefined : expanded() ? 'true' : 'false'}
-        aria-selected={selectable(item()) ? (isSelected() ? 'true' : 'false') : undefined}
-        aria-disabled={props.rowDisabled?.(item()) ? 'true' : undefined}
-        data-tree-key={key()}
-        data-index={index()}
         data-sidebar-row=""
-        data-selected={isSelected() ? '' : undefined}
-        data-focused={isFocused() ? '' : undefined}
-        data-moved={look() & MOVED ? '' : undefined}
         class={classes(
           'salp-virtual-tree-row group/tree-item absolute inset-x-0 min-w-0 outline-none [contain:layout_style] [&[hidden]]:hidden',
           props.rowClass
@@ -739,6 +724,33 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
         })}
       </div>
     )
+    // Scrolling gives an element to another row, which changes most of these. As attributes of the
+    // element above, each would read the row and its place for itself.
+    createRenderEffect(
+      () => {
+        const at = index()
+        const entry = item()
+        const bits = look()
+        const place = at < 0 ? undefined : rows().placeOf(at)
+        return {
+          hidden: at < 0 ? '' : undefined,
+          tabindex: bits & TAB_STOP ? 0 : -1,
+          'aria-level': place?.level,
+          'aria-posinset': place?.position,
+          'aria-setsize': place?.siblings,
+          'aria-expanded': ariaState(props.rowExpanded?.(entry)),
+          'aria-selected': selectable(entry) ? ariaState((bits & SELECTED) !== 0) : undefined,
+          'aria-disabled': props.rowDisabled?.(entry) ? 'true' : undefined,
+          'data-tree-key': at < 0 ? undefined : props.itemKey(entry),
+          'data-index': at,
+          'data-selected': bits & SELECTED ? '' : undefined,
+          'data-focused': bits & FOCUSED ? '' : undefined,
+          'data-moved': bits & MOVED ? '' : undefined
+        }
+      },
+      (next, before) => writeAttributes(self, next, before)
+    )
+    return view
   }
 
   return (
@@ -762,12 +774,12 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
       onValueChange={(value: string | readonly string[] | null, details: { cancel(): void }) => {
         details.cancel()
         const keys = (typeof value === 'string' ? [value] : (value ?? [])).filter(key =>
-          selectable(items()[indexByKey().get(key) ?? -1])
+          selectable(rows().at(rowOfKey(key)))
         )
         changeSelection(keys, keys.at(-1) ?? null)
       }}
       onToggle={(key: string, open: boolean) => {
-        const item = items()[indexByKey().get(key) ?? -1]
+        const item = rows().at(rowOfKey(key))
         if (item === undefined || props.rowExpanded?.(item) !== !open) return
         if (open) props.onExpand?.(item)
         else props.onCollapse?.(item)
@@ -783,7 +795,7 @@ export function VirtualTree<T>(props: VirtualTreeProps<T>) {
       <div
         role="presentation"
         class="relative min-w-full"
-        style={{ height: `${items().length * height() + 8}px` }}
+        style={{ height: `${rows().length * height() + 8}px` }}
       >
         <For each={pool.slots()}>{slot => <Row slot={slot} />}</For>
       </div>

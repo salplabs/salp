@@ -3,6 +3,7 @@ import type { EntityImage, EntityMesh, EntityPass } from './entity'
 import { createGlSurface } from './gl'
 import { glGround } from './ground'
 import {
+  clearFrame,
   uploadRows,
   watchContext,
   instanceColumns,
@@ -175,6 +176,12 @@ export function glEntity(
   gl.uniformBlockBinding(program, gl.getUniformBlockIndex(program, 'Draw'), 0)
   let frame = 0
   let grid: ReturnType<typeof glGround> | undefined
+  function drawGround(matrix: Float32Array, params: Float32Array) {
+    grid ??= glGround(gl)
+    gl.disable(gl.CULL_FACE)
+    grid.draw(matrix, params)
+    gl.useProgram(program)
+  }
   const releaseModels = (keep?: readonly EntityMesh[], live?: readonly EntityImage[]) => {
     for (const [mesh, obj] of meshes) {
       if (keep?.includes(mesh)) continue
@@ -202,9 +209,7 @@ export function glEntity(
       frame++
       gl.useProgram(program)
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
-      gl.viewport(0, 0, canvas.width, canvas.height)
-      gl.depthMask(true)
-      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+      clearFrame(gl, canvas)
       if (list.length) {
         const data = uniforms.pack(list)
         gl.bindBuffer(gl.UNIFORM_BUFFER, uniform)
@@ -225,10 +230,7 @@ export function glEntity(
       for (let i = 0; i < list.length; i++) {
         const item = list[i]!
         if (ground && matrix && item.blend) {
-          grid ??= glGround(gl)
-          gl.disable(gl.CULL_FACE)
-          grid.draw(matrix, ground)
-          gl.useProgram(program)
+          drawGround(matrix, ground)
           ground = undefined
           bound = undefined
         }
@@ -284,12 +286,7 @@ export function glEntity(
         if (m.boxes) gl.drawElementsInstanced(gl.TRIANGLES, 36, gl.UNSIGNED_INT, 0, item.count / 36)
         else gl.drawElements(gl.TRIANGLES, item.count, gl.UNSIGNED_INT, item.first * 4)
       }
-      if (ground && matrix) {
-        grid ??= glGround(gl)
-        gl.disable(gl.CULL_FACE)
-        grid.draw(matrix, ground)
-        gl.useProgram(program)
-      }
+      if (ground && matrix) drawGround(matrix, ground)
       if (after && sprites) after(sprites)
     },
     repaint(img, rect) {

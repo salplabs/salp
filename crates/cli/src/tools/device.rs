@@ -62,7 +62,7 @@ impl DevicePage {
                 .exports
                 .into_iter()
                 .flat_map(|export| export.archives)
-                .map(|archive| (archive.name, archive.bytes.0.into()))
+                .map(|archive| (archive.name, archive.bytes.into_vec().into()))
                 .collect(),
         });
         self.changed = false;

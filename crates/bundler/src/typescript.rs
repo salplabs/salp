@@ -28,19 +28,6 @@ pub enum SourceMapMode {
     External,
 }
 
-/// Prepare a JavaScript/TypeScript hook for synchronous execution.
-/// JavaScript passes through; TypeScript is transpiled without maps or minification.
-pub fn prepare_script_source(
-    path: &camino::Utf8Path,
-    source: String,
-) -> Result<String, TypescriptError> {
-    if matches!(path.extension(), Some("ts" | "mts")) {
-        Ok(transpile_typescript_module(path.as_str(), &source, false, SourceMapMode::Off)?.code)
-    } else {
-        Ok(source)
-    }
-}
-
 /// Loaders transpile in parallel; one lock made every thread queue behind it.
 const CACHE_SHARDS: usize = 16;
 /// Entries per generation. A shard keeps at least its last 16 sources and at
@@ -52,11 +39,9 @@ type CacheKey = (
     [u8; 32],
     bool,
     SourceMapMode,
-    bool,
-    bool,
     &'static [LiteralRule],
 );
-type CacheMap = HashMap<CacheKey, Arc<TranspileOutput>>;
+type CacheMap = HashMap<CacheKey, Arc<TranspileResult>>;
 
 /// Approximate LRU in constant time per call: hits move to `recent`, and a
 /// full `recent` replaces `older`, which drops whatever was not used since.
@@ -69,7 +54,7 @@ struct TypeScriptCache {
 impl TypeScriptCache {
     /// The second value is an evicted generation for the caller to drop
     /// after releasing the lock.
-    fn get(&mut self, key: &CacheKey) -> (Option<Arc<TranspileOutput>>, Option<CacheMap>) {
+    fn get(&mut self, key: &CacheKey) -> (Option<Arc<TranspileResult>>, Option<CacheMap>) {
         if let Some(result) = self.recent.get(key) {
             return (Some(Arc::clone(result)), None);
         }
@@ -81,7 +66,7 @@ impl TypeScriptCache {
     }
 
     #[must_use]
-    fn insert(&mut self, key: CacheKey, result: Arc<TranspileOutput>) -> Option<CacheMap> {
+    fn insert(&mut self, key: CacheKey, result: Arc<TranspileResult>) -> Option<CacheMap> {
         self.older.remove(&key);
         self.recent.insert(key, result);
         (self.recent.len() >= GENERATION_CAPACITY)
@@ -111,7 +96,7 @@ impl SourceMapMode {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct TranspileResult {
     pub code: String,
     /// External source map JSON when [`SourceMapMode::External`].
@@ -129,10 +114,8 @@ pub(crate) struct TranspileOutput {
 struct SalpTsCompiler {
     literals: &'static [LiteralRule],
     minify: bool,
-    compress: bool,
     source_map: SourceMapMode,
-    printed: String,
-    map: Option<SharedSourceMap>,
+    output: TranspileResult,
     errors: Diagnostics,
 }
 
@@ -156,7 +139,7 @@ impl CompilerInterface for SalpTsCompiler {
     }
 
     fn compress_options(&self) -> Option<CompressOptions> {
-        (self.minify && self.compress).then(CompressOptions::default)
+        self.minify.then(CompressOptions::default)
     }
 
     fn codegen_options(&self) -> Option<CodegenOptions> {
@@ -171,69 +154,37 @@ impl CompilerInterface for SalpTsCompiler {
     }
 
     fn after_codegen(&mut self, ret: CodegenReturn<'_>) {
-        let mut code = ret.code;
-        if let Some(map) = ret.map {
-            match self.source_map {
-                SourceMapMode::Inline => {
-                    code.push_str("\n//# sourceMappingURL=");
-                    code.push_str(&map.to_data_url());
-                }
-                SourceMapMode::External => {
-                    self.map = Some(SharedSourceMap::from_sourcemap(map.into_owned()));
-                }
-                SourceMapMode::Off => {}
-            }
-        }
-        self.printed = code;
+        let (code, map) = output_with_map(ret, self.source_map);
+        // Standalone scripts always return JSON. Keep that final representation
+        // in the existing cache instead of hashing and retaining Oxc's token table.
+        self.output = TranspileResult {
+            code,
+            map: map.map(|map| map.to_json_string()),
+        };
     }
 }
 
-/// Transpile TypeScript/JavaScript to ESM, optionally minifying and emitting maps.
-pub fn transpile_typescript(
-    path: &str,
-    source: &str,
-    minify: bool,
+fn output_with_map(
+    ret: CodegenReturn<'_>,
     source_map: SourceMapMode,
-) -> Result<TranspileResult, TypescriptError> {
-    transpile_with_literals(path, source, minify, source_map, &[])
-}
-
-pub fn transpile_with_literals(
-    path: &str,
-    source: &str,
-    minify: bool,
-    source_map: SourceMapMode,
-    literals: &'static [LiteralRule],
-) -> Result<TranspileResult, TypescriptError> {
-    let out = transpile_typescript_impl(path, source, minify, source_map, false, true, literals)?;
-    Ok(TranspileResult {
-        code: out.code,
-        map: out.map.map(|map| map.to_json_string()),
-    })
-}
-
-/// Transpile a script module without injecting imports for compiler runtime
-/// helpers. Script modules are later bundled under Salp's deterministic ESM
-/// import policy, so generated `@oxc-project/runtime/*` imports would be
-/// invalid external dependencies.
-pub fn transpile_typescript_module(
-    path: &str,
-    source: &str,
-    minify: bool,
-    source_map: SourceMapMode,
-) -> Result<TranspileResult, TypescriptError> {
-    let out = transpile_typescript_impl(path, source, minify, source_map, true, true, &[])?;
-    Ok(TranspileResult {
-        code: out.code,
-        map: out.map.map(|map| map.to_json_string()),
-    })
+) -> (String, Option<oxc_sourcemap::SourceMap<'_>>) {
+    let mut code = ret.code;
+    let map = match (ret.map, source_map) {
+        (Some(map), SourceMapMode::Inline) => {
+            code.push_str("\n//# sourceMappingURL=");
+            code.push_str(&map.to_data_url());
+            None
+        }
+        (map, SourceMapMode::External) => map,
+        _ => None,
+    };
+    (code, map)
 }
 
 /// Final bundle codegen/minification on already-transpiled ESM JavaScript.
 ///
 /// Skips TypeScript transformation (already stripped per module), skips the
-/// shared module cache (whole-bundle text changes on every edit and is already
-/// memoized by Salsa), and returns the source map structured directly.
+/// shared module cache (whole-bundle text changes on each edit), and returns the source map structured directly.
 pub(super) fn transpile_bundle(
     path: &str,
     source: &str,
@@ -283,40 +234,24 @@ pub(super) fn transpile_bundle(
         options.source_map_path = Some(PathBuf::from(path));
     }
     let ret = Codegen::new().with_options(options).build(&program);
-    let mut code = ret.code;
-    let map = match (ret.map, source_map) {
-        (Some(map), SourceMapMode::Inline) => {
-            code.push_str("\n//# sourceMappingURL=");
-            code.push_str(&map.to_data_url());
-            None
-        }
-        (Some(map), SourceMapMode::External) => {
-            Some(SharedSourceMap::from_sourcemap(map.into_owned()))
-        }
-        _ => None,
-    };
-    Ok(TranspileOutput { code, map })
+    let (code, map) = output_with_map(ret, source_map);
+    Ok(TranspileOutput {
+        code,
+        map: map.map(|map| SharedSourceMap::from_sourcemap(map.into_owned())),
+    })
 }
 
-fn transpile_typescript_impl(
+/// Transpile one script to ESM without injecting compiler runtime imports.
+/// Hooks and standalone scripts share an entry when all output options match.
+pub fn transpile_typescript(
     path: &str,
     source: &str,
     minify: bool,
     source_map: SourceMapMode,
-    script_mode: bool,
-    compress: bool,
     literals: &'static [LiteralRule],
-) -> Result<TranspileOutput, TypescriptError> {
+) -> Result<TranspileResult, TypescriptError> {
     let source_hash: [u8; 32] = Sha256::digest(source.as_bytes()).into();
-    let key = (
-        path.to_owned(),
-        source_hash,
-        minify,
-        source_map,
-        script_mode,
-        compress,
-        literals,
-    );
+    let key = (path.to_owned(), source_hash, minify, source_map, literals);
     let cache = cache_shard(&source_hash);
     let (cached, _evicted) = cache.lock().expect("typescript cache lock").get(&key);
     if let Some(result) = cached {
@@ -333,10 +268,8 @@ fn transpile_typescript_impl(
     let mut compiler = SalpTsCompiler {
         literals,
         minify,
-        compress,
         source_map,
-        printed: String::new(),
-        map: None,
+        output: TranspileResult::default(),
         errors: Diagnostics::default(),
     };
     compiler.compile(source, source_type, Path::new(path));
@@ -352,10 +285,9 @@ fn transpile_typescript_impl(
             .join("; ");
         return Err(TypescriptError(msg));
     }
-    let mut code = std::mem::take(&mut compiler.printed);
-    let map = compiler.map.take();
+    let TranspileResult { mut code, map } = compiler.output;
     if source_map == SourceMapMode::External {
-        if let Some(name) = PathBuf::from(path)
+        if let Some(name) = Path::new(path)
             .file_name()
             .and_then(|n| n.to_str())
             .map(|n| {
@@ -368,7 +300,7 @@ fn transpile_typescript_impl(
         }
     }
 
-    let result = Arc::new(TranspileOutput { code, map });
+    let result = Arc::new(TranspileResult { code, map });
     let _evicted = cache
         .lock()
         .expect("typescript cache lock")
@@ -382,11 +314,12 @@ mod tests {
 
     #[test]
     fn strips_types() {
-        let out = transpile_typescript_module(
+        let out = transpile_typescript(
             "foo.ts",
             "const x: number = 1;\nexport { x };\n",
             false,
             SourceMapMode::Off,
+            &[],
         )
         .unwrap();
         assert!(out.code.contains('x'));
@@ -401,6 +334,7 @@ mod tests {
             "export const x: number = 1;\n",
             false,
             SourceMapMode::External,
+            &[],
         )
         .unwrap();
         assert!(out.code.contains("sourceMappingURL=foo.js.map"));
@@ -414,9 +348,18 @@ mod tests {
             "export const value: = ;",
             false,
             SourceMapMode::Off,
+            &[],
         )
         .unwrap_err();
         assert!(!err.0.is_empty());
+    }
+
+    #[test]
+    fn rejects_parameter_decorators() {
+        let source = "class Shop { sell(@log item: string) {} }";
+        let error =
+            transpile_typescript("shop.ts", source, false, SourceMapMode::Off, &[]).unwrap_err();
+        assert!(error.0.contains("Decorators are not valid here"));
     }
 
     #[test]
@@ -444,11 +387,12 @@ mod tests {
 
     #[test]
     fn transpiled_modules_do_not_import_oxc_runtime_helpers() {
-        let out = transpile_typescript_module(
+        let out = transpile_typescript(
             "components.ts",
             "export const component = { value: 1 };\n",
             false,
             SourceMapMode::Off,
+            &[],
         )
         .unwrap();
         assert!(!out.code.contains("@oxc-project/runtime"));
@@ -461,6 +405,7 @@ mod tests {
             "export const copy = (value: object) => ({ ...value, extra: 1 });",
             false,
             SourceMapMode::Off,
+            &[],
         )
         .unwrap();
         assert!(!out.code.contains("@oxc-project/runtime"), "{}", out.code);
@@ -468,30 +413,44 @@ mod tests {
     }
 
     #[test]
-    fn cache_hit_returns_same_output() {
+    fn cached_scripts_keep_their_source_map_mode_and_content() {
+        let path = "cache-hit.ts";
         let source = "export const x: number = 1;\n";
-        let first =
-            transpile_typescript_module("cache-hit.ts", source, false, SourceMapMode::Off).unwrap();
-        let second =
-            transpile_typescript_module("cache-hit.ts", source, false, SourceMapMode::Off).unwrap();
-        assert_eq!(first.code, second.code);
+        for mode in [
+            SourceMapMode::Off,
+            SourceMapMode::External,
+            SourceMapMode::Inline,
+        ] {
+            for minify in [false, true] {
+                let first = transpile_typescript(path, source, minify, mode, &[]).unwrap();
+                let second = transpile_typescript(path, source, minify, mode, &[]).unwrap();
+                assert_eq!(first.code, second.code);
+                assert_eq!(first.code.contains("x = 1"), !minify);
+                assert_eq!(first.map, second.map);
+                assert_eq!(first.map.is_some(), mode == SourceMapMode::External);
+                assert_eq!(
+                    first.code.contains("sourceMappingURL=data:"),
+                    mode == SourceMapMode::Inline
+                );
+                assert_eq!(
+                    first.code.contains("sourceMappingURL=cache-hit.js.map"),
+                    mode == SourceMapMode::External
+                );
+            }
+        }
+        let changed =
+            transpile_typescript(path, "export const x = 2;", false, SourceMapMode::Off, &[])
+                .unwrap();
+        assert!(changed.code.contains('2'));
     }
 
     #[test]
     fn cache_shards_stay_bounded_and_keep_recently_used_entries() {
         let key = |index: usize| -> CacheKey {
-            (
-                index.to_string(),
-                [0; 32],
-                false,
-                SourceMapMode::Off,
-                false,
-                false,
-                &[],
-            )
+            (index.to_string(), [0; 32], false, SourceMapMode::Off, &[])
         };
         let result = || {
-            Arc::new(TranspileOutput {
+            Arc::new(TranspileResult {
                 code: String::new(),
                 map: None,
             })

@@ -210,21 +210,16 @@ fn a_cancelled_guest_stops_and_the_next_call_still_works() {
 #[tokio::test]
 async fn compiled_guests_are_cached() {
     let Some(bytes) = guest_bytes() else { return };
-    static COMPILED: AtomicUsize = AtomicUsize::new(0);
-    salp_extension_host::observe_compilation(|extension| {
-        if extension == "cached-yaml" {
-            COMPILED.fetch_add(1, Ordering::Relaxed);
-        }
-    });
+    let mut compiled = 0;
     let root = tempfile::tempdir().unwrap();
     let cache = CompiledModules::at(root.path());
     for _ in 0..2 {
-        let language = ExtensionModule::load("cached-yaml", bytes, &cache)
+        let language = ExtensionModule::load(bytes, &cache, || compiled += 1)
             .await
             .unwrap();
         assert!(language.project(Arc::from("a: 1\n"), None).is_ok());
     }
-    assert_eq!(COMPILED.load(Ordering::Relaxed), 1);
+    assert_eq!(compiled, 1);
 }
 
 #[test]
@@ -246,6 +241,45 @@ fn invalid_guests_are_rejected() {
     let error = ExtensionModule::wasm(&old).unwrap_err().to_string();
     assert!(
         error.contains("`salp::read_pack_file`") && error.contains("rebuild"),
+        "{error}"
+    );
+}
+
+#[test]
+fn refused_guests_say_what_is_wrong() {
+    let component = b"\0asm\x0d\0\x01\0";
+    let error = ExtensionModule::wasm(component).unwrap_err().to_string();
+    assert!(
+        error.contains("is a WebAssembly component") && error.contains("wasm32-unknown-unknown"),
+        "{error}"
+    );
+    // One type: a struct without fields.
+    let garbage_collected = b"\0asm\x01\0\0\0\x01\x03\x01\x5f\0";
+    let error = ExtensionModule::wasm(garbage_collected)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.starts_with("Salp can't run this module: cannot define struct types"),
+        "{error}"
+    );
+}
+
+#[test]
+fn repeated_input_imports_are_checked_in_order() {
+    // Two function types, (i32, i32, i32) -> i32 and () -> ().
+    let mut guest = b"\0asm\x01\0\0\0".to_vec();
+    guest.extend([1, 11, 2, 0x60, 3, 0x7f, 0x7f, 0x7f, 1, 0x7f, 0x60, 0, 0]);
+    guest.extend([2, 37, 2]);
+    for _ in 0..2 {
+        guest.extend(b"\x04salp\x0aread_input\0\0");
+    }
+    // Both imports link, then the missing ABI export rejects this guest.
+    let error = ExtensionModule::wasm(&guest).unwrap_err().to_string();
+    assert!(error.contains("salp_abi_version"), "{error}");
+    *guest.last_mut().unwrap() = 1;
+    let error = ExtensionModule::wasm(&guest).unwrap_err().to_string();
+    assert!(
+        error.contains("incompatible import type for `salp::read_input`"),
         "{error}"
     );
 }

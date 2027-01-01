@@ -25,6 +25,8 @@ export class Snapshot {
   outdate(): void {
     const { tape } = this
     let { container, first, end, isOneValue } = tape.damage
+    // Trivia-only edits (whitespace or comments outside the root) leave every JSON value intact.
+    if (first === end && !tape.damage.grown) return
     if (this.isOutdated) {
       if (this.container === NONE) return
       if (container !== NONE) {
@@ -68,7 +70,7 @@ export class Snapshot {
 
   read(): unknown {
     const { tape, container } = this
-    if (tape.isBroken || !tape.count) throw new SyntaxError('Incomplete JSONC')
+    if (tape.isBroken || !tape.count) throw new SyntaxError('This file is not valid JSON.')
     if (!this.isOutdated) return this.value
     if (container === NONE) this.value = tape.value(0)
     else {

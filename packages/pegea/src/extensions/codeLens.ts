@@ -106,7 +106,7 @@ export function codeLens(view: EditorView, source: LensSource) {
     lastLayout = -1
   const draw = () => {
     const { vertical, horizontal } = view
-    if (!pool.length && !marks.length) return
+    if (!pool.length && !marks.length) return void (lastLayout = layout.version)
     // DOM rows move with native scrolling. A sticky GPU canvas advances only
     // when it draws, so move the entire lens layer on that same frame.
     layer.style.transform = view.renderer ? 'translateY(' + -vertical.position + 'px)' : ''
@@ -123,25 +123,20 @@ export function codeLens(view: EditorView, source: LensSource) {
     lastBase = vertical.base
     lastLayout = layout.version
     const h = height()
-    const kept = Array.from({ length: n }, (_, i) => {
-      const j = pool.findIndex(s => s.mark === found.value[i])
-      return j < 0 ? undefined : pool.splice(j, 1)[0]
-    })
-    pool.unshift(...kept.map(slot => slot ?? pool.pop() ?? spare.pop() ?? create()))
-    for (const slot of pool.splice(n)) {
-      slot.textContent = ''
-      spare.push(slot)
-    }
-    for (const [i, action] of pool.entries()) {
-      const reuse = kept[i]
-      const line = found.to[i]!
+    const kept = Array.from({ length: n }, (_, i) => pool.find(s => s.mark === found.value[i]))
+    for (const slot of pool.splice(0))
+      if (!kept.includes(slot)) {
+        slot.textContent = ''
+        spare.push(slot)
+      }
+    for (const [i, reuse] of kept.entries()) {
+      const action = reuse ?? spare.pop() ?? create()
+      pool.push(action)
       action.mark = found.value[i]!
       action.position = found.from[i]!
-      if (!reuse) {
-        changed = true
-        action.textContent = ''
-      }
+      if (!reuse) changed = true
       if (!reuse || reposition) {
+        const line = found.to[i]!
         const x = (view.rows.get(line)?.indent ?? 0) * view.charWidth
         const y = layout.topOf(line) - vertical.base - h
         action.style.height = h + 'px'
@@ -169,7 +164,8 @@ export function codeLens(view: EditorView, source: LensSource) {
     const result = await source.places(signal)
     if (signal.aborted) return
     // After a failed request, the places are not known yet.
-    if (!result) return void (dirty = true)
+    dirty = !result
+    if (!result) return
     const { lines, positions } = result
     // Only the first dense result needs speculative space to anchor jumps.
     const isFirst = !marks.length && lines.length > 1
@@ -182,17 +178,19 @@ export function codeLens(view: EditorView, source: LensSource) {
       while (lines[j]! < found.to[i]!) j++
       if (lines[j] === found.to[i]) next[j] = bare[found.value[i]!]!
     }
+    // Lines that stay where they were in the last frame need no other one for their lenses.
+    const isPlaced = lastLayout === layout.version
     // Without a frame since the last edit, the places of the buttons are outdated.
     for (const slot of pool)
       slot.mark = lastLayout < 0 ? -1 : lines.indexOf(model.text.lineAt(slot.position))
-    lastLayout = -1
     ids = result.ids
     bare = next
     // A single file-level lens at offset zero stays above the document.
     pinned = positions.length === 1 && positions[0] === 0
     marks.set(positions, positions)
-    dirty = false
-    view.requestRender()
+    lastLayout = -1
+    if (isPlaced) draw()
+    else view.requestRender()
   })
   const render = view.onRendered(draw)
   const changed = model.subscribe(({ before, after, changes }) => {
@@ -217,7 +215,11 @@ export function codeLens(view: EditorView, source: LensSource) {
   })
   observer.observe(view.dom)
   const cancel = afterPaint(() => {
-    if (!dirty) load(0)
+    if (!dirty) {
+      // The view was drawn before anyone asked for lenses.
+      lastLayout = layout.version
+      load(0)
+    }
     return load
   })
   function current() {

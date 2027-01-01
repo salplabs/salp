@@ -23,6 +23,9 @@ jobs:
           cargo fuzz run jsonc -- -max_total_time=30 -timeout=10
           cargo fuzz run molang -- -max_total_time=30 -timeout=10
           cargo fuzz run archive -- -max_total_time=30 -timeout=10
+          cargo fuzz run reparse -- -max_total_time=30 -timeout=10
+          cargo fuzz run revision -- -max_total_time=30 -timeout=10
+          cargo fuzz run zstd -- -max_total_time=30 -timeout=10
       - name: Upload crash corpus
         if: failure()
         uses: actions/upload-artifact@v7

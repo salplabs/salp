@@ -381,7 +381,7 @@ pub struct WorldBlockRead {
 }
 
 /// Largest box [`read_blocks`] accepts.
-pub const MAX_BLOCK_READ_VOLUME: usize = 2_000_000;
+pub(crate) const MAX_BLOCK_READ_VOLUME: usize = 2_000_000;
 
 /// Read the blocks of an inclusive box, including blocks hidden inside
 /// terrain that previews omit. Missing sub-chunks read as air.

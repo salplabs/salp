@@ -74,22 +74,6 @@ impl Trivia {
         &self.comments
     }
 
-    /// The comment containing `offset`. A line comment also contains the caret
-    /// at its end, where typing extends it; a closed block comment does not.
-    pub fn comment_at(&self, source: &str, offset: u32) -> Option<&Comment> {
-        let index = self
-            .comments
-            .partition_point(|comment| comment.span.end < offset);
-        let comment = self.comments.get(index)?;
-        let inside = comment.span.start < offset
-            && (offset < comment.span.end
-                || match comment.kind {
-                    CommentKind::Line => true,
-                    CommentKind::Block => !comment.span.text(source).ends_with("*/"),
-                });
-        inside.then_some(comment)
-    }
-
     /// Comments wholly inside `span`.
     pub fn comments_in(&self, span: Span) -> &[Comment] {
         let start = self
@@ -145,8 +129,8 @@ mod tests {
     }
 
     #[test]
-    fn locates_comments_by_offset() {
-        let source = "a // x\nb /* y */ c /* z";
+    fn finds_the_comments_inside_a_span() {
+        // a // x\nb /* y */ c /* z
         let trivia = Trivia::from_comments(vec![
             Comment {
                 span: Span::new(2, 6),
@@ -161,12 +145,6 @@ mod tests {
                 kind: CommentKind::Block,
             },
         ]);
-        assert!(trivia.comment_at(source, 2).is_none());
-        assert!(trivia.comment_at(source, 6).is_some());
-        assert!(trivia.comment_at(source, 12).is_some());
-        assert!(trivia.comment_at(source, 16).is_none());
-        // An unterminated block comment extends to the caret at end of input.
-        assert!(trivia.comment_at(source, 23).is_some());
         assert_eq!(trivia.comments_in(Span::new(0, 17)).len(), 2);
         assert_eq!(trivia.comments_in(Span::new(7, 8)).len(), 0);
     }

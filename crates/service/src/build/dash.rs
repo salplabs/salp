@@ -11,7 +11,7 @@ use salp_fs::{PathKey, ProjectFs};
 use salp_project::{BuildChange, BuildError, BuildOptions, ProjectBuildHost};
 use salp_project_config::ProjectConfig;
 use salp_protocol::HostError;
-use salp_source::EffectiveOutput;
+use salp_source::{EffectiveOutput, OutputList};
 use salp_workspace::{SourceContent, WorkspaceSources};
 
 use crate::error;
@@ -222,8 +222,8 @@ impl DashBuild {
     /// what the session `built` from that.
     pub(crate) fn effective_outputs(
         &self,
-        built: Vec<EffectiveOutput>,
-        saved: impl Fn(&Utf8Path) -> Option<Arc<str>>,
+        built: &OutputList,
+        saved: impl Fn(&Utf8Path) -> Option<salp_revision::Revision>,
     ) -> Vec<EffectiveOutput> {
         let mut outputs: BTreeMap<_, _> = self
             .stage
@@ -231,16 +231,18 @@ impl DashBuild {
             .into_iter()
             .map(|output| (output.path.clone(), output))
             .collect();
-        for output in built {
+        for output in built.iter() {
             match outputs.get_mut(&output.path) {
-                Some(compiled) => compiled.text = output.text,
+                Some(compiled) => compiled.text = output.text.clone(),
                 None => {
                     // The session's inputs are compiled files, which the index
                     // would compare with authored ones.
                     let output = EffectiveOutput {
+                        path: output.path.clone(),
+                        text: output.text.clone(),
+                        authored: output.authored.clone(),
                         inputs: Vec::new(),
                         global: false,
-                        ..output
                     };
                     outputs.insert(output.path.clone(), output);
                 }

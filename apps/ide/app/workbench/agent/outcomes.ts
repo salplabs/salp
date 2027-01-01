@@ -116,8 +116,6 @@ const CHANGE: Record<string, 'created' | 'edited' | 'deleted' | 'feature'> = {
   EditModel: 'edited',
   EditAnimation: 'edited',
   EditParticle: 'edited',
-  // CreateTexture left the catalog; kept so earlier threads still read as changes.
-  CreateTexture: 'created',
   CreateModelTexture: 'created',
   EditTexture: 'edited',
   EditStructure: 'edited',
@@ -191,7 +189,7 @@ const CHANGE_ICONS = {
   feature: 'package-plus',
   texture: 'paintbrush'
 } as const
-const TEXTURE_CHANGES = new Set(['CreateTexture', 'CreateModelTexture', 'EditTexture'])
+const TEXTURE_CHANGES = new Set(['CreateModelTexture', 'EditTexture'])
 const FILE_PATH = /^\S+\.[A-Za-z0-9]+$/
 
 /** Provider tools that run shell commands. */
@@ -339,7 +337,7 @@ function checkSummary(
   kind: ToolCheck['kind']
 ): { ok: boolean | null; summary: string } {
   const check = coverageCheck(data, kind)
-  if (!check) return { ok: null, summary: 'Completed; legacy result has no typed check state' }
+  if (!check) return { ok: null, summary: 'Not checked' }
   if (check.state === 'pending') return { ok: null, summary: check.message ?? 'Check pending' }
   if (check.state === 'unavailable' || check.state === 'not_run')
     return {

@@ -28,7 +28,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
-      - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide
+      - run: pnpm install --frozen-lockfile
       - name: Set the prerelease version
         if: ${{ inputs.version != '' }}
         run: node .github/scripts/release.mjs set-version --tag v${{ inputs.version }}
@@ -67,15 +67,17 @@ jobs:
         with:
           node-version-file: .node-version
       - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide
+      - name: Install the pinned Rust toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      # Oxc has long file names that Cargo cannot check out on Windows by itself.
+      - run: node .github/scripts/fetch-crates.mjs
       - name: Set the prerelease version
         if: ${{ inputs.version != '' }}
         run: node .github/scripts/release.mjs set-version --tag v${{ inputs.version }}
       - name: Use the data of this release
         if: ${{ inputs.data != '' }}
         run: node .github/scripts/data.mjs set --commit ${{ inputs.data }}
-      - name: Install the pinned Rust toolchain
-        run: rustup show
-      - uses: Swatinem/rust-cache@v2
       - run: cargo bedrock-data
       - run: cargo test -p salp_cli --release --locked
       - run: node .github/scripts/package-cli.mjs --platform ${{ matrix.asset }}

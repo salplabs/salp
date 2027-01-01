@@ -1,9 +1,9 @@
+import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import type { SourcePosition } from '../../app/workbench/editor/editorRegistry'
 import type { ProfileSummary } from '~/shared/buildProfiles'
 import type { MinecraftSyncController } from '~/composables/useMinecraftSync'
 import type { Accessor, Signal } from '@solidjs/signals'
 import type { FileIconAppearance, ThemeDocument } from '@salplabs/ide-runtime/protocol'
-import type { AgentController } from '~/workbench/agent/useAgentSidebar'
 import type { CommandBarMode, CommandBarSymbol } from '~/components/commandBarItems'
 import type { PanelHost } from '~/components/panel/panelHost'
 import type { IdeDocuments } from '~/composables/useIdeDocuments'
@@ -26,9 +26,9 @@ import type {
   SalpEditorWorkspaceInput
 } from '~/workbench/editor/useSalpEditorWorkspace'
 import type { ProjectPackIcon } from '~/composables/useProjectPackIcons'
+import type { TextureCreateDraft } from '~/shared/assets/textureCreateTarget'
 import type {
   ExistingTextureSetMapSelection,
-  TextureCreateDraft,
   TextureCreateInput
 } from '~/shared/assets/textureCreation'
 import type { ExportFormat } from '@salplabs/ide-runtime/protocol'
@@ -42,7 +42,6 @@ type EventHandler<K extends keyof SalpEditorWorkspaceEmits> = (
   ...args: SalpEditorWorkspaceEmits[K]
 ) => void
 
-export type AgentDependencies = { shell: { readonly agent: AgentController } }
 export type ApplicationDependencies = {
   editor: {
     readonly colorMode: 'light' | 'dark'
@@ -51,7 +50,9 @@ export type ApplicationDependencies = {
 }
 export type UiExtensionDependencies = {
   editor?: {
-    readonly readonlyResources: import('@salplabs/ide-extension-api').ReadonlyResourceHost
+    readonly readonlyResources: ReturnType<
+      typeof import('~/composables/useVanillaResources').useVanillaResources
+    >['host']
     readonly featureGroups?: import('@salplabs/ide-extension-api').FeatureGroupHost
     readonly references?: import('@salplabs/ide-extension-api').FileReferenceHost
     readonly extensionTabs?: import('@salplabs/ide-extension-api').ExtensionTabHost
@@ -347,7 +348,7 @@ export type EditorWorkspaceDependencies = {
     readonly webRoot: SalpEditorWorkspaceInput['webProjectRoot']
     onOverlay(payload: {
       path: string
-      source: string
+      source: DraftSource
       dirty: boolean
     }): ReturnType<NonNullable<SalpEditorWorkspaceInput['publishOverlay']>>
     onImageOverlay(payload: {

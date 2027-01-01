@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use salp_revision::Revision;
 use tsrs_compiler::{new_compiler_host, new_program, Program, ProgramOptions};
 use tsrs_core::arena::Region;
 use tsrs_core::context::Context;
@@ -18,11 +19,12 @@ use tsrs_ls::sourcemap::ECMALineInfo;
 use tsrs_ls::{new_language_service, Host, LanguageService};
 use tsrs_lsproto::{self as protocol, Json};
 use tsrs_tsoptions::ParseConfigHost;
-use tsrs_vfs::{bundled, vfsmatch, FS};
+use tsrs_vfs::{vfsmatch, FS};
 
 mod acquisition;
 mod autoimport;
 mod formatting;
+mod library;
 mod sources;
 mod typings;
 mod vfs;
@@ -32,12 +34,11 @@ pub use acquisition::{
     acquire_default_sources, acquire_project_sources, acquire_sources, acquire_sources_with_memo,
     acquisition_configuration_paths, acquisition_input, configuration_paths, AcquisitionDiagnostic,
     AcquisitionFuture, AcquisitionMemo, AcquisitionReport, GameBuild, TypeAcquisitionHost,
-    ACQUIRED_SOURCES_PATH, NPM_PARTITION, SCRIPT_TYPES_CACHE,
+    ACQUIRED_SOURCES_PATH, SCRIPT_TYPES_CACHE,
 };
 pub use formatting::{format_script, ignored_script_ranges, ScriptFormatError};
 pub use sources::{
-    affects_input_selection, load_sources, load_sources_with_captured, load_sources_with_config,
-    select_inputs, InputSelection,
+    affects_input_selection, load_sources_with_captured, load_sources_with_config, InputSelection,
 };
 
 pub const ENGINE: &str = "tsrs";
@@ -59,7 +60,7 @@ pub enum TypeScriptError {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Sources {
     /// Immutable payloads shared by retained captures and acquisition workers.
-    pub files: BTreeMap<String, Arc<str>>,
+    pub files: BTreeMap<String, Revision>,
     pub config: Option<String>,
 }
 
@@ -159,7 +160,7 @@ pub struct TypeScriptProject {
     sources: Arc<Sources>,
     context: Context,
     setup_diagnostics: Vec<TypeCheckDiagnostic>,
-    json_inputs: Arc<Mutex<vfs::JsonInputs>>,
+    inputs: Arc<Mutex<vfs::Inputs>>,
     project_id: ProjectID,
     auto_imports: Arc<autoimport::AutoImports>,
 }
@@ -176,7 +177,7 @@ impl TypeScriptProject {
         let mut files = sources
             .files
             .iter()
-            .map(|(path, source)| (absolute(path), Arc::clone(source)))
+            .map(|(path, source)| (absolute(path), source.clone()))
             .collect::<BTreeMap<_, _>>();
         let setup_diagnostics = typings::inject(&mut files);
         let config = sources.config.as_deref().map(absolute).or_else(|| {
@@ -192,16 +193,16 @@ impl TypeScriptProject {
             }).to_string().into());
             config
         });
-        let json_inputs = Arc::new(Mutex::new(vfs::JsonInputs::default()));
-        let fs: Arc<dyn FS> = Arc::new(bundled::wrap_fs(vfs::SnapshotFs::new(
-            files,
-            Arc::clone(&json_inputs),
-        )));
-        let fs_for_lines = Arc::clone(&fs);
-        let inputs_for_lines = Arc::clone(&json_inputs);
+        let snapshot = vfs::SnapshotFs::new(files);
+        let inputs = Arc::clone(&snapshot.inputs);
+        let fs: Arc<dyn FS> = Arc::new(snapshot);
+        let inputs_for_lines = Arc::clone(&inputs);
         let converters =
             lsconv::new_converters(protocol::PositionEncodingKind::UTF16, move |path| {
-                vfs::JsonInputs::line_map(&inputs_for_lines, &*fs_for_lines, path)
+                inputs_for_lines
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .line_map(path)
             });
         let auto_imports = Arc::new(autoimport::AutoImports::default());
         let host = Arc::new(ProjectHost {
@@ -235,7 +236,7 @@ impl TypeScriptProject {
                     .join("\n"),
             ));
         };
-        let compiler_host = new_compiler_host("/", fs, &bundled::lib_path(), None, None, None);
+        let compiler_host = new_compiler_host("/", fs, library::PATH, None, None, None);
         let mut options = ProgramOptions::new(P::new(parsed), compiler_host);
         options.single_threaded = Tristate::True;
         options.canonical_diagnostics = false;
@@ -270,7 +271,7 @@ impl TypeScriptProject {
             sources,
             context,
             setup_diagnostics,
-            json_inputs,
+            inputs,
             project_id: ProjectID(config),
             auto_imports,
         };
@@ -299,64 +300,59 @@ impl TypeScriptProject {
     /// Already-read JSON, configs, metadata, multi-file edits, and import-shape
     /// changes that cannot be replaced in place still rebuild.
     pub fn try_update_sources(&mut self, sources: Arc<Sources>) -> bool {
-        if self.sources.config != sources.config
-            || !self.sources.files.keys().eq(sources.files.keys())
+        if self.sources.config != sources.config || self.sources.files.len() != sources.files.len()
         {
             return false;
         }
-        let mut script_change: Option<&str> = None;
-        let mut json = self
-            .json_inputs
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        for (path, previous) in &self.sources.files {
-            let current = &sources.files[path];
-            if Arc::ptr_eq(previous, current) || previous == current {
+        let mut inputs = self.inputs.lock().unwrap_or_else(|e| e.into_inner());
+        let mut script_change = None;
+        let mut updates = Vec::new();
+        // Both maps are ordered. Check membership and compare revisions in one pass.
+        for ((path, previous), (next, current)) in self.sources.files.iter().zip(&sources.files) {
+            if path != next {
+                return false;
+            }
+            if previous == current {
                 continue;
             }
+            let abs = absolute(path);
             let name = path.rsplit('/').next().unwrap_or(path);
             let unread_json = (name.ends_with(".json") || name.ends_with(".jsonc"))
                 && name != "manifest.json"
                 && name != "package.json"
-                && !json.reads.contains(&absolute(path));
-            if unread_json {
-                json.update(absolute(path), Some(Arc::clone(current)));
-                continue;
-            }
+                && !inputs.reads.contains(&abs);
             let authored = is_authored_script(path);
-            // Nothing depends on the text of a script that the program leaves out.
-            if authored && !self.contains(path) {
-                json.update(absolute(path), Some(Arc::clone(current)));
-                continue;
-            }
-            if authored
+            if unread_json || (authored && !self.contains_absolute(&abs)) {
+                updates.push((abs, current.clone()));
+            } else if authored
                 && script_change.is_none()
                 && self.retired_programs.len() < MAX_PROGRAM_REUSES
             {
-                script_change = Some(path.as_str());
-                continue;
+                script_change = Some((abs, current.clone()));
+            } else {
+                return false;
             }
-            return false;
         }
-        let script_change = script_change.map(str::to_owned);
-        if let Some(path) = script_change.as_deref() {
-            let abs = absolute(path);
-            json.update(abs.clone(), Some(Arc::clone(&sources.files[path])));
-            drop(json);
-            if !self.reuse_script_program(&abs) {
-                self.json_inputs
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .update(abs, None);
+        // Apply only after validating the whole capture. Keep the displaced
+        // revisions until tsrs accepts the update so a failed reuse can roll back.
+        for (path, text) in updates.iter_mut().chain(&mut script_change) {
+            inputs.swap(path, text);
+        }
+        drop(inputs);
+        if let Some((abs, _)) = &script_change {
+            if !self.reuse_script_program(abs) {
+                let mut inputs = self.inputs.lock().unwrap_or_else(|e| e.into_inner());
+                for (path, text) in updates.iter_mut().chain(&mut script_change) {
+                    inputs.swap(path, text);
+                }
                 return false;
             }
             self.auto_imports.outdate(&self.sources);
             self.sources = sources;
             // Refresh export indexes now so the next identifier completion does
             // not pay for prepare + retry on the request path.
-            self.prepare_auto_imports(&abs);
+            self.prepare_auto_imports(abs);
         } else {
-            drop(json);
             self.sources = sources;
         }
         true
@@ -365,14 +361,8 @@ impl TypeScriptProject {
     /// Replace one script in place when tsrs can keep the rest of the program.
     fn reuse_script_program(&mut self, absolute_path: &str) -> bool {
         let host = &self.host;
-        let compiler_host = new_compiler_host(
-            "/",
-            Arc::clone(&host.fs),
-            &bundled::lib_path(),
-            None,
-            None,
-            None,
-        );
+        let compiler_host =
+            new_compiler_host("/", Arc::clone(&host.fs), library::PATH, None, None, None);
         let changed = TsPath::from(absolute_path);
         // Enter the project region so the replacement SourceFile lives with the
         // rest of the capture, matching `from_shared` construction.
@@ -427,8 +417,11 @@ impl TypeScriptProject {
                 self.prepare_auto_imports(file);
             }
         }
-        let raw = tsrs_core::json::unmarshal(&params.to_string())
-            .map_err(|e| TypeScriptError::Analysis(e.to_string()))?;
+        let raw = match request_json(params, 0) {
+            Some(value) => value,
+            None => tsrs_core::json::unmarshal(&params.to_string())
+                .map_err(TypeScriptError::Analysis)?,
+        };
         macro_rules! parse {
             ($ty:ty) => {
                 <$ty>::from_json(&raw).map_err(|e| TypeScriptError::Analysis(e.to_string()))?
@@ -564,7 +557,7 @@ impl TypeScriptProject {
         let Some(items) = value.get_mut("items") else {
             return Ok(Vec::new());
         };
-        serde_json::from_value(items.take()).map_err(|e| TypeScriptError::Analysis(e.to_string()))
+        salp_json::from_value(items.take()).map_err(|e| TypeScriptError::Analysis(e.to_string()))
     }
 
     pub fn source(&self, path: &str) -> Option<String> {
@@ -576,8 +569,12 @@ impl TypeScriptProject {
     }
 
     pub fn contains(&self, path: &str) -> bool {
+        self.contains_absolute(&absolute(path))
+    }
+
+    fn contains_absolute(&self, path: &str) -> bool {
         let _scope = self.region.enter();
-        self.program.get_source_file(&absolute(path)).is_some()
+        self.program.get_source_file(path).is_some()
     }
 
     /// Configuration and dependency-version problems, attributed once to their
@@ -702,7 +699,15 @@ fn absolute(path: &str) -> String {
     if path.starts_with("bundled:///") {
         return path.to_owned();
     }
-    format!("/{}", path.replace('\\', "/").trim_start_matches('/'))
+    let mut absolute = String::with_capacity(path.len() + 1);
+    absolute.push('/');
+    let path = path.trim_start_matches(['/', '\\']);
+    if path.contains('\\') {
+        absolute.push_str(&path.replace('\\', "/"));
+    } else {
+        absolute.push_str(path);
+    }
+    absolute
 }
 
 fn configuration_path(sources: &Sources) -> Option<String> {
@@ -748,6 +753,38 @@ pub fn is_declaration(path: &str) -> bool {
         .any(|ext| path.ends_with(ext))
 }
 
+/// Convert the already decoded LSP request without printing and reparsing it.
+/// As in tsrs unmarshal, all numbers (including integers) are doubles.
+fn request_json(value: &serde_json::Value, depth: usize) -> Option<tsrs_core::json::Value> {
+    use serde_json::Value;
+    use tsrs_core::json::{JsonMap, Value as Json};
+    // Beyond serde_json's normal recursion limit, defer to tsrs so its own
+    // depth check and error offsets still apply to hand-built requests.
+    if depth == 128 {
+        return None;
+    }
+    Some(match value {
+        Value::Null => Json::Null,
+        Value::Bool(v) => Json::Bool(*v),
+        Value::Number(n) => Json::Number(n.as_f64()?),
+        Value::String(s) => Json::String(s.clone()),
+        Value::Array(values) => {
+            let mut array = Vec::with_capacity(values.len());
+            for item in values {
+                array.push(request_json(item, depth + 1)?);
+            }
+            Json::Array(array)
+        }
+        Value::Object(values) => {
+            let mut object = JsonMap::with_capacity(values.len());
+            for (key, item) in values {
+                object.insert(key.clone(), request_json(item, depth + 1)?);
+            }
+            Json::Object(object)
+        }
+    })
+}
+
 /// The same document as a `serde_json` value, moving its strings.
 fn json_value(value: tsrs_core::json::Value) -> serde_json::Value {
     use serde_json::Value;
@@ -780,7 +817,7 @@ mod tests {
         let project = TypeScriptProject::new(Sources {
             files: BTreeMap::from([(
                 "a b.ts".into(),
-                Arc::from("const x: string = 42;\nconst y = '😀';"),
+                Revision::from("const x: string = 42;\nconst y = '😀';"),
             )]),
             config: None,
         })
@@ -796,6 +833,18 @@ mod tests {
         assert!(!expected.is_empty());
         assert_eq!(project.diagnostics("a b.ts").unwrap(), expected);
         assert!(project.diagnostics("missing.ts").is_err());
+    }
+
+    #[test]
+    fn request_values_match_the_tsrs_wire_decoder() {
+        let params = serde_json::json!({
+            "textDocument": {"uri": "file:///a%20b.ts"},
+            "position": {"line": 0, "character": 17},
+            "data": [null, true, "é😀\n\"\\", 1.25, -0.0, i64::MIN, u64::MAX, 1e300, {}, []],
+        });
+        let expected = tsrs_core::json::unmarshal(&params.to_string()).unwrap();
+        assert_eq!(request_json(&params, 0).unwrap(), expected);
+        assert!(request_json(&params, 128).is_none());
     }
 
     #[test]
@@ -964,6 +1013,52 @@ mod tests {
         new.inherit_auto_imports(&old);
         drop(old);
         assert_eq!(offered(&new), names("New").into());
+    }
+
+    #[test]
+    fn worker_and_browser_libraries_check_hover_and_open() {
+        for (lib, name, other) in [
+            ("WebWorker", "importScripts", "document"),
+            ("DOM", "document", "importScripts"),
+        ] {
+            let config = format!(r#"{{"compilerOptions":{{"lib":["ES2022","{lib}"]}}}}"#);
+            let project = TypeScriptProject::new(Sources {
+                files: BTreeMap::from([
+                    ("main.ts".into(), format!("{name};\n{other};\n").into()),
+                    ("tsconfig.json".into(), config.into()),
+                ]),
+                config: None,
+            })
+            .unwrap();
+            let diagnostics = project.diagnostics("main.ts").unwrap();
+            assert!(!diagnostics.is_empty(), "{lib}");
+            assert!(
+                diagnostics.iter().all(|d| d.range.start.line == 1),
+                "{diagnostics:?}"
+            );
+            let at = serde_json::json!({
+                "textDocument": {"uri": "file:///main.ts"},
+                "position": {"line": 0, "character": 1},
+            });
+            let hover = project.request("textDocument/hover", at.clone()).unwrap();
+            assert!(
+                hover.to_string().contains("developer.mozilla.org"),
+                "{hover}"
+            );
+            // The reported range selects the declaration in the text that the editor opens.
+            let found = project.request("textDocument/definition", at).unwrap();
+            let link = &found[0];
+            let path = format!("bundled:///libs/lib.{}.d.ts", lib.to_lowercase());
+            assert_eq!(link["targetUri"], path.as_str(), "{found}");
+            let start = &link["targetSelectionRange"]["start"];
+            let text = project.source(&path).unwrap();
+            let line = text
+                .lines()
+                .nth(start["line"].as_u64().unwrap() as usize)
+                .unwrap();
+            let column = start["character"].as_u64().unwrap() as usize;
+            assert!(line[column..].starts_with(name), "{line}");
+        }
     }
 
     #[test]
@@ -1253,6 +1348,27 @@ export const text: string = {edit};
     }
 
     #[test]
+    fn rejected_capture_keeps_the_last_accepted_unread_json() {
+        let mut sources = Sources {
+            files: BTreeMap::from([
+                ("data.json".into(), "1".into()),
+                ("main.ts".into(), "export {};".into()),
+                ("package.json".into(), "{}".into()),
+            ]),
+            config: None,
+        };
+        let mut project = TypeScriptProject::new(sources.clone()).unwrap();
+        sources.files.insert("data.json".into(), "2".into());
+        assert!(project.try_update_sources(Arc::new(sources.clone())));
+        sources.files.insert("data.json".into(), "3".into());
+        sources
+            .files
+            .insert("package.json".into(), r#"{"type":"module"}"#.into());
+        assert!(!project.try_update_sources(Arc::new(sources)));
+        assert_eq!(project.source("data.json").as_deref(), Some("2"));
+    }
+
+    #[test]
     fn first_lazy_json_read_observes_updates_and_then_invalidates() {
         let mut sources = Sources {
             files: BTreeMap::from([
@@ -1429,7 +1545,7 @@ export const text: string = {edit};
         unused.inherit_auto_imports(&project);
         drop(project);
         // So does the one after a checker that never completed anything.
-        let main = format!("{}\n", sources.files["BP/scripts/main.ts"]);
+        let main = format!("{}\n", sources.files["BP/scripts/main.ts"].as_ref());
         sources
             .files
             .insert("BP/scripts/main.ts".into(), main.into());

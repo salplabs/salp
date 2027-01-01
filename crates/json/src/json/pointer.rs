@@ -31,20 +31,20 @@ pub fn json_pointer_range_with_tokens(
     .find()
 }
 
-struct PointerTarget {
+struct PointerTarget<'a> {
     /// Decoded segments for the pointer being sought.
-    segments: Vec<String>,
+    segments: Vec<Cow<'a, str>>,
 }
 
-impl PointerTarget {
-    fn parse(pointer: &str) -> Option<Self> {
+impl<'a> PointerTarget<'a> {
+    fn parse(pointer: &'a str) -> Option<Self> {
         let segments = if pointer.is_empty() {
             Vec::new()
         } else {
             pointer
                 .strip_prefix('/')?
                 .split('/')
-                .map(|raw| canonical_segment(raw).map(Cow::into_owned))
+                .map(canonical_segment)
                 .collect::<Option<Vec<_>>>()?
         };
         Some(Self { segments })
@@ -55,7 +55,7 @@ impl PointerTarget {
     }
 
     fn segment_at(&self, depth: usize) -> Option<&str> {
-        self.segments.get(depth).map(String::as_str)
+        self.segments.get(depth).map(AsRef::as_ref)
     }
 
     /// Whether the segment at `depth` is the canonical decimal form of `item`.
@@ -71,7 +71,7 @@ struct PointerLookup<'a> {
     source: &'a str,
     tokens: &'a [JsonSourceToken],
     cursor: usize,
-    target: &'a PointerTarget,
+    target: &'a PointerTarget<'a>,
 }
 
 impl<'a> PointerLookup<'a> {
@@ -90,6 +90,7 @@ impl<'a> PointerLookup<'a> {
         // Keep matching ancestors so a failed descent can resume at a
         // later occurrence of the same key without using the call stack.
         let mut parents = Vec::new();
+        let mut open = Vec::new();
         let mut key_range = None;
         loop {
             self.skip_comments();
@@ -138,7 +139,7 @@ impl<'a> PointerLookup<'a> {
                         break;
                     }
                 }
-                self.skip_value()?;
+                self.skip_value(&mut open)?;
             }
         }
     }
@@ -163,9 +164,8 @@ impl<'a> PointerLookup<'a> {
 
     /// Skip a value without indexing when a targeted lookup missed this
     /// branch. It may be nested deeper than the stack has room.
-    fn skip_value(&mut self) -> Option<()> {
-        // How each open container closes.
-        let mut open = Vec::new();
+    fn skip_value(&mut self, open: &mut Vec<JsonSourceTokenKind>) -> Option<()> {
+        debug_assert!(open.is_empty());
         loop {
             self.skip_comments();
             let close = match self.tokens.get(self.cursor)?.kind {
@@ -247,11 +247,34 @@ pub fn decode_pointer_segment(segment: &str) -> String {
 
 /// Borrow the segment when it contains no RFC 6901 escape.
 pub fn decode_pointer_segment_cow(segment: &str) -> std::borrow::Cow<'_, str> {
-    if segment.contains('~') {
-        std::borrow::Cow::Owned(segment.replace("~1", "/").replace("~0", "~"))
-    } else {
-        std::borrow::Cow::Borrowed(segment)
+    decode_segment(segment, false).expect("permissive decoding accepts any segment")
+}
+
+fn decode_segment(mut raw: &str, strict: bool) -> Option<Cow<'_, str>> {
+    let Some(mut at) = raw.find('~') else {
+        return Some(Cow::Borrowed(raw));
+    };
+    let mut decoded = String::with_capacity(raw.len());
+    loop {
+        decoded.push_str(&raw[..at]);
+        raw = &raw[at + 1..];
+        match raw.as_bytes().first() {
+            Some(b'0') => {
+                decoded.push('~');
+                raw = &raw[1..];
+            }
+            Some(b'1') => {
+                decoded.push('/');
+                raw = &raw[1..];
+            }
+            _ if strict => return None,
+            _ => decoded.push('~'),
+        }
+        let Some(next) = raw.find('~') else { break };
+        at = next;
     }
+    decoded.push_str(raw);
+    Some(Cow::Owned(decoded))
 }
 
 /// Decode a JSON string token, borrowing it when it has no escapes.
@@ -262,11 +285,7 @@ fn decode_key(raw: &str) -> Option<Cow<'_, str>> {
 /// Decode a pointer segment, rejecting non-canonical escapes (`~2`, a bare
 /// `~`) that no indexed key could have produced.
 fn canonical_segment(raw: &str) -> Option<Cow<'_, str>> {
-    if !raw.contains('~') {
-        return Some(Cow::Borrowed(raw));
-    }
-    let decoded = decode_pointer_segment(raw);
-    (escape_pointer_segment(&decoded) == raw).then_some(Cow::Owned(decoded))
+    decode_segment(raw, true)
 }
 
 /// The array index a segment names when it is spelled as `usize::to_string`
@@ -282,297 +301,42 @@ fn canonical_index(segment: &str) -> Option<usize> {
     segment.parse().ok()
 }
 
-/// The first token of `node`: a container's opening bracket, a scalar's
-/// whole literal.
-fn first_token(node: crate::JsonNode<'_>) -> Range<usize> {
-    let span = node.span();
-    let start = span.start as usize;
-    if node.is_object() || node.is_array() {
-        start..start + 1
-    } else {
-        start..span.end as usize
+impl crate::JsonNode<'_> {
+    /// Where a finding about this value is shown: the quoted name of an object
+    /// member, else the value's first token, which is a container's opening
+    /// bracket or a scalar's whole literal.
+    pub fn place(self) -> Range<usize> {
+        if let Some(name) = self.name() {
+            return name.span().range();
+        }
+        let span = self.span().range();
+        if self.is_object() || self.is_array() {
+            span.start..span.start + 1
+        } else {
+            span
+        }
     }
 }
 
 impl crate::JsonDocument {
-    /// The path to the innermost object enclosing `offset`, as
-    /// [`JsonSourceIndex::path_at_offset`](crate::JsonSourceIndex::path_at_offset)
-    /// reads it from tokens: a container encloses the offsets after its
-    /// opening delimiter up to its closing one, and an unterminated one
-    /// everything after its opening. Recovering parses answer from the same
-    /// structure their values have, so a path always walks their instance.
-    pub fn object_path_at(&self, offset: usize) -> Vec<crate::JsonPathSegment> {
-        self.enclosing_object_path(offset).unwrap_or_default()
-    }
-
-    /// [`Self::object_path_at`], `None` when no object encloses `offset`.
-    fn enclosing_object_path(&self, offset: usize) -> Option<Vec<crate::JsonPathSegment>> {
-        let encloses = |node: crate::JsonNode<'_>| {
-            let span = node.span();
-            let (start, end) = (span.start as usize, span.end as usize);
-            (node.is_object() || node.is_array())
-                && start < offset
-                && (offset < end || (node.is_incomplete() && offset <= end))
-        };
-        let mut path = Vec::new();
-        let mut object_depth = None;
-        let mut node = self.root().filter(|root| encloses(*root))?;
-        loop {
-            if node.is_object() {
-                object_depth = Some(path.len());
-            }
-            let child = if let Some(object) = node.as_object() {
-                object
-                    .written_members()
-                    .find(|member| encloses(member.value))
-                    .map(|member| {
-                        (
-                            crate::JsonPathSegment::Property(member.key.as_str().to_owned()),
-                            member.value,
-                        )
-                    })
-            } else {
-                node.as_array().and_then(|array| {
-                    array
-                        .iter()
-                        .enumerate()
-                        .find(|(_, item)| encloses(*item))
-                        .map(|(index, item)| (crate::JsonPathSegment::ArrayIndex(index), item))
-                })
-            };
-            let Some((segment, child)) = child else {
-                break;
-            };
-            path.push(segment);
-            node = child;
-        }
-        // A path ending inside arrays names the object around them.
-        path.truncate(object_depth?);
-        Some(path)
-    }
-
-    /// The member names written before `offset` in every object at the path
-    /// of the object enclosing it, so repeated properties merge, as
-    /// [`JsonSourceIndex::object_keys_at_offset`](crate::JsonSourceIndex::object_keys_at_offset)
-    /// reads them from tokens; outside every object, the root's.
-    pub fn object_keys_at(&self, offset: usize) -> Vec<&str> {
-        let path = self.object_path_at(offset);
-        let mut keys: Vec<_> = self.written_keys_before(&path, offset).collect();
-        keys.sort_unstable();
-        keys.dedup();
-        keys
-    }
-
-    /// Iterate names in source order, including duplicates. Completion already
-    /// knows the enclosing path and only needs membership, not a sorted list.
-    pub fn written_keys_before<'a>(
-        &'a self,
-        path: &[crate::JsonPathSegment],
-        offset: usize,
-    ) -> impl Iterator<Item = &'a str> + 'a {
-        self.objects_at_path(path)
-            .into_iter()
-            .flat_map(|object| object.written_members())
-            .filter(move |member| (member.key.span().start as usize) < offset)
-            .map(|member| member.key.as_str())
-    }
-
-    /// Iterate the sibling keys of the object at `path` for completion in one
-    /// pass: every name written before `offset` across duplicate objects at
-    /// `path`, plus every visible member (including those after `offset`) of
-    /// the winning object at `path`. When `partial` is true, visible members
-    /// after `offset` whose value is an unterminated string are skipped,
-    /// matching `JsonInstance::Partial::keys`.
-    pub fn completion_object_keys<'a>(
-        &'a self,
-        path: &[crate::JsonPathSegment],
-        offset: usize,
-        partial: bool,
-    ) -> impl Iterator<Item = &'a str> + 'a {
-        let winning = self.winning_object_at_path(path).map(|node| node.id());
-        self.objects_at_path(path)
-            .into_iter()
-            .flat_map(move |object| {
-                let is_winning = winning == Some(object.node().id());
-                object
-                    .written_members()
-                    .filter(move |member| {
-                        (member.key.span().start as usize) < offset
-                            || (is_winning
-                                && member.is_visible()
-                                && !(partial
-                                    && member.value.is_string()
-                                    && member.value.is_incomplete()))
-                    })
-                    .map(|member| member.key.as_str())
-            })
-    }
-
-    fn winning_object_at_path(
-        &self,
-        path: &[crate::JsonPathSegment],
-    ) -> Option<crate::JsonNode<'_>> {
-        let mut node = self.root()?;
-        for segment in path {
-            node = match segment {
-                crate::JsonPathSegment::Property(key) => node.get(key.as_str())?,
-                crate::JsonPathSegment::ArrayIndex(index) => node.at(*index)?,
-            };
-        }
-        node.is_object().then_some(node)
-    }
-
-    fn objects_at_path(&self, path: &[crate::JsonPathSegment]) -> Vec<crate::JsonObject<'_>> {
-        let mut level: Vec<crate::JsonNode<'_>> = self.root().into_iter().collect();
-        for segment in path {
-            let mut next = Vec::with_capacity(level.len());
-            for node in level {
-                match segment {
-                    // Every member of that name, also ones a later
-                    // duplicate shadows.
-                    crate::JsonPathSegment::Property(key) => {
-                        if let Some(object) = node.as_object() {
-                            for member in object.written_members() {
-                                if member.key.as_str() == key {
-                                    next.push(member.value);
-                                }
-                            }
-                        }
-                    }
-                    crate::JsonPathSegment::ArrayIndex(index) => {
-                        if let Some(child) = node.at(*index) {
-                            next.push(child);
-                        }
-                    }
-                }
-            }
-            level = next;
-        }
-        level
-            .into_iter()
-            .filter_map(crate::JsonNode::as_object)
-            .collect()
-    }
-
-    /// The path of the value at `offset`, as
-    /// [`JsonSourceIndex::value_path_at_offset`](crate::JsonSourceIndex::value_path_at_offset)
-    /// reads it from tokens: the scalar the offset touches (`None` for an
-    /// object member's name), or, between an array's items, that array and
-    /// the index the next item takes. `None` elsewhere in an object.
-    pub fn value_path_at(&self, offset: usize) -> Option<Vec<crate::JsonPathSegment>> {
-        self.value_at(offset).map(|(path, _)| path)
-    }
-
-    /// [`Self::value_path_at`] with the scalar found there, if any.
-    fn value_at(
-        &self,
-        offset: usize,
-    ) -> Option<(Vec<crate::JsonPathSegment>, Option<crate::JsonNode<'_>>)> {
-        use crate::JsonPathSegment::{ArrayIndex, Property};
-        let touches = |node: crate::JsonNode<'_>| {
-            let span = node.span();
-            span.start as usize <= offset && offset <= span.end as usize
-        };
-        let encloses = |node: crate::JsonNode<'_>| {
-            let span = node.span();
-            let (start, end) = (span.start as usize, span.end as usize);
-            start < offset && (offset < end || (node.is_incomplete() && offset <= end))
-        };
-        let container = |node: crate::JsonNode<'_>| node.is_object() || node.is_array();
-        let mut node = self.root()?;
-        if !container(node) {
-            return touches(node).then(|| (Vec::new(), Some(node)));
-        }
-        if !encloses(node) {
-            return None;
-        }
-        let mut path = Vec::new();
-        'descend: loop {
-            if let Some(object) = node.as_object() {
-                for member in object.written_members() {
-                    if touches(member.key.node()) {
-                        return None;
-                    }
-                    let value = member.value;
-                    if container(value) && encloses(value) || !container(value) && touches(value) {
-                        path.push(Property(member.key.as_str().to_owned()));
-                        if !container(value) {
-                            return Some((path, Some(value)));
-                        }
-                        node = value;
-                        continue 'descend;
-                    }
-                }
-                return None;
-            }
-            let array = node.as_array()?;
-            let mut next = 0;
-            for (index, item) in array.iter().enumerate() {
-                if container(item) && encloses(item) || !container(item) && touches(item) {
-                    path.push(ArrayIndex(index));
-                    if !container(item) {
-                        return Some((path, Some(item)));
-                    }
-                    node = item;
-                    continue 'descend;
-                }
-                if (item.span().start as usize) < offset {
-                    next = index + 1;
-                }
-            }
-            path.push(ArrayIndex(next));
-            return Some((path, None));
-        }
-    }
-
-    /// The JSON Pointer of the string value containing `offset`, as
-    /// [`json_pointer_at`](crate::json_pointer_at) reads it from tokens;
-    /// `None` for member names and other values.
-    pub fn string_value_pointer_at(&self, offset: usize) -> Option<String> {
-        let (path, value) = self.value_at(offset)?;
-        let value = value?;
-        let span = value.span();
-        (value.is_string() && span.start as usize <= offset && offset < span.end as usize)
-            .then_some(())?;
-        let mut pointer = String::new();
-        for segment in path {
-            pointer.push('/');
-            match segment {
-                crate::JsonPathSegment::Property(key) => {
-                    pointer.push_str(&crate::escape_pointer_segment(&key))
-                }
-                crate::JsonPathSegment::ArrayIndex(index) => pointer.push_str(&index.to_string()),
-            }
-        }
-        Some(pointer)
-    }
-
     /// The range [`json_pointer_range`] reports for `pointer`, read from the
-    /// parsed nodes instead of rescanning tokens: an object member's quoted
-    /// name, an array item's first token, the root's first token. A
-    /// repeated name resolves to the member whose value the document keeps
-    /// (the last), where the scan stops at the first.
+    /// parsed nodes instead of rescanning tokens. A repeated name resolves to
+    /// the member whose value the document keeps (the last), where the scan
+    /// stops at the first.
     pub fn pointer_range(&self, pointer: &str) -> Option<Range<usize>> {
         let mut node = self.root()?;
-        let mut range = first_token(node);
         if pointer.is_empty() {
-            return Some(range);
+            return Some(node.place());
         }
         for raw in pointer.strip_prefix('/')?.split('/') {
             let segment = canonical_segment(raw)?;
             if let Some(object) = node.as_object() {
-                let member = object
-                    .members()
-                    .find(|member| member.key.as_str() == segment)?;
-                let span = member.key.span();
-                range = span.start as usize..span.end as usize;
-                node = member.value;
+                node = object.get(&segment)?;
             } else {
                 node = node.as_array()?.get(canonical_index(&segment)?)?;
-                range = first_token(node);
             }
         }
-        Some(range)
+        Some(node.place())
     }
 
     /// Every string value (not object keys) in source order, with its decoded
@@ -640,7 +404,7 @@ mod document_tests {
             .string_value_tokens()
             .iter()
             .map(|&token| {
-                let range = index.tokens()[token].range.clone();
+                let range = index.tokens().at(token).range.clone();
                 let text = crate::decode_string_literal(&SOURCE[range.clone()]).unwrap();
                 (text.into_owned(), range)
             })

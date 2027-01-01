@@ -21,14 +21,15 @@ pub fn in_folder(path: &str, folder: &str) -> bool {
 mod project_catalog;
 pub use data::{
     bedrock_data, compiled_path, encode_artifact, initialize_bedrock_data, BedrockData,
-    BedrockDataHandle, DataBytes, DataFile, BEDROCK_BUNDLE_NAME, BUNDLE_FORMAT,
+    BedrockDataHandle, DataBytes, DataFile, BEDROCK_BUNDLE_NAME,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use data::{prefer_bedrock_data_path, prefer_trusted_bedrock_data_path};
 pub use project_catalog::{
     default_pack_folder, default_pack_folders, default_pack_path,
-    experimental_gameplay_definitions, format_versions, minecraft_versions, pack_definitions,
-    pack_type_for_default_path, ExperimentalGameplayDefinition, MinecraftVersions, PackDefinition,
+    experimental_gameplay_definitions, format_version_slice, format_versions, minecraft_versions,
+    pack_definitions, pack_type_for_default_path, ExperimentalGameplayDefinition,
+    MinecraftVersions, PackDefinition,
 };
 
 #[derive(Debug, Clone, thiserror::Error)]

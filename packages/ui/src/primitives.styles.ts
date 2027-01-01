@@ -75,29 +75,21 @@ export const ALERT_VARIANT = {
 } as const
 export const ALERT_ACTIONS = 'salp-alert-actions flex flex-wrap items-center gap-2'
 
-export const CARD = 'salp-card group/card min-w-0 overflow-hidden rounded-xl border'
-export const CARD_VARIANT = {
-  outline:
-    'text-[var(--salp-text)] border-[var(--salp-border)] bg-[var(--salp-surface)] shadow-[var(--salp-shadow-sm)]',
-  soft: 'text-[var(--salp-text)] border-transparent bg-[var(--salp-surface-muted)] shadow-none',
-  subtle:
-    'text-[var(--salp-text)] border-[var(--salp-border-accented)] bg-[var(--salp-surface-elevated)] shadow-[var(--salp-shadow-sm)]',
-  solid:
-    'border-transparent bg-[var(--salp-text-highlighted)] text-[var(--salp-surface)] shadow-[var(--salp-shadow-sm)]'
-} as const
+export const CARD =
+  'salp-card min-w-0 overflow-hidden rounded-xl border border-[var(--salp-border)] bg-[var(--salp-surface)] text-[var(--salp-text)] shadow-[var(--salp-shadow-sm)]'
 export const CARD_HEADER =
   'salp-card-header flex items-start justify-between gap-4 border-b border-[var(--salp-divider-color,var(--salp-border))] p-5'
 export const CARD_TITLE =
-  'salp-card-title text-sm leading-6 font-semibold tracking-[-0.01em] text-[var(--salp-text-highlighted)] group-data-[variant=solid]/card:text-inherit'
+  'salp-card-title text-sm leading-6 font-semibold tracking-[-0.01em] text-[var(--salp-text-highlighted)]'
 export const CARD_DESCRIPTION =
-  'salp-card-description mt-0.5 text-ui leading-[1.35rem] text-[var(--salp-text-muted)] group-data-[variant=solid]/card:text-inherit'
+  'salp-card-description mt-0.5 text-ui leading-[1.35rem] text-[var(--salp-text-muted)]'
 export const CARD_FOOTER =
   'salp-card-footer border-t border-[var(--salp-divider-color,var(--salp-border))] bg-[color-mix(in_srgb,var(--salp-surface-muted)_35%,transparent)] p-5'
 // A slow highlight sweep reads as loading without the whole block blinking.
 export const SKELETON =
-  'salp-skeleton min-h-4 rounded bg-[var(--salp-surface-accented)] bg-[linear-gradient(90deg,transparent_25%,var(--salp-shimmer)_50%,transparent_75%)] bg-[length:200%_100%] bg-no-repeat motion-safe:animate-[salp-shimmer_1.8s_var(--salp-ease)_infinite] data-[circle]:rounded-full'
+  'salp-skeleton min-h-4 rounded bg-[var(--salp-surface-accented)] bg-[linear-gradient(90deg,transparent_25%,var(--salp-shimmer)_50%,transparent_75%)] bg-[length:200%_100%] bg-no-repeat motion-safe:animate-[salp-shimmer_1.8s_var(--salp-ease)_infinite]'
 export const KBD =
-  'salp-kbd inline-flex h-5 min-w-5 items-center justify-center whitespace-nowrap rounded border border-[var(--salp-border-accented)] bg-[var(--salp-surface)] px-1 [font-family:var(--salp-font)] text-3xs leading-none font-medium text-[var(--salp-text-muted)] shadow-[0_1px_0_var(--salp-border)] data-[size=xs]:h-4 data-[size=xs]:min-w-4 data-[size=xs]:text-4xs data-[size=md]:h-6 data-[size=md]:min-w-6 data-[size=md]:text-xs data-[variant=subtle]:bg-[var(--salp-surface-elevated)] data-[variant=soft]:bg-[var(--salp-surface-muted)] data-[variant=solid]:border-transparent data-[variant=solid]:bg-[var(--salp-text-highlighted)] data-[variant=solid]:text-[var(--salp-surface)]'
+  'salp-kbd inline-flex h-5 min-w-5 items-center justify-center whitespace-nowrap rounded border border-[var(--salp-border-accented)] bg-[var(--salp-surface)] px-1 [font-family:var(--salp-font)] text-3xs leading-none font-medium text-[var(--salp-text-muted)] shadow-[0_1px_0_var(--salp-border)] data-[size=xs]:h-4 data-[size=xs]:min-w-4 data-[size=xs]:text-4xs data-[size=md]:h-6 data-[size=md]:min-w-6 data-[size=md]:text-xs'
 
 export const BADGE_PILL = 'min-w-[1.25em] justify-center rounded-full px-1.5 tabular-nums'
 const DOT = 'rounded-full bg-[var(--salp-color)]'

@@ -78,6 +78,25 @@ it('retains controlled notification and action identity through live updates and
   }
 })
 
+it('gives the focus back when a toast is dismissed', async () => {
+  const [items, setItems] = createSignal<ToastView<string>[]>([{ id: 'a', title: 'Not found' }])
+  const view = render(() => (
+    <>
+      <input aria-label="Editor" />
+      <ToastViewport items={items()} onDismiss={() => setItems([])} />
+    </>
+  ))
+  await settled()
+  const editor = view.getByLabelText('Editor')
+  editor.focus()
+  const button = view.getByRole('button', { name: 'Dismiss Not found' })
+  button.focus()
+  fireEvent.click(button)
+  await settled()
+  expect(toastOf('Not found')).toBeNull()
+  expect(document.activeElement).toBe(editor)
+})
+
 it('leaves expiry with its owner and releases pointer/focus pauses when removed', async () => {
   vi.useFakeTimers()
   const paused = vi.fn(),

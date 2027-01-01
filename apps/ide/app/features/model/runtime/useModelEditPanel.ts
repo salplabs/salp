@@ -226,6 +226,7 @@ export function useModelEditPanel(
     animatePoseTool,
     posedBoneNames,
     stopViewerAnimation,
+    startAnimateTransport,
     stopAnimateTransport,
     stopSelectedAnimation,
     reloadViewerAnimations,
@@ -497,7 +498,6 @@ export function useModelEditPanel(
       texturePath: resolveTextureFilePath(),
       cameraView: cameraView[0](),
       viewport: { ...viewport[0]() },
-      panels: modelPanelLayout.snapshot(),
       animate:
         sidePanelValue2 === 'animate'
           ? {
@@ -1119,7 +1119,7 @@ export function useModelEditPanel(
         }
         // Retry failed seed-to-geometry discovery after the Rust index changes,
         // without replacing a successfully loaded or dirty editing session.
-        if (documentValue11 || !error[0]()) return
+        if (documentValue11 || !(error[0]() || session.missingAssets[0]().length)) return
         if (indexRetryTimer) clearTimeout(indexRetryTimer)
         indexRetryTimer = setTimeout(() => {
           indexRetryTimer = null
@@ -1204,7 +1204,7 @@ export function useModelEditPanel(
   // ── Keyboard (keys that are not rebindable actions) ───────────────────
 
   function onEditorKeydown(event: KeyboardEvent) {
-    if (event.defaultPrevented) return
+    if (event.defaultPrevented || !runtime.isShown()) return
     if (isUiInputTarget(event.target) || isContentEditableTarget(event.target)) return
     const modifier = event.metaKey || event.ctrlKey
     if (modifier && event.key.toLowerCase() === 'z') {
@@ -1277,6 +1277,16 @@ export function useModelEditPanel(
     })
   )
   let textureUnsubscribe: (() => void) | null = null
+
+  // The viewer stands still while hidden, so there is no time to read from it.
+  createEffect(
+    runtime.isShown,
+    isShown => {
+      if (!isShown) stopAnimateTransport()
+      else if (untrack(playingAnimationIds[0]).length) startAnimateTransport()
+    },
+    { defer: true }
+  )
 
   onBeforeUnmount(() => {
     cancelPreviewFrame()
@@ -1410,6 +1420,7 @@ export function useModelEditPanel(
     retryLinkedAssets,
     /** The entity draws no geometry yet: Model Studio offers to set one up. */
     missingGeometry: session.missingGeometry,
+    missingAssets: session.missingAssets,
     /** Edit the geometry the studio just gave the entity. */
     useGeometry: (geometryPath: string, geometryId: string) =>
       session.useGeometry(geometryPath, geometryId),

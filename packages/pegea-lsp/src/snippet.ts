@@ -1,14 +1,12 @@
 import { Popup } from './popup'
 import {
+  defineColorMark,
   createSelection,
   replaceSelections,
-  defineColor,
-  defineMark,
   mapPosition,
   MarkSet,
   markValue,
   OUTLINE,
-  paintOf,
   rangeFrom,
   rangeTo,
   type Change,
@@ -81,7 +79,7 @@ class SnippetParser {
   text = ''
   readonly found: Placeholder[] = []
   options?: Map<number, string[]>
-  private at = 0
+  #at = 0
 
   constructor(
     private readonly template: string,
@@ -90,48 +88,48 @@ class SnippetParser {
   ) {}
 
   parse(): this {
-    this.read(false)
+    this.#read(false)
     return this
   }
 
   /** Reads to the end, or to the bracket that closes a placeholder. */
-  private read(isNested: boolean): void {
+  #read(isNested: boolean): void {
     const { template } = this
-    while (this.at < template.length) {
-      const char = template[this.at]!
-      const next = template[this.at + 1]
+    while (this.#at < template.length) {
+      const char = template[this.#at]!
+      const next = template[this.#at + 1]
       if (char === '\\' && next && '$}\\'.includes(next)) {
         this.text += next
-        this.at += 2
+        this.#at += 2
       } else if (isNested && char === '}') return
       else {
-        this.at++
-        if (char === '$') this.readStop()
+        this.#at++
+        if (char === '$') this.#readStop()
         else this.text += char
       }
     }
   }
 
-  private variable(key: string) {
+  #variable(key: string) {
     return key === 'TM_FILENAME'
       ? this.filename
       : key === 'TM_FILENAME_BASE'
         ? this.filename.replace(/(?!^)\.[^.]*$/, '')
         : ''
   }
-  private readStop(): void {
+  #readStop(): void {
     const { template, defaults } = this
     const from = this.text.length
-    const plain = this.match(NUMBER)
-    if (plain !== undefined) return this.add(Number(plain), from, defaults.get(Number(plain)))
-    if (template[this.at] !== '{') {
-      const key = this.match(VARIABLE)
-      this.text += key === undefined ? '$' : this.variable(key)
+    const plain = this.#match(NUMBER)
+    if (plain !== undefined) return this.#add(Number(plain), from, defaults.get(Number(plain)))
+    if (template[this.#at] !== '{') {
+      const key = this.#match(VARIABLE)
+      this.text += key === undefined ? '$' : this.#variable(key)
       return
     }
-    this.at++
-    const digits = this.match(NUMBER)
-    const key = digits === undefined ? this.match(VARIABLE) : undefined
+    this.#at++
+    const digits = this.#match(NUMBER)
+    const key = digits === undefined ? this.#match(VARIABLE) : undefined
     if (digits === undefined && key === undefined) {
       this.text += '${'
       return
@@ -139,34 +137,34 @@ class SnippetParser {
     const number = digits === undefined ? undefined : Number(digits)
     let text: string | undefined
     const count = this.found.length
-    if (template[this.at] === ':') {
-      this.at++
-      this.read(true)
-    } else if (template[this.at] === '|') {
-      const end = template.indexOf('|}', this.at)
-      const choices = template.slice(this.at + 1, end < 0 ? undefined : end)
+    if (template[this.#at] === ':') {
+      this.#at++
+      this.#read(true)
+    } else if (template[this.#at] === '|') {
+      const end = template.indexOf('|}', this.#at)
+      const choices = template.slice(this.#at + 1, end < 0 ? undefined : end)
       const items = choices.split(/(?<!\\),/).map(s => s.replace(/\\(.)/g, '$1'))
       text = items[0]
       if (number !== undefined) (this.options ??= new Map()).set(number, items)
-      this.at = end < 0 ? template.length : end + 1
+      this.#at = end < 0 ? template.length : end + 1
     } else if (number !== undefined) text = defaults.get(number)
-    if (template[this.at] === '}') this.at++
-    if (number !== undefined) this.add(number, from, text)
-    else if (key && this.variable(key)) {
-      this.text = this.text.slice(0, from) + this.variable(key)
+    if (template[this.#at] === '}') this.#at++
+    if (number !== undefined) this.#add(number, from, text)
+    else if (key && this.#variable(key)) {
+      this.text = this.text.slice(0, from) + this.#variable(key)
       this.found.length = count
     }
   }
 
-  private add(number: number, from: number, text = ''): void {
+  #add(number: number, from: number, text = ''): void {
     this.text += text
     this.found.push({ number, from, to: this.text.length })
   }
 
-  private match(pattern: RegExp): string | undefined {
-    pattern.lastIndex = this.at
+  #match(pattern: RegExp): string | undefined {
+    pattern.lastIndex = this.#at
     const found = pattern.exec(this.template)?.[0]
-    if (found) this.at += found.length
+    if (found) this.#at += found.length
     return found
   }
 }
@@ -192,11 +190,8 @@ export function indentSnippet(snippet: Snippet, indent: string, unit: string): S
   return { ...snippet, text: text + snippet.text.slice(read), from, to }
 }
 
-const FIELD = defineMark({ paint: paintOf(defineColor('field')), place: 'text' })
-const ACTIVE_FIELD = defineMark({
-  paint: paintOf(defineColor('field-active'), OUTLINE),
-  place: 'text'
-})
+const FIELD = defineColorMark('text', 'field')
+const ACTIVE_FIELD = defineColorMark('text', 'field-active', OUTLINE)
 
 interface Place {
   readonly from: number
@@ -213,25 +208,25 @@ interface Session extends Fields {
  * then the outer one goes on.
  */
 export class Snippets {
-  private sessions: Session[] = []
-  private readonly fields = new MarkSet()
-  private readonly cleanups: (() => void)[]
+  #sessions: Session[] = []
+  readonly #fields = new MarkSet()
+  readonly #cleanups: (() => void)[]
 
-  private picker?: Popup
+  #picker?: Popup
   constructor(
     private readonly view: EditorView,
     private readonly uri = ''
   ) {
-    this.cleanups = [view.showMarks(this.fields), view.model.subscribe(this.updated)]
+    this.#cleanups = [view.showMarks(this.#fields), view.model.subscribe(this.#updated)]
   }
 
   get isActive(): boolean {
-    return this.sessions.length > 0
+    return this.#sessions.length > 0
   }
 
   dispose(): void {
-    this.picker?.dispose()
-    for (const cleanup of this.cleanups) cleanup()
+    this.#picker?.dispose()
+    for (const cleanup of this.#cleanups) cleanup()
   }
 
   /**
@@ -291,8 +286,8 @@ export class Snippets {
       selection: selectionAt(session, 0)
     })
     if (isInserted && session.stops > 1) {
-      this.sessions.push(session)
-      this.show()
+      this.#sessions.push(session)
+      this.#show()
     }
     this.view.reveal()
     return isInserted
@@ -300,13 +295,13 @@ export class Snippets {
 
   /** Goes to the next or the previous stop. Returns false if there is no snippet. */
   move(direction: -1 | 1): boolean {
-    const session = this.sessions.at(-1)
+    const session = this.#sessions.at(-1)
     if (!session || session.active + direction < 0) return false
     session.active += direction
     const selection = selectionAt(session, session.active)
-    if (session.active === session.stops - 1) this.sessions.pop()
+    if (session.active === session.stops - 1) this.#sessions.pop()
     this.view.model.select(selection)
-    this.show()
+    this.#show()
     this.view.reveal()
     return true
   }
@@ -314,18 +309,18 @@ export class Snippets {
   /** Leaves all snippets. Returns false if there is none. */
   leave(): boolean {
     if (!this.isActive) return false
-    this.sessions = []
-    this.show()
+    this.#sessions = []
+    this.#show()
     return true
   }
 
-  private readonly updated = ({ changes }: Update): void => {
+  readonly #updated = ({ changes }: Update): void => {
     if (!this.isActive) return
-    for (const session of this.sessions) moveFields(session, changes)
+    for (const session of this.#sessions) moveFields(session, changes)
     const { ranges } = this.view.model.selection
-    const { length } = this.sessions
+    const { length } = this.#sessions
     let hasMoved = changes.length > 0
-    this.sessions = this.sessions.filter(session => {
+    this.#sessions = this.#sessions.filter(session => {
       if (contains(session, session.active, ranges)) return true
       // Text that is typed elsewhere ends a snippet, but the caret can go to its other stops.
       if (changes.length) return false
@@ -336,11 +331,11 @@ export class Snippets {
         }
       return false
     })
-    if (hasMoved || this.sessions.length < length) this.show()
+    if (hasMoved || this.#sessions.length < length) this.#show()
   }
 
   choose(direction: number) {
-    const session = this.sessions.at(-1)
+    const session = this.#sessions.at(-1)
     const items = session?.choices?.[session.active]
     if (!session || !items) return false
     const { model } = this.view
@@ -354,13 +349,13 @@ export class Snippets {
     model.select(selectionAt(session, session.active))
     return true
   }
-  private show(): void {
-    this.picker?.hide()
-    const session = this.sessions.at(-1)
-    if (!session) return this.fields.clear()
+  #show(): void {
+    this.#picker?.hide()
+    const session = this.#sessions.at(-1)
+    if (!session) return this.#fields.clear()
     const items = session.choices?.[session.active]
     if (items) {
-      const picker = (this.picker ??= new Popup(this.view))
+      const picker = (this.#picker ??= new Popup(this.view))
       const select = document.createElement('select')
       select.setAttribute('aria-label', 'Snippet choice')
       select.style.cssText = 'font:inherit;background:inherit;color:inherit;padding:5px'
@@ -372,9 +367,7 @@ export class Snippets {
         this.choose(select.selectedIndex - index)
         this.view.focus()
       }
-      picker.element.classList.add('salp-popup-text')
-      picker.element.replaceChildren(select)
-      picker.show(anchor, false)
+      picker.explain(anchor, false, select)
     }
     // Empty stops and the last one are not visible.
     const shown = session.from
@@ -384,7 +377,7 @@ export class Snippets {
           session.from[field]! < session.to[field]! && session.stop[field]! < session.stops - 1
       )
       .sort((a, b) => session.from[a]! - session.from[b]!)
-    this.fields.set(
+    this.#fields.set(
       shown.map(field => session.from[field]!),
       shown.map(field => session.to[field]!),
       shown.map(field =>

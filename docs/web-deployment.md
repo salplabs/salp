@@ -14,7 +14,7 @@ The site includes the docs, guides, blog and Overbite demo. The phone host serve
 
 ## Prepare
 
-Follow the [development setup](../CONTRIBUTING.md) for Node, pnpm and Rust. Run commands from the repository root in a trusted checkout. The builds above work without Cloudflare credentials. Check the [Workers asset limits](https://developers.cloudflare.com/workers/platform/limits/) when the IDE's WebAssembly modules grow.
+Follow the [development setup](../CONTRIBUTING.md) for Node, pnpm and Rust. Run commands from the repository root in a trusted checkout. The builds above work without Cloudflare credentials. Cloudflare [limits each static asset to 25 MiB](https://developers.cloudflare.com/workers/platform/limits/#static-assets) before HTTP compression. The IDE web build checks the files in its output directory. It emits the workspace engine as a single `.wasm.gz` file. Serve it as an ordinary binary asset without adding a `Content-Encoding: gzip` header for the stored bytes. The browser streams the file through `DecompressionStream` into the WebAssembly compiler and stores only the compressed file for offline use. Desktop and npm builds keep the raw module.
 
 Sign in locally and pin the account ID from the Cloudflare dashboard in your shell. Keep credentials out of the repository.
 

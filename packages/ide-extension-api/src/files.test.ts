@@ -19,6 +19,8 @@ function files(): ProjectFileHost & { stored: Map<string, Uint8Array> } {
   const stored = new Map<string, Uint8Array>()
   return {
     stored,
+    icon: () => ({ icon: 'i-lucide-file' }),
+    editText: vi.fn(async () => true),
     read: vi.fn(async (path: string) => stored.get(path) ?? null),
     write: vi.fn(async files => {
       for (const file of files)
@@ -133,12 +135,7 @@ describe('file contributions', () => {
     await project.remove('RP/a.json')
     expect(await project.exists('RP/a.json')).toBe(false)
 
-    // Text edits go to the host's one-step edit, when it has one.
     const change = (current: string | null) => `${current ?? ''}x`
-    await expect(project.editText('RP/a.txt', change)).rejects.toThrow(
-      'Editing project files is unavailable'
-    )
-    port.editText = vi.fn(async () => true)
     expect(await project.editText('RP/a.txt', change)).toBe(true)
     expect(port.editText).toHaveBeenCalledWith('RP/a.txt', change, expect.any(AbortSignal))
   })

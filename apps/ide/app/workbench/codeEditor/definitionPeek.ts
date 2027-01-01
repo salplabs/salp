@@ -1,10 +1,12 @@
 import { isProjectTypesPath } from '@salplabs/ide-runtime/protocol'
 import { mapPosition, Text, type EditorDocument, type Language } from '@salplabs/pegea'
+import { InlinePanel, PANEL_HEIGHT, panelButton } from '@salplabs/pegea/extensions/inlinePanel'
 import { peek, type PeekLease } from '@salplabs/pegea/extensions/peek'
 import { offsetOf, positionOf } from '@salplabs/pegea-lsp'
-import { announce, hintRef } from '@salplabs/ui'
+import { announce, hintRef, iconSvg } from '@salplabs/ui'
 import { createRoot } from '@solidjs/signals'
 import type { Location, Position } from 'vscode-languageserver-protocol'
+import { showError, showMessage } from '~/utils/showMessage'
 import { editorLanguages } from '../../extensions/languages'
 import type { IdeLanguageClient } from '../lsp/ideLanguageClient'
 import { isReadonlyResourcePath } from '../resources/resourceAccess'
@@ -13,8 +15,6 @@ import { languageFromPath } from './editorLanguage'
 import { codeLanguage } from './languages'
 
 const MOST_LINES = 7
-const HEADER_HEIGHT = 32
-const BORDERS = 2
 
 /** The file of a definition, with the text that the peek shows. */
 interface Source {
@@ -113,8 +113,10 @@ class Places {
 /** The panel around the matches. It stays where it is while they take turns in it. */
 class DefinitionPeek {
   private readonly places: Places
-  private readonly panel = document.createElement('section')
+  private readonly panel = new InlinePanel()
   private readonly label = document.createElement('span')
+  private readonly folder = document.createElement('span')
+  private readonly file = document.createElement('span')
   private readonly counter = document.createElement('span')
   private readonly mostLines: number
   private removeHints?: () => void
@@ -149,8 +151,10 @@ class DefinitionPeek {
     for (let tried = 0; !this.shown && tried < this.places.length; tried++)
       await this.show(this.wrap(first + tried), !tried)
     if (!this.shown || this.signal.aborted) return false
-    const height = this.shown.count * view.lineHeight + HEADER_HEIGHT + BORDERS
-    const block = view.addBlocks([{ line, isAbove: false, height, render: () => this.panel }])[0]!
+    const height = this.shown.count * view.lineHeight + PANEL_HEIGHT
+    const block = view.addBlocks([
+      { line, isAbove: false, height, render: () => this.panel.element }
+    ])[0]!
     this.signal.addEventListener('abort', () => block.remove(), { once: true })
     const top = view.layout.topOf(line) - view.scrollTop
     if (top < 0 || top + view.lineHeight + height > view.height)
@@ -164,7 +168,7 @@ class DefinitionPeek {
     this.shown?.preview.close()
     this.places.dispose()
     this.removeHints?.()
-    this.panel.remove()
+    this.panel.element.remove()
   }
 
   private close(): void {
@@ -212,8 +216,8 @@ class DefinitionPeek {
     this.isLoading = false
     if (source) this.replace(index, source)
     else if (!reportsFailure) return
-    else if (failure) editor.panels.showError(failure, 'Could not load the definition')
-    else editor.panels.showMessage('Could not load the definition.', 'error')
+    else if (failure) showError('code', 'Could not load the definition', failure)
+    else showMessage('code', 'Could not load the definition', 'error')
   }
 
   private replace(index: number, source: Source): void {
@@ -221,8 +225,9 @@ class DefinitionPeek {
     const { uri, path, text, language, isReadonly } = source
     places.follow(uri)
     const count = this.hasSeveral ? mostLines : Math.min(mostLines, text.lines)
-    const target = Math.min(places.positionOf(index).line, text.lines - 1)
-    const first = Math.max(0, Math.min(target - Math.floor(count / 3), text.lines - count))
+    const target = offsetOf(text, places.positionOf(index))
+    const line = text.lineAt(target)
+    const first = Math.max(0, Math.min(line - Math.floor(count / 3), text.lines - count))
     const preview = peek(
       this.editor.view,
       text,
@@ -236,7 +241,7 @@ class DefinitionPeek {
       }
     )
     this.shown = { index, path, isReadonly, count, preview }
-    this.panel.append(preview.element)
+    this.panel.card.append(preview.element)
     if (previous) {
       // The keyboard goes first. Otherwise closing would give it back to the editor.
       if (previous.preview.element.contains(document.activeElement))
@@ -253,14 +258,14 @@ class DefinitionPeek {
     try {
       const lease = await acquireSource(editor, client, source, signal)
       if (lease === 'changed') {
-        editor.panels.showMessage('The file changed. Find the definition again.')
+        showMessage('code', 'The file changed', 'info', 'Find the definition again.')
         editor.commands.closeDefinition()
         return null
       }
       if (lease && !signal.aborted) this.places.follow(source.uri, lease.document)
       return lease
     } catch (error) {
-      if (!signal.aborted) editor.panels.showError(error, 'Could not edit the definition')
+      if (!signal.aborted) showError('code', 'Could not edit the definition', error)
       return null
     }
   }
@@ -271,48 +276,50 @@ class DefinitionPeek {
     if (!this.shown) return
     const { index, path, isReadonly } = this.shown
     const { line, character } = this.places.positionOf(index)
-    this.label.textContent = `${path}:${line + 1}:${character + 1}${isReadonly ? ' · Read only' : ''}`
+    const folderEnd = Math.max(0, path.lastIndexOf('/'))
+    this.folder.textContent = path.slice(0, folderEnd)
+    this.file.textContent = `${path.slice(folderEnd)}:${line + 1}:${character + 1}${isReadonly ? ' · Read only' : ''}`
     this.counter.textContent = `${index + 1} of ${this.places.length}`
   }
 
   private build(): void {
-    const { panel, label } = this
-    panel.className = 'border-y border-[var(--salp-accent)] bg-[var(--salp-surface)]'
-    const header = document.createElement('div')
-    header.className =
-      'flex h-8 items-center gap-2 bg-[var(--salp-surface-elevated)] text-[var(--salp-text-highlighted)] px-2 font-sans text-xs'
-    label.className = 'min-w-0 flex-1 truncate'
-    header.append(label)
-    if (this.hasSeveral) this.addStepper(header)
-    const open = button('Open in tab', () => {
-      const { index, path } = this.shown!
-      this.editor.commands.closeDefinition()
-      void this.client.project.openLocation(path, this.places.positionOf(index), true)
-    })
-    header.append(
-      open,
-      iconButton('×', 'Close definition', () => this.close())
+    const { label, folder, file } = this
+    const { element, header, actions } = this.panel
+    // A path that is too long loses the end of its folder, never the name of the file.
+    label.className = 'flex min-w-0 flex-1'
+    folder.className = 'truncate'
+    file.className = 'max-w-full shrink-0 truncate'
+    label.append(folder, file)
+    header.prepend(label)
+    if (this.hasSeveral) this.addStepper()
+    actions.append(
+      panelButton('Open in tab', '', () => {
+        const { index, path } = this.shown!
+        this.editor.commands.closeDefinition()
+        void this.client.project.openLocation(path, this.places.positionOf(index), true)
+      }),
+      panelButton(iconSvg('x')!, 'Close definition', () => this.close())
     )
-    panel.append(header)
-    panel.onkeydown = event => {
+    element.onkeydown = event => {
       event.stopPropagation()
       if (event.key === 'Escape' && !event.isComposing) {
         event.preventDefault()
         this.close()
       }
     }
-    panel.onmousedown = panel.onpointerdown = (event: Event) => event.stopPropagation()
+    element.onmousedown = element.onpointerdown = (event: Event) => event.stopPropagation()
   }
 
   /** Everything whose width changes is left of the buttons, so they stay under the pointer. */
-  private addStepper(header: HTMLElement): void {
+  private addStepper(): void {
     this.counter.className = 'shrink-0 tabular-nums text-[var(--salp-text-muted)]'
-    const previous = iconButton('‹', 'Previous definition', () => this.step(-1))
-    const next = iconButton('›', 'Next definition', () => this.step(1))
+    // Their hints have the keys as well, so they need no title.
+    const previous = panelButton(iconSvg('chevron-left')!, '', () => this.step(-1))
+    const next = panelButton(iconSvg('chevron-right')!, '', () => this.step(1))
+    previous.setAttribute('aria-label', 'Previous definition')
+    next.setAttribute('aria-label', 'Next definition')
     previous.setAttribute('aria-keyshortcuts', 'Shift+F12')
     next.setAttribute('aria-keyshortcuts', 'F12')
-    // A click leaves the keyboard in the code. Safari would take it away from the whole panel.
-    previous.onmousedown = next.onmousedown = event => event.preventDefault()
     this.removeHints = createRoot(dispose => {
       hintRef({ content: 'Previous definition', shortcuts: ['Shift', 'F12'], described: true })(
         previous
@@ -320,9 +327,11 @@ class DefinitionPeek {
       hintRef({ content: 'Next definition', shortcuts: ['F12'], described: true })(next)
       return dispose
     })
-    header.append(this.counter, previous, next)
+    const { element, header, actions } = this.panel
+    header.insertBefore(this.counter, actions)
+    actions.append(previous, next)
     // The code keeps its keys to itself, so this has to come before it.
-    this.panel.addEventListener(
+    element.addEventListener(
       'keydown',
       event => {
         const { key, shiftKey, altKey, ctrlKey, metaKey, isComposing, repeat } = event
@@ -335,23 +344,6 @@ class DefinitionPeek {
       { capture: true }
     )
   }
-}
-
-function button(text: string, run: () => void): HTMLButtonElement {
-  const element = document.createElement('button')
-  element.type = 'button'
-  element.className =
-    'shrink-0 cursor-pointer rounded-md px-2 py-1 outline-none hover:bg-[var(--salp-state-hover)] focus-visible:bg-[var(--salp-state-focus)]'
-  element.textContent = text
-  element.onclick = run
-  return element
-}
-
-function iconButton(icon: string, name: string, run: () => void): HTMLButtonElement {
-  const element = button(icon, run)
-  element.classList.add('text-lg', 'leading-none')
-  element.setAttribute('aria-label', name)
-  return element
 }
 
 // Files

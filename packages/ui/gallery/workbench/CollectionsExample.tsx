@@ -5,7 +5,7 @@ import {
   FileView,
   HighlightText,
   MinecraftText,
-  SidebarEmptyState,
+  Empty,
   SidebarFilterInput,
   SidebarMediaRow,
   SortableItem,
@@ -51,7 +51,7 @@ export function CollectionsExample() {
           <div class="space-y-px">
             <For
               each={worlds()}
-              fallback={<SidebarEmptyState icon="search-x" title="No matching worlds" />}
+              fallback={<Empty variant="sidebar" icon="search-x" title="No matching worlds" />}
             >
               {world => (
                 <div class="h-11">

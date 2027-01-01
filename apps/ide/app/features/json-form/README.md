@@ -4,15 +4,16 @@ A form for any JSON file: the **Visual Editor** tab (`json-form`), the form next
 
 Rows, controls and edits are in [`@salplabs/editor-json-form`](../../../../../packages/editor-json-form/README.md). This folder connects them to the IDE.
 
-| File                 | What it does                                                                   |
-| -------------------- | ------------------------------------------------------------------------------ |
-| `jsonForm.ts`        | A form with everything the IDE adds: schemas, code fields, menus, shortcuts    |
-| `jsonPane.ts`        | A Visual Editor tab: the form of a file and what the bars around it show       |
-| `keptPane.ts`        | Keeps the forms of tabs that were just hidden, to show them again at once      |
-| `formSchemas.ts`     | Asks the language server about the groups on the screen, and collects problems |
-| `formCode.ts`        | Molang and commands, in the text editor of the IDE within a row                |
-| `transformerFile.ts` | The transformers in the comment at the top of a file                           |
-| `localText.ts`       | A text for forms whose value isn't a file of its own                           |
+| File                 | What it does                                                                       |
+| -------------------- | ---------------------------------------------------------------------------------- |
+| `jsonForm.ts`        | A form with everything the IDE adds: schemas, code fields, menus, shortcuts        |
+| `jsonPane.ts`        | A Visual Editor tab: the form of a file and what the bars around it show           |
+| `keptPane.ts`        | Keeps the forms of tabs that were just hidden, to show them again at once          |
+| `formSchemas.ts`     | Asks the language server about the groups on the screen, and collects problems     |
+| `formCode.ts`        | Molang and commands, in the text editor of the IDE within a row                    |
+| `transformerFile.ts` | The transformers in the comment at the top of a file                               |
+| `buildSettings.ts`   | What the build settings show of those statements, and how each choice changes them |
+| `localText.ts`       | A text for forms whose value isn't a file of its own                               |
 
 The Solid components in `solid/features/json-form` are the bars around a form. `JsonFormSurface` puts one on the page. `JsonValueForm` is a form for a single value.
 
@@ -25,6 +26,8 @@ The Solid components in `solid/features/json-form` are the bars around a form. `
 - **Search** also finds settings that the file doesn't have yet, to add them.
 - **Phones** show one group per page, with everything important at the bottom. Swipe a setting to the left to remove it, swipe to the right to go back, and hold it for its menu. JSON files open here by default on phones; the setting for default editors changes that.
 - **Going to the text editor** ends up at the active setting, or at the syntax error if there is one.
+
+- **Build settings** in the bar of the tab hold what a build does with the file: files to combine, leaving it out, debug messages and the steps of extensions. They are the transformers at the top of the file, so the form shows only the other notes in that comment.
 
 ## Schemas and problems
 

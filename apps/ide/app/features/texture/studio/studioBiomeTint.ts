@@ -7,7 +7,7 @@ import {
   type BiomeTintColor,
   type BiomeTintLayerSelection
 } from '~/features/biome/model/biomeTint'
-import { textureCreateTargetForPath } from '~/shared/assets/textureCreation'
+import { textureCreateTargetForPath } from '~/shared/assets/textureCreateTarget'
 import { isTgaPath } from '~/shared/image/imageCodec'
 import type { ImageEditContext } from '~/shared/preview/previewContext'
 

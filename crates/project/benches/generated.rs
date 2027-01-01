@@ -112,8 +112,8 @@ fn benches(c: &mut Criterion) {
         let (_, mut session) = start(source(), BuildMode::Debug);
         let store = salp_source::ArtifactStore::new();
         let config_source: Arc<str> = CONFIG.into();
-        session.share_artifacts(Arc::clone(&store));
-        let mut previous: std::collections::HashMap<String, Arc<str>> = Default::default();
+        let mut previous: std::collections::HashMap<String, salp_revision::Revision> =
+            Default::default();
         let mut kept = (0usize, 0usize);
         let mut changed = 0u64;
         b.iter(|| {
@@ -129,7 +129,7 @@ fn benches(c: &mut Criterion) {
                     .unwrap();
                 session.prepare_build(&pipeline).await.unwrap();
             });
-            let (outputs, documents) = session.effective_outputs(false);
+            let outputs = session.effective_outputs(false);
             // Outputs the index gets back as the same allocation, which it
             // adopts without comparing or parsing text.
             kept.0 += outputs
@@ -137,13 +137,13 @@ fn benches(c: &mut Criterion) {
                 .filter(|output| {
                     previous
                         .get(&output.path)
-                        .is_some_and(|text| Arc::ptr_eq(text, &output.text))
+                        .is_some_and(|text| text.same(&output.text))
                 })
                 .count();
-            kept.1 += outputs.len();
+            kept.1 += outputs.iter().count();
             previous = outputs
                 .iter()
-                .map(|output| (output.path.clone(), Arc::clone(&output.text)))
+                .map(|output| (output.path.clone(), output.text.clone()))
                 .collect();
             store.publish_outputs(
                 ticket,
@@ -152,7 +152,6 @@ fn benches(c: &mut Criterion) {
                     editor: Some("bench".into()),
                 },
                 outputs,
-                &documents,
             );
             session.discard_prepared_build();
         });

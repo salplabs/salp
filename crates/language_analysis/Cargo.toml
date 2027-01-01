@@ -7,6 +7,7 @@ license.workspace = true
 description = "Shared command and translation syntax analysis"
 
 [dependencies]
+salp_revision.workspace = true
 salp_syntax.workspace = true
 memchr.workspace = true
 salp_fs.workspace = true

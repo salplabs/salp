@@ -1,11 +1,15 @@
 //! LSP protocol adapter over the shared `salp_analysis` engine.
 mod background_wake;
 mod capabilities;
+#[cfg(test)]
+mod change_batch_tests;
 mod completion;
 #[cfg(test)]
 mod diagnostic_probe;
 mod diagnostics;
 mod dispatcher;
+mod editor;
+pub use editor::{EditorMessage, EditorReply};
 mod handlers;
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 mod native_workspace;
@@ -19,8 +23,7 @@ mod tests;
 mod transport;
 pub use background_wake::{timer_slice, BackgroundWake, WakeCursor};
 pub use dispatcher::{
-    escape_non_ascii_uri, Dispatcher, IndexingProgress, BUILT_NOTIFICATION,
-    EXTENSION_PROGRESS_TOKEN, INDEXING_PROGRESS_TOKEN, LANGUAGES_NOTIFICATION,
+    escape_non_ascii_uri, Dispatcher, IndexingProgress, BUILT_NOTIFICATION, LANGUAGES_NOTIFICATION,
 };
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 pub use native_workspace::{load_watched_file_batch, NativeWorkspace};
@@ -33,4 +36,4 @@ pub use salp_analysis::{
 };
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 pub use transport::run_stdio;
-pub use transport::{read_message, write_encoded, write_message, ServerError};
+pub use transport::{read_message, write_message, ServerError};

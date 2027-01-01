@@ -60,7 +60,7 @@ fn collect_files(
         };
         files.push(BedrockProjectFile {
             path: salp_fs::normalize_slashes(&path.strip_prefix(root)?.to_string_lossy()),
-            source,
+            source: source.into(),
         });
     }
     Ok(())

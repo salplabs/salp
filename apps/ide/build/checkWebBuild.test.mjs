@@ -58,7 +58,7 @@ function fixture() {
 
 test('reads hashed shared entry keys from HTML and follows asynchronous Solid bootstrap imports', () => {
   const result = checkIdeStartup(fixture())
-  assert.equal(result.studios.length, 8)
+  assert.equal(result.studios.length, 9)
   assert.equal(result.reachable.has('_compose-hash.js'), true)
   assert.equal(result.reachable.has('solid/shell/mountShell.tsx'), true)
   assert.equal(result.reachable.has('solid/extensions/createUiExtensions.ts'), true)

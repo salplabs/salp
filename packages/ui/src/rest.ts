@@ -1,4 +1,4 @@
-import { $PROXY, omit, untrack } from 'solid-js'
+import { $PROXY, untrack } from 'solid-js'
 import { spread } from '@solidjs/web'
 
 /**
@@ -14,16 +14,10 @@ export function applyRest<T extends object>(
   props: T,
   own: Readonly<Record<string, true>>
 ) {
-  // The keys of merged properties can change, so those keep the spread.
-  if (untrack(() => $PROXY in props)) {
-    spread(element, omit(props, ...(Object.keys(own) as (keyof T)[])), true)
-    return
-  }
-  let rest: Record<string, unknown> | undefined
-  for (const key of Object.keys(props))
-    if (!own[key])
-      Object.defineProperty((rest ??= {}), key, Object.getOwnPropertyDescriptor(props, key)!)
-  if (rest) spread(element, rest, true)
+  const isOwn = (key: string) => own[key] === true
+  // The keys of merged properties can change, so those are spread in any case.
+  if (untrack(() => $PROXY in props) || Object.keys(props).some(key => !isOwn(key)))
+    spread(element, props, true, isOwn)
 }
 
 /** The names of a component's own properties, for `applyRest`. */

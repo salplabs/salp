@@ -84,7 +84,9 @@ pub const NATIVE_CLOSE_REQUESTED_EVENT: &str = "salp:close-requested";
 // versions of the manifests, and `forDevice` replaces the export `identity`.
 // Version 73 adds local CI runs to the lint domain.
 // Version 74 binds debugger and Performance rejoin requests to a specific offer.
-pub const PROTOCOL_VERSION: u32 = 74;
+// Version 75 adds binary edits and semantic range replies to language batches.
+// Version 76 drops string-only editor options and the handover update prompt.
+pub const PROTOCOL_VERSION: u32 = 76;
 
 macro_rules! wire_enum {
     ($(#[$attribute:meta])* pub enum $name:ident { $($(#[$variant_attribute:meta])* $variant:ident),* $(,)? }) => {
@@ -102,7 +104,7 @@ mod world_requests;
 pub use world_requests::*;
 mod world;
 pub use salp_editor_types::{
-    is_image_extension, JsonEditorDiagnostic, JsonEditorModel, SchemaReferencePlace,
+    editor_wire, is_image_extension, JsonEditorDiagnostic, JsonEditorModel, SchemaReferencePlace,
     IMAGE_EXTENSIONS,
 };
 pub use world::*;
@@ -188,7 +190,6 @@ pub struct IdeProjectConfigSnapshot {
     pub indent_spaces: Option<u8>,
     /// Built-in and configured build profiles, resolved; none while `config.json`
     /// is mid-edit.
-    #[serde(default)]
     pub profiles: Vec<ProfileSummary>,
 }
 
@@ -212,10 +213,8 @@ pub struct ProfileSummary {
     pub extends: Option<String>,
     /// What exports with this profile make, in order; unset fields use the
     /// defaults. A single export makes the first.
-    #[serde(default)]
     pub exports: Vec<ProfileExportSummary>,
     /// The Dedicated Server this profile pins, if any.
-    #[serde(default)]
     pub server: ProfileServerSummary,
     /// Template for the folder packs get in destinations.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -226,7 +225,6 @@ pub struct ProfileSummary {
     #[cfg_attr(feature = "typescript", ts(optional))]
     pub pack_folders: Option<Vec<PackFolderSummary>>,
     /// Recoverable warnings fail builds.
-    #[serde(default)]
     pub strict: bool,
     /// The export channel of its exports, unless one chooses its own. Without
     /// one, packs keep the UUIDs and versions of their manifests.
@@ -509,7 +507,6 @@ pub struct DeviceLinkStatus {
     #[cfg_attr(feature = "typescript", ts(optional))]
     pub export: Option<DeviceExport>,
     /// A device asked for the latest build and waits for its export.
-    #[serde(default)]
     pub requested: bool,
 }
 
@@ -1276,7 +1273,7 @@ mod tests {
         let wire = serde_json::to_value(&response).unwrap();
         assert_eq!(wire["response"]["paths"][0], "BP/a.json");
         let bytes = serde_json::to_value(Response::Fs(FsResponse::Bytes {
-            contents: Blob(vec![0]),
+            contents: Blob::from(vec![0]),
         }))
         .unwrap();
         assert_eq!(bytes["response"]["contents"], "AA==");
@@ -1318,13 +1315,13 @@ mod tests {
         let request = Request::Fs(FsRequest::WriteBytes(ProjectBytesWriteRequest {
             root_path: "/p".into(),
             path: "a.png".into(),
-            contents: Blob(vec![1, 2, 3]),
+            contents: Blob::from(vec![1, 2, 3]),
         }));
         let decoded = Request::decode_served::<FsOnly>(&frame::encode(&request).unwrap());
         let Request::Fs(FsRequest::WriteBytes(body)) = decoded.unwrap().unwrap() else {
             panic!("expected a byte write");
         };
-        assert_eq!(body.contents, Blob(vec![1, 2, 3]));
+        assert_eq!(body.contents, Blob::from(vec![1, 2, 3]));
 
         // The tag may follow its body, and unknown keys are ignored.
         let body = r#""request":{"type":"readText","rootPath":"/p","path":"a"}"#;
@@ -1375,7 +1372,7 @@ mod tests {
     #[test]
     fn served_responses_encode_as_the_derived_envelope_does() {
         let response = Response::Fs(FsResponse::Bytes {
-            contents: Blob(vec![4, 5]),
+            contents: Blob::from(vec![4, 5]),
         });
         assert_eq!(
             response.encode_served::<FsOnly>().unwrap(),
@@ -1753,12 +1750,11 @@ mod world_label_tests {
     }
 
     #[test]
-    fn generator_parser_and_serialization_share_host_labels() {
+    fn generator_labels_round_trip() {
         for (label, generator) in [
             ("void", WorldGenerator::Void),
             ("superflat", WorldGenerator::Superflat),
         ] {
-            assert_eq!(WorldGenerator::parse(label), Some(generator));
             assert_eq!(
                 serde_json::to_value(generator).unwrap(),
                 serde_json::json!(label)
@@ -1768,7 +1764,6 @@ mod world_label_tests {
                 generator
             );
         }
-        assert_eq!(WorldGenerator::parse("flat"), None);
     }
 }
 
@@ -1777,10 +1772,12 @@ mod world_catalog_transport_tests {
     use super::*;
 
     #[test]
-    fn block_texture_null_and_face_defaults_preserve_wire_contract() {
+    fn blocks_preserve_null_textures_and_empty_faces() {
         let block: WorldBlockDefinition = serde_json::from_value(serde_json::json!({
-            "identifier": "minecraft:stone", "texture": null, "source": "vanilla", "supported": false,
-        })).unwrap();
+            "identifier": "minecraft:stone", "texture": null, "faceTextures": {},
+            "source": "vanilla", "supported": false,
+        }))
+        .unwrap();
         assert!(block.face_textures.is_empty());
         let value = serde_json::to_value(block).unwrap();
         assert!(value.get("texture").unwrap().is_null());

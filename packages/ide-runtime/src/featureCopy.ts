@@ -26,9 +26,13 @@ import {
 } from '@salplabs/json-source'
 import { mapConcurrent } from '@salplabs/task-queue'
 import { langValues } from './langFile'
-import { isProjectPathEqualOrUnder, joinProjectPath, normalizeProjectPath } from './paths'
+import {
+  isProjectPathEqualOrUnder,
+  isTextFilePath,
+  joinProjectPath,
+  normalizeProjectPath
+} from './paths'
 
-const TEXT_FILE = /\.(?:json|jsonc|lang|mcfunction|txt|js|material|fragment|vertex)$/i
 /** Independent files read at once while copying. */
 const CONCURRENT_READS = 8
 const REFERENCE_PREFIXES = [
@@ -37,11 +41,6 @@ const REFERENCE_PREFIXES = [
   'animation.',
   'geometry.'
 ]
-
-/** Pack files read and written as text rather than bytes. */
-export function isTextFilePath(path: string): boolean {
-  return TEXT_FILE.test(path)
-}
 
 /** Where a copied feature's files come from: vanilla packs or the project. */
 export type FeatureCopySource = {
@@ -156,7 +155,7 @@ export function projectFeatureSource(
  * so comments, formatting and member order stay as written. Null for a text
  * that is not JSON.
  */
-export function rewriteJsoncStrings(
+function rewriteJsoncStrings(
   file: Jsonc,
   rewrite: (value: string) => string,
   /** Pointers whose keys and values, and everything inside them, stay as written. */
@@ -356,6 +355,9 @@ export async function copyFeature(
     for (const id of member.identifiers) renames.set(id, identifier(id))
   }
   const rename = (value: string) => renames.get(value) ?? value
+  // A model that inherits is written `name:parent`.
+  const renameInModel = (value: string) =>
+    renames.get(value) ?? value.split(':').map(rename).join(':')
 
   // Shared records. A key names the same thing in every shared file (a
   // block's texture key is both a terrain and a flipbook key), so a key gets
@@ -528,7 +530,7 @@ export async function copyFeature(
       const keep = edited.keep ?? []
       const rewritten = rewriteJsoncStrings(
         edited.text === original ? read : new Jsonc(edited.text),
-        rename,
+        member.kind === 'geometry' ? renameInModel : rename,
         keep
       )
       if (rewritten === null) throw new Error(`${member.path} could not be read as JSON.`)

@@ -5,12 +5,14 @@ import {
 import { browserStorage, readStored, type PersistentStorage } from '../../utils/persistentStorage'
 import { createPersistentRecordCache } from '../../utils/persistentRecordCache'
 import { normalizeDocumentPath } from '../editor/documentIdentity'
+import type { EditorSession } from '../editor/editorDefinitions'
 
 export const EDITOR_PANEL_CACHE_CAPACITY_KEY = 'salp-ide-editor-panel-cache-capacity'
 export const DEFAULT_EDITOR_PANEL_CACHE_CAPACITY = 256
 const STORAGE_KEY = 'salp.editorPanelLayouts.v1'
 type EditorPanelCacheKey = { workspace: string; editor: string; resource: string }
-export type EditorPanelCachePort = {
+/** Where the panels of an editor are remembered. */
+export type EditorPanelMemory = {
   load(): Partial<EditorPanelLayoutState> | null
   save(state: EditorPanelLayoutState): void
 }
@@ -94,21 +96,38 @@ export function editorPanelLayoutCache() {
   return (shared ??= createEditorPanelLayoutCache())
 }
 
-/** A tab slot never identifies a persisted file layout. */
-export function editorPanelCacheForSession(session: {
-  readonly workspaceKey?: string
-  readonly tab: { readonly kind: string; readonly path: string }
-}): EditorPanelCachePort | undefined {
-  if (!session.workspaceKey) return undefined
-  const key = () => ({
-    workspace: session.workspaceKey!,
-    editor: session.tab.kind,
-    resource: normalizeDocumentPath(session.tab.path)
-  })
-  return {
-    load: () => editorPanelLayoutCache().load(key()),
-    save: state => editorPanelLayoutCache().save(key(), state)
+/** As its tab left them, which is in the view state; a new tab opens them as the last one of its file did. */
+export function rememberEditorPanels(
+  session: Pick<EditorSession, 'viewState' | 'snapshotViewState' | 'updateViewState'> & {
+    readonly workspaceKey?: string
+    readonly tab: { readonly kind: string; readonly path: string }
   }
+): EditorPanelMemory {
+  const key = () =>
+    session.workspaceKey && {
+      workspace: session.workspaceKey,
+      editor: session.tab.kind,
+      resource: normalizeDocumentPath(session.tab.path)
+    }
+  return {
+    load() {
+      const own = editorPanelsOf(session.snapshotViewState?.() ?? session.viewState)
+      const file = key()
+      return own ?? (file ? editorPanelLayoutCache().load(file) : null)
+    },
+    save(state) {
+      session.updateViewState?.(draft => {
+        draft.panels = state
+      })
+      const file = key()
+      if (file) editorPanelLayoutCache().save(file, state)
+    }
+  }
+}
+
+/** The panels in the view state of a tab, for toggles that show before its editor does. */
+export function editorPanelsOf(viewState: Readonly<Record<string, unknown>> | null | undefined) {
+  return viewState?.panels as EditorPanelLayoutState | undefined
 }
 
 const looseWorkspaces = new WeakMap<object, string>()

@@ -43,7 +43,7 @@ function clone<T>(value: T): T {
   return value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T)
 }
 
-export function emptyValueForType(
+function emptyValueForType(
   type: FormJsonType | string | null | undefined,
   schema?: FormSchema
 ): unknown {
@@ -105,9 +105,21 @@ function newestVersion(values: readonly unknown[]): string | undefined {
 }
 
 /**
+ * Whether `value` is a filled list of names or objects. Its items are picked one
+ * by one; numbers in a list are the parts of one value, such as a color.
+ */
+function listsChoices(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.some(item => typeof item === 'string' || jsonValueType(item) === 'object')
+  )
+}
+
+/**
  * The value a newly enabled property starts with, in precedence order:
  * default, first snippet, first known value, then an empty value of its type.
- * A `null` default is skipped when the schema accepts non-null values.
+ * A `null` default is skipped when the schema accepts non-null values, and a
+ * list of names or objects starts empty.
  */
 export function starterValue(
   schema: FormSchema | null,
@@ -120,15 +132,22 @@ export function starterValue(
       ...schema.snippets,
       ...schema.options.map(option => option.value)
     ].find(
-      candidate => candidate !== undefined && typeAccepts(preferredType, jsonValueType(candidate))
+      candidate =>
+        candidate !== undefined &&
+        !listsChoices(candidate) &&
+        typeAccepts(preferredType, jsonValueType(candidate))
     )
     return typed !== undefined ? clone(typed) : emptyValueForType(preferredType, schema)
   }
   const types = schemaValueTypes(schema)
   const hasNonNullType = types.some(type => type !== 'null')
-  if (schema.default !== undefined && !(schema.default === null && hasNonNullType))
+  if (
+    schema.default !== undefined &&
+    !(schema.default === null && hasNonNullType) &&
+    !listsChoices(schema.default)
+  )
     return clone(schema.default)
-  if (schema.snippets.length) return clone(schema.snippets[0])
+  if (schema.snippets.length && !listsChoices(schema.snippets[0])) return clone(schema.snippets[0])
   if (schema.options.length)
     return clone(
       newestVersion(schema.options.map(option => option.value)) ?? schema.options[0]!.value

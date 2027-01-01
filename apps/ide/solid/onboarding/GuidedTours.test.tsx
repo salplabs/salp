@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
-import type { GuidedTourId, TourEnvironment } from '~/shared/guidedTours'
+import type { GuidedTourId } from '~/shared/guidedTours'
+import type { TourEnvironment } from '~/shared/guidedTourSteps'
 import { GuidedTours, tourTextRuns } from './GuidedTours'
 
 const environment: TourEnvironment = {

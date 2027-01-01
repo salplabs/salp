@@ -1,3 +1,5 @@
+import { ReportedSaveError } from '~/utils/reportSave'
+import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import { whenSettled } from '~/runtime/settled'
 import {
   Context,
@@ -160,10 +162,7 @@ export function useSalpEditorWorkspace(
     const authoredProject = captured.projectResourceServices?.authoredProject
     if (authoredProject) controller.bindAuthoredProject(authoredProject)
     const operation = controller.captureOperation(
-      () =>
-        docs === owner &&
-        props.projectResourceServices === captured.projectResourceServices &&
-        (!authoredProject || controller.ownsAuthoredProject(authoredProject))
+      () => docs === owner && (!authoredProject || controller.ownsAuthoredProject(authoredProject))
     )
     const ports = {
       importExternalFile: (path: string) =>
@@ -179,18 +178,18 @@ export function useSalpEditorWorkspace(
       subscribeProjectChanges: (listener: (path: string) => void) =>
         captured.projectResourceServices?.subscribeProjectChanges?.(listener) ?? (() => undefined),
       previewEdit: captured.projectResourceServices?.previewEdit,
-      publishOverlay: (path: string, source: string, dirty: boolean) => {
+      publishOverlay: (path: string, source: DraftSource, dirty: boolean) => {
         return publishSourceOverlay(owner, captured.publishOverlay, { path, source, dirty })
       },
       publishBinaryOverlay: (path: string, bytes: Uint8Array, dirty: boolean) =>
         captured.publishBinaryOverlay?.(path, bytes, dirty),
       saveText: async (path: string, source: string) => {
         const saved = await captured.saveText(path, source)
-        if (saved === false) throw new Error(`Could not save ${path}.`)
+        if (saved === false) throw new ReportedSaveError(`Could not save ${path}.`)
       },
       saveBytes: async (path: string, bytes: Uint8Array) => {
         const saved = await captured.saveBytes(path, bytes)
-        if (saved === false) throw new Error(`Could not save ${path}.`)
+        if (saved === false) throw new ReportedSaveError(`Could not save ${path}.`)
       },
       createText: async (path: string, source: string) => {
         const context = captured.projectResourceServices
@@ -324,8 +323,8 @@ export function useSalpEditorWorkspace(
       docs = replacement
       setBoundDocuments(replacement)
       if (retainingAuthoredProject) {
-        // Keep the facade captured by retained resources. Each request still
-        // snapshots one binding, so old completions cannot become current again.
+        // Keep the facade captured by retained resources. Newer services of the
+        // open project let running requests finish; a suspension retires them.
         serviceOwner.rebind(
           props.projectResourceServices === null ? null : nextPorts.ports,
           nextPorts.ownsProject
@@ -347,13 +346,13 @@ export function useSalpEditorWorkspace(
     }
   })
   // Presentation-provided service changes reconcile normally; canonical clear
-  // and project-selection commands use the explicit event path above.
+  // and project-selection commands use the explicit event path above. Not deferred:
+  // after a switch the project can arrive between this mount and the first run.
   createEffect(
     () => [props.documents, props.projectResourceServices] as const,
     () => {
       synchronizeActivation()
-    },
-    { defer: true }
+    }
   )
 
   // The runtime session fills these imperative group handles. Keep them non-reactive.
@@ -449,6 +448,14 @@ export function useSalpEditorWorkspace(
       docs.groupStore.getActiveTab(groupId) === tab
     )
   }
+  /** Whether a tab is open in a group, whether or not it shows. */
+  function isOpenTab(groupId: string, tab: IdeTab, expectedHost: TabHost): boolean {
+    return (
+      docs.tabHost === expectedHost &&
+      docs.groupStore.getTab(tab.id) === tab &&
+      !!docs.groupStore.getGroup(groupId)?.tabIds.includes(tab.id)
+    )
+  }
 
   function isSaving(documentId: string) {
     return docs.isSaving(documentId)
@@ -520,7 +527,7 @@ export function useSalpEditorWorkspace(
   async function publishSourceOverlay(
     owner: WorkspaceApi,
     publish: ProjectResourceServices['publishOverlay'],
-    payload: { path: string; source: string; dirty?: boolean }
+    payload: { path: string; source: DraftSource; dirty?: boolean }
   ) {
     const file = owner.getByPath(payload.path)
     if (file) {
@@ -532,7 +539,7 @@ export function useSalpEditorWorkspace(
       const overlayDirty = payload.dirty ?? true
       owner.openInBackground({
         path: payload.path,
-        content: payload.source,
+        content: payload.source.toString(),
         dirty: overlayDirty,
         preview: false
       })
@@ -1000,6 +1007,7 @@ export function useSalpEditorWorkspace(
     documentIds,
     canSplitGroup,
     isCurrentTab,
+    isOpenTab,
     currentTabs: () => docs.groupStore.listTabs(),
     currentGroup: (id: string) => docs.groupStore.getGroup(id),
     currentFocusedGroupId: () => docs.groupStore.getFocusedGroupId(),

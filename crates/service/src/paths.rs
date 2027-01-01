@@ -6,7 +6,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use salp_fs::normalize_slashes;
 use salp_protocol::{ErrorCode, HostError};
 
-pub fn normalize_relative(relative: &str) -> Result<Utf8PathBuf, HostError> {
+pub(crate) fn normalize_relative(relative: &str) -> Result<Utf8PathBuf, HostError> {
     let relative = normalize_slashes(relative);
     if salp_fs::has_root_or_prefix(Path::new(&relative)) {
         return Err(HostError::new(

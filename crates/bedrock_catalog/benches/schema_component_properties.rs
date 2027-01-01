@@ -1,9 +1,7 @@
 //! Isolate Bedrock entity component property-listing cost.
 //!
-//! Completing under `minecraft:entity` / `components` materializes hundreds of
-//! fat `BedrockSchemaProperty` records (AoS). Warm repeats find them as `Arc`s
-//! in their reference node's chunk; `properties_shared` returns those Arcs while
-//! `properties` still unwrap-clones for the owned API.
+//! `properties` builds hundreds of `BedrockSchemaProperty` records for editor
+//! forms; `property_matches` reads the menu the bundle holds for completion.
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
@@ -83,7 +81,7 @@ fn schema_component_properties(c: &mut Criterion) {
         "minecraft:behavior.nearest_attackable_target",
     ]);
 
-    // One-shot Instant before Criterion warms the shallow property records.
+    // One-shot Instant before Criterion warms the schema projections.
     let _ = measure_first_properties(&catalog, &components_path, &instance, "components");
     let _ = measure_first_properties(
         &catalog,
@@ -113,18 +111,18 @@ fn schema_component_properties(c: &mut Criterion) {
         })
     });
 
-    group.bench_function("properties_shared/components", |b| {
+    group.bench_function("property_matches/components", |b| {
         let schema = catalog
             .resolve_schema("entity", None)
             .expect("resolve entity schema");
         b.iter(|| {
             let properties = schema
-                .properties_shared(
+                .property_matches(
                     black_box(&components_path),
                     Some(black_box(&instance)),
-                    false,
+                    black_box(""),
                 )
-                .expect("list shared component properties");
+                .expect("match component properties");
             black_box(properties.len())
         })
     });
@@ -145,15 +143,15 @@ fn schema_component_properties(c: &mut Criterion) {
     );
 
     group.bench_function(
-        "properties_shared/minecraft:behavior.nearest_attackable_target",
+        "property_matches/minecraft:behavior.nearest_attackable_target",
         |b| {
             let schema = catalog
                 .resolve_schema("entity", None)
                 .expect("resolve entity schema");
             b.iter(|| {
                 let properties = schema
-                    .properties_shared(black_box(&nested_path), Some(black_box(&instance)), false)
-                    .expect("list shared nested component properties");
+                    .property_matches(black_box(&nested_path), Some(black_box(&instance)), "")
+                    .expect("match nested component properties");
                 black_box(properties.len())
             })
         },

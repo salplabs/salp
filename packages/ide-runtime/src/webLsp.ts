@@ -2,12 +2,17 @@ import { deliverBedrockDataToWorker } from './bedrockDataShare'
 import { shareWorkspaceWasmWithWorker } from './wasmModuleShare'
 import { registerActiveLanguageWorkerClient } from './languageOps'
 import { STORAGE_AREAS, type Request } from '@salplabs/protocol'
+import { untilAborted } from '@salplabs/task-queue'
 import type { LanguageServerConnection, OpenLanguageServerOptions } from './languageServer'
-import { openLanguageSession, type LanguageSession } from './languageSession'
-import type { LspWorkerReply, LspWorkerRequest } from './lspWorker'
+import { initializeParams } from '@salplabs/pegea-lsp/protocol'
+import { LANGUAGE_INITIALIZATION, LanguageServerReleaseError } from './languageServer'
+import { closed, openLanguageSession, type LanguageSession } from './languageSession'
+import { decodeBatch } from './lspBinary'
+import { portLink } from './lspPort'
+import type { LspWorkerReply, LspWorkerRequest, OpenedLspWorker } from './lspWorker'
 import { createVirtualWorkspaceRootUri } from './lspUris'
-import { LSP_TRANSPORT_TIMEOUT_MS } from './lspTransport'
-import { HostFailure } from './protocol'
+import { BusyWatch } from './busyWatch'
+import type { ServerMessage } from '@salplabs/pegea-lsp'
 import { workerPanicMessage } from './workerPanic'
 import { createServiceClient } from './serviceClient'
 import { decodeResponseFrame, installsVanilla, serviceFrameCall } from './serviceFrames'
@@ -57,32 +62,21 @@ function needsVanillaPack({ domain, request }: Request): boolean {
   }
 }
 
-/** How long a request may take before the worker counts as stalled. */
-function deadlineFor(body: WorkerRequestBody): { ms: number; stalls: boolean } | null {
-  // Allow the service's five-minute download plus verification and storage.
-  if (body.kind === 'frame' && installsVanilla(body.domain, body.type))
-    return { ms: 360_000, stalls: true }
-  if (body.kind !== 'frame' || body.domain !== 'language') {
-    return { ms: LSP_TRANSPORT_TIMEOUT_MS, stalls: true }
-  }
-  switch (body.type) {
-    // Filesystem indexing may legitimately outlast any request deadline.
-    case 'awaitWorkspaceSeed':
-      return null
-    // A stuck shutdown only delays termination; it is not a connection failure.
-    case 'disposeSession':
-      return { ms: WORKER_DISPOSE_TIMEOUT_MS, stalls: false }
-    default:
-      return { ms: LSP_TRANSPORT_TIMEOUT_MS, stalls: true }
-  }
+/** Scans and downloads may take minutes and leave the thread free. A download ends itself after 5. */
+function mayTakeLong(body: WorkerRequestBody): boolean {
+  return (
+    body.kind === 'frame' &&
+    (body.type === 'awaitWorkspaceSeed' || installsVanilla(body.domain, body.type))
+  )
 }
 
 /**
- * Request/reply channel to the language worker. A crash, an undecodable
- * reply or a stalled request fails the channel once; the worker is then
- * terminated and every pending request rejected.
+ * Request/reply channel to the language worker. A crash or an undecodable
+ * reply fails the channel once; the worker is then terminated and every
+ * pending request rejected. A busy worker may take as long as it needs: a new
+ * one would run into the same work.
  */
-function createWorkerChannel(worker: Worker, onFailure: (error: Error) => void) {
+function createWorkerChannel(worker: Worker, watch: BusyWatch, onFailure: (error: Error) => void) {
   let nextId = 1
   const lifetime = new AbortController()
   const pending = new Map<number, Pending>()
@@ -93,6 +87,7 @@ function createWorkerChannel(worker: Worker, onFailure: (error: Error) => void) 
   function terminate(): Error | null {
     if (terminated) return terminationFailure
     terminated = true
+    watch.stop()
     lifetime.abort()
     try {
       worker.terminate()
@@ -112,15 +107,7 @@ function createWorkerChannel(worker: Worker, onFailure: (error: Error) => void) 
 
   function release(): Error | null {
     const releaseError = terminate()
-    rejectPending(
-      releaseError ??
-        new HostFailure({
-          code: 'closed',
-          message: 'LSP connection disposed',
-          paths: [],
-          causes: []
-        })
-    )
+    rejectPending(releaseError ?? closed())
     return releaseError
   }
 
@@ -150,6 +137,7 @@ function createWorkerChannel(worker: Worker, onFailure: (error: Error) => void) 
     if (!entry) return
     pending.delete(reply.id)
     clearTimeout(entry.timer)
+    watch.answered(entry)
     if (reply.ok) entry.resolve(reply.result)
     else entry.reject(new Error(reply.error || 'LSP worker request failed'))
   }
@@ -158,48 +146,34 @@ function createWorkerChannel(worker: Worker, onFailure: (error: Error) => void) 
 
   function call(body: WorkerRequestBody, root?: WorkerRoot): Promise<unknown> {
     if (failure) return Promise.reject(failure)
-    if (terminated) {
-      return Promise.reject(
-        new HostFailure({
-          code: 'closed',
-          message: 'LSP connection disposed',
-          paths: [],
-          causes: []
-        })
-      )
-    }
+    if (terminated) return Promise.reject(closed())
     const id = nextId++
     return new Promise((resolve, reject) => {
-      const deadline = deadlineFor(body)
-      const label = body.kind === 'frame' ? body.type : body.kind
-      const timer =
-        deadline &&
-        setTimeout(() => {
-          const message = `LSP transport stalled for ${deadline.ms}ms (${label})`
-          if (deadline.stalls) {
-            fail(new Error(message))
-          } else {
-            pending.delete(id)
-            reject(new Error('LSP worker disposal timed out'))
-          }
-        }, deadline.ms)
-      pending.set(id, { resolve, reject, timer: timer ?? undefined })
+      const entry: Pending = { resolve, reject }
+      // A stuck shutdown only delays termination.
+      if (body.kind === 'frame' && body.type === 'disposeSession')
+        entry.timer = setTimeout(() => {
+          pending.delete(id)
+          reject(new Error('LSP worker disposal timed out'))
+        }, WORKER_DISPOSE_TIMEOUT_MS)
+      pending.set(id, entry)
       try {
         // Roots are structured-cloned (not transferred) so the UI thread keeps
         // its ProjectFileSystem handle; frames are transferred.
         worker.postMessage(
           { request: { ...body, id }, handle: root },
-          body.kind === 'frame' ? [body.frame] : []
+          body.kind === 'frame' ? [body.frame] : [body.port]
         )
+        if (!mayTakeLong(body)) watch.asked(entry)
       } catch (error) {
         pending.delete(id)
-        clearTimeout(timer ?? undefined)
+        clearTimeout(entry.timer)
         reject(error)
       }
     })
   }
 
-  return { call, terminate: release, signal: lifetime.signal }
+  return { call, fail, terminate: release, signal: lifetime.signal }
 }
 
 const PREBOOT_UNCLAIMED_TTL_MS = 15_000
@@ -207,9 +181,11 @@ const PREBOOT_UNCLAIMED_TTL_MS = 15_000
 type PrebootEntry = {
   projectId: string
   promise: Promise<LanguageServerConnection>
-  setErrorHandler: (handler: ((error: Error) => void) | undefined) => void
+  setHandlers: (handlers: Pick<OpenLanguageServerOptions, 'onConnectionError' | 'onBusy'>) => void
   activateSharedClient: () => void
   cancelExpiry: () => void
+  /** Ends the worker, whether it has answered or not. */
+  discard: () => void
 }
 
 let prebooted: PrebootEntry | null = null
@@ -218,25 +194,29 @@ let prebooted: PrebootEntry | null = null
  * Start a web LSP worker early (at `t = 0`, before the Solid shell finishes
  * downloading/mounting). The subsequent `openWebLanguageServer` call claims
  * this live session in 0 ms if the restored project matches. Unclaimed workers
- * are disposed automatically after `PREBOOT_UNCLAIMED_TTL_MS`.
+ * end after `PREBOOT_UNCLAIMED_TTL_MS`, even if they never answered.
  */
 export function startPrebootWebLanguageServer(
   projectId: string,
-  directoryHandle: FileSystemDirectoryHandle
+  directoryHandle: Promise<FileSystemDirectoryHandle | null>
 ): void {
   if (prebooted || typeof Worker === 'undefined') return
   let errorHandler: ((error: Error) => void) | undefined
+  let busyHandler: ((isBusy: boolean) => void) | undefined
   let deferredError: Error | null = null
   let registerShared: (() => void) | undefined
   let sharedRequested = false
+  const unwanted = new AbortController()
   const promise = openWebLanguageServerInternal(
     {
       projectId,
       directoryHandle,
+      signal: unwanted.signal,
       onConnectionError: error => {
         if (errorHandler) errorHandler(error)
         else deferredError = error
-      }
+      },
+      onBusy: isBusy => busyHandler?.(isBusy)
     },
     {
       deferSharedRegistration(register) {
@@ -245,10 +225,14 @@ export function startPrebootWebLanguageServer(
       }
     }
   )
+  const discard = () => {
+    unwanted.abort()
+    void promise.then(conn => conn.dispose()).catch(() => {})
+  }
   const expiryTimer = setTimeout(() => {
     if (prebooted?.promise !== promise) return
     prebooted = null
-    void promise.then(conn => conn.dispose()).catch(() => {})
+    discard()
   }, PREBOOT_UNCLAIMED_TTL_MS)
   promise.catch(() => {
     clearTimeout(expiryTimer)
@@ -257,7 +241,8 @@ export function startPrebootWebLanguageServer(
   prebooted = {
     projectId,
     promise,
-    setErrorHandler(handler) {
+    setHandlers({ onConnectionError: handler, onBusy }) {
+      busyHandler = onBusy
       errorHandler = handler
       if (deferredError && handler) {
         const err = deferredError
@@ -271,7 +256,8 @@ export function startPrebootWebLanguageServer(
     },
     cancelExpiry() {
       clearTimeout(expiryTimer)
-    }
+    },
+    discard
   }
 }
 
@@ -283,47 +269,59 @@ export function startPrebootWebLanguageServer(
 export async function openWebLanguageServer(
   options: OpenLanguageServerOptions & { projectId: string }
 ): Promise<LanguageServerConnection> {
+  const { signal } = options
+  signal?.throwIfAborted()
   if (prebooted) {
     const entry = prebooted
     prebooted = null
     entry.cancelExpiry()
     if (entry.projectId === options.projectId) {
-      entry.setErrorHandler(options.onConnectionError)
+      entry.setHandlers(options)
       entry.activateSharedClient()
+      signal?.addEventListener('abort', entry.discard, { once: true })
       try {
         return await entry.promise
-      } catch {
+      } catch (cause) {
+        if (signal?.aborted) throw cause
         // Fall through to a fresh connection if preboot failed.
+      } finally {
+        signal?.removeEventListener('abort', entry.discard)
       }
     } else {
-      void entry.promise.then(conn => conn.dispose()).catch(() => {})
+      entry.discard()
     }
   }
   return openWebLanguageServerInternal(options)
 }
 
+const NO_DIRECTORY = 'Web LSP requires a FileSystemDirectoryHandle'
+
+/** The editors number their requests from 1. */
+const INITIALIZE_ID = 0
+
 async function openWebLanguageServerInternal(
-  options: OpenLanguageServerOptions & { projectId: string },
+  options: Omit<OpenLanguageServerOptions, 'directoryHandle'> & {
+    projectId: string
+    directoryHandle?: FileSystemDirectoryHandle | Promise<FileSystemDirectoryHandle | null>
+  },
   internal?: { deferSharedRegistration?: (register: () => void) => void }
 ): Promise<LanguageServerConnection> {
-  const handle = options.directoryHandle
-  if (!handle) {
-    throw new Error('Web LSP requires a FileSystemDirectoryHandle')
-  }
+  if (!options.directoryHandle) throw new Error(NO_DIRECTORY)
+  // The script and the engine load while the page still looks for the folder.
   const worker = new Worker(new URL('./lspWorker.ts', import.meta.url), { type: 'module' })
   deliverBedrockDataToWorker(worker)
   shareWorkspaceWasmWithWorker(worker)
   let session: LanguageSession | null = null
   let opening: ((error: Error) => void) | null = null
-  const channel = createWorkerChannel(worker, error => {
+  const watch = new BusyWatch(options.onBusy)
+  const channel = createWorkerChannel(worker, watch, error => {
     if (session) session.fail(error)
     else opening?.(error)
   })
   let installing: AbortController | null = null
   const client = createServiceClient({
     invoke: async (request, signal) => {
-      // Wait before starting a read's transport deadline. An aborted query
-      // leaves immediately and never sends its frame after the install.
+      // An aborted query leaves immediately and never sends its frame after the install.
       while (installing && needsVanillaPack(request)) {
         signal?.throwIfAborted()
         // All waiters listen directly so a cancellable read keeps its
@@ -370,16 +368,37 @@ async function openWebLanguageServerInternal(
     registerShared()
   }
 
+  // Ending the worker rejects what it still owes.
+  const { signal } = options
+  const end = () => void channel.terminate()
+  signal?.addEventListener('abort', end, { once: true })
   try {
-    await channel.call(
-      { kind: 'registerRoot', rootPath: WORKER_ROOT_PATH },
-      await toWorkerRoot(handle)
+    const handle = await untilAborted(Promise.resolve(options.directoryHandle), signal)
+    if (!handle) throw new Error(NO_DIRECTORY)
+    const rootUri = options.rootUri ?? createVirtualWorkspaceRootUri(options.projectId)
+    const initialize = new TextEncoder().encode(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: INITIALIZE_ID,
+        method: 'initialize',
+        params: initializeParams(rootUri, LANGUAGE_INITIALIZATION)
+      })
     )
+    const { port1, port2 } = new MessageChannel()
+    // The worker checks the protocol of its engine, so the first round trip is the last.
+    const opened = (await channel.call(
+      { kind: 'open', rootPath: WORKER_ROOT_PATH, rootUri, initialize, port: port2 },
+      await untilAborted(Promise.resolve(toWorkerRoot(handle)), signal)
+    )) as OpenedLspWorker
+    const existingSession = openedSession(opened)
     session = await new Promise<LanguageSession>((resolve, reject) => {
       opening = reject
       openLanguageSession(client, {
         path: WORKER_ROOT_PATH,
-        rootUri: options.rootUri ?? createVirtualWorkspaceRootUri(options.projectId),
+        skipProtocolCheck: true,
+        existingSession,
+        // A port that fails takes the worker with it, like any other failure of it.
+        link: events => portLink(port1, watch)({ ...events, onFailure: channel.fail }),
         onConnectionError: options.onConnectionError,
         release: async () => {
           const releaseError = channel.terminate()
@@ -397,10 +416,33 @@ async function openWebLanguageServerInternal(
         )
       : error
     if (releaseError) {
-      throw new AggregateError([failure, releaseError], 'LSP open and worker termination failed', {
-        cause: failure
-      })
+      throw new LanguageServerReleaseError(
+        [failure, releaseError],
+        'LSP open and worker termination failed',
+        { cause: failure }
+      )
     }
     throw failure
+  } finally {
+    signal?.removeEventListener('abort', end)
+  }
+}
+
+/** Takes the answer to `initialize` out of what the server said first. */
+function openedSession({ sessionId, rootUri, frame }: OpenedLspWorker) {
+  const { response } = decodeResponseFrame(frame)
+  if (response.type !== 'messages') throw new Error(`language/sendMessages: ${response.type}`)
+  const { messages, pending } = decodeBatch(response)
+  const parsed = messages.map(message =>
+    typeof message === 'string' ? (JSON.parse(message) as ServerMessage) : message
+  )
+  const answer = parsed.find(({ id, method }) => id === INITIALIZE_ID && method === undefined)
+  if (!answer?.result)
+    throw new Error(answer?.error?.message ?? 'The language server did not answer initialize')
+  return {
+    sessionId,
+    rootUri,
+    greeting: answer.result as LanguageServerConnection['greeting'],
+    batch: { messages: parsed.filter(message => message !== answer), pending }
   }
 }

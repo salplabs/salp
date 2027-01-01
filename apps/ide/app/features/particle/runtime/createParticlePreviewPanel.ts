@@ -7,10 +7,12 @@ import { createSignal, createMemo, createStore, onCleanup } from '@solidjs/signa
 import type { AssetChange } from '@salplabs/asset-source'
 import { createParticleSeekController, inferParticleDuration } from '@salplabs/editor-particle'
 import { jsonEquals } from '@salplabs/json-source/jsonEquals'
+import { valueOf } from '@salplabs/json-source/tape'
 import {
   parseParticleDocument,
   type ParticleDiagnostic,
-  type ParticleDocument
+  type ParticleDocument,
+  type ParticleTextureStatus
 } from '@salplabs/particle-renderer/core'
 import type {
   ParticleEffectInstance,
@@ -18,6 +20,7 @@ import type {
   TextureSource
 } from '@salplabs/particle-renderer'
 import { assetPathsMatch, resolvePreviewTextureSource } from '~/shared/preview/assetStore'
+import { missingTexture, type MissingAsset } from '~/shared/preview/missingAssets'
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
 import type { PreviewCameraView } from '~/shared/preview/previewContracts'
 import type { FeatureRuntime } from '../../studio/runtime/featureRuntime'
@@ -47,6 +50,7 @@ export function createParticlePreviewPanel(
   const loading = createSignal(true)
   const error = createSignal<string | null>(null)
   const status = createSignal<string | null>(null)
+  const missing = createSignal<readonly MissingAsset[]>([])
   const playing = createSignal(props.initialPlaying ?? true)
   const previewTime = createSignal(0)
   const previewDuration = createSignal(10)
@@ -82,7 +86,18 @@ export function createParticlePreviewPanel(
   let threeModule: ThreeModule | null = null
   let resizeObserver: ResizeObserver | null = null
   let frames: FrameLoop | null = null
-  const requestFrame = () => frames?.request()
+  let isFrameRequested = false
+  const requestFrame = () => {
+    isFrameRequested = true
+    frames?.request()
+  }
+  createEffect(
+    () => props.isPanelShown?.() !== false,
+    shown => {
+      if (shown) requestFrame()
+    },
+    { defer: true }
+  )
   let texturePath: string | null = null
   let textureRevision = 0
   let appliedSourceText: string | null = null
@@ -190,12 +205,19 @@ export function createParticlePreviewPanel(
   }
 
   async function readParticleDocument(context: ParticlePreviewContext): Promise<ParticleDocument> {
-    const live = currentSourceText()
+    const open = sharedDocument()
+    if (open?.document.text.length) {
+      const source = valueOf(open.document, open.document)
+      if (!source || typeof source !== 'object' || Array.isArray(source)) {
+        throw new Error('Particle source must contain a JSON object.')
+      }
+      return { path: props.path, source: source as Record<string, unknown> }
+    }
     if (context.assetStore) {
-      const document = await context.assetStore.readAssetJson(props.path, live)
+      const document = await context.assetStore.readAssetJson(props.path)
       return { path: props.path, source: document.source }
     }
-    const text = live ?? (await context.readText(props.path))
+    const text = currentSourceText() ?? (await context.readText(props.path))
     let source: unknown
     try {
       source = await context.parseJsonc(text)
@@ -431,6 +453,12 @@ export function createParticlePreviewPanel(
     set frames(value) {
       frames = value
     },
+    get isFrameRequested() {
+      return isFrameRequested
+    },
+    set isFrameRequested(value) {
+      isFrameRequested = value
+    },
     requestFrame,
     get resizeObserver() {
       return resizeObserver
@@ -440,25 +468,15 @@ export function createParticlePreviewPanel(
     },
     canvasHostRef,
     resize,
-    previewStatus
+    showTextureStatus
   })
 
-  function previewStatus(
-    texture: { state: string; reference?: string; reason?: string; missing?: boolean },
-    linkedPath: string | null
-  ) {
-    if (texture.state === 'fallback') {
-      const name = texture.reference ? `“${texture.reference}”` : 'The texture'
-      if (texture.missing === false)
-        return `${name} could not be decoded (${texture.reason ?? 'unsupported image'}). Showing a placeholder.`
-      // Vanilla atlases are referenced constantly but never part of a project.
-      const vanilla =
-        texture.reference && /^textures\/particle\//i.test(texture.reference)
-          ? ' Vanilla textures are not bundled with Salp; add the image to your resource pack or pick a sprite.'
-          : ''
-      return `${name} is not in this project, so a placeholder is shown.${vanilla}`
-    }
-    return linkedPath ? null : 'No texture is set, so particles render untextured.'
+  /** Say what keeps the particles from their texture; both messages go once it loads. */
+  function showTextureStatus(texture: ParticleTextureStatus, linkedPath: string | null) {
+    const name = texture.reference ?? linkedPath
+    const isMissing = texture.state === 'fallback' && name
+    missing[1](isMissing ? [missingTexture(name, texture.missing === false)] : [])
+    status[1](name ? null : 'No texture is set, so particles render untextured.')
   }
 
   let sourceRequest = 0
@@ -532,7 +550,7 @@ export function createParticlePreviewPanel(
         if (resolvedPath && (!texturePath || !assetPathsMatch(texturePath, resolvedPath))) {
           bindTexturePath(resolvedPath)
         }
-        status[1](previewStatus(effect.textureStatus, texturePath))
+        showTextureStatus(effect.textureStatus, texturePath)
       }
       error[1](null)
       requestFrame()
@@ -609,7 +627,7 @@ export function createParticlePreviewPanel(
       })
       if (!runtimeSession.isCurrent(generation) || runtime() !== active) return
       const effect = active.effects.values().next().value
-      if (effect) status[1](previewStatus(effect.textureStatus, texturePath))
+      if (effect) showTextureStatus(effect.textureStatus, texturePath)
       requestFrame()
       return
     }
@@ -836,6 +854,7 @@ export function createParticlePreviewPanel(
     loading,
     error,
     status,
+    missing,
     playing,
     cameraView,
     previewSettings,

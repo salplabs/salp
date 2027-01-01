@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use base64::Engine;
 use salp_json::{JsonDocument, JsonNode};
+use salp_revision::Revision;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -23,7 +24,8 @@ mod host;
 mod plan;
 mod program;
 mod range;
-pub use game::{GameBuild, NPM_PARTITION};
+pub use game::GameBuild;
+pub(crate) use game::NPM_PARTITION;
 pub use plan::{acquisition_configuration_paths, acquisition_input, configuration_paths};
 
 /// Device cache namespace holding Script API and npm declarations, one
@@ -376,21 +378,23 @@ impl<H: TypeAcquisitionHost + ?Sized> Acquirer<'_, H> {
         value
     }
 
-    fn remember_package(&self, name: &str, resolved: ResolvedPackage) {
+    fn remember_package(&self, resolved: ResolvedPackage) -> Arc<ResolvedPackage> {
+        let resolved = Arc::new(resolved);
         let mut state = self.memo.state();
         if state.archives.len() >= MAX_MEMO_ARCHIVES {
             state.archives.clear();
         }
         state.archives.insert(
-            (name.to_owned(), resolved.package.version.clone()),
-            Arc::new(resolved),
+            (
+                resolved.package.name.clone(),
+                resolved.package.version.clone(),
+            ),
+            Arc::clone(&resolved),
         );
+        resolved
     }
 
-    async fn package(
-        &mut self,
-        request: &Request,
-    ) -> Result<(PackageVersion, Declarations), String> {
+    async fn package(&mut self, request: &Request) -> Result<Arc<ResolvedPackage>, String> {
         let (name, selector) = alias(&request.name, &request.selector)?;
         let exact = Version::parse(&selector)
             .ok()
@@ -460,14 +464,10 @@ impl<H: TypeAcquisitionHost + ?Sized> Acquirer<'_, H> {
         let partition = game::archive_partition(&name, &selected.version);
         self.write_cache(&partition, &key, &cache, &request.from)
             .await;
-        self.remember_package(
-            &name,
-            ResolvedPackage {
-                package: selected.clone(),
-                declarations: declarations.clone(),
-            },
-        );
-        Ok((selected, declarations))
+        Ok(self.remember_package(ResolvedPackage {
+            package: selected,
+            declarations,
+        }))
     }
 
     async fn cached_package(
@@ -475,7 +475,7 @@ impl<H: TypeAcquisitionHost + ?Sized> Acquirer<'_, H> {
         name: &str,
         version: &str,
         from: &str,
-    ) -> Option<(PackageVersion, Declarations)> {
+    ) -> Option<Arc<ResolvedPackage>> {
         let memoized = self
             .memo
             .state()
@@ -483,22 +483,16 @@ impl<H: TypeAcquisitionHost + ?Sized> Acquirer<'_, H> {
             .get(&(name.to_owned(), version.to_owned()))
             .cloned();
         if let Some(resolved) = memoized {
-            return Some((resolved.package.clone(), resolved.declarations.clone()));
+            return Some(resolved);
         }
         let key = format!("{CACHE_SCHEMA}/archive/{name}/{version}");
         let partition = game::archive_partition(name, version);
         let bytes = self.read_cache(&partition, &key, from).await?;
         match archive::cache_decode(&bytes, name, version) {
-            Ok((package, declarations)) => {
-                self.remember_package(
-                    name,
-                    ResolvedPackage {
-                        package: package.clone(),
-                        declarations: declarations.clone(),
-                    },
-                );
-                Some((package, declarations))
-            }
+            Ok((package, declarations)) => Some(self.remember_package(ResolvedPackage {
+                package,
+                declarations,
+            })),
             Err(error) => {
                 self.diagnostic(
                     from,
@@ -598,7 +592,7 @@ fn select(
 fn root_declarations<'a>(
     sources: &'a Sources,
     root: &str,
-) -> impl Iterator<Item = (&'a str, &'a Arc<str>)> {
+) -> impl Iterator<Item = (&'a str, &'a Revision)> {
     let prefix = format!("{root}/");
     sources
         .files
@@ -624,7 +618,7 @@ fn selected_version_matches(sources: &Sources, root: &str, request: &Request) ->
     let Some(package) = sources
         .files
         .get(&format!("{root}/package.json"))
-        .and_then(|text| JsonDocument::parse_strict(text.as_ref() as &str, None).ok())
+        .and_then(|text| JsonDocument::parse_strict(text.clone(), None).ok())
     else {
         return true;
     };
@@ -753,7 +747,7 @@ pub async fn acquire_sources_with_memo<H: TypeAcquisitionHost + ?Sized>(
             }
             continue;
         }
-        let (package, declarations) = match acquirer.package(&request).await {
+        let resolved = match acquirer.package(&request).await {
             Ok(value) => value,
             Err(error) => {
                 if request.fallback && !request.manifest {
@@ -776,6 +770,10 @@ pub async fn acquire_sources_with_memo<H: TypeAcquisitionHost + ?Sized>(
                 continue;
             }
         };
+        let ResolvedPackage {
+            package,
+            declarations,
+        } = resolved.as_ref();
         if !declarations
             .files
             .keys()
@@ -799,7 +797,11 @@ pub async fn acquire_sources_with_memo<H: TypeAcquisitionHost + ?Sized>(
             }
             continue;
         }
-        let bytes = declarations.files.values().map(String::len).sum::<usize>();
+        let bytes = declarations
+            .files
+            .values()
+            .map(Revision::len)
+            .sum::<usize>();
         captured_bytes = captured_bytes.saturating_add(bytes);
         if captured_bytes > MAX_CAPTURE_BYTES {
             acquirer.diagnostic(
@@ -810,26 +812,17 @@ pub async fn acquire_sources_with_memo<H: TypeAcquisitionHost + ?Sized>(
             break;
         }
         let mut owned = BTreeMap::new();
-        let mut installed_paths = Vec::new();
-        for (relative, text) in declarations.files {
+        for (relative, text) in &declarations.files {
             let path = format!("{}/{relative}", request.mount);
             if let std::collections::btree_map::Entry::Vacant(entry) =
                 sources.files.entry(path.clone())
             {
-                owned.insert(path.clone(), digest(&text));
-                installed_paths.push(path);
-                entry.insert(text.into());
+                owned.insert(path, digest(text));
+                entry.insert(text.clone());
             }
         }
-        ownership.push(Ownership {
-            mount: request.mount.clone(),
-            files: owned,
-        });
         acquirer.report.packages += 1;
-        for path in installed_paths
-            .iter()
-            .filter(|path| plan::declaration(path))
-        {
+        for path in owned.keys().filter(|path| plan::declaration(path)) {
             for name in plan::imports(path, &sources.files[path]) {
                 if let Some(mut dependency) = plan::request(sources, path, &name) {
                     // Dependencies without an explicit selector belong next to
@@ -842,6 +835,10 @@ pub async fn acquire_sources_with_memo<H: TypeAcquisitionHost + ?Sized>(
                 }
             }
         }
+        ownership.push(Ownership {
+            mount: request.mount,
+            files: owned,
+        });
     }
     if !ownership.is_empty() {
         if let Ok(json) = serde_json::to_string(&ownership) {

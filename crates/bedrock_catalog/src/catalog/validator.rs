@@ -20,12 +20,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::pattern::Pattern;
 use salp_json::{
-    fuzzy_completion_score, JsonArray, JsonDocument, JsonKind, JsonMember, JsonNode, JsonObject,
+    DocumentChange, JsonArray, JsonDocument, JsonKind, JsonMember, JsonNode, JsonObject,
 };
 use salp_syntax::{Idx, Severity, Span};
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::spelling::{closest, did_you_mean, suggest, Outlines};
 use super::{
     BedrockSchemaDiagnostic, BedrockSchemaFix, BedrockSchemaFixTarget, EmbeddedSchemas,
     UndeclaredName, MAX_SCHEMA_FIXES,
@@ -164,6 +165,18 @@ struct Previous {
     /// from their context, document-scoped reads aside (see `impure`): its
     /// acceptances hold in a context that answers alike.
     reads: Arc<[ContextRead]>,
+}
+
+/// A read asked again costs about as much as checking this many values.
+const VALUES_PER_READ: usize = 16;
+
+impl Previous {
+    /// Whether reusing this pass for `document` costs less than checking all
+    /// of it. Reuse asks every read again and hands them all on, also those
+    /// of names since renamed and of other files. A full check drops them.
+    fn pays_for(&self, document: &JsonDocument) -> bool {
+        self.reads.len() * VALUES_PER_READ <= document.node_count()
+    }
 }
 
 /// Extend a borrow of validator-owned data to the validator's lifetime.
@@ -330,10 +343,14 @@ impl SchemaValidator {
             run.accepted = vec![0; instance.document().node_count()];
             let context = environment.context;
             if let Some(previous) = previous.as_ref().filter(|previous| {
-                previous.reads.is_empty()
-                    || context.is_some_and(|context| context.answers_match(&previous.reads))
+                previous.pays_for(instance.document())
+                    && (previous.reads.is_empty()
+                        || context.is_some_and(|context| context.answers_match(&previous.reads)))
             }) {
-                run.edit = Edit::between(instance.document(), &previous.document);
+                run.edit = Some(DocumentChange::between(
+                    &previous.document,
+                    instance.document(),
+                ));
                 run.reusable = &previous.accepted;
             }
             let ((), mut reads) = recording_reads(|| {
@@ -366,7 +383,7 @@ impl SchemaValidator {
             });
         } else {
             // Non-retaining validation (such as closed-file batch linting) skips
-            // the shared `previous` lock, `Edit::between`, `run.accepted`, and
+            // the shared `previous` lock, the comparison with it, `run.accepted`, and
             // read-deduplication HashSet completely.
             run.check(self.root(), instance, true);
             if let Some(error) = run.error {
@@ -375,19 +392,14 @@ impl SchemaValidator {
         }
         let mut failures = flatten(std::mem::take(&mut run.failures), &mut run.unions);
         failures.append(&mut run.warnings);
-        let mut diagnostics: Vec<BedrockSchemaDiagnostic> = Vec::with_capacity(failures.len());
-        for failure in failures {
-            let diagnostic = failure.diagnostic();
-            // `allOf` branches and repeated references can find one fault twice.
-            if !diagnostics.iter().any(|seen| {
-                seen.code == diagnostic.code
-                    && seen.instance_path == diagnostic.instance_path
-                    && seen.message == diagnostic.message
-            }) {
-                diagnostics.push(diagnostic);
-            }
-        }
-        diagnostics.extend(run.stopped.take().map(Failure::diagnostic));
+        let mut spellings = Spellings::default();
+        let mut diagnostics = failures
+            .into_iter()
+            .map(|failure| failure.diagnostic(&mut spellings))
+            .collect();
+        remove_repeated(&mut diagnostics);
+        let stopped = run.stopped.take();
+        diagnostics.extend(stopped.map(|failure| failure.diagnostic(&mut spellings)));
         Ok(diagnostics)
     }
 
@@ -1325,7 +1337,7 @@ struct Run<'v, 'e, 'd> {
     confirmed: Vec<*const Target>,
     /// Reference-set values read in this pass, by the schema value naming
     /// the set; as few as the reference keywords a document reaches.
-    sets: Vec<(crate::schema_ir::NodeId, Option<Arc<Vec<String>>>)>,
+    sets: Vec<(crate::schema_ir::NodeId, Option<crate::Names>)>,
     unions: Unions<'v>,
     /// Document-scoped values read so far: checks that read any are not
     /// reusable, as their answer depends on more than their own value.
@@ -1334,7 +1346,7 @@ struct Run<'v, 'e, 'd> {
     /// empty unless the document is retained.
     accepted: Vec<usize>,
     /// Where this document differs from the previous retained one.
-    edit: Option<Edit<'v>>,
+    edit: Option<DocumentChange<'d>>,
     /// What the previous document's pass accepted, by its node index.
     reusable: &'v [usize],
     depth: u32,
@@ -1455,8 +1467,8 @@ impl<'v, 'e, 'd> Run<'v, 'e, 'd> {
         }
         let id = value.id().index();
         let key = link as *const Link as usize;
-        let previous = self.edit.as_ref().and_then(|edit| edit.previous(value));
-        if previous.is_some_and(|previous| self.reusable.get(previous) == Some(&key)) {
+        let previous = self.edit.as_ref().and_then(|edit| edit.unchanged(value));
+        if previous.is_some_and(|previous| self.reusable.get(previous.id().index()) == Some(&key)) {
             self.reused = true;
             self.accepted[id] = key;
             return true;
@@ -2035,7 +2047,7 @@ impl<'v, 'e, 'd> Run<'v, 'e, 'd> {
         }) {
             return true;
         }
-        let values = Arc::clone(values);
+        let values = values.clone();
         self.reject(
             collect,
             Kind::Reference(Options::References(values), Missing::of(query)),
@@ -2667,94 +2679,6 @@ pub(super) fn schema_keyword<'v>(schema: Object<'v>, name: &str) -> Option<Schem
     schema.get(name)
 }
 
-/// The one region in which a document differs from its previous version.
-/// Nodes are numbered in source order, so a value that ends before the
-/// region keeps its number, and one that starts after it shifts by the
-/// difference in node count. A pairing is trusted only when the previous
-/// node has the same kind, shifted span and subtree size: an edit that
-/// reparses the rest of the file (an unclosed quote) breaks those.
-struct Edit<'v> {
-    previous: &'v JsonDocument,
-    /// Bytes both sources start with.
-    prefix: u32,
-    /// Where the common suffix starts in the current source.
-    suffix: u32,
-    bytes: i64,
-    nodes: i64,
-}
-
-impl<'v> Edit<'v> {
-    fn between(current: &JsonDocument, previous: &'v JsonDocument) -> Option<Self> {
-        let (now, before) = (current.source().as_bytes(), previous.source().as_bytes());
-        let shortest = now.len().min(before.len());
-        let prefix = common_prefix(now, before);
-        let suffix = common_suffix(&now[prefix..], &before[prefix.min(before.len())..])
-            .min(shortest - prefix);
-        Some(Self {
-            previous,
-            prefix: u32::try_from(prefix).ok()?,
-            suffix: u32::try_from(now.len() - suffix).ok()?,
-            bytes: before.len() as i64 - now.len() as i64,
-            nodes: previous.node_count() as i64 - current.node_count() as i64,
-        })
-    }
-
-    /// The previous document's node index for `value`, when unchanged.
-    #[inline]
-    fn previous(&self, value: JsonNode<'_>) -> Option<usize> {
-        let span = value.span();
-        let id = value.id().index() as i64;
-        let (id, start) = if span.end <= self.prefix {
-            (id, span.start as i64)
-        } else if span.start >= self.suffix {
-            (id + self.nodes, span.start as i64 + self.bytes)
-        } else {
-            return None;
-        };
-        let id = usize::try_from(id)
-            .ok()
-            .filter(|id| *id < self.previous.node_count())?;
-        let candidate = self.previous.node(salp_json::NodeId::from_usize(id));
-        (candidate.kind() == value.kind()
-            && candidate.span().start as i64 == start
-            && candidate.span().len() == span.len()
-            && candidate.subtree_len() == value.subtree_len())
-        .then_some(id)
-    }
-}
-
-/// Leading bytes `a` and `b` share, compared 32 at a time.
-fn common_prefix(a: &[u8], b: &[u8]) -> usize {
-    let shortest = a.len().min(b.len());
-    let mut same = 0;
-    while same + 32 <= shortest && a[same..same + 32] == b[same..same + 32] {
-        same += 32;
-    }
-    same + a[same..shortest]
-        .iter()
-        .zip(&b[same..shortest])
-        .take_while(|(a, b)| a == b)
-        .count()
-}
-
-/// Trailing bytes `a` and `b` share, compared 32 at a time.
-fn common_suffix(a: &[u8], b: &[u8]) -> usize {
-    let shortest = a.len().min(b.len());
-    let (a, b) = (&a[a.len() - shortest..], &b[b.len() - shortest..]);
-    let mut same = 0;
-    while same + 32 <= shortest
-        && a[shortest - same - 32..shortest - same] == b[shortest - same - 32..shortest - same]
-    {
-        same += 32;
-    }
-    same + a[..shortest - same]
-        .iter()
-        .rev()
-        .zip(b[..shortest - same].iter().rev())
-        .take_while(|(a, b)| a == b)
-        .count()
-}
-
 /// The document key and decoded pointer `reference`, written in document
 /// `base`, points at.
 fn locate(base: &str, reference: &str) -> Option<(String, String)> {
@@ -2909,11 +2833,12 @@ impl Types {
 }
 
 /// Allowed values, borrowed from the schema where possible.
+#[derive(Clone)]
 enum Options<'v> {
     Values(Array<'v>),
-    References(Arc<Vec<String>>),
-    /// Values of several union branches that each allow a few.
-    Merged(Arc<Vec<Value>>),
+    References(crate::Names),
+    /// Distinct alternatives from tied union branches.
+    Merged(Arc<UnionOptions<'v>>),
     Single(Schema<'v>),
 }
 
@@ -2923,7 +2848,7 @@ impl Options<'_> {
             Self::Single(_) => 1,
             Self::Values(values) => values.len(),
             Self::References(values) => values.len(),
-            Self::Merged(values) => values.len(),
+            Self::Merged(values) => values.order.len(),
         }
     }
 
@@ -2931,8 +2856,11 @@ impl Options<'_> {
         match self {
             Self::Single(value) => value.to_value(),
             Self::Values(values) => values.get(index).map_or(Value::Null, Schema::to_value),
-            Self::Merged(values) => values[index].clone(),
-            Self::References(values) => Value::String(values[index].clone()),
+            Self::Merged(values) => {
+                let (part, at) = values.order[index];
+                values.parts[part as usize].value(at as usize)
+            }
+            Self::References(values) => values.get(index).map_or(Value::Null, Value::from),
         }
     }
 
@@ -2940,8 +2868,11 @@ impl Options<'_> {
         match self {
             Self::Single(value) => value.as_str(),
             Self::Values(values) => values.get(index).and_then(Schema::as_str),
-            Self::Merged(values) => values[index].as_str(),
-            Self::References(values) => Some(&values[index]),
+            Self::Merged(values) => {
+                let (part, at) = values.order[index];
+                values.parts[part as usize].text(at as usize)
+            }
+            Self::References(values) => values.get(index),
         }
     }
 
@@ -2956,10 +2887,44 @@ impl Options<'_> {
         match (self, other) {
             (Self::Single(a), Self::Single(b)) => a.id() == b.id(),
             (Self::Values(a), Self::Values(b)) => a.node().id() == b.node().id(),
-            (Self::References(a), Self::References(b)) => Arc::ptr_eq(a, b),
+            (Self::References(a), Self::References(b)) => a.is(b),
             (Self::Merged(a), Self::Merged(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
+    }
+}
+
+/// Keep the first occurrence of each option in branch order. A reference
+/// alongside a vanilla enum can have thousands of alternatives. Borrow their
+/// strings for deduplication and materialize only the selected fixes.
+struct UnionOptions<'v> {
+    parts: Vec<Options<'v>>,
+    /// Branch and position within it.
+    order: Vec<(u32, u32)>,
+}
+
+impl<'v> UnionOptions<'v> {
+    fn new(parts: Vec<Options<'v>>) -> Self {
+        use std::collections::HashSet;
+        let total: usize = parts.iter().map(Options::len).sum();
+        assert!(u32::try_from(total.max(parts.len())).is_ok());
+        let mut order = Vec::with_capacity(total);
+        let mut strings = HashSet::with_capacity(total);
+        // Keep the previous JSON spelling comparison for non-string values.
+        // A numeric 1 and the string "1" are separate choices.
+        let mut other = HashSet::new();
+        for (branch, part) in parts.iter().enumerate() {
+            for at in 0..part.len() {
+                let first = match part.text(at) {
+                    Some(text) => strings.insert(text),
+                    None => other.insert(part.value(at).to_string()),
+                };
+                if first {
+                    order.push((branch as u32, at as u32));
+                }
+            }
+        }
+        Self { parts, order }
     }
 }
 
@@ -2967,23 +2932,54 @@ impl Options<'_> {
 /// Compare the actual lists in branch order, not the schema location alone:
 /// a reference can have different owners in the same file.
 #[derive(Default)]
-struct Unions<'v>(Vec<(Vec<Options<'v>>, Arc<Vec<Value>>)>);
+struct Unions<'v>(Vec<Arc<UnionOptions<'v>>>);
 
 impl<'v> Unions<'v> {
     fn merge(&mut self, parts: Vec<Options<'v>>) -> Options<'v> {
-        if let Some((_, values)) = self.0.iter().find(|(seen, _)| {
-            seen.len() == parts.len() && seen.iter().zip(&parts).all(|(a, b)| a.same_source(b))
+        if let Some(values) = self.0.iter().find(|seen| {
+            seen.parts.len() == parts.len()
+                && seen.parts.iter().zip(&parts).all(|(a, b)| a.same_source(b))
         }) {
             return Options::Merged(Arc::clone(values));
         }
-        let values = parts
-            .iter()
-            .flat_map(|part| (0..part.len()).map(|i| part.value(i)))
-            .collect();
-        let values = Arc::new(distinct(values));
-        self.0.push((parts, Arc::clone(&values)));
+        let values = Arc::new(UnionOptions::new(parts));
+        self.0.push(Arc::clone(&values));
         Options::Merged(values)
     }
+}
+
+/// The [`Outlines`] of the lists that this pass's findings choose from, made
+/// when the first finding needs them.
+#[derive(Default)]
+struct Spellings<'v>(Vec<(Options<'v>, Outlines)>);
+
+impl<'v> Spellings<'v> {
+    /// The options worth comparing with `written`, and their places.
+    fn candidates<'o>(&mut self, options: &'o Options<'v>, written: &str) -> Vec<(usize, &'o str)> {
+        /// Lists up to this long are read as they are.
+        const SHORT: usize = 16;
+        let named = |at| Some((at, options.text(at)?));
+        if options.len() <= SHORT {
+            return (0..options.len()).filter_map(named).collect();
+        }
+        // Neighbours in the document mostly choose from the same list.
+        let known = self
+            .0
+            .iter()
+            .rposition(|(seen, _)| seen.same_source(options));
+        let known = known.unwrap_or_else(|| {
+            let names = (0..options.len()).map(|at| options.text(at).unwrap_or_default());
+            self.0.push((options.clone(), Outlines::new(names)));
+            self.0.len() - 1
+        });
+        let places = self.0[known].1.candidates(written);
+        places.into_iter().filter_map(named).collect()
+    }
+}
+
+/// The name among `candidates` that `written` is probably a misspelling of.
+fn suggestion<'o>(written: &str, candidates: &[(usize, &'o str)]) -> Option<&'o str> {
+    suggest(written, candidates.iter().map(|(_, name)| *name))
 }
 
 enum Kind<'v, 'd> {
@@ -3105,12 +3101,40 @@ struct Failure<'v, 'd> {
     path: Box<[Segment<'d>]>,
 }
 
+/// `allOf` branches and repeated references can find one fault twice: keep the
+/// first.
+fn remove_repeated(diagnostics: &mut Vec<BedrockSchemaDiagnostic>) {
+    let fault = |at: usize| {
+        let diagnostic = &diagnostics[at];
+        (
+            &diagnostic.instance_path,
+            diagnostic.code,
+            &diagnostic.message,
+        )
+    };
+    let mut order: Vec<usize> = (0..diagnostics.len()).collect();
+    // The sort is stable, so the first of equal ones stays the first.
+    order.sort_by(|a, b| fault(*a).cmp(&fault(*b)));
+    let mut repeated = vec![false; diagnostics.len()];
+    for pair in order.windows(2) {
+        repeated[pair[1]] = fault(pair[0]) == fault(pair[1]);
+    }
+    let mut repeated = repeated.into_iter();
+    diagnostics.retain(|_| repeated.next() == Some(false));
+}
+
 /// Concrete failures, with each union replaced by the failures of the branch
 /// that came closest to matching.
 fn flatten<'v, 'd>(
     failures: Vec<Failure<'v, 'd>>,
     unions: &mut Unions<'v>,
 ) -> Vec<Failure<'v, 'd>> {
+    if !failures
+        .iter()
+        .any(|failure| matches!(failure.kind, Kind::Union(_)))
+    {
+        return failures;
+    }
     let mut output = Vec::with_capacity(failures.len());
     for failure in failures {
         match failure.kind {
@@ -3314,7 +3338,7 @@ fn keep_users_lacking_both(first: &mut Vec<Failure<'_, '_>>, second: &[Failure<'
     });
 }
 
-impl Failure<'_, '_> {
+impl<'v> Failure<'v, '_> {
     fn is_unshared(&self) -> bool {
         matches!(self.kind, Kind::Unshared { .. })
     }
@@ -3340,7 +3364,7 @@ impl Failure<'_, '_> {
         describe(self.node)
     }
 
-    fn diagnostic(self) -> BedrockSchemaDiagnostic {
+    fn diagnostic(self, spellings: &mut Spellings<'v>) -> BedrockSchemaDiagnostic {
         let pointer = self.pointer();
         let found = self.found();
         let node_span = self.node.span();
@@ -3408,17 +3432,22 @@ impl Failure<'_, '_> {
                     vec![super::set_fix(&pointer, newest.into(), existing_target)],
                 )
             }
-            Kind::Reference(options, missing) if missing.unseen => (
-                "undeclared",
-                did_you_mean(
-                    format!("Nothing in this project defines {found}."),
-                    suggestion(options, self.node.text().unwrap_or_default()),
-                ),
-                closest(options, self.node.text())
-                    .into_iter()
-                    .map(|value| super::set_fix(&pointer, value, existing_target))
-                    .collect(),
-            ),
+            Kind::Reference(options, missing) if missing.unseen => {
+                let current = self.node.text();
+                let written = current.unwrap_or_default();
+                let candidates = spellings.candidates(options, written);
+                (
+                    "undeclared",
+                    did_you_mean(
+                        format!("Nothing in this project defines {found}."),
+                        suggestion(written, &candidates),
+                    ),
+                    offered(options, current, &candidates)
+                        .into_iter()
+                        .map(|value| super::set_fix(&pointer, value, existing_target))
+                        .collect(),
+                )
+            }
             Kind::Reference(options, _) if options.len() == 0 => (
                 "reference",
                 format!("{found} is not defined in this project."),
@@ -3428,11 +3457,13 @@ impl Failure<'_, '_> {
                 let mut message =
                     format!("Expected one of {}; found {found}.", options_text(options));
                 let current = self.node.text();
+                let candidates =
+                    current.map_or_else(Vec::new, |current| spellings.candidates(options, current));
                 message = did_you_mean(
                     message,
-                    current.and_then(|current| suggestion(options, current)),
+                    current.and_then(|current| suggestion(current, &candidates)),
                 );
-                let fixes = closest(options, current)
+                let fixes = offered(options, current, &candidates)
                     .into_iter()
                     .map(|value| super::set_fix(&pointer, value, existing_target))
                     .collect();
@@ -3485,7 +3516,7 @@ impl Failure<'_, '_> {
             } => {
                 let suggestion = options
                     .as_ref()
-                    .and_then(|options| suggestion(options, name));
+                    .and_then(|options| suggestion(name, &spellings.candidates(options, name)));
                 (
                     match reference {
                         Some(missing) if missing.unseen => "undeclared",
@@ -3734,9 +3765,8 @@ impl Failure<'_, '_> {
                     "Use `beta` as the file's `format_version`, or remove this value."
                 }
                 _ => help(code),
-            }
-            .into(),
-            code: code.into(),
+            },
+            code,
             instance_path: pointer,
             message,
             fixes,
@@ -3744,22 +3774,6 @@ impl Failure<'_, '_> {
             pointer_span: Some(pointer_span),
         }
     }
-}
-
-/// The option `name` is probably a misspelling of.
-fn suggestion<'o>(options: &'o Options<'_>, name: &str) -> Option<&'o str> {
-    suggest(
-        name,
-        (0..options.len()).filter_map(|index| options.text(index)),
-    )
-}
-
-/// `message`, naming the `suggestion` if there is one.
-pub(super) fn did_you_mean(mut message: String, suggestion: Option<&str>) -> String {
-    if let Some(suggestion) = suggestion {
-        let _ = write!(message, " Did you mean `{suggestion}`?");
-    }
-    message
 }
 
 /// Fixes for a property whose name isn't accepted: the `suggestion` first.
@@ -3892,6 +3906,8 @@ fn options_text(options: &Options<'_>) -> String {
 /// are not versions, such as `beta`, do not count.
 fn newest_below<'o>(options: &'o Options<'_>, node: JsonNode<'_>) -> Option<&'o str> {
     let written = node.text()?;
+    // Most values are not versions at all.
+    compare_versions(written, written)?;
     let mut newest: Option<&str> = None;
     for version in (0..options.len()).filter_map(|index| options.text(index)) {
         match compare_versions(written, version) {
@@ -3908,195 +3924,22 @@ fn newest_below<'o>(options: &'o Options<'_>, node: JsonNode<'_>) -> Option<&'o 
     newest
 }
 
-/// Allowed values closest to what was written, best first.
-fn closest(options: &Options<'_>, current: Option<&str>) -> Vec<Value> {
+/// The values quick fixes offer for `current`, best first. `candidates` are the
+/// options worth comparing it with.
+fn offered(
+    options: &Options<'_>,
+    current: Option<&str>,
+    candidates: &[(usize, &str)],
+) -> Vec<Value> {
     let total = options.len();
-    let Some(current) = current else {
-        return (0..total.min(MAX_SCHEMA_FIXES))
-            .map(|index| options.value(index))
-            .collect();
+    let mut places = match current {
+        Some(current) => closest(current, candidates.iter().copied()).collect(),
+        None => Vec::new(),
     };
-    let length = current.chars().count();
-    let ascii = current.is_ascii();
-    let mut ranked = (0..total)
-        .filter_map(|index| {
-            let text = options.text(index)?;
-            // Only a longer candidate can match a shorter query. With equal
-            // character counts, Unicode folding may still be asymmetric.
-            let score = match text.chars().count().cmp(&length) {
-                std::cmp::Ordering::Less => fuzzy_completion_score(current, text),
-                std::cmp::Ordering::Greater => fuzzy_completion_score(text, current),
-                std::cmp::Ordering::Equal if ascii && text.is_ascii() => {
-                    fuzzy_completion_score(text, current)
-                }
-                std::cmp::Ordering::Equal => fuzzy_completion_score(text, current)
-                    .or_else(|| fuzzy_completion_score(current, text)),
-            }?;
-            Some((score, index))
-        })
-        .collect::<Vec<_>>();
-    ranked.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
-    if ranked.is_empty() && total <= MAX_SCHEMA_FIXES {
-        return (0..total).map(|index| options.value(index)).collect();
+    if places.is_empty() && (current.is_none() || total <= MAX_SCHEMA_FIXES) {
+        places = (0..total.min(MAX_SCHEMA_FIXES)).collect();
     }
-    ranked
-        .into_iter()
-        .take(MAX_SCHEMA_FIXES)
-        .map(|(_, index)| options.value(index))
-        .collect()
-}
-
-/// The candidate `written` most plausibly misspells: a missing namespace, a
-/// case slip, or a small edit (Damerau–Levenshtein) relative to the length of
-/// its name without the namespace.
-pub(super) fn suggest<'c>(
-    written: &str,
-    candidates: impl Iterator<Item = &'c str>,
-) -> Option<&'c str> {
-    let local = written.split_once(':').map_or(written, |(_, local)| local);
-    let limit = match local.chars().count() {
-        // Its namespace tells even a short name from an unrelated word.
-        0..=2 => usize::from(local.len() < written.len()),
-        3..=5 => 1,
-        6..=11 => 2,
-        _ => 3,
-    };
-    let letters = salp_json::ascii_letters(written);
-    let mut best: Option<(usize, &'c str)> = None;
-    for candidate in candidates {
-        if candidate == written {
-            return None;
-        }
-        let distance = if candidate.eq_ignore_ascii_case(written)
-            || candidate
-                .split_once(':')
-                .is_some_and(|(_, local)| local == written)
-        {
-            0
-        } else {
-            // A tie cannot replace the first winner. Still look for an
-            // exact match, which suppresses even a zero-distance suggestion.
-            let Some(bound) = best.map_or(Some(limit), |(d, _)| d.checked_sub(1)) else {
-                continue;
-            };
-            if let Some(a) = letters {
-                if let Some(b) = salp_json::ascii_letters(candidate) {
-                    // One edit can introduce and remove at most one letter.
-                    if written.len().abs_diff(candidate.len()) > bound
-                        || (a & !b).count_ones() as usize > bound
-                        || (b & !a).count_ones() as usize > bound
-                    {
-                        continue;
-                    }
-                }
-            }
-            match edit_distance(written, candidate, bound) {
-                Some(distance) => distance,
-                None => continue,
-            }
-        };
-        if best.is_none_or(|(known, _)| distance < known) {
-            best = Some((distance, candidate));
-        }
-    }
-    best.map(|(_, candidate)| candidate)
-}
-
-/// `values` without repeats, each kept where it first appears. Sorting
-/// positions by value finds the repeats in `n log n` comparisons, where
-/// checking each value against those kept would compare every pair.
-fn distinct(values: Vec<Value>) -> Vec<Value> {
-    // Strings, nearly every enum value, compare as themselves; anything else
-    // by its JSON text, which is equal exactly when the values are.
-    let keys: Vec<(bool, std::borrow::Cow<'_, str>)> = values
-        .iter()
-        .map(|value| match value {
-            Value::String(text) => (true, text.as_str().into()),
-            other => (false, other.to_string().into()),
-        })
-        .collect();
-    let mut order: Vec<u32> = (0..values.len() as u32).collect();
-    order.sort_unstable_by(|&a, &b| keys[a as usize].cmp(&keys[b as usize]).then(a.cmp(&b)));
-    let mut keep = vec![false; values.len()];
-    for (position, &index) in order.iter().enumerate() {
-        keep[index as usize] =
-            position == 0 || keys[order[position - 1] as usize] != keys[index as usize];
-    }
-    drop(keys);
-    values
-        .into_iter()
-        .zip(keep)
-        .filter_map(|(value, keep)| keep.then_some(value))
-        .collect()
-}
-
-/// Optimal string alignment distance, or `None` beyond `limit`.
-fn edit_distance(a: &str, b: &str, limit: usize) -> Option<usize> {
-    if a.len().abs_diff(b.len()) > limit * 4 {
-        return None;
-    }
-    if a.is_ascii() && b.is_ascii() {
-        return alignment_distance(a.as_bytes(), b.as_bytes(), limit);
-    }
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
-    alignment_distance(&a, &b, limit)
-}
-
-/// Rows of names up to this long fit on the stack.
-const STACK_WIDTH: usize = 64;
-
-fn alignment_distance<T: PartialEq>(a: &[T], b: &[T], limit: usize) -> Option<usize> {
-    if a.len().abs_diff(b.len()) > limit {
-        return None;
-    }
-    // A shared namespace or suffix needs no edits. Trim on character
-    // boundaries on the Unicode path, and never overlap the two ends.
-    let prefix = a.iter().zip(b).take_while(|(a, b)| a == b).count();
-    let (a, b) = (&a[prefix..], &b[prefix..]);
-    let suffix = a
-        .iter()
-        .rev()
-        .zip(b.iter().rev())
-        .take_while(|(a, b)| a == b)
-        .count();
-    let (a, b) = (&a[..a.len() - suffix], &b[..b.len() - suffix]);
-    if a.is_empty() || b.is_empty() {
-        return Some(a.len() + b.len());
-    }
-    let width = b.len() + 1;
-    let mut stack = [0usize; 3 * STACK_WIDTH];
-    let mut heap = Vec::new();
-    let rows: &mut [usize] = if width <= STACK_WIDTH {
-        &mut stack[..3 * width]
-    } else {
-        heap.resize(3 * width, 0);
-        &mut heap
-    };
-    for (j, cell) in rows[..width].iter_mut().enumerate() {
-        *cell = j;
-    }
-    for i in 1..=a.len() {
-        let (current, previous, before) = (i % 3, (i + 2) % 3, (i + 1) % 3);
-        rows[current * width] = i;
-        let mut smallest = i;
-        for j in 1..=b.len() {
-            let cost = usize::from(a[i - 1] != b[j - 1]);
-            let mut value = (rows[previous * width + j] + 1)
-                .min(rows[current * width + j - 1] + 1)
-                .min(rows[previous * width + j - 1] + cost);
-            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                value = value.min(rows[before * width + j - 2] + 1);
-            }
-            rows[current * width + j] = value;
-            smallest = smallest.min(value);
-        }
-        if smallest > limit {
-            return None;
-        }
-    }
-    let distance = rows[(a.len() % 3) * width + b.len()];
-    (distance <= limit).then_some(distance)
+    places.into_iter().map(|at| options.value(at)).collect()
 }
 
 /// A validator over a standalone schema, for tests.
@@ -4204,7 +4047,7 @@ mod tests {
             let found = validator
                 .validate(environment, document.root().unwrap(), Some(&document))
                 .unwrap();
-            let codes: Vec<_> = found.iter().map(|finding| finding.code.as_str()).collect();
+            let codes: Vec<_> = found.iter().map(|finding| finding.code).collect();
             assert_eq!(codes, ["validation-limit"], "{source}");
         }
     }
@@ -4223,127 +4066,35 @@ mod tests {
             .unwrap()
     }
 
-    // Independent full matrix, with no pruning or trimming.
-    fn reference_distance(a: &str, b: &str) -> usize {
-        let a = a.chars().collect::<Vec<_>>();
-        let b = b.chars().collect::<Vec<_>>();
-        let mut rows = vec![(0..=b.len()).collect::<Vec<_>>(); a.len() + 1];
-        for i in 1..=a.len() {
-            rows[i][0] = i;
-            for j in 1..=b.len() {
-                rows[i][j] = (rows[i - 1][j] + 1)
-                    .min(rows[i][j - 1] + 1)
-                    .min(rows[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1]));
-                if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                    rows[i][j] = rows[i][j].min(rows[i - 2][j - 2] + 1);
-                }
-            }
-        }
-        rows[a.len()][b.len()]
-    }
-
     #[test]
-    fn random_names_preserve_suggestions_ties_and_fix_order() {
-        let mut seed = 63_u32;
-        let mut next = |n: usize| {
-            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-            (seed >> 8) as usize % n
-        };
-        let alphabet = ['a', 'b', 'A', 'c', '_', ':', 'é', '猫', 'İ', '😀'];
-        for round in 0..800 {
-            let mut word = || {
-                let mut name = ["", "minecraft:", "試:", ""][next(4)].to_owned();
-                for _ in 0..next(13) {
-                    name.push(alphabet[next(if round % 2 == 0 { 6 } else { 10 })]);
-                }
-                name
-            };
-            let written = word();
-            let mut names = (0..12).map(|_| word()).collect::<Vec<_>>();
-            names.extend([format!("{written}a"), format!("{written}b")]);
-            if round % 7 == 0 {
-                names.push(format!("ns:{written}"));
-            }
-            if round % 9 == 0 {
-                names.push(written.to_ascii_uppercase());
-            }
-            if round % 11 == 0 {
-                names.push(written.clone());
-            }
-            let local = written
-                .split_once(':')
-                .map_or(&*written, |(_, local)| local);
-            let limit = match local.chars().count() {
-                0..=2 => usize::from(local.len() < written.len()),
-                3..=5 => 1,
-                6..=11 => 2,
-                _ => 3,
-            };
-            let mut ranked = Vec::new();
-            let mut best = None;
-            for name in &names {
-                let distance = reference_distance(&written, name);
-                assert_eq!(
-                    edit_distance(&written, name, limit),
-                    (distance <= limit).then_some(distance),
-                    "{written:?} {name:?}"
-                );
-                let distance = if name.eq_ignore_ascii_case(&written)
-                    || name
-                        .split_once(':')
-                        .is_some_and(|(_, local)| local == written)
-                {
-                    0
-                } else {
-                    distance
-                };
-                if distance <= limit && best.is_none_or(|(d, _)| d > distance) {
-                    best = Some((distance, name.as_str()));
-                }
-                if let Some(score) = fuzzy_completion_score(name, &written)
-                    .or_else(|| fuzzy_completion_score(&written, name))
-                {
-                    ranked.push((score, Value::String(name.clone())));
-                }
-            }
-            let expected = best
-                .map(|(_, name)| name)
-                .filter(|_| !names.contains(&written));
-            assert_eq!(
-                suggest(&written, names.iter().map(String::as_str)),
-                expected
-            );
-            ranked.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
-            let expected = ranked
-                .into_iter()
-                .take(MAX_SCHEMA_FIXES)
-                .map(|(_, value)| value)
-                .collect::<Vec<_>>();
-            let options = Options::References(Arc::new(names));
-            assert_eq!(closest(&options, Some(&written)), expected);
-        }
+    fn a_fault_found_twice_is_reported_once_in_its_first_place() {
+        let rule = json!({"additionalProperties": {"type": "string"}});
+        let validator = TestValidator::new(&json!({"allOf": [rule, rule]}));
+        let found = validator.findings(&json!({"b": 1, "a": 2, "c": "fine", "d": 3}));
+        let places = found.iter().map(|finding| finding.instance_path.as_str());
+        assert_eq!(places.collect::<Vec<_>>(), ["/b", "/a", "/d"]);
     }
 
     #[test]
     fn union_lists_are_shared_only_for_the_same_reference_sources() {
         let mut unions = Unions::default();
-        let common = Arc::new(vec!["shared".to_owned()]);
-        let owner = Arc::new(vec!["first".to_owned()]);
+        let common: crate::Names = ["shared"].into_iter().collect();
+        let owner: crate::Names = ["first"].into_iter().collect();
         let mut merge = |values| {
             let Options::Merged(list) = unions.merge(vec![
-                Options::References(Arc::clone(&common)),
+                Options::References(common.clone()),
                 Options::References(values),
             ]) else {
                 unreachable!()
             };
             list
         };
-        let first = merge(Arc::clone(&owner));
+        let first = merge(owner.clone());
         assert!(Arc::ptr_eq(&first, &merge(owner)));
-        assert_eq!(
-            *merge(Arc::new(vec!["second".to_owned()])),
-            [json!("shared"), json!("second")]
-        );
+        let second = Options::Merged(merge(["second"].into_iter().collect()));
+        assert_eq!(second.len(), 2);
+        assert_eq!(second.text(0), Some("shared"));
+        assert_eq!(second.text(1), Some("second"));
     }
 
     #[test]
@@ -4373,18 +4124,6 @@ mod tests {
     }
 
     #[test]
-    fn edit_distance_counts_characters_on_every_path() {
-        assert_eq!(edit_distance("health", "helath", 2), Some(1));
-        assert_eq!(edit_distance("health", "hxalty", 2), Some(2));
-        assert_eq!(edit_distance("health", "hx", 2), None);
-        // Multibyte names count characters, not bytes.
-        assert_eq!(edit_distance("größe", "grösse", 2), Some(2));
-        assert_eq!(edit_distance("ééé", "abc", 3), Some(3));
-        let long = "a".repeat(100);
-        assert_eq!(edit_distance(&long, &format!("{long}b"), 1), Some(1));
-    }
-
-    #[test]
     fn distinct_keeps_first_appearances_in_order() {
         let values = vec![
             json!("b"),
@@ -4394,32 +4133,38 @@ mod tests {
             json!(1),
             json!("1"),
         ];
+        let schema = SchemaArc::from_value(&Value::Array(values));
+        let mut unions = Unions::default();
+        let inner = unions.merge(vec![Options::Values(schema.get().as_array().unwrap())]);
+        let names: crate::Names = ["a", "é"].into_iter().collect();
+        let merged = unions.merge(vec![inner, Options::References(names.clone())]);
         assert_eq!(
-            distinct(values),
-            vec![json!("b"), json!(1), json!("a"), json!("1")]
+            (0..merged.len())
+                .map(|i| merged.value(i))
+                .collect::<Vec<_>>(),
+            vec![json!("b"), json!(1), json!("a"), json!("1"), json!("é")]
         );
+        assert!(std::ptr::eq(merged.text(4).unwrap(), names.get(1).unwrap()));
     }
 
     #[test]
-    fn suggestions_cover_namespaces_case_and_small_edits() {
-        let names = ["minecraft:health", "minecraft:movement", "format_version"];
+    fn large_union_borrows_names_and_keeps_the_first_three_tied_fixes() {
+        let names: crate::Names = (0..4096).map(|i| format!("tile_{i:04}")).collect();
+        let schema = SchemaArc::from_value(&json!(["tile_0002", "tile_0001", "tile_0002"]));
+        let options = Unions::default().merge(vec![
+            Options::Values(schema.get().as_array().unwrap()),
+            Options::References(names.clone()),
+        ]);
+        assert_eq!(options.len(), names.len());
+        assert!(std::ptr::eq(
+            options.text(4095).unwrap(),
+            names.get(4095).unwrap()
+        ));
+        let candidates = Spellings::default().candidates(&options, "tile_");
         assert_eq!(
-            suggest("health", names.into_iter()),
-            Some("minecraft:health")
+            offered(&options, Some("tile_"), &candidates),
+            [json!("tile_0002"), json!("tile_0001"), json!("tile_0000")]
         );
-        assert_eq!(
-            suggest("minecraft:helth", names.into_iter()),
-            Some("minecraft:health")
-        );
-        assert_eq!(
-            suggest("Format_Version", names.into_iter()),
-            Some("format_version")
-        );
-        assert_eq!(
-            suggest("fromat_version", names.into_iter()),
-            Some("format_version")
-        );
-        assert_eq!(suggest("speed", names.into_iter()), None);
     }
 
     #[test]
@@ -4530,7 +4275,7 @@ mod tests {
         assert_eq!(
             first(plain.clone(), json!("glow")),
             (
-                "validation".into(),
+                "validation",
                 r#"Expected a string matching `^#[a-z]+$`; found "glow"."#.into(),
                 0
             )
@@ -4538,7 +4283,7 @@ mod tests {
         assert_eq!(
             first(explained.clone(), json!("glow")),
             (
-                "validation".into(),
+                "validation",
                 r#""glow" is not valid here. Start with `#`."#.into(),
                 0
             )
@@ -4546,7 +4291,7 @@ mod tests {
         assert_eq!(
             first(json!({"propertyNames": plain}), json!({"glow": 1})),
             (
-                "property-name".into(),
+                "property-name",
                 "Property name `glow` must match `^#[a-z]+$`.".into(),
                 1
             )
@@ -4554,7 +4299,7 @@ mod tests {
         assert_eq!(
             first(json!({"propertyNames": explained}), json!({"glow": 1})),
             (
-                "property-name".into(),
+                "property-name",
                 "`glow` is not a valid name. Start with `#`.".into(),
                 1
             )
@@ -4570,6 +4315,71 @@ mod tests {
         );
         // The message alone asserts nothing.
         assert!(findings(json!({"patternErrorMessage": "Unused."}), json!("glow")).is_empty());
+    }
+
+    /// Reusing what the version before accepted finds what a full pass finds,
+    /// also in broken text and with edits at several places.
+    #[test]
+    fn random_edits_find_what_a_full_pass_finds() {
+        let schema = || {
+            SchemaValidator::standalone(json!({
+                "properties": {"groups": {"additionalProperties": {"$ref": "#/definitions/group"}}},
+                "additionalProperties": false,
+                "definitions": {"group": {
+                    "required": ["size"],
+                    "properties": {
+                        "size": {"type": "integer", "maximum": 500},
+                        "names": {"type": "array", "items": {"type": "string", "maxLength": 6}},
+                        "on": {"anyOf": [{"type": "boolean"}, {"enum": ["yes", "no"]}]}
+                    },
+                    "additionalProperties": false
+                }}
+            }))
+        };
+        let environment = Environment {
+            schemas: None,
+            context: None,
+        };
+        let groups: Vec<_> = (0..90)
+            .map(|at| format!(r#""g{at}":{{"size":{at},"names":["a{at}","b"],"on":"yes"}}"#))
+            .collect();
+        let original = format!("{{\"groups\":{{{}}}}}", groups.join(",\n"));
+        let mut seed = 11_u64;
+        let mut next = |bound: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) as usize % bound
+        };
+        let retaining = schema();
+        let mut text = salp_revision::Revision::editable(original.clone());
+        let mut found = 0;
+        for step in 0..400 {
+            let before = text.clone();
+            let mut changes = salp_syntax::TextChanges::default();
+            for _ in 0..=next(3) {
+                let start = next(text.len());
+                let end = (start + next(3)).min(text.len());
+                let typed = ["x", "1", "\n", ",", "\"", "", "}", "\"k\":2,"][next(8)];
+                text = text.replace(start..end, typed).unwrap();
+                changes.push(salp_syntax::TextChange {
+                    start: start as u32,
+                    old_end: end as u32,
+                    new_end: (start + typed.len()) as u32,
+                });
+            }
+            text.set_edit(&before, changes);
+            let document = Arc::new(JsonDocument::parse(text.clone()));
+            let root = document.root().unwrap();
+            let reused = retaining.validate(environment, root, Some(&document));
+            let full = schema().validate(environment, root, None);
+            let (reused, full) = (reused.unwrap(), full.unwrap());
+            assert_eq!(reused, full, "step {step}: {}", &*text);
+            found += usize::from(!full.is_empty());
+            // Broken text stays for a while, then the file is valid again.
+            if next(6) == 0 {
+                text = salp_revision::Revision::editable(original.clone());
+            }
+        }
+        assert!(found > 100, "{found}");
     }
 
     #[test]
@@ -4632,6 +4442,48 @@ mod tests {
     }
 
     #[test]
+    fn reads_of_gone_names_do_not_pile_up() {
+        // Every name asks for a set of its own.
+        let mut properties: serde_json::Map<String, Value> = (0..200)
+            .map(|at| {
+                let set = json!({"kind": format!("kind{at}"), "key": "identifier"});
+                (format!("name{at}"), json!({REFERENCE_SET_KEYWORD: set}))
+            })
+            .collect();
+        properties.insert("others".into(), json!({"items": {"type": "integer"}}));
+        let validator = SchemaValidator::standalone(json!({"properties": properties}));
+        let context = BedrockSchemaContext::default();
+        let reads_after = |document: Value| {
+            let document = Arc::new(JsonDocument::parse(document.to_string()));
+            let environment = Environment {
+                schemas: None,
+                context: Some(&context),
+            };
+            validator
+                .validate(environment, document.root().unwrap(), Some(&document))
+                .unwrap();
+            let previous = validator.previous.lock().unwrap();
+            previous.as_ref().unwrap().reads.len()
+        };
+
+        // A name is typed in a file of a hundred other values.
+        let others = vec![1; 100];
+        let most = (0..200)
+            .map(|at| reads_after(json!({"others": others, format!("name{at}"): "x"})))
+            .max()
+            .unwrap();
+        let limit = 100 / VALUES_PER_READ + 1;
+        assert!((2..=limit + 1).contains(&most), "{most}");
+
+        // A large file is checked, then a small one.
+        let large: serde_json::Map<String, Value> = (0..200)
+            .map(|at| (format!("name{at}"), json!("x")))
+            .collect();
+        assert!(reads_after(large.into()) >= 200);
+        assert_eq!(reads_after(json!({"name0": "x"})), 1);
+    }
+
+    #[test]
     fn unknown_project_names_are_told_apart_from_fixed_values() {
         #[derive(Debug)]
         struct Items;
@@ -4678,7 +4530,7 @@ mod tests {
             .into_iter()
             .map(|finding| (finding.instance_path, finding.code))
             .collect::<Vec<_>>();
-        let found = |path: &str, code: &str| (path.to_owned(), code.to_owned());
+        let found = |path: &str, code: &'static str| (path.to_owned(), code);
         assert_eq!(
             codes,
             [
@@ -4751,7 +4603,7 @@ mod tests {
         let found = findings(schema.clone(), json!({"a": "x", "b": 1}));
         let found: Vec<_> = found
             .iter()
-            .map(|finding| (finding.code.as_str(), finding.instance_path.as_str()))
+            .map(|finding| (finding.code, finding.instance_path.as_str()))
             .collect();
         assert_eq!(found, [("validation-limit", "/b")]);
         assert_eq!(findings(schema, json!({"a": 1}))[0].code, "type");
@@ -5130,7 +4982,7 @@ mod tests {
                 .map(|found| (found.instance_path, found.code))
                 .collect::<Vec<_>>()
         };
-        let found = |path: &str, code: &str| (path.to_owned(), code.to_owned());
+        let found = |path: &str, code: &'static str| (path.to_owned(), code);
         let instance = |last: &str| {
             json!({
                 "list": [{}, "x"], "one": "x", "either": "a", "asked": "a",

@@ -6,7 +6,7 @@ import type { IdeLanguageClient } from '~/workbench/lsp/ideLanguageClient'
 import { FormSchemas } from './formSchemas'
 
 const request = vi.hoisted(() => ({ models: vi.fn(), isBudget: vi.fn(() => false) }))
-vi.mock('@salplabs/ide-runtime/browser', async load => ({
+vi.mock('@salplabs/ide-runtime/browser/json-editor', async load => ({
   ...(await load<object>()),
   requestJsonEditorViews: async (
     connection: unknown,
@@ -30,9 +30,7 @@ const model = (pointer: string, names: string[] = []): JsonEditorModel =>
       required: false,
       types: ['string'],
       properties: [],
-      values: [],
-      value_options: [],
-      value_descriptions: {}
+      value_options: []
     })),
     diagnostics: []
   }) as unknown as JsonEditorModel
@@ -72,6 +70,18 @@ describe('FormSchemas', () => {
     schemas.show(0, 2)
     await vi.advanceTimersByTimeAsync(1000)
     expect(asked()).toHaveLength(length)
+  })
+
+  it('only says that the answer is there once it can be used', async () => {
+    request.models.mockImplementation(async (_, __, pointers: string[]) =>
+      pointers.map(pointer => model(pointer, ['flying_speed']))
+    )
+    const { form, schemas } = open('{}')
+    const names = () => form.candidates(form.root).map(({ name }) => name)
+    const seen: string[][] = []
+    schemas.onWaiting = () => seen.push(names())
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(seen).toEqual([['flying_speed']])
   })
 
   it('asks again after a pause in the typing', async () => {
@@ -227,6 +237,66 @@ describe('FormSchemas', () => {
     const connection = { ready: new Promise(() => {}) } as unknown as LanguageServerConnection
     schemas.connect({ connection, client, uri: 'file:///bee.json' })
     expect(form.tape.pointer(form.problemEntry(0))).toBe('/b/c')
+  })
+
+  it('moves no row when the answer of the server adds fixes to known problems', () => {
+    const { form, schemas } = open('{\n  "a": 1,\n  "b": 2\n}')
+    const range = { start: { line: 1, character: 7 }, end: { line: 1, character: 8 } }
+    const fixes = [{ title: 'Remove', pointer: '/a' }]
+    let problems: object[] = [{ message: 'Odd', range }]
+    let publish!: (uri: string) => void
+    const client = {
+      open: () => () => {},
+      languageIdForPath: () => 'json',
+      diagnostics: { subscribe: (listener: typeof publish) => ((publish = listener), () => {}) },
+      problemsOf: () => problems
+    } as unknown as IdeLanguageClient
+    const connection = { ready: new Promise(() => {}) } as unknown as LanguageServerConnection
+    schemas.connect({ connection, client, uri: 'file:///known.json' })
+    const rows = () => [...form.rows.kind.subarray(0, form.rows.count)]
+    const before = rows()
+    expect(form.tape.pointer(form.problemEntry(0))).toBe('/a')
+    problems = [{ message: 'Odd', range, data: { pointer: '/a', fixes } }]
+    publish('file:///known.json')
+    expect(form.problems[0]!.fixes).toHaveLength(1)
+    expect(rows()).toEqual(before)
+  })
+
+  it('keeps the problems while the next server has not looked at the file', () => {
+    const { form, schemas } = open('{\n  "a": 1,\n  "b": 2\n}')
+    const uri = 'file:///restart.json'
+    const range = { start: { line: 1, character: 7 }, end: { line: 1, character: 8 } }
+    const start = (all: object[] | null) => {
+      let publish!: (uri: string) => void
+      const file = { all }
+      const client = {
+        open: () => () => {},
+        languageIdForPath: () => 'json',
+        documents: { get: () => file },
+        diagnostics: {
+          of: () => file,
+          subscribe: (listener: typeof publish) => ((publish = listener), () => {})
+        },
+        problemsOf: () => file.all ?? []
+      } as unknown as IdeLanguageClient
+      const connection = { ready: new Promise(() => {}) } as unknown as LanguageServerConnection
+      schemas.connect({ connection, client, uri })
+      return (problems: object[]) => {
+        file.all = problems
+        publish(uri)
+      }
+    }
+    start([{ message: 'Odd', range }])
+    expect(form.problems).toHaveLength(1)
+    schemas.connect({ connection: null, client: null, uri: null })
+    const answer = start(null)
+    expect(form.problems).toHaveLength(1)
+    answer([])
+    expect(form.problems).toHaveLength(0)
+    start([{ message: 'Odd', range }])
+    // This one knows already that all is well.
+    start([])
+    expect(form.problems).toHaveLength(0)
   })
 
   it('shows an unknown member as a problem of its own row', () => {

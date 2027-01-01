@@ -57,7 +57,7 @@ impl DecodedBlockLayer {
     /// index through `table` (one entry per [`Self::palette`] entry).
     /// Returns the value of a uniform layer.
     #[inline]
-    pub fn copy_rows(
+    pub(crate) fn copy_rows(
         &self,
         x: usize,
         z: usize,
@@ -131,16 +131,6 @@ impl DecodedBlockLayer {
                 RowMasks::Columns(columns)
             }
         }
-    }
-
-    /// The storage index at `(x, y, z)`, which addresses [`Self::palette`].
-    #[inline]
-    pub fn storage_index(&self, x: usize, y: usize, z: usize) -> usize {
-        let offset = x * 256 + z * 16 + y;
-        usize::from(match &self.indices {
-            DecodedBlockIndices::Uniform(index) => *index,
-            DecodedBlockIndices::Byte(indices) => indices[offset],
-        })
     }
 
     #[inline]

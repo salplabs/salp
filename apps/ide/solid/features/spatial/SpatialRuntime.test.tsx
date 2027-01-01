@@ -4,7 +4,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { WorldPreviewResource } from '../../../app/features/world/worldResource'
 import type { StructureResource } from '../../../app/features/structure/structureResource'
 import type { EditorPaneHandle } from '../../../app/workbench/editor/editorRegistry'
+import { rememberEditorPanels } from '../../../app/workbench/panels/editorPanelLayoutCache'
+import { createStructureStudioSource } from '../../../app/features/voxel-studio/adapters/structureStudioSourceModel'
+import { createWorldStudioSource } from '../../../app/features/voxel-studio/adapters/worldStudioSourceModel'
+import type { CreateSpatialSource } from '../../../app/features/voxel-studio/adapters/spatialSource'
 import type { SpatialPaneModel, SpatialProps } from './contracts'
+import { opens } from '../studio/opens.fixture'
 import { useSpatialRuntime, type SpatialRuntime } from './useSpatialRuntime'
 import { previewReleaseChanged } from '../../../app/shared/preview/previewReleaseRevision'
 
@@ -137,6 +142,7 @@ function fixture(initialState: Record<string, unknown> = {}) {
     worldRenderDistance: 8
   }
   const model: SpatialPaneModel = {
+    createSource: createStructureStudioSource as CreateSpatialSource,
     getSnapshot: () => props,
     subscribe(listener) {
       listeners.add(listener)
@@ -147,6 +153,11 @@ function fixture(initialState: Record<string, unknown> = {}) {
     commands: {
       isCurrent: () => true,
       clipboard: null,
+      panelMemory: rememberEditorPanels({
+        tab: props,
+        viewState: saved,
+        updateViewState: edit => edit(saved)
+      }),
       persist: patch => Object.assign(saved, patch),
       openPath() {},
       openSource() {},
@@ -178,6 +189,7 @@ function fixture(initialState: Record<string, unknown> = {}) {
     model,
     attach,
     resource,
+    props,
     setResource(next: StructureResource) {
       props.resource = next
       publish()
@@ -284,6 +296,7 @@ function worldPane(
   getSnapshot: SpatialPaneModel['getSnapshot']
 ): SpatialPaneModel {
   return {
+    createSource: createWorldStudioSource as CreateSpatialSource,
     getSnapshot,
     subscribe(listener) {
       listeners.add(listener)
@@ -413,9 +426,10 @@ it('settles restored World admission when summary status republishes the same re
     resource,
     context: null,
     worldRenderDistance: 8,
-    viewState: { panelLayout: { activeMobileTab: 'inspector' } }
+    viewState: {}
   }
   const model = worldPane(listeners, () => ({ ...props }))
+  model.commands.panelMemory = { load: () => ({ activeMobileTab: 'inspector' }), save() {} }
   let runtime!: SpatialRuntime
   function Probe() {
     runtime = useSpatialRuntime(model)
@@ -467,6 +481,7 @@ function worldRevertFixture() {
   }
   let handle: EditorPaneHandle | undefined
   const model: SpatialPaneModel = {
+    createSource: createWorldStudioSource as CreateSpatialSource,
     getSnapshot: () => ({ ...props }),
     subscribe(listener) {
       listeners.add(listener)
@@ -580,4 +595,37 @@ it('reloads the block library and its textures when the vanilla release changes'
     flush()
     expect(clear).toHaveBeenCalled()
   })
+})
+
+it('opens with a structure that cannot be read', async () => {
+  const f = fixture()
+  f.props.resource = {
+    ...f.resource,
+    value: { value: null },
+    error: { value: 'Not a structure' }
+  } as never
+  const view = await f.attach()
+  await opens(() => (f.runtime().isReady() ? null : 'closed'))
+  view.unmount()
+})
+
+it('opens without a block library', async () => {
+  catalogLoads.mockRejectedValueOnce(new Error('no vanilla release'))
+  const f = fixture()
+  const view = await f.attach()
+  await opens(() => (f.runtime().isReady() ? null : 'closed'))
+  view.unmount()
+})
+
+it('opens while the project is still indexed', async () => {
+  const f = fixture()
+  f.props.context = { indexReady: () => false } as never
+  const view = renderProbe(() => {
+    const runtime = useSpatialRuntime(f.model)
+    return <span>{runtime.isReady() ? 'open' : 'closed'}</span>
+  })
+  await opens(() => view.queryByText('closed'))
+  expect(view.getByText('open')).toBeTruthy()
+  expect(catalogLoads).not.toHaveBeenCalled()
+  view.unmount()
 })

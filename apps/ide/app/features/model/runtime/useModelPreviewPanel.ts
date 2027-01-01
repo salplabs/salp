@@ -39,6 +39,11 @@ import {
   type PreviewAssetStore,
   type PreviewTextureAsset
 } from '~/shared/preview/assetStore'
+import {
+  createMissingAssets,
+  missingTexture,
+  type MissingAsset
+} from '~/shared/preview/missingAssets'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import {
   bonePatternMatcher,
@@ -160,7 +165,7 @@ import {
 } from '~/features/biome/model/biomeTint'
 import type { BiomeTintMethod } from '~/features/biome/model/biomeTintResolver'
 import { createBiomeTintPreview } from '~/features/biome/biomeTintPreview'
-import { textureCreateTargetForPath } from '~/shared/assets/textureCreation'
+import { textureCreateTargetForPath } from '~/shared/assets/textureCreateTarget'
 import { isTgaPath } from '~/shared/image/imageCodec'
 import {
   resolvePreviewColorMode,
@@ -399,10 +404,21 @@ export type ViewerHandle = {
     clientY: number
   ) => { texel: [number, number]; materialInstance: string | null } | null
 }
+/** A JSON file, from its editor if it is open. Nothing if it is missing or broken. */
+async function readJson(context: ModelPreviewContext, path: string): Promise<unknown> {
+  try {
+    return context.assetStore
+      ? (await context.assetStore.readAssetJson(path)).source
+      : await context.parseJsonc(await context.readText(path))
+  } catch {
+    return null
+  }
+}
+
 export function useModelPreviewPanel(
   props: ModelPreviewPanelProps,
   emit: import('./runtime').Emit<ModelPreviewPanelEmits>,
-  runtime: ModelRuntime
+  runtime: Omit<ModelRuntime, 'panels'>
 ) {
   const owner = getOwner()
   const moduleLifetime = new AbortController()
@@ -417,6 +433,15 @@ export function useModelPreviewPanel(
   const loading = ref(true)
   const error = ref<string | null>(null)
   const status = ref<string | null>(null)
+  /** Why a preview that may stay empty (`allowEmptyModel`) draws no model. */
+  const undrawnReason = ref<string | null>(null)
+  const missing = createMissingAssets()
+  /** Whether something was looked up before the index knew the project, so its absence means nothing. */
+  let lookedUpEarly = false
+  function reportMissing(part: string, assets: readonly MissingAsset[]) {
+    if (assets.length && awaitsIndex()) lookedUpEarly = true
+    else missing.report(part, assets)
+  }
   const geometry = shallowRef<GeometryEntry | null>(null)
   const groupedGeometries = ref<GroupedGeometryEntry[]>([])
   const connectedGeometries = ref<string[]>([])
@@ -730,6 +755,14 @@ export function useModelPreviewPanel(
   const runtimeSession = runtime.preview(() => props.previewResource)
   const viewer = runtimeSession.current
   const viewerSnapshot = runtimeSession.snapshot
+  createEffect(
+    runtime.isShown,
+    shown => {
+      if (shown) viewerSnapshot()?.requestRendering()
+      else sounds.stop()
+    },
+    { defer: true }
+  )
   /** The authored format of a geometry read from its file. */
   const loadedFormat = shallowRef<string | null>(null)
   /** While the block's states or look draw another geometry than the one open in the editor. */
@@ -936,7 +969,7 @@ export function useModelPreviewPanel(
     instance.setEditing(props.editSelection ?? null, mode, props.editExtraSelections ?? [])
   }
 
-  async function showOverlayOnly(generation: number) {
+  async function showOverlayOnly(generation: number, reason: string | null) {
     if (!runtimeSession.isCurrent(generation)) return
     groupedGeometries[1]([])
     connectedGeometries[1]([])
@@ -944,7 +977,7 @@ export function useModelPreviewPanel(
     connectedTextures[1]([])
     selectedTexture[1](null)
     error[1](null)
-    status[1]('No connected client entity — showing coordinate overlays only.')
+    undrawnReason[1](reason)
     await applyGeometry(EMPTY_GEOMETRY, null, generation)
   }
 
@@ -1006,12 +1039,9 @@ export function useModelPreviewPanel(
       if (color) tints[key] = color
     }
     const resolvedEntries = await Promise.all(
-      Object.entries(context.materialTexturePaths ?? {}).map(async ([key, rawPath]) => {
-        for (const candidate of assetPathCandidates(rawPath)) {
-          const asset = await tryTextureAsset(candidate)
-          if (asset) return { key, asset }
-        }
-        return null
+      Object.entries(context.materialTexturePaths ?? {}).map(async ([key, path]) => {
+        const asset = await loadTexture(path)
+        return asset && { key, asset }
       })
     )
     const textures: Record<string, string> = {}
@@ -1104,23 +1134,31 @@ export function useModelPreviewPanel(
     selectedTexture[1](null)
   }
 
-  async function tryTextureAsset(path: string): Promise<PreviewTextureAsset | null> {
+  /**
+   * The image at `path`, decoded; one that is not there goes on the `absent`
+   * list. Bedrock references normally omit the extension while the cache
+   * stores the concrete image file, so this tries both forms.
+   */
+  async function loadTexture(
+    path: string,
+    absent?: MissingAsset[]
+  ): Promise<PreviewTextureAsset | null> {
     const store = assetStore()
     if (!store) return null
-    let asset: PreviewTextureAsset | null
-    try {
-      asset = await store.resolveAsset(path)
-    } catch {
-      return null
+    let unreadable = false
+    for (const candidate of assetPathCandidates(path)) {
+      const asset = await store.resolveAsset(candidate).catch(() => null)
+      if (!asset) continue
+      try {
+        await asset.ready
+        return asset
+      } catch {
+        asset.release()
+        unreadable = true
+      }
     }
-    if (!asset) return null
-    try {
-      await asset.ready
-      return asset
-    } catch {
-      asset.release()
-      return null
-    }
+    absent?.push(missingTexture(path, unreadable))
+    return null
   }
 
   async function refreshTextureFromDocument(path: string | null) {
@@ -1142,40 +1180,20 @@ export function useModelPreviewPanel(
     }
   }
 
-  async function resolveTextureUrl(texturePath: string | null): Promise<{
+  async function resolveTextureUrl(
+    texturePath: string | null,
+    absent?: MissingAsset[]
+  ): Promise<{
     url: string
     loadedPath: string | null
     asset: PreviewTextureAsset | null
   }> {
-    if (!texturePath) {
-      return { url: FALLBACK_TEXTURE, loadedPath: null, asset: null }
+    const asset = texturePath ? await loadTexture(texturePath, absent) : null
+    return {
+      url: asset?.url ?? FALLBACK_TEXTURE,
+      loadedPath: asset?.resolvedPath ?? null,
+      asset
     }
-    // Bedrock geometry references normally omit the extension while the cache
-    // stores the concrete image file. Resolve both forms before falling back.
-    const candidates = assetPathCandidates(texturePath)
-    for (const candidate of candidates) {
-      const asset = await tryTextureAsset(candidate)
-      if (asset) return { url: asset.url, loadedPath: asset.resolvedPath, asset }
-    }
-    return { url: FALLBACK_TEXTURE, loadedPath: null, asset: null }
-  }
-
-  function applyTextureStatus(texturePath: string | null, loadedPath: string | null) {
-    // Prefer the actual load result over connectedTextures — edit mode may apply a
-    // textureOverride before the connected list is populated.
-    if (loadedPath) {
-      status[1](null)
-      return
-    }
-    if (texturePath) {
-      status[1](`Could not load texture (${texturePath}) — showing untextured model.`)
-      return
-    }
-    if (!connectedTextures[0]().length) {
-      status[1]('No connected texture — showing untextured model.')
-      return
-    }
-    status[1](null)
   }
 
   /** Create the WebGL viewer once; later switches reuse the same context. */
@@ -1210,6 +1228,7 @@ export function useModelPreviewPanel(
       transparentBackground: true,
       materialContext,
       onRender,
+      isShown: runtime.isShown,
       onLost: () => {
         // Geometry switches advance the generation but keep the same viewer.
         if (viewerSnapshot() === instance || runtimeSession.isCurrent(generation))
@@ -1342,7 +1361,8 @@ export function useModelPreviewPanel(
     }
 
     const previousAsset = liveTextureAsset[0]()
-    const { url, loadedPath, asset } = await resolveTextureUrl(texturePath)
+    const absent: MissingAsset[] = []
+    const { url, loadedPath, asset } = await resolveTextureUrl(texturePath, absent)
     if (!runtimeSession.isCurrent(generation) || request !== assetRequestGeneration) {
       asset?.release()
       return
@@ -1367,7 +1387,8 @@ export function useModelPreviewPanel(
     liveTextureAsset[1](asset)
     liveTexture[1](loadedPath ? { path: loadedPath, url } : null)
     if (loadedPath) emit('texture-loaded', { path: loadedPath, url })
-    applyTextureStatus(texturePath, loadedPath)
+    status[1](null)
+    reportMissing('texture', absent)
     bindAssetSubscription(loadedPath ?? texturePath)
   }
 
@@ -1393,7 +1414,8 @@ export function useModelPreviewPanel(
       pixelsChanged = true
     })
     let revision = props.context?.revision?.()
-    let [texture] = await Promise.all([resolveTextureUrl(texturePath), tints])
+    let absent: MissingAsset[] = []
+    let [texture] = await Promise.all([resolveTextureUrl(texturePath, absent), tints])
     const current = () => runtimeSession.isCurrent(generation) && request === assetRequestGeneration
     if (!current()) {
       texture.asset?.release()
@@ -1410,8 +1432,9 @@ export function useModelPreviewPanel(
           pixelsChanged = false
           texture.asset?.release()
           for (const entry of material.assets) entry.release()
+          absent = []
           ;[texture, material] = await Promise.all([
-            resolveTextureUrl(texturePath),
+            resolveTextureUrl(texturePath, absent),
             resolveMaterialContext(input)
           ])
           continue
@@ -1477,7 +1500,8 @@ export function useModelPreviewPanel(
         materialTextureAssets[1](material.assets)
         liveTexture[1](loadedPath ? { path: loadedPath, url } : null)
         if (loadedPath) emit('texture-loaded', { path: loadedPath, url })
-        applyTextureStatus(texturePath, loadedPath)
+        status[1](null)
+        reportMissing('texture', absent)
         bindAssetSubscription(
           loadedPath ?? texturePath,
           material.assets.map(asset => asset.resolvedPath)
@@ -1505,6 +1529,12 @@ export function useModelPreviewPanel(
     blockTextureFiles[1]({})
     geometryBlock[1](null)
     blockShape = null
+  }
+
+  /** Whether the project or its index is still on its way, so finding nothing is no answer yet. */
+  function awaitsIndex() {
+    const context = props.context
+    return !context || (context.indexReady?.() === false && !context.indexError?.())
   }
 
   async function mountViewer(preferredGeometryId?: string | null) {
@@ -1548,6 +1578,10 @@ export function useModelPreviewPanel(
     loading[1](true)
     error[1](null)
     status[1](null)
+    undrawnReason[1](null)
+    missing.clear()
+    lookedUpEarly = false
+    const early = awaitsIndex()
     // Wait a frame so the host has layout; never put <canvas> in the template
     // (replacing it would discard the imperative WebGL context).
     await nextTick()
@@ -1559,11 +1593,12 @@ export function useModelPreviewPanel(
       canvas = replaceCanvas()
     }
     const ctx = props.context
-    if (!canvas || (!ctx && !props.allowEmptyModel)) {
+    if (!canvas) {
       loading[1](false)
       error[1]('Preview is not available.')
       return
     }
+    if (!ctx && !props.allowEmptyModel) return
 
     const preferredId = preferredGeometryId ?? props.seedIdentifier ?? null
     // Loads beside the geometry: the texture it picks is the default skin.
@@ -1575,11 +1610,10 @@ export function useModelPreviewPanel(
     void openBlock()
 
     try {
-      if (!ctx && props.allowEmptyModel) {
-        await showOverlayOnly(generation)
+      if (!ctx) {
+        await showOverlayOnly(generation, null)
         return
       }
-      if (!ctx) return
       // The editor's own geometry: an empty one (a new file) is a model to start building.
       if (props.geometryOverride) {
         connectedGeometries[1]([
@@ -1605,18 +1639,18 @@ export function useModelPreviewPanel(
         return
       }
       status[1]('Resolving connected assets…')
-      let grouped: Awaited<ReturnType<typeof resolveGroupedPreviewAssets>> = null
-      try {
-        grouped = await (() =>
-          resolveGroupedPreviewAssets(ctx, props.path, modelPreviewSeedKindForPath(props.path)))()
-      } catch (cause) {
-        if (!props.allowEmptyModel) throw cause
-      }
+      const seedKind = modelPreviewSeedKindForPath(props.path)
+      const grouped = await resolveGroupedPreviewAssets(ctx, props.path, seedKind)
       if (!runtimeSession.isCurrent(generation)) {
         return
       }
+      reportMissing('model', grouped?.missing ?? [])
+      const showNoModel = async (reason: string) => {
+        if (props.allowEmptyModel) await showOverlayOnly(generation, reason)
+        else error[1](reason)
+      }
       const applyBuiltinBlock = async (): Promise<boolean> => {
-        if (modelPreviewSeedKindForPath(props.path) !== 'block') return false
+        if (seedKind !== 'block') return false
         const builtin = await resolveBuiltinBlockPreviewAssets(ctx, props.path).catch(() => null)
         if (!runtimeSession.isCurrent(generation) || !builtin) return false
         const previousSelectedTexture = selectedTexture[0]()
@@ -1645,13 +1679,12 @@ export function useModelPreviewPanel(
         void resting.then(state => {
           if (runtimeSession.isCurrent(generation)) entityState[1](state)
         })
-        if (props.allowEmptyModel) {
-          await showOverlayOnly(generation)
+        if (grouped?.missing.length) {
+          // `missing` says why; only the overlays are left to draw.
+          if (props.allowEmptyModel) await showOverlayOnly(generation, null)
           return
         }
-        error[1](
-          'No geometry found for this file. Try again after the language server indexes the project.'
-        )
+        await showNoModel('No geometry found for this file.')
         return
       }
 
@@ -1681,16 +1714,11 @@ export function useModelPreviewPanel(
       }
 
       status[1]('Loading geometry…')
-      const geometryText = ctx.assetStore
-        ? await ctx.assetStore.readAssetText(entry.geometryPath)
-        : await ctx.readText(entry.geometryPath)
+      const geometryId = entry.geometryId
+      const document = await readJson(ctx, entry.geometryPath)
       if (!runtimeSession.isCurrent(generation)) {
         return
       }
-      const geometryId = entry.geometryId
-      const document = await Promise.resolve()
-        .then(() => ctx.parseJsonc(geometryText))
-        .catch(() => null)
       // A legacy child may inherit from a parent in another file.
       const parent = document ? await loadGeometryParents(ctx, document) : undefined
       const parsed = document ? geometryEntryFromValue(document, geometryId, { parent }) : null
@@ -1699,24 +1727,23 @@ export function useModelPreviewPanel(
       }
       if (!parsed) {
         if (isBuiltinBlockGeometryId(geometryId) && (await applyBuiltinBlock())) return
-        if (props.allowEmptyModel) {
-          await showOverlayOnly(generation)
-          return
-        }
-        error[1](
+        await showNoModel(
           geometryId
             ? `Geometry "${geometryId}" not found in ${entry.geometryPath}`
             : `Could not parse geometry in ${entry.geometryPath}`
         )
         return
       }
-      if (!props.allowEmptyModel && !hasPreviewableGeometry(parsed)) {
-        error[1](`Geometry "${geometryId ?? 'unknown'}" has no renderable cubes or meshes.`)
-        return
-      }
-      if (props.allowEmptyModel && !hasPreviewableGeometry(parsed)) {
-        if (isBuiltinBlockGeometryId(geometryId) && (await applyBuiltinBlock())) return
-        await showOverlayOnly(generation)
+      if (!hasPreviewableGeometry(parsed)) {
+        if (
+          props.allowEmptyModel &&
+          isBuiltinBlockGeometryId(geometryId) &&
+          (await applyBuiltinBlock())
+        )
+          return
+        await showNoModel(
+          `Geometry "${geometryId ?? 'unknown'}" has no renderable cubes or meshes.`
+        )
         return
       }
 
@@ -1750,16 +1777,22 @@ export function useModelPreviewPanel(
       status[1](locatorOnlyWarning(parsed))
     } catch (err) {
       if (runtimeSession.isCurrent(generation)) {
+        const reason = err instanceof Error ? err.message : String(err)
         if (props.allowEmptyModel) {
-          await showOverlayOnly(generation)
+          await showOverlayOnly(generation, reason)
         } else {
           drawnGeometry = null
-          error[1](err instanceof Error ? err.message : String(err))
+          error[1](reason)
         }
       }
     } finally {
       if (runtimeSession.isCurrent(generation)) {
-        loading[1](false)
+        const isEmpty = !drawnGeometry || drawnGeometry === EMPTY_GEOMETRY
+        if (early && isEmpty && !props.geometryOverride) {
+          // The new context or index revision loads it again.
+          error[1](null)
+          status[1](null)
+        } else loading[1](false)
         if (!drawnGeometry && viewerSnapshot()) disposeAll()
       }
     }
@@ -1803,7 +1836,8 @@ export function useModelPreviewPanel(
     if (!wanted()) return null
     geometryBlock[1](block)
     const state = owner ? await loadEntityState(context, owner).catch(() => null) : null
-    entityResolved[1](true)
+    // A load that was replaced knows nothing of the one that runs now.
+    if (wanted()) entityResolved[1](true)
     return state
   }
 
@@ -1813,10 +1847,7 @@ export function useModelPreviewPanel(
       const { owners } = await context.requestModelAssets(path)
       const block = owners.find(owner => owner.kind === 'block')
       if (!block) return null
-      const document = await context
-        .readText(block.path)
-        .then(text => context.parseJsonc(text))
-        .catch(() => null)
+      const document = await readJson(context, block.path)
       return { path: block.path, identifier: blockStates(document).identifier }
     } catch {
       return null
@@ -1952,7 +1983,7 @@ export function useModelPreviewPanel(
   )
 
   createEffect(
-    () => props.context?.revision?.(),
+    () => [props.context?.revision?.(), props.context?.indexError?.()] as const,
     () =>
       untrack(() => {
         // The visual editor owns its live geometry through `geometryOverride`.
@@ -1963,8 +1994,15 @@ export function useModelPreviewPanel(
         indexReloadTimer = setTimeout(() => {
           indexReloadTimer = null
           // An edit pane can acquire a live override during the debounce window.
-          if (props.geometryOverride) void findMissingOwner()
-          else void mountViewer(selectedGeometry[0]())
+          if (props.geometryOverride) {
+            void findMissingOwner()
+            // What was missing may be there now, such as in a vanilla release just installed.
+            if (lookedUpEarly || missing.list().length) {
+              lookedUpEarly = false
+              void refreshTextureFromDocument(props.textureOverride ?? null)
+              applyEntity()
+            }
+          } else void mountViewer(selectedGeometry[0]())
         }, 200)
       }),
     { defer: true }
@@ -2141,10 +2179,13 @@ export function useModelPreviewPanel(
    */
   function entityEffects(): EntityEffectSet | null {
     const context = props.context
-    if (!context) return null
+    // The editor silences the timeline as it closes, when this panel may be gone already.
+    if (!context || moduleLifetime.signal.aborted) return null
     if (effectSet?.context !== context || !effectSet.set.isCurrent()) {
       effectSet?.set.dispose()
-      effectSet = { context, set: createEntityEffectSet(context) }
+      const set = createEntityEffectSet(context)
+      set.onResolved(() => reportMissing('effects', set.missing()))
+      effectSet = { context, set }
     }
     const owner = entityOwnerPath[0]()
     void effectSet.set.setOwners('entity', owner ? { paths: [owner], seed: owner } : null)
@@ -2202,6 +2243,7 @@ export function useModelPreviewPanel(
     for (const asset of passAssets) asset.release()
     passAssets = []
     entityPasses = []
+    missing.report('passes', [])
   }
 
   type LoadedPass = {
@@ -2220,7 +2262,8 @@ export function useModelPreviewPanel(
     controller: string,
     geometryId: string,
     texturePaths: readonly (string | null | undefined)[],
-    material: string | null
+    material: string | null,
+    absent: MissingAsset[]
   ): Promise<LoadedPass | null> {
     const known = groupedGeometries[0]().find(entry => entry.geometryId === geometryId)
     const path =
@@ -2234,17 +2277,18 @@ export function useModelPreviewPanel(
           })
           .catch(() => [] as string[])
       )[0]
-    if (!path) return null
-    const document = await context
-      .readText(path)
-      .then(text => context.parseJsonc(text))
-      .catch(() => null)
-    if (!document) return null
+    const document = path ? await readJson(context, path) : null
+    if (!document) {
+      absent.push({ kind: 'geometry', name: geometryId, ...(path ? { unreadable: true } : {}) })
+      return null
+    }
     const parent = await loadGeometryParents(context, document).catch(() => undefined)
     const geometry = geometryEntryFromValue(document, geometryId, { parent })
     const textures = (
       await Promise.all(
-        texturePaths.map(texturePath => (texturePath ? resolveTextureUrl(texturePath) : null))
+        texturePaths.map(texturePath =>
+          texturePath ? resolveTextureUrl(texturePath, absent) : null
+        )
       )
     ).filter(texture => !!texture)
     const assets = textures.flatMap(texture => (texture.asset ? [texture.asset] : []))
@@ -2264,6 +2308,7 @@ export function useModelPreviewPanel(
     const request = ++passRequest
     const context = props.context
     if (!context) return
+    const absent: MissingAsset[] = []
     const loaded = await Promise.all(
       passes.map(pass =>
         loadPass(
@@ -2271,7 +2316,8 @@ export function useModelPreviewPanel(
           pass.controller,
           pass.geometry,
           pass.textures.map(reference => restingTexturePath(textureFiles(), reference)),
-          pass.material
+          pass.material,
+          absent
         )
       )
     )
@@ -2281,6 +2327,7 @@ export function useModelPreviewPanel(
       return
     }
     releasePassAssets()
+    reportMissing('passes', absent)
     passAssets = held
     entityPasses = loaded.flatMap(entry => (entry ? [entry.pass] : []))
     drawPasses()
@@ -2317,6 +2364,7 @@ export function useModelPreviewPanel(
     neighbourAsset?.release()
     neighbourAsset = null
     neighbourPasses = []
+    missing.report('neighbours', [])
     if (!context || !shape) return drawPasses()
     const generation = runtimeSession.generation()
     const vanilla = kind === 'stone' || kind === 'glass' ? VANILLA_NEIGHBOURS[kind] : null
@@ -2339,6 +2387,8 @@ export function useModelPreviewPanel(
         )[0] ?? null)
       : shape.texture
     const texture = await resolveTextureUrl(texturePath)
+    if (runtimeSession.isCurrent(generation) && vanilla && !texture.loadedPath)
+      reportMissing('neighbours', [missingTexture(vanilla.texture)])
     if (!runtimeSession.isCurrent(generation) || !texture.loadedPath) {
       texture.asset?.release()
       return drawPasses()
@@ -2372,10 +2422,7 @@ export function useModelPreviewPanel(
       .requestLightningFind({ fileType: 'blockCulling', cacheKey: 'identifier', matches: [id] })
       .catch(() => [] as string[])
     if (!path) return []
-    const document = await context
-      .readText(path)
-      .then(text => context.parseJsonc(text))
-      .catch(() => null)
+    const document = await readJson(context, path)
     return cullingRules(document)
   }
 
@@ -2388,7 +2435,9 @@ export function useModelPreviewPanel(
     const context = props.context
     wearerPass[0]()?.assets.forEach(asset => asset.release())
     wearerPass[1](null)
+    missing.report('wearer', [])
     if (shown && context) {
+      const absent: MissingAsset[] = []
       const [skin] = await Promise.resolve(
         context.requestTextureFiles?.([WEARER_SKIN]) ?? [null]
       ).catch(() => [null])
@@ -2396,11 +2445,15 @@ export function useModelPreviewPanel(
         context,
         WEARER_PASS,
         WEARER_GEOMETRY,
-        [skin ?? null],
-        'entity_alphatest'
+        [skin ?? WEARER_SKIN],
+        'entity_alphatest',
+        absent
       )
       if (wearerPass[0]()) loaded?.assets.forEach(asset => asset.release())
-      else wearerPass[1](loaded)
+      else {
+        wearerPass[1](loaded)
+        reportMissing('wearer', absent)
+      }
     }
     drawPasses()
   }
@@ -2413,6 +2466,7 @@ export function useModelPreviewPanel(
     layerRequest++
     for (const asset of layerAssets) asset.release()
     layerAssets = []
+    missing.report('layers', [])
   }
 
   /**
@@ -2432,13 +2486,14 @@ export function useModelPreviewPanel(
     if (!editing && base && base !== selectedTexture[0]()) selectedTexture[1](base)
     const drawBase = editing && !!base && base !== selectedTexture[0]()
     // Layers the artist hid in Paint are left out; the bottom one is the base texture.
+    const absent: MissingAsset[] = []
     const [baseEntry, ...resolved] = await Promise.all([
-      drawBase ? resolveTextureUrl(base) : Promise.resolve(null),
+      drawBase ? resolveTextureUrl(base, absent) : Promise.resolve(null),
       ...paths
         .slice(1)
         .map((path, index) =>
           path && !hidden.has(references[index + 1]!)
-            ? resolveTextureUrl(path)
+            ? resolveTextureUrl(path, absent)
             : Promise.resolve(null)
         )
     ])
@@ -2457,6 +2512,7 @@ export function useModelPreviewPanel(
       return
     }
     releaseLayerAssets()
+    reportMissing('layers', absent)
     layerAssets = held
     viewerSnapshot()?.setTextureLayers?.(
       resolved.flatMap(entry => (entry && entry.loadedPath ? [entry.url] : []))
@@ -2494,13 +2550,17 @@ export function useModelPreviewPanel(
     const references = [
       ...new Set(Object.values(model.materials).map(material => material.texture))
     ]
-    const files = await Promise.resolve(
-      context.requestTextureFiles?.(references) ?? references.map(() => null)
-    ).catch(() => references.map(() => null))
+    const files = await Promise.resolve(context.requestTextureFiles?.(references) ?? null).catch(
+      () => null
+    )
     if (!isCurrent()) return null
+    reportMissing(
+      'block',
+      files ? references.filter((_, index) => !files[index]).map(path => missingTexture(path)) : []
+    )
     const textureFiles = Object.fromEntries(
       references.flatMap((reference, index) =>
-        files[index] ? [[reference, files[index]] as const] : []
+        files?.[index] ? [[reference, files[index]] as const] : []
       )
     )
     blockTextureFiles[1](textureFiles)
@@ -2681,10 +2741,7 @@ export function useModelPreviewPanel(
   async function loadBlockDefinition(keep = false) {
     const context = props.context
     if (!context || modelPreviewSeedKindForPath(props.path) !== 'block') return
-    const document = await context
-      .readText(props.path)
-      .then(text => context.parseJsonc(text))
-      .catch(() => null)
+    const document = await readJson(context, props.path)
     const declared = blockStates(document)
     if (!declared.identifier) return
     blockDocument[1](document)
@@ -3463,6 +3520,8 @@ export function useModelPreviewPanel(
     loading,
     error,
     status,
+    undrawnReason,
+    missingAssets: missing.list,
     selectedBiomeTintId,
     biomeTintEnabled,
     biomeTintLayerSelection,

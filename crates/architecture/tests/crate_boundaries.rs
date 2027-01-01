@@ -63,8 +63,10 @@ fn only_the_bundle_compiler_compiles_bundle_artifacts() {
                 let enables = dependency["features"]
                     .as_array()
                     .is_some_and(|features| features.iter().any(|item| item == feature));
-                if name == *owner && enables && ![BUNDLE_COMPILER, FEATURE_ANCHOR].contains(&krate)
-                {
+                // Only a crate's own tests see its dev-dependencies' features.
+                let shipped = dependency["kind"] != "dev";
+                let may_compile = [BUNDLE_COMPILER, FEATURE_ANCHOR].contains(&krate);
+                if name == *owner && enables && shipped && !may_compile {
                     findings.push(format!("{krate} must not enable {owner}/{feature}"));
                 }
             }
@@ -104,6 +106,7 @@ fn crate_sources_respect_owner_and_shell_boundaries() {
         .collect();
     let decode = |name: &str| Regex::new(&format!(r"\b{name}\s*::")).unwrap();
     let wire_query = Regex::new(r"\bLanguageQuery(?:Result)?\b").unwrap();
+    let foreign = Regex::new(r#"\bextern\s+""#).unwrap();
     let mut files = Vec::new();
     rust_files(&crates, &mut files);
     let mut findings = Vec::new();
@@ -145,6 +148,9 @@ fn crate_sources_respect_owner_and_shell_boundaries() {
                     findings.push(format!(
                         "{shown}:{number}: service wire query routing belongs in salp_service"
                     ));
+                }
+                if folder == "analysis" && foreign.is_match(line) {
+                    findings.push(format!("{shown}:{number}: system calls belong to a host"));
                 }
                 for (owner, pattern) in &owners {
                     if pattern.is_match(line) {

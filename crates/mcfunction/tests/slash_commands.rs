@@ -7,13 +7,14 @@ use salp_mcfunction::{
     McfunctionLanguageService, McfunctionSource,
 };
 
-fn catalog() -> std::sync::Arc<CommandCatalog> {
+fn catalog() -> CommandCatalog {
     CommandCatalog::bundled().unwrap()
 }
 
 fn labels(line: &str, catalog: &CommandCatalog) -> Vec<String> {
     let end = Position::new(0, line.len() as u32);
     completions_at(line, end, catalog, &EmptySchemaProvider)
+        .items
         .into_iter()
         .map(|item| item.label)
         .collect()
@@ -68,7 +69,7 @@ fn accepting_a_command_keeps_its_slash() {
         ("execute as @a run ", "execute as @a run say"),
     ] {
         let end = Position::new(0, line.encode_utf16().count() as u32);
-        let items = completions_at(line, end, &catalog, &EmptySchemaProvider);
+        let items = completions_at(line, end, &catalog, &EmptySchemaProvider).items;
         assert_eq!(accept_say(line, line.len(), &items), expected);
     }
 
@@ -86,7 +87,9 @@ fn accepting_a_command_keeps_its_slash() {
             leading_slash: EmbeddedMcfunctionLeadingSlash::Required,
         };
         let position = Position::new(0, cursor as u32);
-        let items = service.document_completions(document, position, &EmptySchemaProvider);
+        let items = service
+            .document_completions(document, position, &EmptySchemaProvider)
+            .items;
         assert_eq!(
             accept_say(&source, cursor, &items),
             source.replace(command, expected)

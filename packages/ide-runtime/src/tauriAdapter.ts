@@ -7,7 +7,7 @@ import { servicePayload } from './serviceClient'
  */
 
 import { Channel } from '@tauri-apps/api/core'
-import { captureSessionChanges } from './sessionChanges'
+import { captureSessionChanges, isDraftChange, wholeChange } from './sessionChanges'
 import { assertSalpCapabilities, HostFailure } from './protocol'
 import type {
   FileToClassify,
@@ -422,8 +422,13 @@ export async function openNativeProjectSession(
         if (!sessionId && !opening && openOptions.savedOnly) {
           return { revision: 0, changed: [] }
         }
+        // The host would only leave drafts out, so their text does not have to get there.
+        if (openOptions.savedOnly) {
+          changes = changes.filter(change => !isDraftChange(change))
+          if (!changes.length) return { revision: 0, changed: [] }
+        }
         const id = await ensureSession()
-        const captured = captureSessionChanges(changes)
+        const captured = captureSessionChanges(changes).map(wholeChange)
         progress?.('changes-start')
         const result = await tauriServiceRequest({
           domain: 'build',

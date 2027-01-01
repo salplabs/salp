@@ -31,6 +31,7 @@ import type { FooterHint } from '~/workbench/panels/footerHints'
 import { controlsDialog } from '~/workbench/panels/controlsDialog'
 import { projectAttentionLabel, selectRecentProjects } from '~/utils/libraryCatalog'
 import { playableWorlds } from '~/utils/playableWorlds'
+import { reportSave } from '~/utils/reportSave'
 import { HISTORY_KEYBINDS } from '~/utils/historyKeybinds'
 import { useIdeActions } from './useIdeActions'
 import {
@@ -368,6 +369,9 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
     refreshProjectContext,
     settingsOpen
   } = options
+  const saving = async (save: () => void | Promise<void>) => {
+    await reportSave(toast, save)
+  }
 
   /** The profile Build uses, and whether it builds to `target`. */
   const currentProfile = () => findProfile(buildProfiles(), profile?.current() ?? 'dev')
@@ -1061,7 +1065,7 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         icon: 'i-lucide-save',
         defaultKeybind: { key: 's', primary: true },
         when: editorAvailable,
-        run: () => editorRef()?.saveActive()
+        run: () => saving(() => editorRef()?.saveActive())
       },
       {
         id: 'file.saveWithoutFormatting',
@@ -1072,7 +1076,7 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         icon: 'i-lucide-save',
         defaultKeybind: { key: 'k', primary: true, second: { key: 's' } },
         when: ctx => editorAvailable(ctx) && !!editorRef()?.saveActiveWithoutFormatting,
-        run: () => editorRef()?.saveActiveWithoutFormatting?.()
+        run: () => saving(() => editorRef()?.saveActiveWithoutFormatting?.())
       },
       {
         id: 'file.saveAll',
@@ -1083,7 +1087,7 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         icon: 'i-lucide-save-all',
         defaultKeybind: { key: 's', primary: true, shift: true },
         when: ctx => editorAvailable(ctx) && ctx.dirtyCount > 0,
-        run: () => editorRef()?.saveAll()
+        run: () => saving(() => editorRef()?.saveAll())
       },
       {
         id: 'file.revert',

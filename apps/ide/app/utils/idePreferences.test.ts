@@ -60,18 +60,6 @@ describe('preference definitions', () => {
     restored.dispose()
   })
 
-  it('carries an old build method answer over to the profile Build tests with', () => {
-    const chosen = memoryStorage({ 'salp-ide-build-method': 'server' })
-    const store = createPreferenceStore(chosen)
-    expect(store.values.askBuildProfile()).toBe(false)
-    expect(store.values.defaultBuildProfile()).toBe('server')
-    expect(chosen.values.has('salp-ide-build-method')).toBe(false)
-
-    // Not answered yet: Build still asks.
-    const unanswered = memoryStorage({ 'salp-ide-build-method': 'ask' })
-    expect(createPreferenceStore(unanswered).values.askBuildProfile()).toBe(true)
-  })
-
   it('normalizes stored and live values using the same constraints', async () => {
     const storage = memoryStorage({
       [IDE_PREFERENCES.fontSize.key]: '999',

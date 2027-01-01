@@ -28,9 +28,7 @@ pub(super) struct ArchiveKey {
     pub mode: String,
     pub strict: bool,
     pub format: String,
-    /// Older keys lack the naming mode. They can still identify files to
-    /// replace, but must never match a request to reuse an archive.
-    pub versioned: Option<bool>,
+    pub versioned: bool,
     pub packs: Option<Vec<String>>,
     pub world: Option<PathBuf>,
     pub channel: Option<String>,
@@ -128,7 +126,6 @@ struct RecordFile {
     records: Vec<ArchiveRecord>,
     /// The archives each destination last got, reusable or not, so the next
     /// version, which names its archives anew, replaces them.
-    #[serde(default)]
     written: Vec<(PathBuf, Vec<Written>)>,
 }
 

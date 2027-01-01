@@ -39,6 +39,7 @@ export function SpatialDetails(props: { runtime: SpatialRuntime }) {
           entries={(() => {
             const state = (r.resource() as WorldPreviewResource | undefined)?.value.value
             const metadata = state?.metadata
+            const stats = r.source.stats?.()
             return [
               [
                 'Name',
@@ -51,13 +52,8 @@ export function SpatialDetails(props: { runtime: SpatialRuntime }) {
               ['Seed', metadata?.randomSeed],
               ['Storage', metadata?.storageVersion],
               ['Chunk columns', state?.descriptor.columnCount ?? 0],
-              [
-                'Loaded regions',
-                'stats' in r.source
-                  ? `${r.source.stats().regions} (+${r.source.stats().loading} loading)`
-                  : 0
-              ],
-              ['Distant regions', 'stats' in r.source ? r.source.stats().coarse : 0],
+              ['Loaded regions', stats ? `${stats.regions} (+${stats.loading} loading)` : 0],
+              ['Distant regions', stats?.coarse ?? 0],
               ['View distance', `${r.props.worldRenderDistance} chunks`],
               ['Far distance', `${r.props.worldFarDistance ?? 0} chunks`]
             ]

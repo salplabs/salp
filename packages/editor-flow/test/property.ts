@@ -7,8 +7,6 @@ export function property(
   return {
     name,
     title: null,
-    values: [],
-    value_descriptions: {},
     value_options: [],
     types: ['object'],
     default_snippets: [],

@@ -1,6 +1,8 @@
+import type { Gpu } from '@salplabs/gpu'
 import { fontOf, type Glyphs } from '../text'
 import { FONT_SIZE } from '../scene'
 import { grown } from '../graph'
+import { Mirror } from './mirror'
 
 const WIDTH = 1024
 const LARGEST_HEIGHT = 4096
@@ -11,11 +13,38 @@ const PER_FRAME = 48
 /** 32-bit numbers per glyph: left and top, width and height, all in pixels of the texture. */
 const PLACE = 2
 
+/** Sizes of the text that are kept, so that zooming back and forth is free. */
+const MOST_ATLASES = 4
+
+/** The size of the text on the screen in device pixels, in halves. */
+export const sizeAt = (scale: number, density: number): number =>
+  Math.min(Math.round(Math.max(scale, 0.5) * density * FONT_SIZE * 2) / 2, 128)
+
+/**
+ * The glyphs in a size, which all graphs that a device draws have in common, or nothing if there are
+ * none yet and none should be made.
+ */
+export function atlasOf(
+  { atlases, gpu }: { atlases: Atlas[]; gpu: Gpu },
+  glyphs: Glyphs,
+  size: number,
+  isMade = true
+): Atlas | undefined {
+  let atlas = atlases.find(atlas => atlas.glyphs === glyphs && atlas.size === size)
+  if (atlas || !isMade) return atlas
+  const old = atlases.findIndex(({ users }) => !users)
+  if (old >= 0 && atlases.length >= MOST_ATLASES) atlases.splice(old, 1)[0]!.dispose()
+  atlases.push((atlas = new Atlas(gpu.device, glyphs, size)))
+  return atlas
+}
+
 /** The glyphs in one size. Another zoom gets another atlas, and this one is scaled until it is ready. */
 export class Atlas {
   texture: GPUTexture
   /** Where every glyph is, for the shader. */
-  places: GPUBuffer
+  readonly places: Mirror
+  /** How many graphs draw with it. */
+  users = 0
   /** Changes whenever the texture or the buffer is another one. */
   revision = 0
   /** Glyphs up to this one are drawn. */
@@ -24,14 +53,14 @@ export class Atlas {
   #data = new Int32Array(512 * PLACE)
   #left = 0
   #top = 0
-  readonly #context: CanvasRenderingContext2D
+  readonly #context: OffscreenCanvasRenderingContext2D
   readonly baseline: number
   #weight = -1
 
   /** `size` is the size of the font in device pixels. */
   constructor(
     private readonly device: GPUDevice,
-    private readonly glyphs: Glyphs,
+    readonly glyphs: Glyphs,
     readonly size: number
   ) {
     this.height = Math.ceil(size * 1.5) + PADDING * 2
@@ -39,26 +68,26 @@ export class Atlas {
     this.#context.fillStyle = '#fff'
     this.baseline = Math.round(PADDING + size * 1.1)
     this.texture = this.#createTexture(this.height)
-    this.places = this.#createPlaces()
+    this.places = new Mirror(device, () => this.revision++)
+    this.places.fit(this.#data)
   }
 
   get isComplete(): boolean {
     return this.ready === this.glyphs.count
   }
 
-  /** Draws some of the missing glyphs, or all of them if the text could not be shown otherwise. */
-  fill(all: boolean): void {
-    const { glyphs, height, device } = this
+  /**
+   * Draws some of the missing glyphs, or all of them if the text could not be shown otherwise.
+   * Returns whether they fit. Those that don't stay invisible, and count as drawn.
+   */
+  fill(all: boolean): boolean {
+    const { glyphs, height } = this
     const context = this.#context
     const end = all ? glyphs.count : Math.min(glyphs.count, this.ready + PER_FRAME)
-    if (this.ready === end) return
-    if (end * PLACE > this.#data.length) {
-      this.#data = grown(this.#data, end * PLACE)
-      this.places.destroy()
-      this.places = this.#createPlaces()
-      device.queue.writeBuffer(this.places, 0, this.#data, 0, this.ready * PLACE)
-      this.revision++
-    }
+    if (this.ready === end) return true
+    if (end * PLACE > this.#data.length) this.#data = grown(this.#data, end * PLACE)
+    // A new buffer needs the places of all glyphs.
+    const first = this.places.fit(this.#data) ? 0 : this.ready * PLACE
     let start = this.#left
     for (let glyph = this.ready; glyph < end; glyph++) {
       const width = Math.min(
@@ -83,14 +112,15 @@ export class Atlas {
       this.#left += width
     }
     this.#send(start)
-    device.queue.writeBuffer(
-      this.places,
-      this.ready * PLACE * 4,
+    this.device.queue.writeBuffer(
+      this.places.buffer,
+      first * 4,
       this.#data,
-      this.ready * PLACE,
-      (end - this.ready) * PLACE
+      first,
+      end * PLACE - first
     )
     this.ready = end
+    return this.#top + height <= LARGEST_HEIGHT
   }
 
   #send(left: number): void {
@@ -133,23 +163,16 @@ export class Atlas {
     })
   }
 
-  #createPlaces(): GPUBuffer {
-    return this.device.createBuffer({
-      size: this.#data.byteLength,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
-    })
-  }
-
   dispose(): void {
     this.texture.destroy()
-    this.places.destroy()
+    this.places.buffer.destroy()
   }
 }
 
-/** A CPU canvas for pixels that will be read back and uploaded. */
-export function readback(width: number, height: number): CanvasRenderingContext2D {
-  const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
-  return canvas.getContext('2d', { willReadFrequently: true })!
+/**
+ * A CPU canvas for pixels that will be read back and uploaded. It is not an element, because the
+ * first one of those keeps the page busy for a whole frame.
+ */
+export function readback(width: number, height: number): OffscreenCanvasRenderingContext2D {
+  return new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true })!
 }

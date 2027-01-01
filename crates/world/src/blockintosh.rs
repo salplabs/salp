@@ -100,7 +100,7 @@ mod tests {
         detect_minecraft_installs_in, log_folders_in, InstallEnvironment, MinecraftTargets,
     };
     use salp_project_config::{TargetName, TargetResolver};
-    use salp_protocol::{MinecraftEdition, MinecraftLauncher};
+    use salp_protocol::{MachineSettings, MinecraftEdition, MinecraftLauncher};
 
     const ID: &str = "0b0e7a52-6d0f-4c39-9a55-0d2f6f1f8a11";
     const OTHER_ID: &str = "f3c1a4de-2b7c-4a0e-8a3e-5b8f0c9d7e22";
@@ -236,7 +236,7 @@ mod tests {
 
         // Builds and copied worlds go to the same profile.
         let installs = detect_minecraft_installs_in(&mac.environment());
-        let builds = MinecraftTargets::from_installs(&installs)
+        let builds = MinecraftTargets::resolve(&MachineSettings::default(), &installs)
             .resolve(TargetName::Minecraft)
             .unwrap();
         assert!(builds.as_std_path().starts_with(mac.data().join("default")));

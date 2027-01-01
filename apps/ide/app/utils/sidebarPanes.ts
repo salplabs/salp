@@ -19,13 +19,6 @@ type BuiltinSidebarPaneId =
   | 'extensions'
 export type SidebarPaneId = BuiltinSidebarPaneId | `extension.${string}`
 
-/** Each shell region is one resizable island column; these are their size-storage ids. */
-const IDE_SIDEBAR_CONTENT_STORAGE_ID = 'sidebar-content'
-export const IDE_SIDEBAR_REGION_STORAGE_IDS: Record<ShellRegionId, string> = {
-  left: IDE_SIDEBAR_CONTENT_STORAGE_ID,
-  right: `${IDE_SIDEBAR_CONTENT_STORAGE_ID}-right`
-}
-
 type IdeSidebarPaneDef = {
   id: SidebarPaneId
   /** Activity-rail / mobile label. */

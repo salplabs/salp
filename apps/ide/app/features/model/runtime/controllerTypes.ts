@@ -2,7 +2,6 @@ import type { ContributedFileOpenOptions } from '@salplabs/ide-core'
 import type { ModelFocusPart } from '../modelContracts'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import type { LinkedFiles } from '~/workbench/editor/linkedFiles'
-import type { EditorPanelLayoutState } from '~/workbench/panels/editorPanels'
 import type { FooterHintApi } from '~/workbench/panels/footerHints'
 import type { PreviewResource } from '~/workbench/resources/editorResources'
 import type { ViewerHandle } from './useModelPreviewPanel'
@@ -48,7 +47,6 @@ export type ModelEditPanelState = {
   tool: ModelEditTool
   panel: 'none' | 'texture' | 'animate'
   outlinerCollapsed: boolean
-  panels: EditorPanelLayoutState
   snap: boolean
   hasSelection: boolean
   canAddToBone: boolean

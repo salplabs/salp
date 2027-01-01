@@ -6,16 +6,16 @@ import type { Text } from '../text/text'
 /** One scratch row for bounded previews. A contiguous run of whole lines needs
  * a single lookup in the lexer tree. Never keep slices of the last file. */
 export class PreviewRows {
-  private readonly runs = new TokenRuns()
-  private nextFrom = -1
-  private nextState = 0
-  private readonly part = { from: 0, start: 0, length: 0 }
+  readonly #runs = new TokenRuns()
+  #nextFrom = -1
+  #nextState = 0
+  readonly #part = { from: 0, start: 0, length: 0 }
   str = ''
-  tokens = this.runs
+  tokens = this.#runs
   reset() {
-    this.nextFrom = -1
+    this.#nextFrom = -1
     this.str = ''
-    this.tokens = this.runs
+    this.tokens = this.#runs
   }
   read(
     text: Text,
@@ -25,7 +25,8 @@ export class PreviewRows {
     view?: EditorView,
     segment = 0
   ) {
-    const { part, runs } = this
+    const part = this.#part
+    const runs = this.#runs
     const from = text.lineStart(line)
     part.start = view?.segmentStart(line, segment) ?? 0
     part.from = from + part.start
@@ -39,8 +40,8 @@ export class PreviewRows {
     ) {
       this.str = live.text
       this.tokens = live.painted
-      this.nextFrom = live.from + live.text.length + 1
-      this.nextState = live.nextState
+      this.#nextFrom = live.from + live.text.length + 1
+      this.#nextState = live.nextState
       return
     }
     part.length = text.lineEnd(line) - from
@@ -51,14 +52,14 @@ export class PreviewRows {
     const str = (this.str = text.slice(part.from, Math.min(part.from + width, from + to)))
     this.tokens = runs
     runs.reset()
-    this.nextState = language.tokenize(
+    this.#nextState = language.tokenize(
       str,
-      part.from === this.nextFrom ? this.nextState : text.stateAt(part.from),
+      part.from === this.#nextFrom ? this.#nextState : text.stateAt(part.from),
       runs,
       text,
       part
     )
-    this.nextFrom = str.length === part.length ? part.from + str.length + 1 : -1
+    this.#nextFrom = str.length === part.length ? part.from + str.length + 1 : -1
     runs.finish(str.length)
   }
   /** Resolve the theme once, independently of the number of tokens. */

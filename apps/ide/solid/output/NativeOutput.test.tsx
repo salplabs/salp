@@ -1,7 +1,6 @@
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal, flush, OBSERVE } from 'solid-js'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { debuggerShortcuts } from '../../app/workbench/debugger/debuggerActions'
 import { createScriptDebugger } from '../../app/workbench/debugger/scriptDebugger'
 import { initialBuildState } from '~/utils/buildState'
 import { NativeOutput, preloadNativeOutputs } from './NativeOutput'
@@ -10,11 +9,24 @@ import type { Output } from '../runtime/output'
 import { LogViewport } from '@salplabs/ui'
 import { parseContentLog } from '~/utils/contentLog'
 import { groupProblems, problemRows, type ProblemDiagnostic } from '~/utils/problems'
+import { problemsOf, ProblemTable } from '~/utils/problemTable'
 import { problemMenu } from './problemMenus'
 import { pickBrowserFile } from '~/utils/pickBrowserFile'
 
 vi.mock('~/utils/pickBrowserFile', () => ({ pickBrowserFile: vi.fn(async () => null) }))
 beforeAll(preloadNativeOutputs)
+
+function projectProblems(files: Iterable<[string, readonly ProblemDiagnostic[]]>) {
+  const table = new ProblemTable()
+  for (const [path, problems] of files)
+    for (const source of ['lint', 'build', 'minecraft'] as const)
+      table.set(
+        source,
+        path,
+        problems.filter(problem => problem.provider === source)
+      )
+  return problemsOf(table)
+}
 
 function fixture() {
   const debug = createScriptDebugger(vi.fn(), vi.fn(), {
@@ -28,7 +40,7 @@ function fixture() {
       dirtyCount: 2,
       elapsedMs: 0
     },
-    problems: new Map<string, readonly ProblemDiagnostic[]>([
+    problems: projectProblems([
       [
         'BP/a.json',
         [
@@ -170,7 +182,6 @@ const outputOf = (state: () => State, commands: Commands, project: () => unknown
       unlock: commands.unlock
     },
     project,
-    shortcuts: debuggerShortcuts,
     performance: commands.performance,
     run: operation => void operation(),
     copy: commands.copy
@@ -426,22 +437,6 @@ describe('native output presentation', () => {
     view.actions.remove()
   })
 
-  it('explains why an older live holder cannot transfer the world', async () => {
-    const { state, commands } = fixture()
-    commands.performance.mockResolvedValue({
-      type: 'diagnostics',
-      connection: null,
-      schema: null,
-      frames: [],
-      handover: { type: 'updateRequired' }
-    })
-    const view = mount(state, commands, 'performance')
-    await view.findByText(/Update the other Salp app/)
-    expect(view.queryByRole('button', { name: 'Rejoin world' })).toBeNull()
-    view.unmount()
-    view.actions.remove()
-  })
-
   it('asks once before moving a world and never accepts on release', async () => {
     const { state, commands } = fixture()
     const send = commands.performance
@@ -602,6 +597,65 @@ describe('native output presentation', () => {
     view.actions.remove()
     vi.unstubAllGlobals()
   })
+  it('leaves the problems alone while another tab shows', () => {
+    const { state, commands } = fixture()
+    const table = new ProblemTable()
+    const failure = (message: string): ProblemDiagnostic => ({ provider: 'build', message })
+    table.set('build', 'BP/a.json', [failure('First failure')])
+    const view = mount({ ...state, problems: problemsOf(table) }, commands, 'problems')
+    const row = (name: RegExp) => view.queryByRole('treeitem', { name, hidden: true })
+    expect(row(/First failure/)).not.toBeNull()
+    view.tab('compiler')
+    flush()
+    table.set('build', 'BP/a.json', [failure('Second failure')])
+    view.publish({ ...state, problems: problemsOf(table) })
+    flush()
+    expect(row(/Second failure/)).toBeNull()
+    view.tab('problems')
+    flush()
+    expect(row(/Second failure/)).not.toBeNull()
+    expect(row(/First failure/)).toBeNull()
+    view.unmount()
+    view.actions.remove()
+  })
+  it('keeps the focus, the selection and the menu on a problem while a file above it changes', async () => {
+    const { state, commands } = fixture()
+    const table = new ProblemTable()
+    const failures = (path: string, ...messages: string[]) =>
+      table.set(
+        'build',
+        path,
+        messages.map(message => ({ provider: 'build', severity: 1, message }))
+      )
+    failures('BP/a.json', 'First')
+    failures('BP/b.json', 'Second', 'Third')
+    const view = mount({ ...state, problems: problemsOf(table) }, commands, 'problems')
+    const third = () => view.getByRole('treeitem', { name: /Third/ })
+    const change = (...messages: string[]) => {
+      failures('BP/a.json', ...messages)
+      view.publish({ ...state, problems: problemsOf(table) })
+      flush()
+    }
+    const row = third()
+    row.focus()
+    fireEvent.mouseDown(row)
+    flush()
+    expect(row.getAttribute('aria-selected')).toBe('true')
+    change('First', 'New', 'Another')
+    expect(third()).toBe(row)
+    expect(document.activeElement).toBe(row)
+    expect(row.getAttribute('aria-selected')).toBe('true')
+    expect(row.getAttribute('aria-posinset')).toBe('2')
+    fireEvent.contextMenu(row)
+    flush()
+    change()
+    expect(third()).toBe(row)
+    expect(row.getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Copy Message' }))
+    await vi.waitFor(() => expect(commands.copy).toHaveBeenCalledWith('Third'))
+    view.unmount()
+    view.actions.remove()
+  })
   it('groups other packs without adding file actions or project counts', () => {
     const { state, commands } = fixture()
     state.log.otherPacks.set('C:/other/behavior_packs/Foreign', [
@@ -648,7 +702,7 @@ describe('native output presentation', () => {
     const message =
       'TypeError: failed\n    at interact (main.ts:12:3)\n\nCaused by: Error: nested\n    at tick (main.ts:20:1)'
     const raw = `22:00:00[Scripting][error]-${message}\n22:00:01[Scripting][inform]-Game loaded\n`
-    state.problems = new Map(parseContentLog(raw, ['BP/scripts/main.ts'], '', true))
+    state.problems = projectProblems(parseContentLog(raw, ['BP/scripts/main.ts'], '', true))
     state.log.rawText = raw
     const view = mount(state, commands, 'problems')
     expect(view.getByText('TypeError: failed')).toBeDefined()
@@ -661,9 +715,9 @@ describe('native output presentation', () => {
     expect(view.queryByRole('treeitem', { name: /Game loaded/ })).toBeNull()
     fireEvent.click(view.getByRole('treeitem', { name: /TypeError: failed/ }))
     expect(commands.openFile).toHaveBeenCalledWith('BP/scripts/main.ts', 12, 3)
-    const row = problemRows(groupProblems(state.problems), new Set()).find(
-      row => row.kind === 'item' && row.item.summary === 'TypeError: failed'
-    )!
+    // The error comes before the information, below the row of the file.
+    const row = problemRows(groupProblems(state.problems), new Set()).at(1)!
+    expect(row).toMatchObject({ kind: 'item', item: { summary: 'TypeError: failed' } })
     const copy = vi.fn()
     const menu = problemMenu(row, outputOf(() => state, commands).host, copy).flat()
     for (const label of [
@@ -684,7 +738,7 @@ describe('native output presentation', () => {
   })
   it('imports a content log from the empty state picker or the toolbar, ignoring a cancelled pick', async () => {
     const { state, commands } = fixture()
-    const view = mount({ ...state, problems: new Map() }, commands, 'problems')
+    const view = mount({ ...state, problems: projectProblems([]) }, commands, 'problems')
     const log = new File(['[Scripting][error]-TypeError'], 'ContentLog.txt')
     expect(view.getByRole('button', { name: 'Import Minecraft content log' })).toBeDefined()
     // FilePicker's own input; the toolbar adds none.
@@ -719,16 +773,14 @@ describe('native output presentation', () => {
         { title: 'Delete the line', safe: false, edits: [] }
       ]
     }
-    state.problems = new Map([
+    state.problems = projectProblems([
       ['BP/a.txt', [{ provider: 'lint', severity: 2, message: lint.message, lint }]]
     ])
     const view = mount(state, commands, 'problems')
     fireEvent.click(view.getByRole('button', { name: 'Fix: Replace with DONE' }))
     expect(commands.applyLintFix).toHaveBeenCalledWith(lint, 'Replace with DONE')
     expect(commands.openFile).not.toHaveBeenCalled()
-    const row = problemRows(groupProblems(state.problems), new Set()).find(
-      row => row.kind === 'item'
-    )!
+    const row = problemRows(groupProblems(state.problems), new Set()).at(1)!
     const menu = problemMenu(row, outputOf(() => state, commands).host, vi.fn())
     expect(menu[0]!.map(item => item.label)).toEqual([
       'Fix: Replace with DONE',

@@ -35,8 +35,9 @@ function lines(form: FormDocument): string[] {
   return Array.from({ length: form.rows.count }, (_, row) => {
     const indent = ' '.repeat(form.rows.depth[row]!)
     const kind = form.rows.kind[row]
-    if (kind === PROBLEM) return `${indent}! ${form.problems[form.rows.detail[row]!]!.message}`
-    return `${indent}${kind === ABSENT ? '+' : ''}${form.label(row)}`
+    const wrong = form.problemsOf(row).map(problem => `! ${form.problems[problem]!.message}`)
+    if (kind === PROBLEM) return indent + wrong[0]
+    return [`${indent}${kind === ABSENT ? '+' : ''}${form.label(row)}`, ...wrong].join(' ')
   })
 }
 
@@ -259,7 +260,7 @@ describe('following an edit', () => {
 })
 
 describe('problems', () => {
-  it('lists them below the row, and counts those in closed groups', () => {
+  it('leaves them to the row of their value, and counts those in closed groups', () => {
     const { form: view } = form()
     const issue = (message: string) => [{ message, severity: 'error' as const }]
     const health = '/minecraft:entity/components/minecraft:health'
@@ -269,13 +270,7 @@ describe('problems', () => {
         [`${health}/min`, issue('Missing')]
       ])
     )
-    expect(lines(view).slice(6, 11)).toEqual([
-      '  Health',
-      '  ! Missing',
-      '   Value',
-      '   ! Too low',
-      '   Max'
-    ])
+    expect(lines(view).slice(6, 9)).toEqual(['  Health ! Missing', '   Value ! Too low', '   Max'])
     expect(view.problemsInside(view.tape.find('/minecraft:entity'))).toBe(2)
     expect(view.tape.pointer(view.nextProblem())).toBe(health)
   })
@@ -429,12 +424,29 @@ describe('edits', () => {
     expect(JSON.parse(text(document)).e).toEqual([[1, 2]])
   })
 
+  it('gives numbers that share a row what is wrong with each of them', () => {
+    const { form: view } = form({ size: [1, 20, 30], b: 2 }, { open: [''] })
+    setModel(view, '', schema({ size: { constraints: { min_items: 3, max_items: 3 } } }))
+    const issue = (message: string) => [{ message, severity: 'warning' as const }]
+    view.setIssues(
+      new Map([
+        ['/size/1', issue('A')],
+        ['/size/2', issue('B')],
+        ['/b', [{ message: 'C', severity: 'error' as const }, ...issue('D')]]
+      ])
+    )
+    expect(lines(view)).toEqual(['Size ! A ! B', 'B ! C ! D'])
+    expect([0, 1].map(row => view.severityOf(row))).toEqual(['warning', 'error'])
+    const visited = [1, 2, 3].map(() => view.reveal(view.nextProblem()))
+    expect(visited).toEqual([0, 1, 0])
+  })
+
   it('goes on from a problem of the whole file to the next one', () => {
     const { form: view } = form({ a: 1, b: 2 })
     const issue = (message: string) => [{ message, severity: 'error' as const }]
     view.setIssues(
       new Map([
-        ['', issue('A')],
+        ['', [...issue('A'), ...issue('A2')]],
         ['/b', issue('B')]
       ])
     )
@@ -444,6 +456,15 @@ describe('edits', () => {
     expect(view.active).toBe(row(view, '/b'))
     view.reveal(view.nextProblem())
     expect(view.active).toBe(0)
+  })
+
+  it('goes on from a problem of the whole file below a comment', () => {
+    const { form: view } = form('// note\n{"a": 1, "b": 2}', { comments: true })
+    view.setIssues(
+      new Map(['', '/b'].map(at => [at, [{ message: 'Wrong', severity: 'error' as const }]]))
+    )
+    const visited = [1, 2, 3].map(() => view.reveal(view.nextProblem()))
+    expect(visited).toEqual([1, row(view, '/b'), 1])
   })
 
   it('never gives an answer to a value that came after the question', () => {
@@ -707,8 +728,8 @@ describe('a second look', () => {
     it.setIssues(new Map([issue('/list/0'), issue('/list/1')]))
     it.moveTo(it.tape.find('/list/0'), 2)
     expect(it.problems.map(({ message }) => message)).toEqual(['/list/1', '/list/0'])
-    const problem = row(it, '/list/2') + 1
-    it.fix(problem, it.fixesOf(problem)[0]!)
+    const [problem] = it.problemsOf(row(it, '/list/2'))
+    it.fix(problem!, it.fixesOf(problem!)[0]!)
     expect(read(document).list).toEqual(['worse', 'good', 'other'])
     expect(it.problems).toHaveLength(1)
   })
@@ -862,14 +883,14 @@ it('updates issue text in place and keeps missing and escaped paths attached to 
   expect(
     lines(view)
       .map(line => line.trim())
-      .filter(line => line.startsWith('!'))
-  ).toEqual(['! changed', '! second'])
+      .filter(line => line.includes('!'))
+  ).toEqual(['~ ! changed', 'D ! second'])
   view.setOpen(view.tape.find('/a~1b'), false)
   expect(
     lines(view)
       .map(line => line.trim())
-      .filter(line => line.startsWith('!'))
-  ).toEqual(['! second'])
+      .filter(line => line.includes('!'))
+  ).toEqual(['D ! second'])
 })
 
 it('lists numbers in one row again although something is wrong with them', () => {
@@ -886,7 +907,70 @@ it('lists numbers in one row again although something is wrong with them', () =>
     expect(shown).toEqual(lines(view))
     return shown.length
   }
-  expect(lines(view)).toHaveLength(6)
-  expect(write('true', '3')).toBe(3)
-  expect(write('3', 'true')).toBe(6)
+  expect(lines(view)).toHaveLength(5)
+  expect(write('true', '3')).toBe(2)
+  expect(write('3', 'true')).toBe(5)
+})
+
+describe('the comment with the statements for a build', () => {
+  const BODY = '{\n  "a": 1,\n  // why\n  "b": 2\n}'
+  const FIELDS = ['A', '// why', 'B']
+  const commented = (head: string) => form(head + BODY, { comments: true })
+  const shown = (view: FormDocument) =>
+    lines(view).map((label, row) => (label.trim() === 'Comment' ? view.commentLine(row) : label))
+
+  it.each([
+    ['only statements', '/* @extend(./a.json) @omit */\n', []],
+    ['only statements on several lines', '/**\n * @extend(./a.json)\n * @omit\n */\n', []],
+    ['notes and statements', '/**\n * Mine.\n * @omit\n */\n', ['/**', '* Mine.', '*/']],
+    ['only notes', '/**\n * Mine.\n * Yours.\n */\n', ['/**', '* Mine.', '* Yours.', '*/']],
+    ['an ignore above', '/* salp-ignore a/b */\n/* @omit */\n', ['/* salp-ignore a/b */']],
+    // A build only reads the first one.
+    ['another one below', '/* Mine. */\n/* @omit */\n', ['/* Mine. */', '/* @omit */']]
+  ])('shows what else is in it: %s', (_, head, rows) => {
+    expect(shown(commented(head).form)).toEqual([...rows, ...FIELDS])
+  })
+
+  it('follows edits of it, and undo', () => {
+    const { form: view, document } = commented('/* @omit */\n')
+    const insert = (from: number, text: string) =>
+      document.edit({ changes: [{ from, to: from, insert: document.text.create(text) }] })
+    insert(3, 'Mine. ')
+    expect(shown(view)).toEqual(['/* Mine. */', ...FIELDS])
+    view.activate(0)
+    undo(document)
+    expect(shown(view)).toEqual(FIELDS)
+    expect(view.active).not.toBe(0)
+    insert(0, '// first\n')
+    expect(shown(view)).toEqual(['// first', '/* @omit */', ...FIELDS])
+  })
+
+  it.each(['/* @omit */\n', '/**\n * Mine.\n * @omit\n */\n'])(
+    'stays in the file while the settings below %j change',
+    head => {
+      const { form: view, document } = commented(head)
+      const before = shown(view)
+      const { length } = before
+      activate(view, '/a')
+      expect(view.duplicate()).toBe(true)
+      expect(document.text.toString().startsWith(head)).toBe(true)
+      expect(view.rows.count).toBe(length + 1)
+      undo(document)
+      activate(view, '/a')
+      expect(view.move(1)).toBe(true)
+      expect(document.text.toString().startsWith(head)).toBe(true)
+      undo(document)
+      activate(view, '/a')
+      expect(view.remove()).toBe(true)
+      expect(document.text.toString().startsWith(head)).toBe(true)
+      undo(document)
+      expect(document.text.toString()).toBe(head + BODY)
+      expect(shown(view)).toEqual(before)
+      // The place of a comment further down is still its own.
+      const why = before.indexOf('// why')
+      view.activate(why)
+      view.edit({ kind: 'set', pointer: '/a', value: [1, 2, 3] } as never)
+      expect(view.commentLine(view.active)).toBe('// why')
+    }
+  )
 })

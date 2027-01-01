@@ -1,20 +1,14 @@
-import { createContext, createMemo, For, omit, Show, useContext } from 'solid-js'
+import { createContext, createMemo, For, omit, Show, untrack, useContext } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Icon, Mark, Spinner, type IconProps } from './primitives'
-import { ToolbarButton, type ToolbarButtonProps } from './toolbar'
-import {
-  VirtualTree,
-  type VirtualTreeHandle,
-  type VirtualTreeProps,
-  type VirtualTreeRow
-} from './virtual-tree'
+import { TOOLBAR_BUTTON_PROPS, toolbarButton, type ToolbarButtonProps } from './toolbar'
+import { VirtualTree, type VirtualTreeHandle, type VirtualTreeProps } from './virtual-tree'
 import { treeStyles as t } from './tree.styles'
 import { HOVER_ACTIONS_CLASS, HOVER_SCOPE_CLASS } from './hover-actions'
 import { classes } from './classes'
 
 export type TreeProps<T> = VirtualTreeProps<T>
 export type TreeHandle<T> = VirtualTreeHandle<T>
-export type TreeRenderContext<T> = VirtualTreeRow<T>
 
 /** Shared visual tree over the windowed keyboard and selection engine. */
 export function Tree<T>(props: TreeProps<T>) {
@@ -74,6 +68,9 @@ export type TreeRowProps = {
   onPointerLeave?: JSX.EventHandlerUnion<HTMLDivElement, PointerEvent>
 }
 
+const ROW = classes(t.row, HOVER_SCOPE_CLASS)
+const PANEL_ROW = classes(t.panelRow, HOVER_SCOPE_CLASS)
+
 /** Pure row chrome. Tree owns treeitem semantics, expansion and keyboard behavior. */
 export function TreeRow(props: TreeRowProps) {
   return (
@@ -83,8 +80,41 @@ export function TreeRow(props: TreeRowProps) {
   )
 }
 
+type RowShape = {
+  depth: number
+  twistie: TreeTwistie
+  tone: string | undefined
+  preview: boolean
+  deleted: boolean
+}
+const sameShape = (a: RowShape, b: RowShape) =>
+  a.depth === b.depth &&
+  a.twistie === b.twistie &&
+  a.tone === b.tone &&
+  a.preview === b.preview &&
+  a.deleted === b.deleted
+
+const twistieOf = (row: { directory?: boolean; expanded?: boolean }): TreeTwistie =>
+  row.directory ? (row.expanded ? 'open' : 'closed') : 'none'
+
 /** Slots must resolve under the context so that actions inherit the row's state. */
 function TreeRowContent(props: TreeRowProps) {
+  // Scrolling gives the element to another row, which seldom differs in these. As one value that
+  // is compared, they cost one look at the row instead of one for each part that shows them.
+  const shape = createMemo<RowShape>(
+    () => ({
+      depth: props.depth ?? 0,
+      twistie: props.loading
+        ? 'loading'
+        : props.flat
+          ? 'hidden'
+          : (props.twistie ?? twistieOf(props)),
+      tone: props.labelTone,
+      preview: !!props.preview,
+      deleted: !!(props.deleted || props.strikethrough)
+    }),
+    { equals: sameShape }
+  )
   return (
     <div
       aria-current={props['aria-current']}
@@ -94,11 +124,7 @@ function TreeRowContent(props: TreeRowProps) {
       onPointerDown={props.onPointerDown}
       onPointerEnter={props.onPointerEnter}
       onPointerLeave={props.onPointerLeave}
-      class={classes(
-        props.variant === 'panel' ? t.panelRow : t.row,
-        HOVER_SCOPE_CLASS,
-        props.class
-      )}
+      class={classes(props.variant === 'panel' ? PANEL_ROW : ROW, props.class)}
       data-slot="row"
       data-selected={props.selected ? '' : undefined}
       data-focused={props.focused ? '' : undefined}
@@ -109,13 +135,8 @@ function TreeRowContent(props: TreeRowProps) {
     >
       {props.leading ?? (
         <>
-          <TreeIndent depth={props.depth ?? 0} />
-          <TreeIndicator
-            state={props.flat ? 'hidden' : props.twistie}
-            directory={props.directory}
-            expanded={props.expanded}
-            loading={props.loading}
-          />
+          <TreeIndent depth={shape().depth} />
+          <TreeIndicator state={shape().twistie} />
           <Show when={props.icon}>
             <TreeIcon name={props.icon!} color={props.iconColor} class={props.iconClass} />
           </Show>
@@ -126,9 +147,9 @@ function TreeRowContent(props: TreeRowProps) {
           <TreeLabel
             label={props.label}
             highlights={props.highlights}
-            preview={props.preview}
-            deleted={props.deleted || props.strikethrough}
-            tone={props.labelTone}
+            preview={shape().preview}
+            deleted={shape().deleted}
+            tone={shape().tone}
             class={props.labelClass}
           />
         )}
@@ -143,7 +164,7 @@ function TreeRowContent(props: TreeRowProps) {
             data-slot="actions"
             data-tree-action=""
             inert={props.disabled ?? false}
-            class={t.actions}
+            class={/*@static*/ t.actions}
           >
             {actions}
           </span>
@@ -152,7 +173,7 @@ function TreeRowContent(props: TreeRowProps) {
       {withSlot(
         () => props.decorations,
         decorations => (
-          <span data-slot="decorations" class={t.decorations}>
+          <span data-slot="decorations" class={/*@static*/ t.decorations}>
             {decorations}
           </span>
         )
@@ -167,14 +188,14 @@ function withSlot(read: () => JSX.Element, wrap: (content: JSX.Element) => JSX.E
   return content ? wrap(content) : undefined
 }
 
-export function TreeIndent(props: { depth: number; step?: number; class?: JSX.ClassValue }) {
+export function TreeIndent(props: { depth: number; step?: number }) {
   const depth = () => (Number.isFinite(props.depth) ? Math.max(0, Math.floor(props.depth)) : 0)
   const step = () => (Number.isFinite(props.step) ? Math.max(1, props.step!) : 12)
   return (
     <span
       aria-hidden="true"
       data-slot="indent"
-      class={classes(t.indent, props.class)}
+      class={/*@static*/ t.indent}
       style={{
         width: `${depth() * step()}px`,
         'background-position-x': `${step() / 2 + 2}px`,
@@ -188,20 +209,15 @@ export function TreeIndicator(props: {
   state?: TreeTwistie
   directory?: boolean
   expanded?: boolean
-  loading?: boolean
-  class?: JSX.ClassValue
 }) {
-  const state = () =>
-    props.loading
-      ? 'loading'
-      : (props.state ?? (props.directory ? (props.expanded ? 'open' : 'closed') : 'none'))
+  const state = () => props.state ?? twistieOf(props)
   return (
     <span
       aria-hidden="true"
       data-slot="indicator"
       data-sidebar-twistie=""
       data-state={state()}
-      class={classes(t.indicator, props.class)}
+      class={/*@static*/ t.indicator}
     >
       <svg
         viewBox="0 0 24 24"
@@ -210,7 +226,7 @@ export function TreeIndicator(props: {
         stroke-width="2"
         stroke-linecap="round"
         stroke-linejoin="round"
-        class={t.twistie}
+        class={/*@static*/ t.twistie}
       >
         <path d="m9 18 6-6-6-6" />
       </svg>
@@ -287,9 +303,9 @@ function HighlightedText(props: { text: string; highlights: Highlights }) {
   )
 }
 
-export function TreeDescription(props: { class?: JSX.ClassValue; children?: JSX.Element }) {
+export function TreeDescription(props: { children?: JSX.Element }) {
   return (
-    <span data-slot="description" class={classes(t.description, props.class)}>
+    <span data-slot="description" class={/*@static*/ t.description}>
       {props.children}
     </span>
   )
@@ -304,32 +320,31 @@ export function TreeActionSpacer() {
   return <span class={classes(t.actionSlot, t.actionSize.xs)} aria-hidden="true" />
 }
 
+const ACTION = classes('salp-icon-button', t.actionButton)
+const HIDDEN_ACTION = classes(ACTION, HOVER_ACTIONS_CLASS)
+const ACTION_PROPS = { ...TOOLBAR_BUTTON_PROPS, reveal: true, placeholder: true } as const
+
 /** The shared compact action slot keeps hover/focus revelation and dirty-status replacement aligned. */
 export function TreeActionButton(props: TreeActionButtonProps) {
   const rowDisabled = useContext(RowDisabledContext)
-  const rest = omit(props, 'class', 'reveal', 'placeholder', 'disabled')
+  const size = () => props.size ?? 'xs'
   return (
-    <span class={classes(t.actionSlot, t.actionSize[props.size ?? 'xs'])} data-tree-action="">
+    <span class={classes(t.actionSlot, t.actionSize[size()])} data-tree-action="">
       {withSlot(
         () => props.placeholder,
         placeholder => (
-          <span class={t.actionPlaceholder} aria-hidden="true">
+          <span class={/*@static*/ t.actionPlaceholder} aria-hidden="true">
             {placeholder}
           </span>
         )
       )}
-      <ToolbarButton
-        {...rest}
-        disabled={props.disabled || rowDisabled()}
-        size={props.size ?? 'xs'}
-        variant={props.variant ?? 'ghost'}
+      {toolbarButton(props, {
+        size: 'xs',
+        disabled: rowDisabled,
         // The shared rule outranks the button's disabled opacity, so disabled actions hide too.
-        class={classes(
-          t.actionButton,
-          props.reveal !== 'always' && HOVER_ACTIONS_CLASS,
-          props.class
-        )}
-      />
+        class: untrack(() => props.reveal) === 'always' ? ACTION : HIDDEN_ACTION,
+        own: ACTION_PROPS
+      })}
     </span>
   )
 }

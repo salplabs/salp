@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 
-use crate::queries::function_workspace_index;
 use lsp_types::{Location, OneOf, SymbolKind, Uri, WorkspaceSymbol, WorkspaceSymbolParams};
 
 use crate::analysis::Analysis;
@@ -19,7 +18,7 @@ impl Analysis {
         };
         let query = params.query.trim().to_lowercase();
         let index = self.project_index();
-        let functions = function_workspace_index(&self.db, project.input);
+        let functions = self.project_functions(project.input);
 
         // Rank by name alone, and look up where a symbol is written only for
         // the few that are returned.
@@ -39,7 +38,7 @@ impl Analysis {
                 consider(identifier, path, Declared::Identifier(symbol_kind(kind)));
             });
         }
-        for definition in functions.index.definitions() {
+        for definition in functions.definitions() {
             let kind = Declared::Function(definition.range);
             consider(&definition.name, &definition.path, kind);
         }
@@ -59,11 +58,12 @@ impl Analysis {
                 let (kind, range) = match found.kind {
                     Declared::Function(range) => (SymbolKind::FUNCTION, range),
                     Declared::Identifier(kind) => {
-                        // The parse the project index keeps for the declaring file.
-                        let parsed = self.project_json(found.path)?;
-                        let source = parsed.source().as_ref();
-                        let start = identifier_offset(&parsed.document, found.name).unwrap_or(0);
-                        let end = (start + found.name.len()).min(source.len());
+                        let json = self.indexed_json(found.path)?;
+                        let source = json.source.as_ref();
+                        let at = identifier_offset(&json.document, found.name)
+                            .and_then(|at| json.place(at..at + found.name.len()))
+                            .map_or(0, |place| place.start);
+                        let (start, end) = (at, (at + found.name.len()).min(source.len()));
                         let lines = line_indexes
                             .entry(found.path)
                             .or_insert_with(|| LineIndex::new(source));

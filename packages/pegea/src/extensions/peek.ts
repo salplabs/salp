@@ -1,4 +1,5 @@
 import type { Text } from '../text/text'
+import { columnAt } from '../text/columns'
 import type { Language } from '../language/language'
 import { EditorDocument } from '../model/document'
 import { EditorModel } from '../model/editorModel'
@@ -6,9 +7,9 @@ import { clampSelection, isCaret, mainRange, singleSelection } from '../model/se
 import { EditorView } from '../view/editorView'
 import { inheritRenderer } from '../features/inheritRenderer'
 import { MarkSet } from '../marks/markSet'
-import { defineMark, markValue, SELECTION } from '../view/palette'
+import { defineMark, SELECTION } from '../view/palette'
 
-const TARGET = markValue(defineMark({ place: 'line', paint: SELECTION }), 0)
+const TARGET = defineMark({ place: 'line', paint: SELECTION })
 
 /** The owner must pin unsaved documents before releasing the peek's reference. */
 export interface PeekLease {
@@ -25,6 +26,7 @@ export function peek(
   text: Text,
   language: Language,
   first: number,
+  /** The position that it leads to. */
   target: number,
   /** How many lines high it is, also if the text has fewer. */
   count: number,
@@ -42,7 +44,12 @@ export function peek(
   element.setAttribute('aria-label', label)
   first = Math.max(0, Math.min(first, text.lines - 1))
   count = Math.max(1, Math.min(12, count))
-  target = Math.max(first, Math.min(target, first + count - 1, text.lines - 1))
+  const line = Math.max(
+    first,
+    Math.min(text.lineAt(Math.min(target, text.length)), first + count - 1)
+  )
+  const start = text.lineStart(line)
+  target = Math.max(start, Math.min(target, text.lineEnd(line)))
   element.style.cssText = '--salp-code-width:100%;height:' + count + 'lh'
   // It reads the text it was given and shares that tree, so nothing is copied or scanned.
   const view = new EditorView(element, new EditorModel(new EditorDocument(text, language)), {
@@ -51,12 +58,13 @@ export function peek(
     readOnly: true,
     tabSize: outer.tabSize
   })
-  const start = text.lineStart(target)
   const marks = new MarkSet()
   marks.set([start], [start], [TARGET])
   view.showMarks(marks)
-  view.model.select(singleSelection(start))
-  view.scrollToLine(first)
+  view.model.select(singleSelection(target))
+  const x = columnAt(text.slice(start, target), target - start, outer.tabSize) * outer.charWidth
+  // Far to the right, a third of the width is left for what comes before it.
+  view.scrollToLine(first, 0, x > (outer.width * 2) / 3 ? x - outer.width / 3 : 0)
   inheritRenderer(outer, view)
   const controller = new AbortController()
   let lease: PeekLease | null = null,

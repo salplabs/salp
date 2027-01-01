@@ -20,21 +20,7 @@ const CSS_TEXT = `
 .salp-code-removed-marks{position:absolute;inset:0;z-index:-1;color:transparent;user-select:none;-webkit-user-select:none}
 .salp-code-removed-marks mark{color:inherit;border-radius:2px;background:var(--salp-code-removed-text)}
 .salp-code-removed-more{padding:4px 0;font-family:system-ui,sans-serif;color:var(--salp-code-gutter)}
-.salp-code-change{padding:6px 8px 0 0}
-.salp-code-change-card{overflow:hidden;border:1px solid var(--salp-code-guide-active);border-radius:8px;background:var(--salp-code-background)}
-.salp-code-change-header{
-  display:flex;align-items:center;gap:8px;min-height:36px;padding:0 6px 0 10px;
-  font:12px/16px system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--salp-code-punctuation);user-select:none;-webkit-user-select:none
-}
-.salp-code-change-kind{padding:2px 6px;border-radius:4px;font-size:11px;font-weight:500;color:var(--kind);background:color-mix(in srgb,var(--kind) 12%,transparent)}
-.salp-code-change-actions{display:flex;gap:2px;margin-left:auto}
-.salp-code-change-actions button{
-  display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:none;color:inherit;cursor:pointer
-}
-.salp-code-change-actions button:hover:not(:disabled){background:var(--salp-code-same-text)}
-.salp-code-change-actions button:focus-visible{outline:2px solid var(--salp-code-link);outline-offset:-2px}
-.salp-code-change-actions button:disabled{opacity:.55;cursor:default}
-@media (pointer:coarse){.salp-code-change-actions button{width:36px;height:36px}}
+.salp-code-change-kind{padding:2px 6px;border-radius:4px;font-size:11px;font-weight:500;background:color-mix(in srgb,currentColor 12%,transparent)}
 `
 
 export const installDiffStyle = (): void => installStyle(CSS_TEXT)
@@ -42,7 +28,7 @@ export const installDiffStyle = (): void => installStyle(CSS_TEXT)
 /** Lines of another version of the text. */
 export class RemovedLines {
   readonly element = document.createElement('div')
-  private readonly rows: HTMLElement[] = []
+  readonly #rows: HTMLElement[] = []
 
   constructor(
     private readonly base: Text,
@@ -56,7 +42,7 @@ export class RemovedLines {
     for (let line = from; line < end; line++) {
       const row = part('removed-line')
       state = renderLine(row, base.slice(base.lineStart(line), base.lineEnd(line)), language, state)
-      this.rows.push(row)
+      this.#rows.push(row)
       this.element.append(row)
     }
     if (end === to) return
@@ -68,7 +54,8 @@ export class RemovedLines {
   /** Points out parts of the lines, as pairs of positions that count from the first of them. */
   mark(parts: readonly number[]): void {
     for (const marks of this.element.querySelectorAll('.salp-code-removed-marks')) marks.remove()
-    const { base, from, rows } = this
+    const { base, from } = this
+    const rows = this.#rows
     const start = base.lineStart(from)
     let row = -1
     let shown = 0

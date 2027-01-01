@@ -2,14 +2,7 @@
 ;(() => {
   let preference = 'auto'
   try {
-    let saved = localStorage.getItem('vueuse-color-scheme')
-    if (!saved) {
-      const legacy = localStorage.getItem('nuxt-color-mode')
-      if (['light', 'dark', 'system'].includes(legacy)) {
-        saved = legacy === 'system' ? 'auto' : legacy
-        localStorage.setItem('vueuse-color-scheme', saved)
-      }
-    }
+    const saved = localStorage.getItem('vueuse-color-scheme')
     if (['light', 'dark', 'auto'].includes(saved)) preference = saved
   } catch {
     /* Private profiles can deny storage access. */

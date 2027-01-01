@@ -7,6 +7,7 @@ license.workspace = true
 description = "Persistent cache primitives shared by Salp project tooling"
 
 [dependencies]
+salp_revision.workspace = true
 salp_fs = { workspace = true }
 camino = { workspace = true }
 serde = { workspace = true }

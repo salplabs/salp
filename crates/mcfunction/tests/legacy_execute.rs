@@ -22,16 +22,16 @@ fn legacy_execute_target_version_behavior() {
     assert!(!legacy_exec.is_empty(), "legacy execute missing");
     assert!(legacy_exec.iter().all(|definition| {
         matches!(
-            definition.arguments.first().map(|arg| &arg.argument_type),
+            definition.arguments().get(0).map(|arg| arg.argument_type()),
             Some(ArgumentType::Selector)
         )
     }));
-    assert!(legacy.subcommands_for("execute").is_empty());
+    assert!(legacy.subcommands_for("execute").next().is_none());
 
     let modern_exec = modern.command_definitions("execute");
     assert!(modern_exec.iter().all(|definition| {
         matches!(
-            definition.arguments.first().map(|arg| &arg.argument_type),
+            definition.arguments().get(0).map(|arg| arg.argument_type()),
             Some(ArgumentType::Subcommand)
         )
     }));
@@ -67,7 +67,8 @@ fn legacy_execute_target_version_behavior() {
         Position::new(0, 17),
         &legacy,
         &EmptySchemaProvider,
-    );
+    )
+    .items;
     assert!(
         legacy_completions.iter().any(|item| item.label == "say"),
         "legacy completion: {legacy_completions:?}"
@@ -78,7 +79,8 @@ fn legacy_execute_target_version_behavior() {
         Position::new(0, 8),
         &legacy,
         &EmptySchemaProvider,
-    );
+    )
+    .items;
     assert!(
         !modern_completions_on_legacy
             .iter()
@@ -108,7 +110,10 @@ fn execute_catalog_requires_matching_target_and_experimental_gameplay() {
     assert!(!experimental_legacy
         .command_definitions("execute")
         .is_empty());
-    assert!(experimental_legacy.subcommands_for("execute").is_empty());
+    assert!(experimental_legacy
+        .subcommands_for("execute")
+        .next()
+        .is_none());
 
     let experimental_transition = CommandCatalog::for_context(&RequiresContext {
         target_version: Some("1.19.10".into()),
@@ -120,12 +125,13 @@ fn execute_catalog_requires_matching_target_and_experimental_gameplay() {
         .command_definitions("execute")
         .iter()
         .all(|definition| matches!(
-            definition.arguments.first().map(|arg| &arg.argument_type),
+            definition.arguments().get(0).map(|arg| arg.argument_type()),
             Some(ArgumentType::Subcommand)
         )));
     assert!(!experimental_transition
         .subcommands_for("execute")
-        .is_empty());
+        .next()
+        .is_none());
 
     let diagnostics = validate_line(
         "execute @s ~ ~ ~ say hello",

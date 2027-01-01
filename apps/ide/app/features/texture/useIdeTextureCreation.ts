@@ -14,13 +14,8 @@ import { projectFormatter } from '~/utils/projectFormatting'
 import { useDialogTask } from '~/composables/useDialogTask'
 import type { NotificationSink } from '~/utils/notifications'
 import { parseJsonc } from '@salplabs/ide-runtime/browser'
-import {
-  appendFlipbookFileEntry,
-  normalizeTexturePath,
-  parseFlipbookFileEntries,
-  updateFlipbookFileEntry,
-  type FlipbookEntry
-} from '@salplabs/editor-texture/flipbook-file'
+import { normalizeTexturePath, type FlipbookEntry } from '@salplabs/editor-texture/flipbook-file'
+import { textureCreateTargetForPath } from '~/shared/assets/textureCreateTarget'
 import {
   appendAtlasTextureSource,
   createBlankTextureBytes,
@@ -29,12 +24,15 @@ import {
   createTextureSetSourceForExistingTexture,
   flipbookTexturePath,
   normalizeTextureCreateInput,
-  textureCreateTargetForPath,
   textureSetPathsForExistingTexture,
   type ExistingTextureSetMapSelection,
   type TextureCreateInput
 } from '~/shared/assets/textureCreation'
-import { appendFlipbookTextureSource, createFlipbookEntry } from './textureFlipbookCreation'
+import {
+  appendFlipbookTextureSource,
+  createFlipbookEntry,
+  setFlipbookTextureSource
+} from './textureFlipbookCreation'
 import { dispatchWorkspaceMutations } from '~/utils/workspaceEvents'
 import type { useIdeDocuments } from '~/composables/useIdeDocuments'
 import type { useProjectWorkspace } from '~/composables/useProjectWorkspace'
@@ -149,11 +147,7 @@ export function useIdeTextureCreation(options: IdeTextureCreationOptions) {
         }
         if (normalized.flipbookPath) {
           const source = await readOptionalText(operation, normalized.flipbookPath)
-          const flipbook = await appendFlipbookTextureSource(
-            source,
-            createFlipbookEntry(normalized),
-            parseJsonc
-          )
+          const flipbook = appendFlipbookTextureSource(source, createFlipbookEntry(normalized))
           overlays.push({
             path: normalized.flipbookPath,
             source: source === null ? await format(normalized.flipbookPath, flipbook) : flipbook
@@ -351,24 +345,10 @@ export function useIdeTextureCreation(options: IdeTextureCreationOptions) {
         // The plan writes over exactly the flipbook read here, or reports a conflict.
         const capture = createAuthoredPlanCapture(operation, options.documents)
         const existing = await capture.readText(flipbookPath)
-        let source: string
-        if (!existing) {
-          source = await projectFormatter(operation.fs)(
-            flipbookPath,
-            await appendFlipbookFileEntry(null, entry, parseJsonc)
-          )
-        } else {
-          const entries = await parseFlipbookFileEntries(existing, parseJsonc)
-          const entryIndex = entries.findIndex(
-            candidate =>
-              normalizeTexturePath(String(candidate.flipbook_texture ?? '')) ===
-              entry.flipbook_texture
-          )
-          source =
-            entryIndex >= 0
-              ? await updateFlipbookFileEntry(existing, entryIndex, entry, parseJsonc)
-              : await appendFlipbookFileEntry(existing, entry, parseJsonc)
-        }
+        const written = setFlipbookTextureSource(existing, entry)
+        const source = existing
+          ? written
+          : await projectFormatter(operation.fs)(flipbookPath, written)
         await applyAuthoredFeaturePlan({
           operation,
           documents: options.documents,

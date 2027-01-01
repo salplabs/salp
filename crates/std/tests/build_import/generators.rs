@@ -612,61 +612,6 @@ async fn a_dependency_added_earlier_in_the_same_rebuild_stays_a_dependency() {
     );
 }
 
-#[tokio::test]
-async fn generator_preparation_cache_reuses_unchanged_graphs() {
-    let source = Arc::new(MemFs::with_files([
-        (
-            "BP/scripts/helper.js",
-            b"export const value = {\"cached\":true};".as_slice(),
-        ),
-        (
-            "BP/scripts/generate.gen.js",
-            br#"
-                import { Collection } from "@salp/generator-scripts";
-                import { value } from "./helper.js";
-                const collection = new Collection();
-                collection.add("BP/entities/cached.json", value);
-                export default collection;
-            "#
-            .as_slice(),
-        ),
-    ]));
-    let output = Arc::new(MemFs::new());
-    let config = r#"{
-        "name": "t",
-        "packs": { "behaviorPack": "BP" },
-        "salp": { "build": { "loaders": [{ "name": "generator", "include": ["**/*.gen.js"] }] } }
-    }"#;
-    let options = BuildOptions {
-        mode: BuildMode::Production,
-        targets: salp_project_config::TargetPlan::folder("out"),
-        profile: true,
-        no_cache: true,
-        ..Default::default()
-    };
-    let pipeline = BuiltinPipeline::new();
-    let first = build_project(
-        source.clone(),
-        output.clone(),
-        config,
-        options.clone(),
-        &pipeline,
-    )
-    .await
-    .unwrap();
-    assert!(first
-        .profile
-        .as_ref()
-        .is_some_and(|profile| profile.script_cache_misses >= 1));
-    let second = build_project(source, output, config, options, &pipeline)
-        .await
-        .unwrap();
-    assert!(second
-        .profile
-        .as_ref()
-        .is_some_and(|profile| profile.script_cache_hits >= 1));
-}
-
 async fn build_generators(
     files: &[(&str, &str)],
     strict: bool,
@@ -893,6 +838,46 @@ async fn generators_follow_what_they_import_from_outside_the_packs() {
         .await
         .unwrap();
     assert!(made.contains('4'), "{made}");
+}
+
+/// A file that wins over the one a generator imports today, inside the packs or
+/// outside, is used by the next build, as it is by a fresh one.
+#[tokio::test]
+async fn generators_follow_a_new_file_that_wins_an_import() {
+    for folder in ["BP", "shared"] {
+        let module = |name: &str| format!("export const value = '{name}';");
+        let helper = |extension: &str| format!("{folder}/helper.{extension}");
+        let generator = format!("import {{ value }} from '../{folder}/helper'; const c = new Collection(); c.add('BP/a.json', {{ value }}); export default c;");
+        let mut files = vec![
+            ("BP/a.gen.ts".to_owned(), generator),
+            (helper("mts"), module("mts")),
+        ];
+        fn borrowed(files: &[(String, String)]) -> Vec<(&str, &str)> {
+            files
+                .iter()
+                .map(|(path, text)| (&**path, &**text))
+                .collect()
+        }
+        let mut project = generator_session(&borrowed(&files), false).await;
+        for (extension, added, expected) in [
+            ("ts", true, "ts"),
+            ("js", true, "js"),
+            ("js", false, "ts"),
+            ("ts", false, "mts"),
+        ] {
+            let path = helper(extension);
+            files.retain(|(held, _)| *held != path);
+            let text = added.then(|| module(extension));
+            files.extend(text.clone().map(|text| (path.clone(), text)));
+            save_and_build(&mut project, &path, text.as_deref())
+                .await
+                .unwrap();
+            let made = json_of(&project.1, "out/BP/a.json").await;
+            assert_eq!(made["value"], expected, "{path}");
+            let fresh = generator_session(&borrowed(&files), false).await.1;
+            assert_eq!(json_of(&fresh, "out/BP/a.json").await, made, "{path}");
+        }
+    }
 }
 
 #[tokio::test]

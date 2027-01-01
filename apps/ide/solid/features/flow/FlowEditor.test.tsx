@@ -2,7 +2,7 @@ import { fireEvent, render } from '@solidjs/testing-library'
 import { flush } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { COLLAPSED, NONE } from '@salplabs/catena/graph'
-import { GROUP } from '@salplabs/editor-flow'
+import { EVENT, GROUP } from '@salplabs/editor-flow'
 import { singleSelection } from '@salplabs/pegea/document'
 import { buttonOf, type FlowPane } from '../../../app/features/flow/flowPane'
 import { closeFlowPanes, ENTITY, openFlowPane } from '../../../app/features/flow/flowPaneFixture'
@@ -264,6 +264,34 @@ describe('a form next to its card', () => {
     expect(document.activeElement).toBe(tree)
   })
 
+  it('starts with the list of what can be added for a card or a row', async () => {
+    const { pane, card, json, findByRole, header } = await show()
+    const addTo = async (name: string, node: number, row = NONE) => {
+      pane.select([node], row)
+      pane.capabilities.addInside()
+      flush()
+      const dialog = await findByRole('dialog')
+      const field = await vi.waitFor(() => {
+        const element = document.activeElement as HTMLInputElement
+        expect(element.tagName).toBe('INPUT')
+        return element
+      })
+      expect(dialog.contains(field)).toBe(true)
+      type(field, name)
+      press(field, 'Enter')
+      pane.close()
+      flush()
+    }
+    await addTo('first', card('health'))
+    // The value of the health is no group, so this is next to it.
+    await addTo('second', card('health'), header('health') + 1)
+    expect(json().components['minecraft:health']).toHaveProperty('first')
+    expect(json().components['minecraft:health']).toHaveProperty('second')
+    pane.setReadonly(true)
+    pane.capabilities.addInside()
+    expect(pane.overlay.now).toBeNull()
+  })
+
   it('goes on to the groups around the component', async () => {
     const { tree, heading, queryByRole, json, entity } = await open()
     press(tree, 'ArrowLeft')
@@ -317,6 +345,35 @@ describe('a form next to its card', () => {
 })
 
 describe('the list', () => {
+  it('opens for the selected group or event with the keyboard, and gives it back', async () => {
+    const { pane, card, json, findByRole } = await show()
+    pane.catalogs.catalog.set({
+      ...pane.catalogs.catalog.now,
+      components: [{ name: 'minecraft:scale', value: {} }],
+      responses: [{ name: 'randomize', label: 'randomize', description: '', value: [{}] }]
+    } as typeof pane.catalogs.catalog.now)
+    const addTo = async (node: number, name: string) => {
+      pane.select([node])
+      pane.view.element.focus()
+      pane.capabilities.addInside()
+      flush()
+      const dialog = await findByRole('dialog')
+      expect(dialog.ariaLabel).toBe(`Add to ${pane.title(node)}`)
+      const field = await findByRole('combobox')
+      await vi.waitFor(() => expect(document.activeElement).toBe(field))
+      type(field, name)
+      await vi.waitFor(() => expect(dialog.querySelector('[data-highlighted]')).not.toBeNull())
+      press(field, 'Enter')
+      expect(document.activeElement).toBe(pane.view.element)
+    }
+    await addTo(card('demo:baby', GROUP), 'scale')
+    expect(json().component_groups['demo:baby']).toHaveProperty('minecraft:scale')
+    // The new card is selected, so the next key is for it.
+    expect(pane.flow.selected().map(node => pane.keyOf(node))).toEqual(['minecraft:scale'])
+    await addTo(card('demo:grown', EVENT), 'randomize')
+    expect(json().events['demo:grown']).toHaveProperty('randomize')
+  })
+
   it('adds what Enter chooses', async () => {
     const { pane, json, findByRole, queryByRole, container } = await show()
     pane.add(NONE, 900, 0)

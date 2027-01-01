@@ -720,6 +720,13 @@ export function useSavedTabGroups(options: SavedTabGroupsOptions) {
     loading[1](() => true)
     error[1](() => null)
     try {
+      // Hardly any file is in a saved group. Such a file opens with the click, not after a read.
+      const isKnown = machine.phase === 'ready' && !syncing.size
+      if (isKnown && !savedTabGroupForFile(savedGroups, path)) {
+        // Others can change the groups too, for example Git. The next click knows about it.
+        void reload()
+        return null
+      }
       await flushSync()
       if (!current()) return null
       const candidates = await admitted.store.list()

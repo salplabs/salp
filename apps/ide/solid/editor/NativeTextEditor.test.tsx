@@ -135,6 +135,30 @@ describe('Solid text editor lifetime', () => {
       view.unmount()
     }
   })
+  it('leaves its place visible for a studio, also when that one has to load first', async () => {
+    const bridge = channel()
+    const target = document.createElement('div')
+    const view = render(() => (
+      <NativeTextEditor pane={bridge.pane()} target={target} load={async () => module} />
+    ))
+    const connect = vi.fn(() => () => {})
+    const text = { type: 'text' as const, key: 'file', connect, options: { input: () => ({}) } }
+    const studio = { type: 'feature', connectionId: Symbol() } as unknown as NativePane
+    const loading = { type: 'loading' } as unknown as NativePane
+    try {
+      for (const next of [[studio], [loading, studio]]) {
+        connect.mockClear()
+        bridge.publish({ ...text, connectionId: Symbol() })
+        await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce())
+        next.forEach(bridge.publish)
+        expect(target.querySelector('.salp-code')).toBeNull()
+        expect(target.style.visibility).toBe('')
+      }
+    } finally {
+      view.unmount()
+    }
+  })
+
   it('rebinds the view when its outlet changes and clears a retired file failure', async () => {
     const bridge = channel()
     const first = document.createElement('div'),
@@ -223,6 +247,33 @@ describe('Solid text editor lifetime', () => {
     } finally {
       view.unmount()
       target.remove()
+    }
+  })
+
+  it('builds the view after the next frame, and says nothing, if the module is there', async () => {
+    const bridge = channel(),
+      target = document.createElement('div')
+    const connect = vi.fn(() => () => {})
+    const view = render(() => (
+      <NativeTextEditor pane={bridge.pane()} target={target} load={() => module} />
+    ))
+    try {
+      bridge.publish({
+        type: 'text',
+        key: 'loaded',
+        connectionId: Symbol(),
+        connect,
+        options: { input: () => ({ modelValue: 'loaded source' }) }
+      })
+      expect(view.queryByRole('status')).toBeNull()
+      const built = await new Promise<number>(resolve =>
+        requestAnimationFrame(() => resolve(connect.mock.calls.length))
+      )
+      expect(built).toBe(0)
+      await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce())
+      expect(view.queryByRole('status')).toBeNull()
+    } finally {
+      view.unmount()
     }
   })
 

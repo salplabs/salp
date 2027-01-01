@@ -52,10 +52,13 @@ const STYLE = `
 .form-row[data-count]::after{content:attr(data-count);position:absolute;right:62px;top:50%;height:14px;margin-top:-7px;
  min-width:14px;padding:0 4px;box-sizing:border-box;border-radius:7px;line-height:14px;font-size:10px;text-align:center;
  color:#fff;background:var(--salp-danger)}
-.form-problem{color:var(--salp-danger);font-size:.92em}
-.form-problem>.form-name{right:0;width:auto}
-.form-warning{color:var(--salp-warning)}
-.form-restore>.form-value,.form-problem>.form-value{left:auto;right:8px;max-width:45%;color:var(--salp-accent);background:var(--salp-surface);cursor:pointer}
+.form-error{--wave:var(--salp-danger)}
+.form-warning{--wave:var(--salp-warning)}
+.form-info{--wave:var(--salp-info)}
+:is(.form-error,.form-warning,.form-info):not(.form-wrong-name,.form-vector)>.form-value,.form-wrong-name>.form-name,.form-wrong{
+ text-decoration:underline wavy var(--wave) 1px;text-decoration-skip-ink:none;text-underline-offset:3px}
+.form-problem>.form-name{right:8px;width:auto}
+.form-restore>.form-value{left:auto;right:8px;max-width:45%;color:var(--salp-accent);background:var(--salp-surface);cursor:pointer}
 .form-comment>.form-name{width:auto;right:8px;white-space:pre}
 .form-restore>.form-name{right:120px}
 .form-restore>.form-value{right:56px}
@@ -94,8 +97,6 @@ const STYLE = `
 .form-paged .form-name{padding-left:16px}
 .form-paged .form-stacked>.form-name{width:auto;right:32px;bottom:50%;line-height:20px;padding-top:7px;box-sizing:content-box;height:20px}
 .form-paged .form-stacked>.form-value{left:8px;right:32px;top:27px;line-height:18px;font-size:13px;color:var(--salp-text-muted)}
-.form-paged .form-problem>.form-name{right:16px;bottom:50%;height:20px;line-height:20px;padding-top:7px;box-sizing:content-box}
-.form-paged .form-problem>.form-value{left:8px;right:auto;top:25px;bottom:1px;max-width:none;line-height:20px;background:none}
 .form-paged .form-alone>.form-name{bottom:0;height:auto;padding-top:0;line-height:inherit}
 .form-paged .form-group,.form-paged .form-list{--depth:0}
 .form-paged .form-group::before,.form-paged .form-list::before{content:"";position:absolute;right:18px;top:50%;width:7px;height:7px;
@@ -107,6 +108,7 @@ const STYLE = `
 .form-picker{position:fixed;inset:auto;margin:0;padding:4px;box-sizing:border-box;border:1px solid var(--salp-border);border-radius:8px;
  background:var(--salp-surface-elevated,var(--salp-surface));color:var(--salp-text);font-size:12px;
  box-shadow:0 8px 28px #0004;--picker-row:28px;overflow:hidden}
+.form-picker[hidden]{display:none}
 .form-picker>input{box-sizing:border-box;width:100%;height:28px;margin-bottom:4px;padding:0 8px;border:1px solid var(--salp-border);
  border-radius:5px;outline:none;background:var(--salp-surface);color:inherit;font:inherit}
 .form-picker>input[hidden]{display:none}

@@ -17,10 +17,13 @@ import type {
   McStructureSize,
   McStructureSession
 } from '@salplabs/ide-runtime/protocol'
+import { valueOf } from '@salplabs/json-source/tape'
 import {
   createProjectBinaryResource,
-  type BinaryResource
+  type BinaryResource,
+  type DocumentResource
 } from '~/workbench/resources/editorResources'
+import { sameBytes } from '~/workbench/resources/binaryResource'
 import type { EditorServices } from '~/workbench/editor/editorDefinitions'
 import type {
   EditorResourceRegistry,
@@ -114,10 +117,6 @@ function cloneState(state: StructureResourceState): StructureResourceState {
   }
 }
 
-function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
-  return left.length === right.length && left.every((value, index) => value === right[index])
-}
-
 /** Coalesce a paint stroke into one overlay publication. */
 const OVERLAY_DELAY_MS = 250
 
@@ -173,6 +172,8 @@ type JigsawFileAccess = {
   resolvePath?: (path: string) => string
   readText: (path: string) => Promise<string>
   parseJsonc: (source: string) => Promise<unknown>
+  /** Read parsed JSON directly from an open document's shared tape, if the file is open. */
+  readOpenJson?: (path: string) => Promise<unknown | undefined>
 }
 
 let structureResourceSequence = 0
@@ -840,31 +841,29 @@ export function acquireJigsawPreviewResource(
           paths: readonly string[]
         }
       | undefined
-    Object.defineProperty(resource, 'navigationPaths', {
-      get() {
-        const assembly = resource.value.value?.jigsaw
-        if (
-          !navigation ||
-          navigation.assembly !== assembly ||
-          navigation.path !== path ||
-          navigation.generation !== pathGeneration
-        ) {
-          navigation = {
-            assembly,
-            path,
-            generation: pathGeneration,
-            paths: [
-              ...new Set(
-                [path, ...(assembly?.relatedPaths ?? [])].map(entry =>
-                  resolvePath(normalizeDocumentPath(entry))
-                )
+    resource.navigationPaths = () => {
+      const assembly = resource.value.value?.jigsaw
+      if (
+        !navigation ||
+        navigation.assembly !== assembly ||
+        navigation.path !== path ||
+        navigation.generation !== pathGeneration
+      ) {
+        navigation = {
+          assembly,
+          path,
+          generation: pathGeneration,
+          paths: [
+            ...new Set(
+              [path, ...(assembly?.relatedPaths ?? [])].map(entry =>
+                resolvePath(normalizeDocumentPath(entry))
               )
-            ]
-          }
+            )
+          ]
         }
-        return navigation.paths
       }
-    })
+      return navigation.paths
+    }
     const load = resource.load
     resource.load = async bytes => {
       if (!active) return false
@@ -958,7 +957,15 @@ export function acquireJigsawPreviewResource(
       readText: target =>
         services.readText ? services.readText(resolvePath(target)) : unavailable('Reading files')(),
       parseJsonc: async source =>
-        services.parseJsonc ? await services.parseJsonc(source) : JSON.parse(source)
+        services.parseJsonc ? await services.parseJsonc(source) : JSON.parse(source),
+      readOpenJson: async target => {
+        const doc = resources
+          .forPath(resolvePath(target))
+          .find((entry): entry is DocumentResource<unknown> => entry.kind === 'document')
+        if (!doc) return undefined
+        await doc.flush?.()
+        return doc.document.text.length ? valueOf(doc.document, doc.document) : {}
+      }
     }
     resource.applyEdits = async () => false
     resource.resize = async () => false

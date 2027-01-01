@@ -213,7 +213,7 @@ function areaCommands(mode, area, offline) {
       for (const features of ['build,language', 'world']) {
         plan.push([
           'cargo',
-          'check',
+          'clippy',
           '-p',
           'salp_wasm',
           '--target',
@@ -221,7 +221,10 @@ function areaCommands(mode, area, offline) {
           '--no-default-features',
           '--features',
           features,
-          ...flags
+          ...flags,
+          '--',
+          '-D',
+          'warnings'
         ])
       }
       plan.push(protocol)
@@ -245,9 +248,11 @@ function areaCommands(mode, area, offline) {
         ],
         ['cargo', 'test', '--workspace', '--exclude', 'salp_desktop', ...flags]
       )
-      if (mode === 'release')
+      if (mode === 'release') {
+        result.push([node, '.github/scripts/cli-size.mjs', ...(offline ? ['--offline'] : [])])
         for (const crate of ['salp_json', 'salp_bedrock'])
           result.push(['cargo', 'bench', '-p', crate, ...flags])
+      }
       return result
     }
     case 'ide':

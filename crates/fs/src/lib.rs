@@ -15,6 +15,8 @@ mod native;
 mod path_key;
 mod path_table;
 mod path_util;
+mod shared_source;
+pub use shared_source::SharedSource;
 mod subtree;
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;
@@ -31,7 +33,7 @@ pub use path_util::{
     has_root_or_prefix, normalize_lexical_path, normalize_pack_path, normalize_path_separators,
     normalize_slashes, project_child, project_path,
 };
-pub use subtree::{any_within_sorted, is_below, is_within, PathSubtreeExt};
+pub use subtree::{any_within_sorted, is_below, is_within, remove_subtree, PathSubtreeExt};
 #[cfg(any(test, feature = "test-support"))]
 pub use test_support::CaselessFs;
 
@@ -168,6 +170,15 @@ pub trait ProjectFs: Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
+    /// [`Self::read_shared_sources`] for files that source discovery just
+    /// listed: it followed their links, so that isn't done again.
+    fn read_listed_sources<'a>(
+        &'a self,
+        paths: &'a [Utf8PathBuf],
+    ) -> FsFuture<'a, Option<Vec<SharedRead>>> {
+        self.read_shared_sources(paths)
+    }
+
     /// Whether paths differing only in ASCII case name one file here (the
     /// default macOS and Windows volumes). Hosts then spell each file one way.
     fn case_insensitive(&self) -> FsFuture<'_, bool> {
@@ -295,16 +306,27 @@ pub trait ProjectFs: Send + Sync {
         })
     }
 
+    /// Add `bytes` to the end of a file that exists, in one write. Two
+    /// processes that append at once both keep what they add. The default
+    /// writes the whole file again.
+    fn append<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
+        Box::pin(async move {
+            let mut whole = self.read(path).await?;
+            whole.extend_from_slice(bytes);
+            self.write(path, &whole).await
+        })
+    }
+
     /// [`Self::write_batch`] taking shared byte allocations so native backends
     /// can pass buffers directly to blocking workers without copying.
     fn write_batch_shared<'a>(
         &'a self,
-        files: &'a [(&'a Utf8Path, std::sync::Arc<[u8]>)],
+        files: &'a [(&'a Utf8Path, SharedSource)],
     ) -> FsFuture<'a, Vec<Result<(), FsError>>> {
         Box::pin(async move {
             let borrowed: Vec<(&Utf8Path, &[u8])> = files
                 .iter()
-                .map(|(path, bytes)| (*path, bytes.as_ref()))
+                .map(|(path, bytes)| (*path, bytes.bytes()))
                 .collect();
             self.write_batch(&borrowed).await
         })
@@ -443,6 +465,15 @@ pub trait ProjectFs: Send + Sync {
     /// List immediate children (names only, not recursive).
     fn read_dir<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<DirEntry>>;
 
+    /// A listing and whether it may contain links, even broken ones left out
+    /// of the listing. Their targets can change without a folder timestamp.
+    fn read_dir_with_links<'a>(
+        &'a self,
+        path: &'a Utf8Path,
+    ) -> FsFuture<'a, (Vec<DirEntry>, bool)> {
+        Box::pin(async move { Ok((self.read_dir(path).await?, true)) })
+    }
+
     /// Recursively collect all file paths under `root` (files only).
     fn walk_files<'a>(&'a self, root: &'a Utf8Path) -> FsFuture<'a, Vec<Utf8PathBuf>> {
         Box::pin(async move {
@@ -478,19 +509,40 @@ pub trait ProjectFs: Send + Sync {
         &'a self,
         root: &'a Utf8Path,
         ignored_directory_names: &'a [&'a str],
-    ) -> FsFuture<'a, Vec<WalkFile>> {
+    ) -> FsFuture<'a, Walk> {
         Box::pin(async move {
             let paths = self
                 .walk_files_filtered(root, ignored_directory_names)
                 .await?;
             let physicals = self.canonicalize_batch(&paths).await?;
-            Ok(paths
+            let files: Vec<_> = paths
                 .into_iter()
                 .zip(physicals)
                 .map(|(path, physical)| WalkFile { path, physical })
-                .collect())
+                .collect();
+            let is_linked = |file: &&WalkFile| file.physical.as_ref() != Some(&file.path);
+            let linked = files.iter().filter(is_linked);
+            Ok(Walk {
+                links: linked.map(|file| file.path.clone()).collect(),
+                files,
+                folders: None,
+            })
         })
     }
+}
+
+/// The files [`ProjectFs::walk_files_with_identity`] found, sorted by path.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Walk {
+    pub files: Vec<WalkFile>,
+    /// Every folder the walk listed, with its modification time from just
+    /// before. While all of them stay, another walk finds the same files.
+    /// `None` where that isn't so: some time is unknown, or there is a link,
+    /// whose folder keeps its time when something changes behind it.
+    pub folders: Option<Vec<(Utf8PathBuf, u128)>>,
+    /// The links it met, also broken ones. What changes behind them has
+    /// another name.
+    pub links: Vec<Utf8PathBuf>,
 }
 
 /// An authored file path and its physical location at discovery time.
@@ -498,13 +550,6 @@ pub trait ProjectFs: Send + Sync {
 pub struct WalkFile {
     pub path: Utf8PathBuf,
     pub physical: Option<Utf8PathBuf>,
-}
-
-/// File contents shared by every reader: UTF-8 text, or other bytes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SharedSource {
-    Text(std::sync::Arc<str>),
-    Binary(std::sync::Arc<[u8]>),
 }
 
 /// Portable subset of filesystem metadata used by incremental callers.

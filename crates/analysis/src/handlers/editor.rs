@@ -50,14 +50,13 @@ impl Analysis {
             return Vec::new();
         };
         let snapshot = document.effective_snapshot();
-        if snapshot
-            .json_tokens()
-            .is_some_and(|tokens| first_unclosed_token(&document.text, tokens).is_some())
-        {
+        if snapshot.json_tokens().is_some_and(|tokens| {
+            first_unclosed_token(&document.text, &tokens.absolute()).is_some()
+        }) {
             return Vec::new();
         }
         let (tab_size, insert_spaces) = self.indentation(&uri, &params.options);
-        let formatted = snapshot.cached_formatting(tab_size, insert_spaces);
+        let formatted = snapshot.format_text(tab_size, insert_spaces);
         if formatted.as_str() == document.text.as_ref() {
             return Vec::new();
         }
@@ -102,7 +101,7 @@ impl Analysis {
             .filter(|document| document.language == Language::Mcfunction)
         {
             let snapshot = document.effective_snapshot();
-            let formatted = snapshot.cached_formatting(4, true);
+            let formatted = snapshot.format_text(4, true);
             return range_format_edit_with_index(
                 &document.text,
                 &formatted,
@@ -118,7 +117,8 @@ impl Analysis {
             .and_then(|d| {
                 let snapshot = d.effective_snapshot();
                 let (tab_size, insert_spaces) = self.indentation(&uri, &params.options);
-                let tokens = snapshot.json_tokens()?;
+                let absolute = snapshot.json_tokens()?.absolute();
+                let tokens = absolute.as_ref();
                 let index = &snapshot.line_index;
                 let Some(bad) = first_unclosed_token(&d.text, tokens) else {
                     let doc = snapshot.json_document_of(&d.text)?;

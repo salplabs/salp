@@ -59,6 +59,7 @@ async function measure({ send, evaluate, load, metric }, url) {
   }
   for (const [size, count] of Object.entries(SIZES)) {
     await load(url)
+    results[`${size}: prepare`] = await workOf(() => evaluate(`bench.prepare(${usesGpu})`))
     const empty = await heap()
     const open = () =>
       workOf(() => evaluate(`bench.open(${count}, ${usesGpu}).then(bench.nextFrame)`))
@@ -68,6 +69,7 @@ async function measure({ send, evaluate, load, metric }, url) {
     results[`${size}: memory (MB)`] = (await heap()) - empty
     const slowdown = (await perFrame('work')) / FIXED_WORK_MS
     results[`${size}: open, first time`] = opened / slowdown
+    results[`${size}: prepare`] /= slowdown
     await evaluate('bench.close(), bench.nextFrame()')
     results[`${size}: memory after closing (MB)`] = (await heap()) - empty
     results[`${size}: open again`] = (await open()) / slowdown

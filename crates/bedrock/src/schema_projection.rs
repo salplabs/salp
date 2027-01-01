@@ -1,17 +1,31 @@
 //! Catalog semantic projection over immutable project index facts.
 use crate::pack_spider::{LightningFileEntry, LightningStore};
-use salp_bedrock_catalog::{SchemaDocumentReferences, SchemaReferenceSource};
+use salp_bedrock_catalog::{Names, SchemaDocumentReferences, SchemaReferenceSource, PARENT_KEY};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 impl LightningFileEntry {
     pub(crate) fn schema_references(&self) -> SchemaDocumentReferences {
         SchemaDocumentReferences {
-            kind: self.file_type.clone(),
+            kind: self.file_type.to_string(),
             values: self.data_map(),
-            schemas: self.schemas.clone(),
+            schemas: self.schemas().cloned().unwrap_or_default(),
         }
+    }
+
+    /// Whether schemas read the same from both: any of the values below.
+    pub(crate) fn same_references(&self, other: &Self) -> bool {
+        // Which domains win depends on where they are.
+        let domains = |entry: &Self| {
+            let rows = entry.rows_for_key("stateDomains");
+            rows.map(|row| (row.path.to_owned(), row.value.to_owned()))
+                .collect::<Vec<_>>()
+        };
+        self.same_data(other)
+            && self.schemas() == other.schemas()
+            && self.resolved_texture_paths() == other.resolved_texture_paths()
+            && domains(self) == domains(other)
     }
 }
 impl SchemaReferenceSource for LightningStore {
@@ -22,18 +36,37 @@ impl SchemaReferenceSource for LightningStore {
             };
             return crate::pack_spider::entry_values_for_key(entry, key);
         }
-        self.kind_values(kind, key).as_ref().clone()
+        self.kind_values(kind, key)
     }
-    fn owned_values(&self, kind: &str, identifier: &str, key: &str) -> Option<Vec<String>> {
-        let mut found = None;
-        for (_, entry) in self.entries_with_value(kind, "identifier", identifier) {
-            let values: &mut Vec<String> = found.get_or_insert_default();
-            values.extend(entry.data(key).into_iter().flatten().map(str::to_owned));
+    fn parents(&self, kind: &str, identifier: &str) -> Vec<String> {
+        let files = self.entries_with_value(kind, "identifier", identifier);
+        let parents = files
+            .iter()
+            .flat_map(|(_, entry)| entry.parents(identifier));
+        parents.map(str::to_owned).collect()
+    }
+    fn inheritance(&self, kind: &str) -> u64 {
+        // The table has which files name a parent, but not for which definition.
+        let names = self.names_in(kind, PARENT_KEY);
+        let files: BTreeSet<&str> = names.entries().flat_map(|(_, files)| files).collect();
+        let mut hasher = DefaultHasher::new();
+        for path in files {
+            path.hash(&mut hasher);
+            for parent in self
+                .get(path)
+                .into_iter()
+                .flat_map(|entry| entry.parent_rows())
+            {
+                parent.hash(&mut hasher);
+            }
         }
-        found
+        hasher.finish()
     }
-    fn project_values(&self, kind: &str, key: &str) -> Arc<Vec<String>> {
-        self.sorted_kind_values(kind, key)
+    fn names(&self, kind: &str, key: &str) -> Names {
+        if key == "texturePath" {
+            return self.kind_values(kind, key).into_iter().collect();
+        }
+        self.names_in(kind, key)
     }
     fn reference_values_within(&self, kind: &str, directory: &str, key: &str) -> Vec<String> {
         let directory = directory.trim_matches('/');
@@ -51,18 +84,18 @@ impl SchemaReferenceSource for LightningStore {
         }
         values.into_iter().collect()
     }
-    fn project_value_paths(&self, kind: &str, key: &str) -> Arc<BTreeMap<String, Vec<String>>> {
-        self.kind_value_paths(kind, key)
-    }
     fn block_state_domains(&self, block: &str) -> Option<BTreeMap<String, Vec<Value>>> {
         let mut states = BTreeMap::new();
         let mut found = false;
         for (_, entry) in self.entries_with_value("block", "identifier", block) {
             found = true;
-            let mut domains: Vec<_> = entry.rows_for_key("stateDomains").collect();
             // Modern states override legacy properties when both are present.
-            domains.sort_by_key(|value| value.path.ends_with("/states"));
-            for domain in domains {
+            let domains = |modern| {
+                entry
+                    .rows_for_key("stateDomains")
+                    .filter(move |row| row.path.ends_with("/states") == modern)
+            };
+            for domain in domains(false).chain(domains(true)) {
                 let document = salp_json::JsonDocument::parse(domain.value);
                 let Some(object) = document.root().and_then(salp_json::JsonNode::as_object) else {
                     continue;

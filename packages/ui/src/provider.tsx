@@ -92,4 +92,3 @@ export function useToast(): ToastApi {
     )
   return api
 }
-export const ToastProvider = UiProvider

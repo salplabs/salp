@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { onCleanup } from '@solidjs/signals'
 import type * as lsp from 'vscode-languageserver-protocol'
+import { useToast } from '~/composables/useToast'
 import { closeEditors, connectProject, openEditor, uriOf } from '../../../test/codeEditor'
 import { EditorDocument } from '@salplabs/pegea'
 import { retainReadonlyResourcePath } from '../resources/resourceAccess'
@@ -19,13 +20,20 @@ vi.mock('@salplabs/ui', async original => ({
     return (element: Element) => hints.set((trigger = element), props)
   }
 }))
-afterEach(closeEditors)
+afterEach(() => {
+  closeEditors()
+  useToast().clear()
+})
 
 const range = (line: number, from: number, to: number): lsp.Range => ({
   start: { line, character: from },
   end: { line, character: to }
 })
 const settle = () => new Promise(resolve => setTimeout(resolve))
+const messages = () =>
+  useToast()
+    .snapshot()
+    .map(({ title, description }) => (description ? `${title}: ${description}` : title))
 
 async function openCode(
   capabilities: lsp.ServerCapabilities,
@@ -48,7 +56,7 @@ async function openCode(
     shown,
     commands: shown.editor.commands,
     dialog,
-    messages: () => shown.panels?.messages.map(({ message }) => message) ?? [],
+    messages,
     answer: async (method: string, result: unknown) => {
       server.answer(method, result)
       await settle()
@@ -99,7 +107,7 @@ describe('renaming', () => {
     await answer('textDocument/prepareRename', { range: range(0, 1, 4), placeholder: 'cow' })
     shown.insert(2, 'x')
     await submit('pig')
-    expect(messages()).toEqual(['The symbol changed. Start the rename again.'])
+    expect(messages()).toEqual(['The symbol changed: Start the rename again.'])
     expect(server.methods()).not.toContain('textDocument/rename')
   })
 
@@ -131,8 +139,8 @@ describe('renaming', () => {
 describe('definitions and references', () => {
   const preview = () => document.querySelector<HTMLElement>('[data-peek]')
   const button = (name: string) =>
-    [...document.querySelectorAll<HTMLButtonElement>('section button')].find(
-      element => (element.ariaLabel ?? element.textContent) === name
+    [...document.querySelectorAll<HTMLButtonElement>('.salp-code-panel button')].find(
+      element => (element.ariaLabel ?? (element.title || element.textContent)) === name
     )
   const openTab = () => button('Open in tab')!.click()
   const next = () => button('Next definition')!.click()
@@ -210,7 +218,7 @@ describe('definitions and references', () => {
         cancelable: true
       })
     )
-    expect(doc.text.toString()).toBe('unsaved\nXabc')
+    expect(doc.text.toString()).toBe('unsaved\naXbc')
     field.dispatchEvent(
       new InputEvent('beforeinput', { inputType: 'historyUndo', bubbles: true, cancelable: true })
     )
@@ -238,7 +246,7 @@ describe('definitions and references', () => {
     preview()!.click()
     await settle()
     expect(preview()).toBeNull()
-    expect(messages()).toContain('The file changed. Find the definition again.')
+    expect(messages()).toContain('The file changed: Find the definition again.')
     expect(doc.text.toString()).toBe('new line\ntarget')
   })
 
@@ -258,7 +266,7 @@ describe('definitions and references', () => {
     await settle()
     expect(acquire).not.toHaveBeenCalled()
     expect(preview()).toBeNull()
-    expect(messages()).toContain('The file changed. Find the definition again.')
+    expect(messages()).toContain('The file changed: Find the definition again.')
   })
 
   it('releases a pending preview without opening the target after Escape', async () => {
@@ -342,6 +350,13 @@ describe('definitions and references', () => {
     }
   })
 
+  it('shortens a long path in its folder, not in the name of the file', async () => {
+    await peekAt([at('BP/entities/cow.json', 0)], { 'BP/entities/cow.json': 'cow' })
+    const [folder, file] = preview()!.parentElement!.querySelectorAll('.truncate')
+    expect([folder!.textContent, file!.textContent]).toEqual(['BP/entities', '/cow.json:1:1'])
+    expect(file!.classList).toContain('shrink-0')
+  })
+
   describe('with several matches', () => {
     const FILES = { 'a.json': 'in a', 'b.json': '1\n2\n3\n4\n5\n6\n7\n8\n9', 'c.json': 'in c' }
     const MATCHES = [at('a.json', 0), at('b.json', 2, 0), at('c.json', 0, 3)]
@@ -418,7 +433,7 @@ describe('definitions and references', () => {
     it('has nothing to go through with a single match', async () => {
       await peekAt([MATCHES[0]!], FILES)
       expect(button('Next definition')).toBeUndefined()
-      expect(header()).toBe('a.json:1:1Open in tab×')
+      expect(header()).toBe('a.json:1:1Open in tab')
       expect(preview()!.style.height).toBe('1lh')
       expect(press('F12')).toBe(false)
       expect(speak).not.toHaveBeenCalled()
@@ -460,7 +475,7 @@ describe('definitions and references', () => {
     })
 
     it('stays where it is if a match cannot be loaded, and goes past it', async () => {
-      const { project, messages, shown } = await peekAt(MATCHES, FILES)
+      const { project, messages } = await peekAt(MATCHES, FILES)
       const lost = async () => {
         next()
         await vi.waitFor(() => expect(messages()).toHaveLength(1))
@@ -469,8 +484,8 @@ describe('definitions and references', () => {
       }
       project.loadFile.mockResolvedValueOnce(null)
       await lost()
-      expect(messages()).toEqual(['Could not load the definition.'])
-      shown.editor.panels.dismissMessage(shown.panels!.messages[0]!.id)
+      expect(messages()).toEqual(['Could not load the definition'])
+      useToast().clear()
       expect(preview()!.contains(document.activeElement)).toBe(true)
       previous()
       await vi.waitFor(() => expect(header()).toContain('3 of 3'))
@@ -483,32 +498,15 @@ describe('definitions and references', () => {
       await vi.waitFor(() => expect(header()).toContain('3 of 3'))
     })
 
-    it('gives the keyboard back to where it was after a message', async () => {
-      const { shown } = await peekAt(MATCHES, FILES)
-      const { panels, view } = shown.editor
-      const dismiss = () => {
-        panels.showMessage('Something else failed.', 'error')
-        const button = document.body.appendChild(document.createElement('button'))
-        button.focus()
-        panels.dismissMessage(shown.panels!.messages[0]!.id)
-        button.remove()
-      }
-      dismiss()
-      expect(preview()!.contains(document.activeElement)).toBe(true)
-      view.focus()
-      dismiss()
-      expect(view.hasFocus).toBe(true)
-      expect(preview()!.contains(document.activeElement)).toBe(false)
-    })
-
     it('opens the next one if the first cannot be loaded', async () => {
       const { messages } = await peekAt([at('gone.json', 0), MATCHES[2]!], FILES)
       expect(header()).toContain('2 of 2')
-      expect(messages()).toEqual(['Could not load the definition.'])
+      expect(messages()).toEqual(['Could not load the definition'])
       closeEditors()
+      useToast().clear()
       const none = await peekAt([at('gone.json', 0), at('lost.json', 0)])
       expect(preview()).toBeNull()
-      expect(none.messages()).toEqual(['Could not load the definition.'])
+      expect(none.messages()).toEqual(['Could not load the definition'])
       expect(none.commands.closeDefinition()).toBe(false)
     })
 

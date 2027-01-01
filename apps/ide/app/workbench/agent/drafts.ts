@@ -5,7 +5,7 @@ import type {
   DraftPreference,
   LintDiagnostic
 } from '@salplabs/protocol'
-import type { ProjectDraft } from '@salplabs/ide-runtime/browser'
+import type { ProjectDraft } from '@salplabs/ide-runtime/browser/drafts'
 import { AuthoredPlanConflict } from '@salplabs/ide-core/workspace'
 import type { AgentDiagnostic, AgentProject, AgentWorkspace } from './workspace'
 import { changeEntry, type ChangeEntry } from './changeset'

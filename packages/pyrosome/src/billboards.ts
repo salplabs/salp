@@ -1,5 +1,4 @@
-import { wg } from './shader'
-import { tryGpu } from './fallback'
+import { wg } from './fallback'
 import type { Primitive, PrimitiveDraw } from './primitive'
 /** Float offsets in the shared vertex stream. Keep HDR color, signed UVs and arbitrary rotations. */
 export const BILLBOARD_FIELDS = [
@@ -64,24 +63,6 @@ export interface BillboardSurface {
 }
 
 export type Background = [number, number, number, number]
-
-export async function openBillboardSurface(
-  width: number,
-  height: number,
-  onLost: () => void,
-  background?: Background,
-  glOnly = false,
-  canvas?: HTMLCanvasElement
-) {
-  const surface =
-    !glOnly &&
-    (await tryGpu(async () =>
-      (await import('./gpu')).createBillboardSurface(width, height, onLost, background, canvas)
-    ))
-  if (surface) return surface
-  const gl = await import('./gl')
-  return gl.createGlSurface(width, height, onLost, background, canvas)
-}
 
 // Negative offsets address the constant prefix. Both devices consume the
 // same exact float lanes. No quantization of HDR tints or signed extents.

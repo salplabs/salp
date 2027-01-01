@@ -13,14 +13,16 @@ import type { SidebarHost } from '~/shared/sidebarHost'
 import type { LanguageServerConnection, OpenedProject } from '@salplabs/ide-runtime/protocol'
 import type { ProjectOperation } from '~/utils/projectOperation'
 import {
-  listProjectDrafts,
-  openProjectDraft,
-  type ProjectDraft,
   requestKnowledge,
   requestLightningFind,
   vanillaQueries,
   requestWorldBlocks
 } from '@salplabs/ide-runtime/browser'
+import {
+  listProjectDrafts,
+  openProjectDraft,
+  type ProjectDraft
+} from '@salplabs/ide-runtime/browser/drafts'
 import { layeredFiles, releaseFor } from '~/shared/preview/layeredFiles'
 import type { GeometrySources } from './visualToolkit'
 import { ideContributions } from '~/workbench/editor/ideComposition'
@@ -30,7 +32,7 @@ import type { AgentProject } from './workspace'
 import { createAgentDraft, draftIdOf, type AgentDraft } from './drafts'
 import { renderImage, renderTexturePreview } from './textureRender'
 
-type AgentWorkspaceOptions = {
+export type IdeAgentWorkspaceOptions = {
   captureOperation: (ownsRequest?: () => boolean) => ProjectOperation | null
   documents: IdeDocuments
   sidebarHost: Pick<SidebarHost, 'readText'>
@@ -46,7 +48,7 @@ type AgentWorkspaceOptions = {
 const DRAFT_ANALYSIS_IDLE = 60_000
 
 /** The agent adapts captured project operations to its tool contract. */
-export function createIdeAgentWorkspace(options: AgentWorkspaceOptions): AgentProject {
+export function createIdeAgentWorkspace(options: IdeAgentWorkspaceOptions): AgentProject {
   const { documents, sidebarHost, languageService, featurePlanner } = options
   /**
    * Layered geometry lookups, as previews resolve them: identifier finds

@@ -1,4 +1,3 @@
-/** Public compatibility barrel; implementations are grouped by interaction ownership. */
 export type { FieldControlAttributes } from './controls/shared'
 export * from './controls/field'
 export * from './controls/text-fields'

@@ -312,6 +312,10 @@ async fn memoized_runs_reuse_metadata_and_archives_without_host_effects() {
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
     assert_eq!(host.0.lock().unwrap().fetches.len(), count);
     assert_eq!(first.files, second.files);
+    for file in ["index.d.ts", "package.json"] {
+        let path = format!("node_modules/@minecraft/server/{file}");
+        assert!(first.files[&path].same(&second.files[&path]));
+    }
 }
 
 #[tokio::test]

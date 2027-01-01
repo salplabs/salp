@@ -20,12 +20,7 @@ export const clamp = (value: number, least: number, most: number): number =>
 
 /** How far a wire leaves its pins sideways. The shader has the same formula. */
 export function wireReach(dx: number, dy: number): number {
-  return Math.min(Math.max(Math.abs(dx) * 0.5, Math.min(Math.abs(dy) * 0.5, 60), 24), 240)
-}
-
-/** The highest node at a point, or {@link NONE}. */
-export function nodeAt(graph: Graph, x: number, y: number, visible?: Visible): number {
-  return hit(graph, x, y, visible)
+  return clamp(Math.max(Math.abs(dx) * 0.5, Math.min(Math.abs(dy) * 0.5, 60)), 24, 240)
 }
 
 /** The row of a node at a height, or {@link NONE}. Frames only have their header. */
@@ -38,18 +33,17 @@ export function rowAt(graph: Graph, node: number, y: number): number {
     : NONE
 }
 
-/** The pin within `reach` of a point, or {@link NONE}. Pins stick out of their nodes. */
-export function pinAt(
+/**
+ * The highest node at a point, or {@link NONE}. With a reach, the pin that close to it instead,
+ * because pins stick out of their nodes.
+ */
+export function nodeAt(
   graph: Graph,
   x: number,
   y: number,
-  reach: number,
-  visible?: Visible
+  visible?: Visible,
+  pinReach?: number
 ): number {
-  return hit(graph, x, y, visible, reach)
-}
-
-function hit(graph: Graph, x: number, y: number, visible?: Visible, pinReach?: number): number {
   const reach = pinReach ?? 0
   const clipped = visible?.covers(x, y, reach) ? visible : undefined
   const { box, look } = graph
@@ -152,10 +146,7 @@ export function wireAt(scene: Scene, x: number, y: number, reach: number): numbe
       const cy = mix(y0, y1, t * t * (3 - 2 * t))
       const ax = cx - px
       const ay = cy - py
-      const part = Math.min(
-        Math.max(((x - px) * ax + (y - py) * ay) / (ax * ax + ay * ay || 1), 0),
-        1
-      )
+      const part = clamp(((x - px) * ax + (y - py) * ay) / (ax * ax + ay * ay || 1), 0, 1)
       const ex = x - px - ax * part
       const ey = y - py - ay * part
       const distance = ex * ex + ey * ey
@@ -189,6 +180,20 @@ export function boundsOf(graph: Graph, onlySelected = false) {
   return { left, top, right, bottom }
 }
 
+export function intersects(
+  box: Float32Array,
+  node: number,
+  left: number,
+  top: number,
+  right: number,
+  bottom: number
+): boolean {
+  const place = node * 4
+  const x = box[place]!
+  const y = box[place + 1]!
+  return x <= right && y <= bottom && x + box[place + 2]! >= left && y + box[place + 3]! >= top
+}
+
 /** Writes intersecting nodes lowest first, and returns how many there are. */
 export function nodesIn(
   graph: Graph,
@@ -203,10 +208,7 @@ export function nodesIn(
   let count = 0
   for (let at = 0; at < nodeCount; at++) {
     const node = order[at]!
-    const place = node * 4
-    const x = box[place]!
-    const y = box[place + 1]!
-    if (x > right || y > bottom || x + box[place + 2]! < left || y + box[place + 3]! < top) continue
+    if (!intersects(box, node, left, top, right, bottom)) continue
     if (look[node * 2]! & HIDDEN) continue
     if (count === data.length) data = into.data = grown(data, count + 1)
     data[count++] = node

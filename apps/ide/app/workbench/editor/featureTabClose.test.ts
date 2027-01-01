@@ -9,7 +9,7 @@ import { useSalpEditorWorkspace, type SalpEditorWorkspaceView } from './useSalpE
 it('guards every retained dirty member before a logical feature tab closes and deduplicates bulk requests', async () => {
   const documents = useIdeWorkspace()
   const first = documents.open({ path: 'a.json', content: '{}', preview: false }).tab
-  await documents.featureTabs.switchMember(
+  await documents.tabGroups.switchMember(
     first.id,
     () => documents.open({ path: 'b.json', content: '{}', preview: false }).tab.id
   )

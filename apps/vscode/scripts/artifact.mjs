@@ -47,6 +47,7 @@ export async function inspect(directory, target) {
   const binary = target.startsWith('win32-') ? 'salp.exe' : 'salp'
   const native = [
     binary,
+    'LICENSE',
     `salp-bedrock-${pkg.version}.bin`,
     'bedrock-README.md',
     'bedrock-LICENSE',

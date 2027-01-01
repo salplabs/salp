@@ -262,7 +262,7 @@ impl PackKind {
     }
 
     /// Folder under `com.mojang` the game loads this kind from during development.
-    pub fn development_folder(self) -> Option<&'static str> {
+    pub(crate) fn development_folder(self) -> Option<&'static str> {
         match self {
             Self::Behavior => Some("development_behavior_packs"),
             Self::Resource => Some("development_resource_packs"),
@@ -827,7 +827,7 @@ impl OutputTargets {
     }
 
     /// Replace guessed pack kinds with the kinds their manifests declare.
-    pub fn read_pack_kinds<'a>(
+    pub(crate) fn read_pack_kinds<'a>(
         &mut self,
         config: &ProjectConfig,
         read: impl Fn(&Utf8Path) -> Option<&'a [u8]>,
@@ -858,7 +858,7 @@ impl OutputTargets {
     }
 
     /// Kind of a configured pack.
-    pub fn pack_kind(&self, pack_id: &str) -> Option<PackKind> {
+    pub(crate) fn pack_kind(&self, pack_id: &str) -> Option<PackKind> {
         self.packs.get(pack_id).map(|route| route.kind)
     }
 
@@ -1008,15 +1008,6 @@ impl OutputTargets {
         roots.sort();
         roots.dedup();
         roots
-    }
-
-    /// Absolute folders outputs are written under, for filesystems that only
-    /// accept listed absolute roots.
-    pub fn absolute_roots(&self) -> Vec<Utf8PathBuf> {
-        self.owned_roots()
-            .into_iter()
-            .filter(|root| root.is_absolute())
-            .collect()
     }
 
     /// Folders an output filesystem must accept writes under, whatever kind
@@ -1682,7 +1673,6 @@ mod tests {
             targets.resolve_all(&cfg, Utf8Path::new("BP/a.json")),
             [Utf8PathBuf::from("/abs/out/BP/a.json")]
         );
-        assert_eq!(targets.absolute_roots(), [Utf8PathBuf::from("/abs/out")]);
     }
 
     #[test]

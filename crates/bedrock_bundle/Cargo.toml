@@ -23,6 +23,7 @@ salp_bedrock_catalog = { workspace = true, features = ["compile"] }
 salp_bedrock_data.workspace = true
 salp_host.workspace = true
 salp_json.workspace = true
+salp_mcfunction.workspace = true
 salp_protocol.workspace = true
 zstd = { workspace = true, optional = true }
 

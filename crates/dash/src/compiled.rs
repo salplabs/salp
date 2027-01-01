@@ -214,7 +214,7 @@ impl ProjectFs for CompiledFs {
                     .map(|(source, metadata)| (source, untimed(metadata)))),
                 Found::Content(content) => {
                     let metadata = metadata_of(&content);
-                    Ok(Some((content.into(), metadata)))
+                    Ok(Some((content, metadata)))
                 }
                 Found::Folder | Found::Missing => Err(not_found(path)),
             }
@@ -238,7 +238,7 @@ impl ProjectFs for CompiledFs {
                 |path, found| match found {
                     Found::Content(content) => {
                         let metadata = metadata_of(&content);
-                        Ok((content.into(), metadata))
+                        Ok((content, metadata))
                     }
                     _ => Err(not_found(path)),
                 },
@@ -280,6 +280,10 @@ impl ProjectFs for CompiledFs {
 
     fn write<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
         self.inner.write(path, bytes)
+    }
+
+    fn append<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
+        self.inner.append(path, bytes)
     }
 
     fn rename<'a>(&'a self, from: &'a Utf8Path, to: &'a Utf8Path) -> FsFuture<'a, ()> {

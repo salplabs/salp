@@ -1,5 +1,4 @@
 import { plainText, type Language } from '../language/language'
-import type { MarkSet } from '../marks/markSet'
 import { Text } from '../text/text'
 import { addInverse, invertChanges, sortChanges, type Changes } from './changes'
 import type { Selection } from './selection'
@@ -37,13 +36,18 @@ export interface History {
   close(): void
 }
 
+/** Moves with the text, such as a set of marks. */
+export interface Follower {
+  apply(changes: Changes, after: Text, before: Text): void
+}
+
 /** The text of one file, shared by everything that shows or examines it. */
 export class EditorDocument {
   #currentText: Text
   #currentLanguage: Language
   readonly #listeners = new Set<(update: Update) => void>()
-  /** Every set of marks, and how many asked to have it moved. */
-  readonly #marks = new Map<MarkSet, number>()
+  /** Every set of marks and other follower, and how many asked to have it moved. */
+  readonly #followers = new Map<Follower, number>()
   /** Goes up with every change of the text. Answers about an older version can be out of place. */
   version = 0
   /** Lets the application refuse edits, for example while it replaces the text itself. */
@@ -85,22 +89,22 @@ export class EditorDocument {
     this.#notify({ before, after: this.#currentText, changes: [] })
   }
 
-  /** Listeners run synchronously, after the text and all marks have changed. */
+  /** Listeners run synchronously, after the text and all its followers have changed. */
   subscribe(listener: (update: Update) => void): () => void {
     this.#listeners.add(listener)
     return () => this.#listeners.delete(listener)
   }
 
-  /** Moves the marks with the text from now on, until the returned function is called. */
-  track(marks: MarkSet): () => void {
-    this.#marks.set(marks, (this.#marks.get(marks) ?? 0) + 1)
+  /** Moves a follower with the text from now on, until the returned function is called. */
+  track(follower: Follower): () => void {
+    this.#followers.set(follower, (this.#followers.get(follower) ?? 0) + 1)
     let isTracked = true
     return () => {
       if (!isTracked) return
       isTracked = false
-      const others = this.#marks.get(marks)! - 1
-      if (others) this.#marks.set(marks, others)
-      else this.#marks.delete(marks)
+      const others = this.#followers.get(follower)! - 1
+      if (others) this.#followers.set(follower, others)
+      else this.#followers.delete(follower)
     }
   }
 
@@ -121,7 +125,7 @@ export class EditorDocument {
     const before = this.#currentText
     this.#currentText = before.edit(changes)
     this.version++
-    this.#marks.forEach((_, marks) => marks.apply(changes))
+    this.#followers.forEach((_, follower) => follower.apply(changes, this.#currentText, before))
     this.#notify({ before, after: this.#currentText, changes })
   }
 

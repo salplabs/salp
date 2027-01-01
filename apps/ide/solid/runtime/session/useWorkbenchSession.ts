@@ -1,14 +1,14 @@
-import { createMemo, createSignal, onCleanup } from '@solidjs/signals'
+import { createEffect, createSignal, onCleanup, setContext, untrack } from '@solidjs/signals'
 import { createNotifications } from '../notifications'
-import { createAgentView } from '../agent/agentView'
+import { AgentViewKey } from '../agent/agentViewKey'
 import { createNotices } from '../notices'
 import { useUiExtensions } from '../extensions/useUiExtensions'
 import { createFeatureStudioModel } from '../featureStudio'
-import { createSettings } from '../windows/settings'
-import { createSessionTours } from '../windows/sessionTours'
 
+import { createLatePart } from '~/runtime/latePart'
 import { useIdeIndexPage } from '~/pages/useIdeIndexPage'
 import { useColorMode } from '~/composables/useColorMode'
+import { ideContributions } from '~/workbench/editor/ideCompositionStore'
 import { useToast } from '~/composables/useToast'
 import { createCommandBar } from '../commandBar'
 import { createExplorer } from '../explorer'
@@ -18,6 +18,8 @@ import { createOutput } from '../output'
 import type { EditorWorkspace } from '../editor/group'
 import type { WorkbenchHostController } from '../host'
 import { attachSessionCommands } from './commands'
+import { loadRest, loadShown } from './loadShown'
+import { loadRestorePlan } from './restorePlan'
 import { createSessionState } from './state'
 
 export function useWorkbenchSession(host: WorkbenchHostController) {
@@ -27,7 +29,17 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
   const { files, shell, sidebar, editor, output, dialogs } = page
   const commandBar = createCommandBar(page, reportError)
   const notices = createNotices(page, reportError)
-  const agent = createAgentView(page, reportError)
+  const agent = createLatePart(async () => {
+    const [controller, { createAgentView }] = await Promise.all([
+      shell.agent.load(),
+      import('../agent/agentView')
+    ])
+    return () => createAgentView(controller, reportError)
+  })
+  setContext(AgentViewKey, agent)
+  createEffect(shell.agent, loaded => {
+    if (loaded) agent.load().catch(reportError)
+  })
   // The Create Feature tab borrows this model through context.
   createFeatureStudioModel(page)
   const colorMode = useColorMode()
@@ -64,13 +76,10 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     toast,
     clipboardStore: editor.documents.explorerClipboard,
     savedGroups: sidebar.savedGroups,
-    touchedPaths: () => shell.agent.touchedPaths(),
+    touchedPaths: () => shell.agent()?.touchedPaths() ?? [],
     shown: () => visiblePanes().includes('explorer'),
     ownerRevision: () => editor.documents.activationRevision()
   })
-  const activeSidebarPane = createMemo(() =>
-    shell.mobileViewport ? (sidebar.mobilePane ?? sidebar.desktopPane) : sidebar.desktopPane
-  )
 
   function safely(operation: () => unknown) {
     try {
@@ -96,6 +105,15 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     ownerRevision: () => editor.documents.activationRevision(),
     visible: visiblePanes
   })
+  const savedPlan = loadRestorePlan(shell.initialProjectId)
+  loadShown({
+    plan: savedPlan,
+    panes: Object.values(untrack(shell.panels.regionPanes)),
+    contributions: ideContributions(),
+    agent,
+    threads: panels.agent
+  })
+  loadRest(() => (shell.restorePhase ?? 'idle') === 'idle', [...page.laterParts, panels.worlds])
   const [editorWorkspace, showEditor] = createSignal<EditorWorkspace | null>(null)
   const { liveReload } = page
   const outputContent = createOutput({
@@ -115,11 +133,7 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     currentProject: page.library.workspace.currentProject,
     reportError
   })
-  const windows = {
-    page,
-    settings: createSettings(page, colorMode),
-    tours: createSessionTours({ page, host })
-  }
+  const windows = { page, commands: host.commands, colorMode }
   const context = {
     page,
     host,
@@ -130,11 +144,11 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     explorer,
     workflows,
     colorMode,
-    activeSidebarPane,
     panels,
     editorWorkspace,
     outputContent,
     windows,
+    savedPlan,
     safely
   }
   host.show(createSessionState(context))

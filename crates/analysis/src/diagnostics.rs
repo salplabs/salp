@@ -6,14 +6,15 @@ use lsp_types::{
 use salp_bedrock::BedrockProjectIndex;
 use salp_bedrock_catalog::{BedrockCatalog, BedrockValidationContext};
 use salp_json::{
-    JsonDiagnosticSeverity, JsonDocument, JsonParseError, JsonPathSegment, JsonSource,
-    JsonSourceIndex, JsonSourceToken, JsonSourceTokenKind,
+    JsonDiagnosticSeverity, JsonDocument, JsonParseError, JsonSource, JsonSourceIndex,
+    JsonSourceTokenKind,
 };
 use salp_mcfunction::{McfunctionLanguageService, ParsedEmbeddedMcfunction, SchemaValueProvider};
 use salp_molang::{MolangLanguageService, MolangSource, ParsedEmbeddedMolang};
 use salp_syntax::Trivia;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
 
 use std::sync::Arc;
 
@@ -29,48 +30,35 @@ use salp_text::LineIndex;
 fn schema_fixes_native(
     catalog: &BedrockCatalog,
     definition: &str,
-    fixes: &[salp_bedrock_catalog::BedrockSchemaFix],
+    mut fixes: Vec<salp_bedrock_catalog::BedrockSchemaFix>,
 ) -> Vec<salp_bedrock_catalog::BedrockSchemaFix> {
-    fixes
-        .iter()
-        .map(|fix| {
-            let mut fix = fix.clone();
-            if fix.value == Some(Value::Null) {
-                if let Some((object, name)) = fix.pointer.rsplit_once('/') {
-                    let name = salp_json::decode_pointer_segment(name);
-                    fix.value = Some(crate::handlers::quick_fixes::required_property_value(
-                        catalog, definition, object, &name,
-                    ));
-                }
+    for fix in &mut fixes {
+        if fix.value == Some(Value::Null) {
+            if let Some((object, name)) = fix.pointer.rsplit_once('/') {
+                let name = salp_json::decode_pointer_segment(name);
+                fix.value = Some(crate::handlers::quick_fixes::required_property_value(
+                    catalog, definition, object, &name,
+                ));
             }
-            fix
-        })
-        .collect()
+        }
+    }
+    fixes
 }
 
 /// Tag each diagnostic with the JSON Pointer of the value it is about
 /// (`data.pointer`), so visual editors place it on the right field. Schema
 /// findings already know their instance path; embedded Molang and command
 /// findings sit inside a string value. Transformer findings belong to the
-/// top-level comment and get no pointer.
+/// top-level comment and get no pointer. One walk serves all findings when
+/// they are in source order.
 pub(crate) fn attach_json_pointers(findings: &mut [Finding], document: &JsonDocument) {
+    let mut values = document.value_walk();
     for finding in findings {
         if finding.context.pointer.is_some() || finding.context.transformer.is_some() {
             continue;
         }
-        finding.context.pointer = finding.context.path.clone().or_else(|| {
-            // The document's structure, which also places schema findings.
-            document.value_path_at(finding.range.start).map(|path| {
-                path.iter()
-                    .map(|segment| match segment {
-                        JsonPathSegment::Property(key) => {
-                            format!("/{}", key.replace('~', "~0").replace('/', "~1"))
-                        }
-                        JsonPathSegment::ArrayIndex(index) => format!("/{index}"),
-                    })
-                    .collect::<String>()
-            })
-        });
+        let value = values.locate(finding.range.start);
+        finding.context.pointer = value.map(|path| path.pointer());
     }
 }
 
@@ -194,9 +182,7 @@ pub(crate) fn document_findings(
                 (None, Some(error)) => Err(error),
                 (None, None) => break 'json Vec::new(),
             };
-            let (Some(pointers), Some(document)) =
-                (pointers.as_ref(), snapshot.json_document_of(text))
-            else {
+            let Some(pointers) = pointers.as_ref() else {
                 break 'json Vec::new();
             };
             let project_index = cx.project_index.map(Arc::as_ref);
@@ -226,12 +212,16 @@ pub(crate) fn document_findings(
             if let Some(index) = project_index {
                 diagnostics.extend(crate::lang::project_findings(&path, text, None, index));
             }
-            attach_json_pointers(&mut diagnostics, document);
             diagnostics
         }
         Language::Script | Language::Other => Vec::new(),
     };
     normalize_findings(&mut diagnostics);
+    if language == Language::Json {
+        if let Some(document) = snapshot.json_document_of(text) {
+            attach_json_pointers(&mut diagnostics, document);
+        }
+    }
     let configuration_checked = configuration.is_some();
     diagnostics.extend(configuration.unwrap_or_default());
     let no_comments = Trivia::default();
@@ -245,7 +235,8 @@ pub(crate) fn document_findings(
         configuration_checked
             && cx.bedrock.is_some()
             && cx.project_index.is_some()
-            && !(language == Language::Json && json_is_incomplete(text))
+            && !(language == Language::Json
+                && trivia.is_none_or(|trivia| json_is_incomplete(text, trivia)))
     };
     crate::rules::finish_findings(
         &mut diagnostics,
@@ -303,7 +294,7 @@ fn json_findings(
             // A syntactically recoverable trailing comma/colon is common
             // while typing. Schema validation at that point tends to report
             // an unrelated `anyOf` failure, so wait for the next edit.
-            let Some(validation) = (!json_is_incomplete(source)).then(|| {
+            let Some(validation) = (!json_is_incomplete(source, document.trivia())).then(|| {
                 let fallback;
                 let context = match validation_context {
                     Some(context) => context,
@@ -328,43 +319,36 @@ fn json_findings(
                 return transformer_diags;
             };
             let mut diagnostics = transformer_diags;
-            diagnostics.extend(match validation {
-                Ok(findings) => findings
-                    .into_iter()
-                    .map(|finding| {
-                        let subcode = finding.code.clone();
-                        Finding {
-                            range: schema_finding_range(pointers, &finding),
-                            severity: schema_severity(finding.severity),
-                            code: Some(format!("salp.schema.{definition}")),
-                            source: Some("salp".into()),
-                            help: Some(finding.help),
-                            context: FindingContext {
-                                path: Some(finding.instance_path),
-                                definition: Some(definition.into()),
-                                subcode: Some(subcode),
-                                undeclared: finding.declare,
-                                schema_fixes: schema_fixes_native(
-                                    catalog,
-                                    definition,
-                                    &finding.fixes,
-                                ),
-                                ..Default::default()
-                            },
-                            message: finding.message,
+            match validation {
+                Ok(findings) => {
+                    let schema: Arc<str> = definition.into();
+                    diagnostics.extend(findings.into_iter().map(|finding| Finding {
+                        range: schema_finding_range(pointers, &finding),
+                        severity: schema_severity(finding.severity),
+                        code: Some("salp.schema".into()),
+                        source: Some("salp".into()),
+                        help: Some(finding.help.into()),
+                        context: FindingContext {
+                            pointer: Some(finding.instance_path),
+                            definition: Some(schema.clone()),
+                            subcode: Some(finding.code.into()),
+                            undeclared: finding.declare,
+                            schema_fixes: schema_fixes_native(catalog, definition, finding.fixes),
                             ..Default::default()
-                        }
-                    })
-                    .collect::<Vec<_>>(),
-                Err(error) => vec![Finding {
+                        },
+                        message: finding.message,
+                        ..Default::default()
+                    }));
+                }
+                Err(error) => diagnostics.push(Finding {
                     range: 0..0,
                     severity: Severity::Warning,
                     code: Some("salp.schema.unavailable".into()),
                     source: Some("salp".into()),
                     message: error.to_string(),
                     ..Default::default()
-                }],
-            });
+                }),
+            }
 
             append_embedded_molang_findings(
                 &mut diagnostics,
@@ -376,48 +360,36 @@ fn json_findings(
                 embedded_snapshot,
             );
             if crate::geometry_lints::checks(definition) {
-                if let Some(value) = document.root_value() {
-                    diagnostics.extend(crate::geometry_lints::geometry_findings(&value, pointers));
-                    if let Some(index) = project_index {
-                        diagnostics.extend(crate::geometry_lints::owner_findings(
-                            &value, pointers, index,
-                        ));
-                    }
+                diagnostics.extend(crate::geometry_lints::geometry_findings(root));
+                if let Some(index) = project_index {
+                    diagnostics.extend(crate::geometry_lints::owner_findings(root, index));
                 }
             }
             if crate::entity_lints::checks(definition) {
-                if let (Some(root), Some(index)) = (document.root(), project_index) {
+                if let Some(index) = project_index {
+                    let built = built.and_then(JsonDocument::root);
                     diagnostics.extend(crate::entity_lints::entity_findings(
-                        path,
-                        root,
-                        built.and_then(JsonDocument::root),
-                        pointers,
-                        index,
+                        path, root, built, index,
                     ));
                 }
             }
             if crate::controller_lints::checks(definition) {
-                if let Some(value) = document.root_value() {
-                    diagnostics.extend(crate::controller_lints::controller_findings(
-                        definition, &value, pointers,
+                diagnostics.extend(crate::controller_lints::controller_findings(
+                    definition, root,
+                ));
+                if let Some(index) = project_index {
+                    diagnostics.extend(crate::controller_lints::owner_findings(
+                        definition, root, index,
                     ));
-                    if let Some(index) = project_index {
-                        diagnostics.extend(crate::controller_lints::owner_findings(
-                            definition, &value, pointers, index,
-                        ));
-                    }
                 }
             }
             if crate::material_lints::checks(definition) {
-                if let Some(value) = document.root_value() {
-                    diagnostics.extend(crate::material_lints::material_findings(
-                        path,
-                        &value,
-                        pointers,
-                        catalog,
-                        project_index,
-                    ));
-                }
+                diagnostics.extend(crate::material_lints::material_findings(
+                    path,
+                    root,
+                    catalog,
+                    project_index,
+                ));
             }
             diagnostics.extend(
                 mcfunction
@@ -447,9 +419,9 @@ fn json_findings(
                 code: Some("salp.json.syntax".into()),
                 source: Some("salp.json".into()),
                 message: diagnostic.message,
-                help: diagnostic.help,
+                help: diagnostic.help.map(Into::into),
                 context: FindingContext {
-                    syntax_code: Some(diagnostic_code),
+                    syntax_code: Some(diagnostic_code.into()),
                     ..Default::default()
                 },
                 ..Default::default()
@@ -571,18 +543,19 @@ pub(crate) fn append_embedded_json_findings(
             }
         };
         let pointers = SourcePointers::new(&embedded.source, &embedded.json_index, document);
+        let schema: Arc<str> = embedded.schema_reference.as_str().into();
         diagnostics.extend(findings.into_iter().map(|finding| {
             let range = schema_finding_range(&pointers, &finding);
             Finding {
                 range: embedded.map_byte_range(range),
                 severity: schema_severity(finding.severity),
-                code: Some("salp.schema.embedded.json".into()),
+                code: Some("salp.schema".into()),
                 source: Some("salp".into()),
-                help: Some(finding.help),
+                help: Some(finding.help.into()),
                 context: FindingContext {
-                    path: Some(finding.instance_path),
-                    definition: Some(embedded.schema_reference.clone()),
-                    subcode: Some(finding.code),
+                    pointer: Some(finding.instance_path),
+                    definition: Some(schema.clone()),
+                    subcode: Some(finding.code.into()),
                     ..Default::default()
                 },
                 message: finding.message,
@@ -628,23 +601,21 @@ pub(crate) fn append_embedded_molang_findings(
 }
 
 pub(crate) fn normalize_findings(findings: &mut Vec<Finding>) {
-    findings.sort_by_key(|finding| (finding.range.start, finding.range.end, finding.code.clone()));
+    fn place(finding: &Finding) -> (usize, usize, Option<&str>) {
+        let Range { start, end } = finding.range;
+        (start, end, finding.code.as_deref())
+    }
+    findings.sort_by(|left, right| place(left).cmp(&place(right)));
     findings.dedup_by(|left, right| {
         left.range == right.range && left.code == right.code && left.message == right.message
     });
 }
 
-pub(crate) fn json_is_incomplete(source: &str) -> bool {
+/// Whether the document ends where a value or name has to follow. `trivia` are
+/// its comments, so only its end is read.
+pub(crate) fn json_is_incomplete(source: &str, trivia: &salp_syntax::Trivia) -> bool {
     let bytes = source.as_bytes();
-    // Without a possible comment, only the last non-whitespace byte matters.
-    if memchr::memchr(b'/', bytes).is_none() {
-        return matches!(
-            bytes.trim_ascii_end().last(),
-            Some(b':' | b',' | b'{' | b'[')
-        );
-    }
     let mut end = bytes.trim_ascii_end().len();
-    let trivia = salp_syntax::Trivia::slash_comments(source, b'"');
     for comment in trivia.comments().iter().rev() {
         if (comment.span.end as usize) < end {
             break;
@@ -677,7 +648,7 @@ impl<'a> SourcePointers<'a> {
     }
 
     /// The token stream, read only where a fix needs it.
-    pub(crate) fn tokens(&self) -> &[JsonSourceToken] {
+    pub(crate) fn tokens(&self) -> &salp_json::JsonTokens {
         self.index.tokens()
     }
 
@@ -818,7 +789,7 @@ fn attach_fixes(findings: &mut [Finding], source: &str, pointers: &SourcePointer
                 let text = closers.get_or_insert_with(|| {
                     JsonSource::container_stack_at_offset_with_tokens(
                         source,
-                        pointers.tokens(),
+                        &pointers.tokens().absolute(),
                         source.len(),
                     )
                     .iter()
@@ -833,7 +804,7 @@ fn attach_fixes(findings: &mut [Finding], source: &str, pointers: &SourcePointer
                 ("Close JSON document", text.clone(), true)
             }
             "salp.json.syntax.trailing_comma" => {
-                for pair in pointers.tokens().windows(2) {
+                for pair in pointers.tokens().absolute().windows(2) {
                     if pair[0].kind == JsonSourceTokenKind::Comma
                         && matches!(
                             pair[1].kind,

@@ -1,4 +1,4 @@
-//! Selector-base checks used to clone every completion value.
+//! Selector-base checks read the catalog in place.
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, Criterion};
@@ -14,15 +14,6 @@ fn execute_lines(lines: usize) -> String {
     source
 }
 
-fn cloned_base_known(catalog: &CommandCatalog, base: &str) -> bool {
-    catalog.selector_completions.iter().any(|completion| {
-        completion
-            .candidate_values()
-            .iter()
-            .any(|value| value == base)
-    })
-}
-
 fn ensure_bedrock_data() {
     salp_bedrock_data::bedrock_data().expect("Bedrock data; run `cargo bedrock-data`");
 }
@@ -31,15 +22,11 @@ fn benchmarks(c: &mut Criterion) {
     ensure_bedrock_data();
     let catalog = CommandCatalog::bundled().expect("catalog");
     let mut group = c.benchmark_group("selector_base");
-    group.bench_function("clone_values", |b| {
-        b.iter(|| black_box(cloned_base_known(black_box(&catalog), black_box("@s"))));
-    });
     group.bench_function("borrowed_contains", |b| {
         b.iter(|| {
             black_box(
                 catalog
-                    .selector_completions
-                    .iter()
+                    .selector_completions()
                     .any(|completion| completion.contains_candidate(black_box("@s"))),
             )
         });

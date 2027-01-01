@@ -116,7 +116,7 @@ describe('useVanillaImport', () => {
   it('reviews a bulk selection, deduplicates paths and keeps existing files until approval', async () => {
     const test = harness({ 'RP/entity/pig.entity.json': '{"kept":true}' })
     try {
-      await test.importer.reviewFiles!(version, [
+      await test.importer.reviewFiles(version, [
         'behavior_pack/entities/pig.json',
         'resource_pack/entity/pig.entity.json',
         'resource_pack/textures/entity/pig/pig.png',
@@ -322,7 +322,7 @@ describe('useVanillaImport', () => {
 it('continues a confirmed import after its review dialog closes', async () => {
   const test = harness()
   try {
-    await test.importer.reviewFiles!(version, ['behavior_pack/entities/pig.json'])
+    await test.importer.reviewFiles(version, ['behavior_pack/entities/pig.json'])
     let release!: () => void
     vi.mocked(test.source.file).mockImplementationOnce(async () => {
       await new Promise<void>(resolve => {

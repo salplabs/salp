@@ -22,6 +22,7 @@ import { documentPathSuffix, sameDocumentPath } from './documentIdentity'
 import type { EditorLanguage } from '../codeEditor/editorLanguage'
 import { createSignal, runWithOwner } from '@solidjs/signals'
 import { TabGroups, type SerializedTabGroup } from './tabGroups'
+import { keepUnchanged, sameContents } from '~/utils/publication'
 
 export const MAX_EDITOR_GROUPS = 3
 
@@ -131,8 +132,6 @@ export class EditorGroupStore {
     isDirty: id => this.options.isDirty?.(id) ?? false
   })
 
-  readonly featureTabs = this.tabGroups
-
   private readonly tabs = new Map<string, IdeTab>()
   private readonly groups: EditorGroup[] = [createEmptyGroup()]
   private focusedGroupIdValue = this.groups[0]!.id
@@ -159,7 +158,8 @@ export class EditorGroupStore {
   }
 
   /** Immutable native publication; command queries below use canonical metadata. */
-  private readonly nativeState = createSignal(this.snapshot())
+  private published = this.snapshot()
+  private readonly nativeState = createSignal(this.published)
   readonly read = this.nativeState[0]
 
   private hiddenPresentationTabs(): Set<string> {
@@ -224,7 +224,14 @@ export class EditorGroupStore {
     }
   }
   private publish(): void {
+    const before = this.published
     const next = this.snapshot()
+    next.groups = keepUnchanged(before.groups, next.groups, 'tabIds')
+    next.tabs = keepUnchanged(before.tabs, next.tabs, 'featureSlot')
+    next.documents = keepUnchanged(before.documents, next.documents)
+    next.tabGroups = keepUnchanged(before.tabGroups, next.tabGroups, 'tabIds', 'recentTabIds')
+    if (sameContents(before, next)) return
+    this.published = next
     runWithOwner(null, () => this.nativeState[1](next))
   }
 
@@ -252,11 +259,13 @@ export class EditorGroupStore {
     groups: EditorGroup[],
     tabs: IdeTab[],
     focusedGroupId: string,
-    tabGroups?: readonly SerializedTabGroup[]
+    tabGroups: readonly SerializedTabGroup[]
   ): void {
     try {
       this.tabs.clear()
       for (const tab of tabs) this.tabs.set(tab.id, tab)
+      // A restored tab can have the ID and the values of one that is gone, but is another one.
+      this.published = { ...this.published, tabs: [] }
       const restored = groups.slice(0, MAX_EDITOR_GROUPS).map(group => {
         const tabIds = group.tabIds.filter(id => this.tabs.has(id))
         return {
@@ -373,7 +382,7 @@ export class EditorGroupStore {
         throw new Error(`Tab ${tabId} is not in group ${groupId}`)
       }
       group.activeTabId = tabId
-      this.featureTabs.didActivate(tabId)
+      this.tabGroups.didActivate(tabId)
       const tab = this.tabs.get(tabId)
       if (isSourceDocumentTab(tab) && this.documents.has(tab.documentId))
         this.activeDocumentIdValue = tab.documentId
@@ -385,7 +394,7 @@ export class EditorGroupStore {
 
   pinTab(tabId: string): boolean {
     let changed = false
-    for (const id of this.featureTabs.memberTabIds(tabId)) {
+    for (const id of this.tabGroups.memberTabIds(tabId)) {
       const tab = this.tabs.get(id)!
       if (tab.preview) {
         tab.preview = false
@@ -397,9 +406,9 @@ export class EditorGroupStore {
   }
 
   unpinTab(tabId: string): boolean {
-    if (this.featureTabs.isDirty(tabId)) return false
+    if (this.tabGroups.isDirty(tabId)) return false
     let changed = false
-    for (const id of this.featureTabs.memberTabIds(tabId)) {
+    for (const id of this.tabGroups.memberTabIds(tabId)) {
       const tab = this.tabs.get(id)!
       if (!tab.preview) {
         tab.preview = true
@@ -539,7 +548,7 @@ export class EditorGroupStore {
       if (existingInGroup) {
         if (options?.activate !== false) {
           group.activeTabId = existingInGroup.id
-          this.featureTabs.didActivate(existingInGroup.id)
+          this.tabGroups.didActivate(existingInGroup.id)
         }
         if (options?.preview === false) {
           existingInGroup.preview = false
@@ -598,7 +607,7 @@ export class EditorGroupStore {
         existingInGroup.texture = options.texture ?? null
         existingInGroup.title = options.title ?? `Diff · ${titleFromPath(path)}`
         group.activeTabId = existingInGroup.id
-        this.featureTabs.didActivate(existingInGroup.id)
+        this.tabGroups.didActivate(existingInGroup.id)
         return { tab: existingInGroup, replaced: [], groupId: group.id }
       }
 
@@ -647,7 +656,7 @@ export class EditorGroupStore {
         if (!candidate.preview) existing.preview = false
         if (options?.activate !== false) {
           group.activeTabId = existing.id
-          this.featureTabs.didActivate(existing.id)
+          this.tabGroups.didActivate(existing.id)
         }
         return { tab: existing, replaced: [], groupId: group.id }
       }
@@ -686,7 +695,7 @@ export class EditorGroupStore {
       if (existingInGroup) {
         if (options?.activate !== false) {
           group.activeTabId = existingInGroup.id
-          this.featureTabs.didActivate(existingInGroup.id)
+          this.tabGroups.didActivate(existingInGroup.id)
         }
         if (options?.preview === false) {
           existingInGroup.preview = false
@@ -781,7 +790,7 @@ export class EditorGroupStore {
           tab.title = agentReviewTitle(file)
           this.focusedGroupId = group.id
           group.activeTabId = tab.id
-          this.featureTabs.didActivate(tab.id)
+          this.tabGroups.didActivate(tab.id)
           return { tab, replaced: [], groupId: group.id }
         }
       }
@@ -810,7 +819,7 @@ export class EditorGroupStore {
 
   closeTab(tabId: string): CloseTabResult | null {
     try {
-      this.featureTabs.invalidate(tabId)
+      this.tabGroups.invalidate(tabId)
       const tab = this.tabs.get(tabId)
       if (!tab) {
         return null
@@ -878,7 +887,7 @@ export class EditorGroupStore {
         return false
       }
       const source = this.getFocusedGroup()
-      if (this.featureTabs.visibleTabs(source.id).length < 2 || !source.activeTabId) {
+      if (this.tabGroups.visibleTabs(source.id).length < 2 || !source.activeTabId) {
         return false
       }
       const active = this.tabs.get(source.activeTabId)
@@ -902,7 +911,7 @@ export class EditorGroupStore {
       return false
     }
     const source = this.getFocusedGroup()
-    return this.featureTabs.visibleTabs(source.id).length >= 2 && source.activeTabId != null
+    return this.tabGroups.visibleTabs(source.id).length >= 2 && source.activeTabId != null
   }
 
   /**
@@ -925,7 +934,7 @@ export class EditorGroupStore {
       this.requireGroup(relativeToGroupId)
       if (
         fromGroup.id === relativeToGroupId &&
-        this.featureTabs.visibleTabs(fromGroup.id).length === 1
+        this.tabGroups.visibleTabs(fromGroup.id).length === 1
       ) {
         return false
       }
@@ -956,7 +965,7 @@ export class EditorGroupStore {
       return false
     }
     return !(
-      fromGroup.id === relativeToGroupId && this.featureTabs.visibleTabs(fromGroup.id).length === 1
+      fromGroup.id === relativeToGroupId && this.tabGroups.visibleTabs(fromGroup.id).length === 1
     )
   }
 
@@ -1194,7 +1203,7 @@ export class EditorGroupStore {
       }
       if (group.activeTabId === tabId) {
         group.activeTabId = group.tabIds[Math.min(index, group.tabIds.length - 1)] ?? null
-        if (group.activeTabId) this.featureTabs.didActivate(group.activeTabId)
+        if (group.activeTabId) this.tabGroups.didActivate(group.activeTabId)
       }
     } finally {
       this.publish()

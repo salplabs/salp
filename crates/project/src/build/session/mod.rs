@@ -12,6 +12,7 @@ use super::transaction::RebuildTransaction;
 use crate::cache::BuildCache;
 use crate::graph::{ModuleContent, ModuleGraph, ModuleNode};
 use crate::output_registry::OutputRegistry;
+use salp_project_config::builtins::{BuiltinLoader, BuiltinTransformer};
 use salp_project_config::{BuildMode, OutputTargets, ProjectConfig, TargetPlan};
 
 use crate::queries::SourceCapture;
@@ -25,8 +26,8 @@ use super::load::{
 };
 use super::transform::apply_transform_level;
 use super::types::{
-    BuildError, BuildOptions, BuildPipeline, BuildProfile, BuildStats, FingerprintLookup,
-    PrepareContext, RebuildGraphDelta, RebuildResult,
+    BuildError, BuildOptions, BuildPipeline, BuildProfile, BuildStats, PrepareContext,
+    RebuildGraphDelta, RebuildResult,
 };
 
 /// Whether this API call prepares a transaction or also publishes it.
@@ -34,23 +35,6 @@ use super::types::{
 pub(super) enum Publication {
     Prepare,
     Commit,
-}
-
-/// Inventory lookup that treats selected paths as unknown so prepare falls back
-/// to reading them from the filesystem (used for the incremental changed set).
-pub(crate) struct ExcludingFingerprints<'a, T: ?Sized> {
-    pub(crate) inner: &'a T,
-    pub(crate) exclude: &'a BTreeSet<PathKey>,
-}
-
-impl<T: FingerprintLookup + ?Sized> FingerprintLookup for ExcludingFingerprints<'_, T> {
-    fn fingerprint(&self, path: &Utf8Path) -> Option<&str> {
-        if self.exclude.contains_path(path) {
-            None
-        } else {
-            self.inner.fingerprint(path)
-        }
-    }
 }
 
 /// Incremental build graph, caches, and output ownership.
@@ -164,12 +148,6 @@ impl BuildHost {
         self.output_session_id = session_id.into();
     }
 
-    /// Share JSON parses with the language engine of this workspace root. The
-    /// store lives in the capture's database, which full rebuilds keep.
-    pub fn share_artifacts(&mut self, store: Arc<salp_source::ArtifactStore>) {
-        self.capture.share_artifacts(store);
-    }
-
     /// Follow the imports of scripts without writing their bundles, unless a
     /// hook of the project could read them. Full rebuilds keep this too.
     pub fn skip_script_output(&mut self, pipeline: &dyn BuildPipeline) {
@@ -218,38 +196,64 @@ impl BuildHost {
         Ok((stats, session))
     }
 
-    pub fn is_warmed(&self) -> bool {
+    pub(crate) fn is_warmed(&self) -> bool {
         self.warmed
     }
 
     /// Only graph-pure builtins may reuse evaluation after a complete fresh read.
     /// Script preparation and plugin hooks can observe inputs outside the packs.
     pub(crate) fn can_reuse_verified_graph(&self, pipeline: &dyn BuildPipeline) -> bool {
+        self.is_published(pipeline) && self.graph_is_pure(pipeline)
+    }
+
+    /// Whether a complete build with `pipeline` is what the outputs hold.
+    pub(crate) fn is_published(&self, pipeline: &dyn BuildPipeline) -> bool {
         self.warmed
             && !self.options.no_cache
             && self.pending_output.is_none()
             && self.pipeline_key == pipeline.registry().cache_key()
-            && self.graph_is_pure(pipeline)
     }
 
     /// Whether every output depends only on what the graph records: builtin
     /// query-owned loaders and transformers and the builtin encoder, with no
     /// project-global hooks.
     pub(crate) fn graph_is_pure(&self, pipeline: &dyn BuildPipeline) -> bool {
+        self.all_nodes_pure(pipeline, false)
+    }
+
+    /// [`Self::graph_is_pure`], or it has scripts or debug messages too.
+    /// Bundles also read what [`super::outside`] records. The others read only
+    /// their own file.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn graph_is_recorded(&self, pipeline: &dyn BuildPipeline) -> bool {
+        self.all_nodes_pure(pipeline, true)
+    }
+
+    fn all_nodes_pure(&self, pipeline: &dyn BuildPipeline, or_recorded: bool) -> bool {
         let registry = pipeline.registry();
+        let loads = |loader: BuiltinLoader| {
+            loader.capabilities().query_owned
+                || or_recorded
+                    && matches!(
+                        loader,
+                        BuiltinLoader::Script | BuiltinLoader::UnbundledScript
+                    )
+        };
+        let transforms = |transformer: BuiltinTransformer| {
+            transformer.query_owned() || or_recorded && transformer == BuiltinTransformer::Debug
+        };
         !registry.has_project_global_hooks()
             && self.graph.nodes().all(|node| {
-                if node.finalized_by.is_some() {
+                // A bundled file from outside the packs is no output itself.
+                if node.finalized_by.is_some() || or_recorded && node.dependency_only {
                     return true;
                 }
-                registry
-                    .builtin_loader(&node.loader)
-                    .is_some_and(|loader| loader.capabilities().query_owned)
+                registry.builtin_loader(&node.loader).is_some_and(loads)
                     && registry.uses_builtin_encoder(&node.loader)
                     && node.transformers.iter().all(|transformer| {
                         registry
                             .builtin_transformer(&transformer.name)
-                            .is_some_and(|builtin| builtin.query_owned())
+                            .is_some_and(transforms)
                     })
             })
     }
@@ -290,7 +294,10 @@ impl BuildHost {
     /// The latest bytes of every output by logical path, when the session has
     /// built the whole project since it opened. `revision` is the session's input revision: files built from an older
     /// one miss later edits.
-    pub(crate) fn built_files(&self, revision: u64) -> Option<&BTreeMap<PathKey, Arc<[u8]>>> {
+    pub(crate) fn built_files(
+        &self,
+        revision: u64,
+    ) -> Option<&BTreeMap<PathKey, salp_fs::SharedSource>> {
         let current =
             self.built.complete && self.built.revision == revision && self.pending_output.is_none();
         // Every output the project builds, also ones no destination took.
@@ -364,7 +371,7 @@ impl BuildHost {
 
     /// Publish through `output_fs` from the next build, after targets in other
     /// folders were chosen; what was written to the old folders no longer counts.
-    pub fn set_output_fs(&mut self, output_fs: Arc<dyn ProjectFs>) {
+    pub(crate) fn set_output_fs(&mut self, output_fs: Arc<dyn ProjectFs>) {
         if self.options.memory_outputs.is_some() {
             self.options.memory_outputs = Some(Arc::default());
         }
@@ -399,7 +406,7 @@ impl BuildHost {
     /// manifest; watch loops and WASM hosts should call this after a quiet
     /// rebuild batch.
     pub async fn flush_cache(&mut self) {
-        // Persist output ownership even when result/memo reuse is disabled.
+        // Persist output ownership even when result reuse is disabled.
         self.cache.save(self.source_fs.as_ref()).await;
     }
 
@@ -423,7 +430,7 @@ impl BuildHost {
             .await
     }
 
-    pub async fn prepare_rebuild(
+    pub(crate) async fn prepare_rebuild(
         &mut self,
         changed: &[Utf8PathBuf],
         pipeline: &dyn BuildPipeline,
@@ -572,6 +579,7 @@ impl BuildHost {
             .source_fs
             .walk_files_with_identity(directory, &pruned)
             .await?
+            .files
             .into_iter()
             .filter(|file| !self.exclusions.contains_file(file))
             .map(|file| file.path)
@@ -595,8 +603,7 @@ impl BuildHost {
                 continue;
             }
             if let Some(overlay) = state.overlay_source(&path) {
-                let new_state =
-                    source_state_from_bytes(overlay.bytes(), None, state.file_states().get(&path));
+                let new_state = super::fingerprint::source_state_from_source(&overlay, None);
                 if state.file_states().get(&path) != Some(&new_state) {
                     changed.insert(PathKey::from(path));
                 }
@@ -858,7 +865,7 @@ impl BuildHost {
 /// Every output's latest bytes by logical path, as a build session keeps them.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct BuiltOutputs {
-    pub(crate) files: BTreeMap<PathKey, Arc<[u8]>>,
+    pub(crate) files: BTreeMap<PathKey, salp_fs::SharedSource>,
     /// Set by a full build; partial and reused builds leave gaps.
     pub(crate) complete: bool,
     /// The input revision the last committed build read.
@@ -1258,7 +1265,10 @@ mod pending_and_hydrate_tests {
         assert_eq!(engine.capture.source_text(&path), Some(r#"{"value":1}"#));
         // The query input is the store, so it rolled back too.
         let file = engine.capture.file(path.as_str()).unwrap();
-        assert_eq!(file.content(engine.capture.db()).as_ref(), r#"{"value":1}"#);
+        assert_eq!(
+            file.revision(engine.capture.db()).as_ref(),
+            r#"{"value":1}"#
+        );
     }
 
     #[tokio::test]
@@ -1382,7 +1392,7 @@ mod pending_and_hydrate_tests {
             sources
                 .file("BP/a.json")
                 .unwrap()
-                .content(sources.db())
+                .revision(sources.db())
                 .as_ref(),
             "{\"old\":true}"
         );
@@ -1606,7 +1616,7 @@ mod pending_and_hydrate_tests {
                 .built
                 .files
                 .iter()
-                .map(|(path, bytes)| (path.to_string(), bytes.to_vec()))
+                .map(|(path, bytes)| (path.to_string(), bytes.bytes().to_vec()))
                 .collect();
             async move {
                 let fresh_out = Arc::new(MemFs::new());
@@ -1619,7 +1629,7 @@ mod pending_and_hydrate_tests {
                     .built
                     .files
                     .iter()
-                    .map(|(path, bytes)| (path.to_string(), bytes.to_vec()))
+                    .map(|(path, bytes)| (path.to_string(), bytes.bytes().to_vec()))
                     .collect();
                 assert_eq!(built_snapshot, fresh_built);
             }

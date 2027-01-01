@@ -7,13 +7,13 @@ import type { ModelRuntime } from './runtime/runtime'
 /** Canonical services borrowed by the native model controller. */
 export function modelStateRuntime(viewState?: Record<string, unknown>): ModelRuntime {
   return {
+    isShown: () => true,
     resource: () => undefined,
     viewState: () => viewState ?? null,
     updateViewState: edit => {
       if (viewState) edit(viewState)
     },
-    panels: (descriptors, saved, options) =>
-      createEditorPanelLayout(() => descriptors, saved, options, saved),
+    panels: (descriptors, options) => createEditorPanelLayout(() => descriptors, options),
     footerHints: useFooterHintBinding,
     preview: usePreviewResourceBinding,
     biomeTint: useBiomeTintPreviewState

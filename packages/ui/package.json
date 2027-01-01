@@ -9,6 +9,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./styles.css": "./src/styles.css",
+    "./key-set": "./src/key-set.ts",
     "./motion": "./src/motion.ts",
     "./sidebar-types": "./src/sidebar-types.ts",
     "./editor-panels": "./src/editor-panels/index.ts",

@@ -4,14 +4,13 @@ use std::sync::{Arc, OnceLock};
 
 use salp_bedrock::BedrockProjectIndex;
 use salp_bedrock_catalog::{
-    BedrockCatalog, BedrockSchemaContext, MissingName, SchemaReferenceValues,
+    BedrockCatalog, BedrockSchemaContext, MissingName, Names, SchemaReferenceValues, ValuePage,
 };
 use salp_mcfunction::{
-    normalize_function_name, CommandCatalog, CommandDocument, CompletionCandidate, MatchResult,
-    SchemaValueProvider,
+    normalize_function_name, CommandCatalog, CommandDocument, MatchResult, SchemaValueProvider,
 };
 
-type SharedValueLists = Box<[Arc<Vec<String>>]>;
+type SharedValueLists = Box<[Names]>;
 
 /// Lock-free flat value tables indexed by [`CommandCatalog`]'s dense reference
 /// IDs, shared across worker threads analyzing one immutable project snapshot.
@@ -40,6 +39,7 @@ pub struct LspSchemaValueProvider<'a> {
     document_index: Option<&'a CommandDocument>,
     file_uri: Option<FileUri<'a>>,
     schema_table: Option<&'a McfunctionSchemaTable>,
+    only_name: Option<&'a str>,
 }
 
 /// Maps a project path to the link target shown in reference hovers.
@@ -53,7 +53,7 @@ impl<'a> LspSchemaValueProvider<'a> {
         Self::from_project_index(catalog, project_index.as_deref())
     }
 
-    pub fn from_project_index(
+    pub(crate) fn from_project_index(
         catalog: Option<&'a BedrockCatalog>,
         project_index: Option<&BedrockProjectIndex>,
     ) -> Self {
@@ -63,6 +63,7 @@ impl<'a> LspSchemaValueProvider<'a> {
             document_index: None,
             file_uri: None,
             schema_table: None,
+            only_name: None,
             context: project_index.map_or_else(
                 || Arc::new(BedrockSchemaContext::default()),
                 BedrockProjectIndex::schema_context,
@@ -72,6 +73,12 @@ impl<'a> LspSchemaValueProvider<'a> {
 
     pub(crate) fn with_schema_table(mut self, table: Option<&'a McfunctionSchemaTable>) -> Self {
         self.schema_table = table;
+        self
+    }
+
+    /// Offers just this name instead of a menu, for the details of one entry.
+    pub(crate) fn with_only_name(mut self, name: Option<&'a str>) -> Self {
+        self.only_name = name;
         self
     }
 
@@ -108,7 +115,7 @@ impl<'a> LspSchemaValueProvider<'a> {
     }
 
     /// Link target for a project path in reference hovers.
-    pub fn with_file_uris(mut self, file_uri: impl Fn(&str) -> Option<String> + 'a) -> Self {
+    pub(crate) fn with_file_uris(mut self, file_uri: impl Fn(&str) -> Option<String> + 'a) -> Self {
         self.file_uri = Some(Box::new(file_uri));
         self
     }
@@ -126,32 +133,6 @@ impl<'a> LspSchemaValueProvider<'a> {
                     .filter(move |operand| operand.role == role && operand.is_definition)
                     .map(|operand| &*operand.value)
             })
-    }
-
-    /// Catalog values of `reference` with their definition detail, plus the
-    /// names declared earlier in the unsaved document.
-    fn described_values(&self, reference: &str) -> Vec<(String, Option<String>)> {
-        let mut values = self
-            .catalog
-            .map(|catalog| catalog.described_values_for_schema_reference(reference, &self.context))
-            .unwrap_or_default();
-        let local: Vec<_> = self
-            .document_names(name_key(reference))
-            .map(str::to_owned)
-            .chain(self.spawn_eggs(reference))
-            .collect();
-        if !local.is_empty() {
-            values.extend(local.into_iter().map(|value| (value, None)));
-            values.sort_by(|left, right| left.0.cmp(&right.0));
-            values.dedup_by(|later, earlier| {
-                let same = later.0 == earlier.0;
-                if same && earlier.1.is_none() {
-                    earlier.1 = later.1.take();
-                }
-                same
-            });
-        }
-        values
     }
 
     /// The catalog's lists for `reference`, read in place. Validation asks
@@ -183,7 +164,7 @@ impl<'a> LspSchemaValueProvider<'a> {
         &self,
         id: Option<u16>,
         queries: &[salp_bedrock_catalog::IndexQuery],
-        f: impl FnOnce(&[Arc<Vec<String>>]) -> R,
+        f: impl FnOnce(&[Names]) -> R,
     ) -> R {
         if let Some(slot) = id.and_then(|id| {
             self.schema_table
@@ -216,7 +197,7 @@ impl<'a> LspSchemaValueProvider<'a> {
 
     /// Completion and diagnostics must see local declarations before the
     /// debounced project index has incorporated the current editor buffer.
-    pub fn with_document_index(mut self, index: &'a CommandDocument) -> Self {
+    pub(crate) fn with_document_index(mut self, index: &'a CommandDocument) -> Self {
         self.document_index = Some(index);
         self
     }
@@ -237,12 +218,6 @@ fn name_key(reference: &str) -> &'static str {
         Some("structure_identifiers") => "structure",
         _ => "",
     }
-}
-
-fn is_sorted_member(values: &[String], value: &str) -> bool {
-    values
-        .binary_search_by(|known| known.as_str().cmp(value))
-        .is_ok()
 }
 
 impl SchemaValueProvider for LspSchemaValueProvider<'_> {
@@ -348,11 +323,29 @@ impl SchemaValueProvider for LspSchemaValueProvider<'_> {
         })
     }
 
-    fn completion_values(&self, reference: &str) -> Vec<CompletionCandidate> {
-        self.described_values(reference)
-            .into_iter()
-            .map(|(label, detail)| candidate(label, detail))
-            .collect()
+    fn name_page(
+        &self,
+        reference: Option<&str>,
+        queries: &[salp_bedrock_catalog::IndexQuery],
+        typed: &str,
+        limit: usize,
+    ) -> Option<ValuePage> {
+        // Nothing fits a name better than the name itself.
+        let (typed, limit) = self.only_name.map_or((typed, limit), |name| (name, 1));
+        let mut others: Vec<String> = queries
+            .iter()
+            .map(|query| query.key.as_str())
+            .chain(reference.map(name_key))
+            .flat_map(|key| self.document_names(key))
+            .map(str::to_owned)
+            .collect();
+        others.extend(
+            reference
+                .into_iter()
+                .flat_map(|reference| self.spawn_eggs(reference)),
+        );
+        self.catalog?
+            .name_page(reference, queries, others, &self.context, typed, limit)
     }
 
     fn reference_values_are_complete(&self, queries: &[salp_bedrock_catalog::IndexQuery]) -> bool {
@@ -372,7 +365,7 @@ impl SchemaValueProvider for LspSchemaValueProvider<'_> {
     ) -> bool {
         self.catalog.is_some()
             && queries.iter().any(|query| {
-                is_sorted_member(&self.context.shared_reference_values(query), value)
+                self.context.shared_reference_values(query).contains(value)
                     || self.document_names(&query.key).any(|name| name == value)
             })
     }
@@ -401,8 +394,7 @@ impl SchemaValueProvider for LspSchemaValueProvider<'_> {
                 return false;
             }
             !lists.iter().zip(queries).any(|(values, query)| {
-                is_sorted_member(values, value)
-                    || self.document_names(&query.key).any(|name| name == value)
+                values.contains(value) || self.document_names(&query.key).any(|name| name == value)
             })
         })
     }
@@ -431,7 +423,7 @@ impl SchemaValueProvider for LspSchemaValueProvider<'_> {
             }
             Some(
                 if lists.iter().zip(queries).any(|(values, query)| {
-                    is_sorted_member(values, test)
+                    values.contains(test)
                         || self.document_names(&query.key).any(|name| name == test)
                 }) {
                     MatchResult::Full
@@ -463,30 +455,6 @@ impl SchemaValueProvider for LspSchemaValueProvider<'_> {
         values
     }
 
-    fn reference_completion_values(
-        &self,
-        queries: &[salp_bedrock_catalog::IndexQuery],
-    ) -> Vec<CompletionCandidate> {
-        let Some(catalog) = self.catalog else {
-            return Vec::new();
-        };
-        let mut seen = std::collections::HashSet::new();
-        let mut candidates = Vec::new();
-        for query in queries {
-            for (label, detail) in catalog.described_reference_values(query, &self.context) {
-                if seen.insert(label.clone()) {
-                    candidates.push(candidate(label, detail));
-                }
-            }
-            for label in self.document_names(&query.key) {
-                if seen.insert(label.to_owned()) {
-                    candidates.push(candidate(label.to_owned(), None));
-                }
-            }
-        }
-        candidates
-    }
-
     fn reference_hover(
         &self,
         schema_reference: Option<&str>,
@@ -510,18 +478,6 @@ impl SchemaValueProvider for LspSchemaValueProvider<'_> {
         catalog.reference_hover(queries, value, &self.context, &|path| {
             self.file_uri.as_ref().and_then(|file_uri| file_uri(path))
         })
-    }
-}
-
-fn candidate(label: String, detail: Option<String>) -> CompletionCandidate {
-    CompletionCandidate {
-        label,
-        detail,
-        documentation: None,
-        kind: Some(lsp_types::CompletionItemKind::CONSTANT),
-        insert_text: None,
-        insert_text_format: None,
-        sort_text: None,
     }
 }
 
@@ -755,6 +711,7 @@ mod tests {
             &provider,
         );
         let ruby = items
+            .items
             .iter()
             .find(|item| item.label == "demo:ruby")
             .unwrap_or_else(|| panic!("{items:?}"));
@@ -803,6 +760,7 @@ mod tests {
             &provider,
         );
         let start = items
+            .items
             .iter()
             .find(|item| item.label == "demo/start")
             .unwrap_or_else(|| panic!("{items:?}"));
@@ -873,6 +831,7 @@ mod tests {
             ("fn_tag", "BP/functions/init.mcfunction"),
         ] {
             let item = tags
+                .items
                 .iter()
                 .find(|item| item.label == tag)
                 .unwrap_or_else(|| panic!("missing {tag}: {tags:?}"));
@@ -891,7 +850,7 @@ mod tests {
         );
         for objective in ["boss_score", "phase_score", "talked_score", "fn_score"] {
             assert!(
-                objectives.iter().any(|item| item.label == objective),
+                objectives.items.iter().any(|item| item.label == objective),
                 "missing {objective}: {objectives:?}"
             );
         }

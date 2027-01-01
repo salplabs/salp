@@ -1,4 +1,5 @@
 import { followChanges } from '../../testState'
+import { createLatePart } from '~/runtime/latePart'
 import { createLifetime } from '~/runtime/owner'
 import { createMemo, createSignal, setContext } from '@solidjs/signals'
 import { render, fireEvent } from '@solidjs/testing-library'
@@ -16,7 +17,8 @@ import type { AgentWorkspace } from '../../../app/workbench/agent/workspace'
 import { createMemoryThreadStore } from '../../../app/workbench/agent/threadStore'
 import { withDrafts, type DraftStore } from '../../../test/agentDrafts'
 import type { SidebarHost } from '../../../app/shared/sidebarHost'
-import { AgentViewKey, createAgentView, type AgentView } from './agentView'
+import { createAgentView, type AgentView } from './agentView'
+import { AgentViewKey } from './agentViewKey'
 import { useAgentPane } from './panes'
 import type { NativePaneAdapterInput } from '../editor/nativePaneInput'
 import { AgentThreadEditor } from '../../agent/AgentThreadEditor'
@@ -94,7 +96,7 @@ function fixture(options: { reviewPaths?: string[]; stored?: AgentThread[] } = {
       undefined,
       threads
     )
-    model = createAgentView({ shell: { agent } }, report)
+    model = createAgentView(agent, report)
   })
   cleanups.push(() => scope.dispose())
   agent.observeHostStatus({
@@ -537,7 +539,10 @@ it('opens an Agent pane from its session without reading the context, which depe
   const session = createSignal<{ tab: typeof tab } | null>(null)
   const scope = createLifetime()
   const adapter = scope.run(() => {
-    setContext(AgentViewKey, f.model)
+    setContext(
+      AgentViewKey,
+      Object.assign(() => f.model, { error: () => null, load: async () => f.model, show() {} })
+    )
     return useAgentPane({
       key: createMemo(() => 'agent-key'),
       session: session[0],
@@ -550,6 +555,10 @@ it('opens an Agent pane from its session without reading the context, which depe
   expect(adapter.handle()).toBeNull()
   session[1]({ tab })
   await whenSettled()
+  // Its threads still load, so it would show too little at first and then move.
+  expect(f.agent.snapshot().reviewLoading).toBe(true)
+  expect(adapter.pane()).toBeNull()
+  await waitFor(() => expect(adapter.pane()).not.toBeNull())
   expect(adapter.pane()).toMatchObject({ renderer: 'agent', model: { threadId: f.id } })
   expect(adapter.handle()).not.toBeNull()
   session[1]({ tab: { ...tab, kind: 'text' } })
@@ -557,6 +566,30 @@ it('opens an Agent pane from its session without reading the context, which depe
   expect(adapter.pane()).toBeNull()
   expect(adapter.handle()).toBeNull()
   expect(context).not.toHaveBeenCalled()
+})
+
+it('says when the code of the agent did not load, and tries again', async () => {
+  const f = fixture()
+  await waitFor(() => expect(f.agent.snapshot().reviewLoading).toBe(false))
+  const load = vi.fn(async () => () => f.model)
+  load.mockRejectedValueOnce(new Error('offline'))
+  const scope = createLifetime()
+  cleanups.push(() => scope.dispose())
+  const adapter = scope.run(() => {
+    setContext(AgentViewKey, createLatePart(load))
+    return useAgentPane({
+      key: () => 'agent-key',
+      session: () => ({ tab: { kind: 'agent', id: 'agent-tab', threadId: f.id } }),
+      props: () => ({ threadId: f.id })
+    } as unknown as NativePaneAdapterInput)
+  })!
+  await waitFor(() =>
+    expect(adapter.pane()).toMatchObject({ type: 'error', key: 'agent-key', message: 'offline' })
+  )
+  expect(adapter.handle()).toBeNull()
+  const failed = adapter.pane()
+  if (failed?.type === 'error') failed.retry?.()
+  await waitFor(() => expect(adapter.pane()).toMatchObject({ type: 'feature', renderer: 'agent' }))
 })
 
 it('keeps queued follow-up controls stable while the current canonical turn streams', async () => {
@@ -599,6 +632,20 @@ it('keeps queued follow-up controls stable while the current canonical turn stre
   expect(f.agent.queuedEntriesOf(f.id)).toEqual([])
   stream.close()
   await turn
+})
+
+it('shows the threads that the agent already knows when its view is made', async () => {
+  const thread = createAgentThread({
+    id: 'one',
+    provider: 'codex',
+    model: 'gpt-5',
+    effort: 'medium'
+  })
+  const f = fixture({ stored: [{ ...thread, title: 'Stored' }] })
+  await waitFor(() => expect(f.agent.snapshot().reviewLoading).toBe(false))
+  const scope = createLifetime()
+  cleanups.push(() => scope.dispose())
+  expect(scope.run(() => createAgentView(f.agent, f.report))!.titleOf('one')).toBe('Stored')
 })
 
 it('a streamed reply changes the messages of its own thread and nothing else', async () => {

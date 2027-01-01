@@ -126,6 +126,8 @@ fn process_opened(_: u32, _: u16) -> bool {
     false
 }
 
+/// Only the virtual machine on macOS needs more than `instance` and `output`.
+#[cfg_attr(not(target_os = "macos"), expect(dead_code))]
 pub(crate) struct Launch<'a> {
     pub data_root: &'a Path,
     pub instance: &'a Instance,
@@ -185,7 +187,7 @@ pub(crate) fn primary_lan_address() -> Option<IpAddr> {
 }
 
 /// `host:port` endpoints for joining the server from this network.
-pub fn lan_addresses(port: u16) -> Vec<String> {
+pub(crate) fn lan_addresses(port: u16) -> Vec<String> {
     primary_lan_address()
         .map(|address| vec![format!("{address}:{port}")])
         .unwrap_or_default()

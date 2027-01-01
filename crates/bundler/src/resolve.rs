@@ -65,7 +65,7 @@ struct Files {
     /// Cached metadata for hydrated paths (never holds `.ts`/`.js` contents).
     meta: HashMap<PathBuf, ProbeKind>,
     /// File bytes only for paths `oxc_resolver` actually reads (`package.json`, `tsconfig.json`).
-    contents: HashMap<PathBuf, Option<Vec<u8>>>,
+    contents: HashMap<PathBuf, Option<Arc<[u8]>>>,
     pending_meta: BTreeSet<PathBuf>,
     pending_read: BTreeSet<PathBuf>,
     /// Paths `oxc_resolver` actually queried (metadata or read) during resolution.
@@ -132,7 +132,7 @@ impl FileSystem for SnapshotFs {
         }
         match files.contents.get(path) {
             Some(Some(bytes)) => {
-                let bytes = bytes.clone();
+                let bytes = bytes.to_vec();
                 files.consulted.insert(rel);
                 Ok(bytes)
             }
@@ -224,11 +224,13 @@ pub(crate) async fn probe_kind(
 /// Relative imports for synchronous hooks skip package metadata, TS aliases,
 /// index probing and extension remapping. Bare package imports use
 /// [`Resolver`] instead. Candidate precedence for extensionless relatives is
-/// part of the hook contract.
+/// part of the hook contract. Every candidate that lost to the result goes to
+/// `absent`: it wins once it is a file.
 pub(super) async fn resolve_script(
     fs: &dyn ProjectFs,
     from: &Utf8Path,
     specifier: &str,
+    absent: &mut BTreeSet<Utf8PathBuf>,
 ) -> Result<Utf8PathBuf, BundleError> {
     if !(specifier.starts_with("./") || specifier.starts_with("../")) {
         return Err(BundleError::other(format!(
@@ -248,6 +250,7 @@ pub(super) async fn resolve_script(
         if fs.exists(&candidate).await? && !fs.is_dir(&candidate).await? {
             return Ok(candidate);
         }
+        absent.insert(candidate);
     }
     Err(BundleError::other(format!(
         "JavaScript import `{specifier}` from `{from}` was not found"
@@ -541,7 +544,7 @@ impl Resolver {
                 .lock()
                 .expect("resolver snapshot poisoned")
                 .contents
-                .insert(path, content);
+                .insert(path, content.map(Arc::from));
         }
         engine.clear_cache();
         Ok(true)
@@ -695,13 +698,14 @@ impl Resolver {
         Ok((path, call_probes))
     }
 
-    pub fn consulted(&self) -> BTreeSet<Utf8PathBuf> {
-        self.snapshot
-            .0
-            .lock()
-            .expect("resolver snapshot poisoned")
-            .consulted
-            .clone()
+    /// The files a resolution read, with their contents.
+    pub(crate) fn consulted(&self) -> BTreeMap<Utf8PathBuf, Arc<[u8]>> {
+        let files = self.snapshot.0.lock().expect("resolver snapshot poisoned");
+        let read = |path: &Utf8PathBuf| {
+            let contents = files.contents.get(&virtual_path(path))?.as_ref()?;
+            Some((path.clone(), Arc::clone(contents)))
+        };
+        files.consulted.iter().filter_map(read).collect()
     }
 
     pub fn probed(&self) -> BTreeMap<Utf8PathBuf, ProbeKind> {

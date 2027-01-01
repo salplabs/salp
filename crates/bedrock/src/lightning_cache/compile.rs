@@ -1,6 +1,8 @@
 //! The authoring side of the lightning cache: declarations as written,
 //! their validation, and the compiler that turns them into the rules and
 //! automata hosts read. Runs in the bundle compiler and in tests.
+//!
+//! Compile-only, so its functions are `#[inline]`: see `salp_bedrock_bundle`.
 
 use super::*;
 use salp_json::pointer_automaton::{PointerNfa, PointerRule};
@@ -50,6 +52,7 @@ pub struct LightningInstruction {
     pub index_of: Option<String>,
 }
 impl Default for LightningInstruction {
+    #[inline]
     fn default() -> Self {
         Self {
             cache_key: String::new(),
@@ -77,6 +80,7 @@ pub enum Collect {
     Value,
     Characters,
 }
+#[inline]
 pub(super) fn default_select() -> String {
     "value".into()
 }
@@ -84,6 +88,7 @@ pub(super) fn default_select() -> String {
 impl LightningInstruction {
     /// `in` as written, or `path` with a path; a source with one host needs
     /// no `in`, and a command rule without a path must say which strings.
+    #[inline]
     pub(crate) fn resolved_host(&self) -> Result<LightningHost, String> {
         if let Some(host) = self.host {
             return Ok(host);
@@ -108,6 +113,7 @@ impl LightningInstruction {
 /// Check that each rule's `in` fits `file_type`, whose files have
 /// `extensions`: `file` needs files in the source's language, `embedded` a
 /// file type that declares strings in it.
+#[inline]
 pub(crate) fn check_hosts(
     instructions: &[LightningInstruction],
     file_type: &str,
@@ -160,6 +166,7 @@ pub(crate) fn check_hosts(
 }
 
 impl LightningHost {
+    #[inline]
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Path => "path",
@@ -170,6 +177,7 @@ impl LightningHost {
 }
 
 impl LightningSource {
+    #[inline]
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Json => "json.values",
@@ -184,6 +192,7 @@ impl LightningSource {
 }
 
 impl Field {
+    #[inline]
     fn named(name: &str) -> Option<Self> {
         Some(match name {
             "value" => Self::Value,
@@ -199,6 +208,7 @@ impl Field {
 
 impl LightningInstruction {
     /// Validate authoring errors before compiling an instruction document.
+    #[inline]
     fn validate(&self) -> Result<(), String> {
         let fields: &[&str] = match self.source {
             LightningSource::Json if self.select == "json" => &["json"],
@@ -316,6 +326,7 @@ impl LightningInstruction {
 /// Every lightning file's compiled instructions, by file name, as one
 /// artifact: the magic, the header's length, the JSON header, then each
 /// automaton 4-byte aligned, read in place.
+#[inline]
 pub(crate) fn encode_lightning(files: &BTreeMap<String, CompiledLightningInstructions>) -> Vec<u8> {
     let mut blobs = Vec::new();
     let mut put = |bytes: &[u8]| {
@@ -349,6 +360,7 @@ pub(crate) fn encode_lightning(files: &BTreeMap<String, CompiledLightningInstruc
 }
 
 /// The only cache authoring/compilation entry point, used by resource loading and tests.
+#[inline]
 pub(crate) fn compile_lightning_file(
     path: &str,
     text: &str,
@@ -380,6 +392,7 @@ pub struct PathTemplates {
     pub bindings: BTreeMap<String, Vec<String>>,
 }
 impl LightningPath {
+    #[inline]
     fn is_empty(&self) -> bool {
         match self {
             Self::One(_) => false,
@@ -388,6 +401,7 @@ impl LightningPath {
             Self::None => true,
         }
     }
+    #[inline]
     pub(crate) fn expanded(&self) -> Result<Vec<String>, String> {
         match self {
             Self::One(path) => {
@@ -446,6 +460,7 @@ impl LightningPath {
         }
     }
 }
+#[inline]
 fn validate_path(path: &str) -> Result<(), String> {
     if path.split('/').any(|segment| segment.trim().is_empty()) {
         return Err("lightning paths must have nonempty segments".into());
@@ -456,7 +471,8 @@ fn validate_path(path: &str) -> Result<(), String> {
 /// The declarations of the source file `lightningCache/<file_name>`, as
 /// authored. Hosts read the compiled rules; the bundle compiler and tests
 /// read these.
-pub fn load_lightning_instructions(file_name: &str) -> Option<Vec<LightningInstruction>> {
+#[inline]
+pub(crate) fn load_lightning_instructions(file_name: &str) -> Option<Vec<LightningInstruction>> {
     let name = file_name
         .strip_prefix("bedrock/lightningCache/")
         .unwrap_or(file_name);
@@ -476,6 +492,7 @@ pub(super) struct LightningPaths {
 }
 
 impl LightningPaths {
+    #[inline]
     pub(super) fn insert(&mut self, path: &str, rule: PointerRule) {
         let nfa = &mut self.nfa;
         let start = *self.start.get_or_insert_with(|| nfa.state());
@@ -501,6 +518,7 @@ impl LightningPaths {
 
     /// The deterministic automaton; each place keeps every rule that reaches
     /// it, in instruction order.
+    #[inline]
     pub(super) fn compile(mut self) -> Result<Box<[u8]>, String> {
         let start = *self.start.get_or_insert_with(|| self.nfa.state());
         Ok(self
@@ -511,6 +529,7 @@ impl LightningPaths {
 }
 
 impl Predicate {
+    #[inline]
     fn is_empty(&self) -> bool {
         self.equals.is_none()
             && self.starts_with.is_none()
@@ -522,6 +541,7 @@ impl Predicate {
 
 impl LightningRule {
     /// The rule `instruction` compiles to, its cache key numbered by `key`.
+    #[inline]
     fn compile(instruction: &LightningInstruction, key: u32) -> Self {
         let field = |name: &str| Field::named(name).expect("validated field");
         let mut flags = 0;
@@ -562,6 +582,7 @@ impl LightningRule {
 
 impl CompiledLightningInstructions {
     /// Validate `instructions` and compile them.
+    #[inline]
     pub(crate) fn new(instructions: Vec<LightningInstruction>) -> Result<Self, String> {
         if instructions.len() > usize::from(PointerRule::MAX) {
             return Err(format!(

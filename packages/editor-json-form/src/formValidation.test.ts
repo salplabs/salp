@@ -53,6 +53,8 @@ describe('language-server diagnostics', () => {
       {
         message: 'Expected boolean.',
         severity: 1,
+        source: 'salp',
+        code: 'type',
         data: {
           pointer: '/a',
           help: 'Use a switch.',
@@ -63,7 +65,16 @@ describe('language-server diagnostics', () => {
           ]
         }
       },
-      { message: 'Unknown transformer `@x`.', severity: 2, data: { transformer: 'x' } },
+      {
+        message: 'Unknown transformer `@x`.',
+        severity: 2,
+        data: { transformer: 'x', rule: 'std/transformer/unknown' }
+      },
+      {
+        message: 'File not found.',
+        severity: 1,
+        data: { rule: 'std/transformer/missing-file' }
+      },
       { message: 'Missing `format_version`.', severity: 1 }
     ])
     expect(issues.get('/a')).toEqual([
@@ -71,6 +82,8 @@ describe('language-server diagnostics', () => {
         message: 'Expected boolean.',
         severity: 'error',
         help: 'Use a switch.',
+        source: 'salp',
+        code: 'type',
         fixes: [
           { title: 'Change to `true`', edit: { kind: 'set', pointer: '/a', value: true } },
           { title: 'Remove `a`', edit: { kind: 'remove', pointer: '/a' } },
@@ -80,7 +93,22 @@ describe('language-server diagnostics', () => {
     ])
     expect(issues.get('')?.[0]?.message).toBe('Missing `format_version`.')
     expect(transformers).toEqual([
-      { message: 'Unknown transformer `@x`.', severity: 'warning', fixes: [], transformer: 'x' }
+      {
+        message: 'Unknown transformer `@x`.',
+        severity: 'warning',
+        fixes: [],
+        transformer: 'x',
+        rule: 'std/transformer/unknown',
+        about: ''
+      },
+      {
+        message: 'File not found.',
+        severity: 'error',
+        fixes: [],
+        transformer: null,
+        rule: 'std/transformer/missing-file',
+        about: ''
+      }
     ])
   })
 })

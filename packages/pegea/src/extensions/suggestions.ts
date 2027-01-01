@@ -1,3 +1,4 @@
+import { register } from '../features/register'
 import { pause } from './pause'
 import { insertText } from '../model/commands'
 import { mainRange, isCaret } from '../model/selection'
@@ -97,7 +98,7 @@ export function suggestions(
     if (e.altKey) return e.key === 'ArrowRight' && accept(true)
     return e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.metaKey && accept()
   }
-  view.keyHandlers.push(key)
+  const forgetKey = register(view.keyHandlers, key)
   const update = view.onRendered(() => {
     if (rest && !allowed()) clear()
   })
@@ -113,7 +114,7 @@ export function suggestions(
       update()
       stop()
       hide()
-      view.keyHandlers.splice(view.keyHandlers.indexOf(key), 1)
+      forgetKey()
     }
   }
 }

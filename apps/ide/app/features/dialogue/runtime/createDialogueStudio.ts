@@ -3,7 +3,7 @@ import { EditorDocument } from '@salplabs/pegea/document'
 import { Edits } from '@salplabs/json-source/tape'
 import { DialogueSource, type RowPatch } from './dialogueSource'
 import { type SceneRows } from './dialogueRows'
-import { createSignal, createMemo, onCleanup, deep, untrack } from '@solidjs/signals'
+import { createSignal, createMemo, onCleanup, untrack } from '@solidjs/signals'
 import { requestTranslationFiles } from '@salplabs/ide-runtime/browser'
 import { loadScaffoldCatalog } from '@salplabs/ide-runtime/browser/hub'
 import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
@@ -45,9 +45,7 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
   const actionState = createMemo(
     () => props.actionState as DialogueEditorActionState | null | undefined
   )
-  const layout = runtime.panels(DIALOGUE_PANEL_DESCRIPTORS, actionState()?.panels ?? null, {
-    onChange: () => emitState()
-  })
+  const layout = runtime.panels(DIALOGUE_PANEL_DESCRIPTORS)
   const sceneQuery = createSignal('')
   const commandTab = createSignal<'open' | 'close'>('open')
   const sourceError = createSignal<string | null>(null)
@@ -217,10 +215,10 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
       return null
     })
   )
-  const resourceError = createMemo(
-    () => documentResource()?.sourceError.value || documentResource()?.editError.value || null
+  const issueCount = createMemo(
+    () =>
+      diagnostics().length + (snapshot().isBroken || documentResource()?.editError.value ? 1 : 0)
   )
-  const issueCount = createMemo(() => diagnostics().length + (resourceError() ? 1 : 0))
   const sceneTargetItems = createMemo(
     () => {
       tagRevision()
@@ -240,20 +238,8 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
     return tag ? `scene “${tag}”` : `scene ${diagnostic.sceneIndex + 1}`
   }
 
-  function emitState() {
-    untrack(() =>
-      props.onStateChange?.({
-        panels: layout.snapshot(),
-        selectedSceneIndex: selectedSceneIndex[0](),
-        sceneCount: scenes().length,
-        hasSelectedScene: selectedScene() !== null
-      })
-    )
-  }
-
   createEffect(
     () => ({
-      panels: deep(layout.state),
       selectedSceneIndex: selectedSceneIndex[0](),
       sceneCount: scenes().length,
       hasSelectedScene: selectedScene() !== null
@@ -305,7 +291,7 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
     if (resource.hasPendingEdits?.() || (resource.hasPendingWork?.() && !resource.history.dirty)) {
       queued = [update]
       waiting = resource
-        .transform(() => {
+        .edit(() => {
           const batch = queued!
           for (const change of batch) apply(change)
           queued = undefined
@@ -313,6 +299,8 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
         })
         .then(
           () => {
+            // Somebody typed first, so the changes never had their turn.
+            if (queued) failed('The file changed during this edit; nothing was changed.')
             queued = undefined
           },
           error => {
@@ -326,7 +314,7 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
       apply(update)
     } catch (error) {
       return resource
-        .transform(() => {
+        .edit(() => {
           throw error
         })
         .then(() => {}, failed)

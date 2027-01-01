@@ -48,7 +48,7 @@ impl OutputMapping {
     }
 
     /// Every destination path of this output, primary first.
-    pub fn resolved_paths(&self) -> impl Iterator<Item = &PathKey> {
+    pub(crate) fn resolved_paths(&self) -> impl Iterator<Item = &PathKey> {
         self.resolved.iter().chain(self.also.iter())
     }
 
@@ -131,7 +131,7 @@ impl OutputRegistry {
     }
 
     /// Build a complete registry from the post-transform module graph.
-    pub fn from_graph(
+    pub(crate) fn from_graph(
         graph: &ModuleGraph,
         config: &ProjectConfig,
         targets: &OutputTargets,
@@ -162,12 +162,13 @@ impl OutputRegistry {
     }
 
     /// Logical output still claimed by at least one graph module.
-    pub fn has_logical_owner(&self, logical: &Utf8Path) -> bool {
+    #[cfg(test)]
+    fn has_logical_owner(&self, logical: &Utf8Path) -> bool {
         !self.run(Order::Logical, logical).is_empty()
     }
 
     /// Sources currently emitting `resolved`, in any destination.
-    pub fn resolved_owners(&self, resolved: &Utf8Path) -> Vec<FileId> {
+    pub(crate) fn resolved_owners(&self, resolved: &Utf8Path) -> Vec<FileId> {
         let path = canonical_path_str(resolved.as_str());
         let path = PathStr::new(&path);
         let start = self
@@ -210,7 +211,7 @@ impl OutputRegistry {
     }
 
     /// Current mapping of a source module, if registered.
-    pub fn mapping_for(&self, source: FileId) -> Option<&OutputMapping> {
+    pub(crate) fn mapping_for(&self, source: FileId) -> Option<&OutputMapping> {
         self.mappings.get(source.index())?.as_ref()
     }
 

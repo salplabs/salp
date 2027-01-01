@@ -1,4 +1,4 @@
-import { onTexts } from '@salplabs/json-source/testing'
+import { EditorDocument } from '@salplabs/pegea/document'
 import {
   flushResourceWork,
   hasPendingResourceWork
@@ -24,6 +24,7 @@ const makeEditor = (options: Parameters<typeof createJigsawEditor>[0]) => {
 import { newPoolSource, poolElement, poolPathFor } from './jigsawEdits'
 import * as jigsawEdits from './jigsawEdits'
 import {
+  defineStructureSetChanges,
   LOCATION_PRESETS,
   locationFields,
   matchLocation,
@@ -41,16 +42,23 @@ import {
   rayBoxDistance
 } from './jigsawScene'
 
-const {
-  addPoolElement,
-  removePoolElement,
-  removeSetStructure,
-  setElementField,
-  setJsoncPath,
-  setPoolFallback,
-  setSetField,
-  setStructureField
-} = onTexts(jigsawEdits)
+function applyJigsawEdit(source: string, write: (draft: jigsawEdits.JigsawDraft) => void): string {
+  const document = new EditorDocument(source)
+  document.apply(jigsawEdits.editJigsawDocument(document, write))
+  return document.text.toString()
+}
+const addPoolElement = (source: string, element: Record<string, unknown>) =>
+  applyJigsawEdit(source, draft => jigsawEdits.addPoolElement(draft, element))
+const removePoolElement = (source: string, index: number) =>
+  applyJigsawEdit(source, draft => jigsawEdits.removePoolElement(draft, index))
+const setElementField = (source: string, index: number, field: readonly string[], value: unknown) =>
+  applyJigsawEdit(source, draft => jigsawEdits.setElementField(draft, index, field, value))
+const setJsoncPath = (source: string, segments: readonly (string | number)[], value: unknown) =>
+  applyJigsawEdit(source, draft => jigsawEdits.setField(draft, segments, value))
+const setPoolFallback = (source: string, fallback: string | null) =>
+  applyJigsawEdit(source, draft => jigsawEdits.setPoolFallback(draft, fallback))
+const setStructureField = (source: string, field: readonly (string | number)[], value: unknown) =>
+  applyJigsawEdit(source, draft => jigsawEdits.setStructureField(draft, field, value))
 
 function connector(
   name: string,
@@ -455,6 +463,14 @@ describe('jigsaw edits', () => {
     )
   })
 
+  it('keeps the comments of a file that defines nothing yet', () => {
+    const document = new EditorDocument('// keep this note\n{}\n')
+    document.apply(defineStructureSetChanges(document, 'demo:set', [], RARITY_PRESETS[0]!))
+    const text = document.text.toString()
+    expect(text).toContain('// keep this note')
+    expect(text).toContain('"identifier": "demo:set"')
+  })
+
   it('places a structure in the world through a new set', async () => {
     const { disk, make } = editing()
     const editor = make(PATH)
@@ -486,15 +502,143 @@ describe('jigsaw edits', () => {
     ])
   })
 
-  it('edits and removes the listed structure behind an entry without one', () => {
-    const source = JSON.stringify({
+  it('edits and removes the listed structure behind an entry without one', async () => {
+    const path = 'BP/worldgen/structure_sets/dungeon.json'
+    const snapshot = graph()
+    // The graph leaves out what names no structure.
+    const structures = ['demo:a', 'demo:b'].map(identifier => ({ identifier, weight: 1 }))
+    snapshot.structureSets = [{ identifier: 'demo:dungeon', path, structures }]
+    const source = {
       'minecraft:structure_set': {
         structures: [{ weight: 1 }, { structure: 'demo:a', weight: 1 }, { structure: 'demo:b' }]
       }
+    }
+    const { live, make } = editing({ [path]: JSON.stringify(source) }, snapshot)
+    const editor = make(PATH)
+    await settledTick()
+    const read = async () => JSON.parse(await live(path))['minecraft:structure_set'].structures
+    await editor.setEntryWeight(path, 0, 5)
+    expect((await read())[1].weight).toBe(5)
+    await editor.removeSetEntry(path, 0)
+    expect(await read()).toEqual([{ weight: 1 }, { structure: 'demo:b' }])
+  })
+
+  describe('while the graph still shows what was there before', () => {
+    const HALLS = 'BP/worldgen/template_pools/halls.json'
+    const SET = 'BP/worldgen/structure_sets/dungeon.json'
+    /** Pieces and structures by name and weight; the graph never catches up. */
+    async function stale(...entries: [string, number][]) {
+      const snapshot = graph()
+      snapshot.pools[1]!.elements = entries.map(([name, weight], index) => ({
+        index,
+        weight,
+        kind: 'single',
+        structurePath: `BP/structures/demo/${name}.mcstructure`,
+        terrainMatching: false
+      }))
+      snapshot.structureSets = [
+        {
+          identifier: 'demo:dungeon',
+          path: SET,
+          structures: entries.map(([name, weight]) => ({ identifier: `demo:${name}`, weight }))
+        }
+      ]
+      const test = editing(
+        {
+          [HALLS]: newPoolSource(
+            'demo:halls',
+            entries.map(([name, weight]) => poolElement(`demo/${name}`, weight))
+          ),
+          [SET]: JSON.stringify({
+            'minecraft:structure_set': {
+              structures: entries.map(([name, weight]) => ({ structure: `demo:${name}`, weight }))
+            }
+          })
+        },
+        snapshot
+      )
+      const editor = test.make(PATH)
+      await settledTick()
+      const list = async (path: string, root: string, key: string) =>
+        JSON.parse(await test.live(path))[root][key]
+      return {
+        ...test,
+        editor,
+        pieces: async () =>
+          (await list(HALLS, 'minecraft:template_pool', 'elements')).map(
+            (entry: { element: { location: string }; weight: number }) =>
+              `${entry.element.location.slice(5)} ${entry.weight}`
+          ),
+        structures: async () =>
+          (await list(SET, 'minecraft:structure_set', 'structures')).map(
+            (entry: { structure: string; weight: number }) =>
+              `${entry.structure.slice(5)} ${entry.weight}`
+          )
+      }
+    }
+
+    it('removes the two entries that were clicked', async () => {
+      const { editor, pieces, structures } = await stale(['a', 1], ['b', 1], ['c', 1], ['d', 1])
+      void editor.removeElement('demo:halls', 0)
+      await editor.removeElement('demo:halls', 1)
+      expect(await pieces()).toEqual(['c 1', 'd 1'])
+      void editor.removeSetEntry(SET, 0)
+      await editor.removeSetEntry(SET, 1)
+      expect(await structures()).toEqual(['c 1', 'd 1'])
     })
-    const read = (text: string) => JSON.parse(text)['minecraft:structure_set'].structures
-    expect(read(setSetField(source, ['structures', 0, 'weight'], 5))[1].weight).toBe(5)
-    expect(read(removeSetStructure(source, 0))).toEqual([{ weight: 1 }, { structure: 'demo:b' }])
+
+    it('changes the entry that was clicked after another one was removed', async () => {
+      const { editor, pieces, structures } = await stale(['a', 1], ['b', 1], ['c', 1])
+      void editor.removeElement('demo:halls', 0)
+      await editor.updateElement('demo:halls', 1, ['weight'], 5)
+      await editor.updateElement('demo:halls', 1, ['weight'], 6)
+      expect(await pieces()).toEqual(['b 6', 'c 1'])
+      void editor.removeSetEntry(SET, 0)
+      await editor.setEntryWeight(SET, 1, 5)
+      expect(await structures()).toEqual(['b 5', 'c 1'])
+    })
+
+    it('finds the entry after somebody added one above it in the text', async () => {
+      const { editor, files, pieces } = await stale(['a', 1], ['b', 1])
+      const text = files.open(HALLS)
+      await text.flush()
+      await text.transform(source =>
+        applyJigsawEdit(source, draft =>
+          (draft['minecraft:template_pool'] as { elements: unknown[] }).elements.unshift(
+            poolElement('demo/new')
+          )
+        )
+      )
+      await editor.updateElement('demo:halls', 1, ['weight'], 5)
+      await editor.removeElement('demo:halls', 0)
+      expect(await pieces()).toEqual(['new 1', 'b 5'])
+    })
+
+    it('tells two of the same name apart by their weight after they were swapped', async () => {
+      const { editor, files, pieces } = await stale(['a', 3], ['b', 1], ['a', 1])
+      const text = files.open(HALLS)
+      await text.flush()
+      await text.transform(source =>
+        applyJigsawEdit(source, draft =>
+          (draft['minecraft:template_pool'] as { elements: unknown[] }).elements.reverse()
+        )
+      )
+      await editor.removeElement('demo:halls', 0)
+      expect(await pieces()).toEqual(['a 1', 'b 1'])
+    })
+
+    it('never takes a twin for an entry that is gone', async () => {
+      const { editor, notify, pieces, structures } = await stale(['a', 3], ['b', 1], ['a', 1])
+      await editor.removeElement('demo:halls', 0)
+      await editor.removeElement('demo:halls', 0)
+      expect(await pieces()).toEqual(['b 1', 'a 1'])
+      expect(notify).toHaveBeenLastCalledWith(expect.stringContaining('list changed'), 'error')
+      await editor.updateElement('demo:halls', 2, ['weight'], 5)
+      expect(await pieces()).toEqual(['b 1', 'a 5'])
+      await editor.removeSetEntry(SET, 0)
+      await editor.removeSetEntry(SET, 0)
+      expect(await structures()).toEqual(['b 1', 'a 1'])
+    })
   })
 
   it('creates a blank piece inside its pool', async () => {

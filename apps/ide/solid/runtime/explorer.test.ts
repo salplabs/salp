@@ -14,7 +14,10 @@ import { createExplorerClipboardStore } from '../../app/utils/explorerClipboard'
 import type { SavedTabGroups } from '../../app/workbench/editor/useSavedTabGroups'
 import type { SavedTabGroup } from '../../app/workbench/editor/savedTabGroups'
 import type { MenuItem } from '@salplabs/ui'
+import { createKeySet } from '@salplabs/ui/key-set'
+import { followChanges } from '../testState'
 import { createExplorer } from './explorer'
+import { latePart } from '../../test/latePart'
 
 // The app installs contributions and a worker during bootstrap; this controller test needs neither.
 vi.mock('../../app/workbench/editor/ideComposition', async importOriginal => ({
@@ -186,9 +189,11 @@ function fixture() {
     ])
   )
   const toast = { add: vi.fn() }
+  const unsaved = createSignal(['BP/one.json'])
   const host = {
+    unsavedPaths: createKeySet(unsaved[0]),
     featureGroups,
-    vanillaImport,
+    vanillaImport: latePart(vanillaImport),
     get fs() {
       return project.project().fs
     },
@@ -297,6 +302,8 @@ function fixture() {
     activePath,
     shown,
     editors,
+    unsaved,
+    touched,
     problems,
     closeEditors,
     setClipboardTarget,
@@ -333,11 +340,11 @@ describe('the Explorer', () => {
       ['Vanilla File…', 'Vanilla Feature Group…']
     ])
     choose(folderMenu, 'Vanilla Feature Group…')
-    expect(test.vanillaImport.open).toHaveBeenCalledWith('group')
+    await vi.waitFor(() => expect(test.vanillaImport.open).toHaveBeenCalledWith('group'))
     choose(folderMenu, 'Files…')
     expect(test.pickImportFiles).toHaveBeenCalledWith('BP')
     choose(folderMenu, 'Vanilla File…')
-    expect(test.vanillaImport.open).toHaveBeenLastCalledWith('file')
+    await vi.waitFor(() => expect(test.vanillaImport.open).toHaveBeenLastCalledWith('file'))
     const fileMenu = test.explorer.menu(test.row('loose.json'), [test.row('loose.json')])
     expect(fileMenu.flat().map(item => item.label)).not.toContain('Import')
   })
@@ -410,9 +417,8 @@ describe('the Explorer', () => {
     })
     const decorations = test.explorer.decorations()
     expect(decorations.problems.get('BP/one.json')).toEqual({ count: 2, severity: 1 })
-    expect(decorations.agentChanged.has('BP/one.json')).toBe(true)
-    expect(decorations.agentChanged.has('BP')).toBe(true)
-    expect(decorations.dirty.has('BP/one.json')).toBe(true)
+    expect({ ...decorations.agentPaths }).toEqual({ 'BP/one.json': true, BP: true })
+    expect({ ...decorations.unsavedPaths }).toEqual({ 'BP/one.json': true })
     expect(decorations.unused!.get('BP/two.json')).toBe('No file in the project references it.')
     const rows = test.explorer.rows()
     test.problems[1](() => new Map([['BP/one.json', { severity: 2, count: 5 }]]))
@@ -443,6 +449,33 @@ describe('the Explorer', () => {
       side: true,
       preserveFocus: false
     })
+  })
+
+  it('reaches only the rows of the files that got unsaved or that the agent changed', async () => {
+    const test = fixture()
+    await loaded(test)
+    const { decorations } = test.explorer
+    const { unsavedPaths, agentPaths } = decorations()
+    const row = (path: string) => ({
+      get dirty() {
+        return unsavedPaths[path]
+      },
+      get agent() {
+        return agentPaths[path]
+      }
+    })
+    const changed = await followChanges({
+      one: row('BP/one.json'),
+      two: row('BP/two.json'),
+      folder: row('BP'),
+      decorations
+    })
+    expect(await changed(() => test.unsaved[1](['BP/one.json', 'BP/two.json']))).toEqual([
+      'two.dirty'
+    ])
+    expect(await changed(() => test.touched[1](['BP/one.json', 'BP/two.json']))).toEqual([
+      'two.agent'
+    ])
   })
 
   it('follows the active tab only while it shows, and catches up when it does', async () => {

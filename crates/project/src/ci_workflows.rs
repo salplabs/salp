@@ -8,40 +8,15 @@ use camino::{Utf8Path, Utf8PathBuf};
 use salp_fs::{FsError, ProjectFs, ProjectFsExt};
 
 const FOLDER: &str = ".github/workflows";
-pub const BUILD_WORKFLOW_PATH: &str = ".github/workflows/salp-build.yml";
-pub const PREVIEW_WORKFLOW_PATH: &str = ".github/workflows/salp-preview.yml";
+pub(crate) const BUILD_WORKFLOW_PATH: &str = ".github/workflows/salp-build.yml";
+pub(crate) const PREVIEW_WORKFLOW_PATH: &str = ".github/workflows/salp-preview.yml";
 const BUILD_WORKFLOW: &str = include_str!("ci_workflows/salp-build.yml");
 const PREVIEW_WORKFLOW: &str = include_str!("ci_workflows/salp-preview.yml");
-/// What earlier versions of Salp wrote. Files that still hold it are updated.
-/// The build was `salp.yml`. It is updated there, like a build in any other file.
-const EARLIER_BUILD_WORKFLOWS: [&str; 3] = [
-    include_str!("ci_workflows/salp-v0.yml"),
-    include_str!("ci_workflows/salp-v1.yml"),
-    include_str!("ci_workflows/salp-v2.yml"),
-];
-/// Each with the `name` of the build workflow it waits for.
-const EARLIER_PREVIEW_WORKFLOWS: [(&str, &str); 2] = [
-    (include_str!("ci_workflows/salp-preview-v1.yml"), "Salp"),
-    (include_str!("ci_workflows/salp-preview-v2.yml"), BUILD_NAME),
-];
 /// The `name` of [`BUILD_WORKFLOW`], which the preview workflow waits for.
 const BUILD_NAME: &str = "Salp Build";
 const DEFAULT_BRANCH: &str = "main";
 const BUILD_ACTION: &str = "salplabs/actions/build";
 const PREVIEW_ACTION: &str = "salplabs/actions/preview";
-const RELEASE_ACTION: &str = "salplabs/actions/release";
-const SETUP_ACTION: &str = "salplabs/actions/setup";
-/// Every earlier name of an action, with its current one.
-const RENAMED_ACTIONS: [(&str, &str); 8] = [
-    ("salpland/salp-action", BUILD_ACTION),
-    ("salpland/actions/build", BUILD_ACTION),
-    ("salpland/salp-action/preview", PREVIEW_ACTION),
-    ("salpland/actions/preview", PREVIEW_ACTION),
-    ("salpland/salp-action/release", RELEASE_ACTION),
-    ("salpland/actions/release", RELEASE_ACTION),
-    ("salpland/salp-action/setup", SETUP_ACTION),
-    ("salpland/actions/setup", SETUP_ACTION),
-];
 
 /// What to write, for a repository whose root is the file system's.
 #[derive(Debug, Clone)]
@@ -49,7 +24,7 @@ pub struct CiWorkflowOptions {
     /// The project's folder in the repository; empty at its root.
     pub working_directory: String,
     pub default_branch: String,
-    /// Replace files that an earlier version of Salp wrote and nobody changed.
+    /// Let an unchanged preview workflow follow a renamed build.
     pub update: bool,
 }
 
@@ -88,7 +63,7 @@ pub async fn install_ci_workflows(
 ) -> Result<Vec<CiWorkflowFile>, FsError> {
     let existing = read_workflows(fs).await?;
     let (build, name) = install_build(fs, options, &existing).await?;
-    let preview = install_preview(fs, options, &existing, name.as_deref()).await?;
+    let preview = install_preview(fs, options.update, &existing, name.as_deref()).await?;
     Ok(vec![build, preview])
 }
 
@@ -122,17 +97,8 @@ async fn install_build(
         .iter()
         .find(|(known, _)| known == path)
         .or_else(|| existing.iter().find(|(_, text)| uses(text, BUILD_ACTION)))
-        .or_else(|| {
-            existing
-                .iter()
-                .find(|(_, text)| uses_earlier(text, BUILD_ACTION))
-        })
     else {
-        let text = build_workflow(
-            BUILD_WORKFLOW,
-            &options.default_branch,
-            &options.working_directory,
-        );
+        let text = build_workflow(&options.default_branch, &options.working_directory);
         let file = write(fs, path, &text, CiWorkflowState::Created).await?;
         return Ok((file, Some(BUILD_NAME.into())));
     };
@@ -141,27 +107,14 @@ async fn install_build(
         .and_then(|rest| rest.strip_suffix(']'))
         .unwrap_or(DEFAULT_BRANCH);
     let directory = value(text, "working-directory:").map_or(String::new(), scalar);
-    let written = |template| build_workflow(template, branch, &directory);
-    let name = Some(BUILD_NAME.to_owned());
-    if *text == written(BUILD_WORKFLOW) {
+    if *text == build_workflow(branch, &directory) {
         let mut file = kept(path, CiWorkflowState::Current, None);
         if directory != options.working_directory {
             file.advice = Some(another_project(options, &directory));
         }
-        return Ok((file, name));
+        return Ok((file, Some(BUILD_NAME.into())));
     }
-    if options.update
-        && EARLIER_BUILD_WORKFLOWS
-            .into_iter()
-            .any(|template| *text == written(template))
-    {
-        let text = written(BUILD_WORKFLOW);
-        let file = write(fs, path, &text, CiWorkflowState::Updated).await?;
-        return Ok((file, name));
-    }
-    let advice = if let Some(advice) = renamed_steps(text) {
-        Some(advice)
-    } else if !uses(text, BUILD_ACTION) {
+    let advice = if !uses(text, BUILD_ACTION) {
         Some(format!(
             "It doesn't use `{BUILD_ACTION}@main`. Add that step after the checkout to build previews."
         ))
@@ -175,21 +128,6 @@ async fn install_build(
         .find_map(|line| line.strip_prefix("name:"))
         .map(scalar);
     Ok((kept(path, CiWorkflowState::Kept, advice), name))
-}
-
-/// Every step to change because its action has a new name.
-fn renamed_steps(text: &str) -> Option<String> {
-    let steps: Vec<_> = RENAMED_ACTIONS
-        .into_iter()
-        .filter(|(earlier, _)| uses(text, earlier))
-        .map(|(earlier, action)| format!("`{earlier}` to `{action}@main`"))
-        .collect();
-    (!steps.is_empty()).then(|| {
-        format!(
-            "Its actions have new names. Change {}.",
-            steps.join(" and ")
-        )
-    })
 }
 
 fn another_project(options: &CiWorkflowOptions, directory: &str) -> String {
@@ -211,7 +149,7 @@ fn another_project(options: &CiWorkflowOptions, directory: &str) -> String {
 
 async fn install_preview(
     fs: &dyn ProjectFs,
-    options: &CiWorkflowOptions,
+    update: bool,
     existing: &[(Utf8PathBuf, String)],
     build: Option<&str>,
 ) -> Result<CiWorkflowFile, FsError> {
@@ -223,11 +161,6 @@ async fn install_preview(
         .iter()
         .find(|(known, _)| known == path)
         .or_else(|| existing.iter().find(|(_, text)| uses(text, PREVIEW_ACTION)))
-        .or_else(|| {
-            existing
-                .iter()
-                .find(|(_, text)| uses_earlier(text, PREVIEW_ACTION))
-        })
     else {
         let text = preview_workflow(build.unwrap_or(BUILD_NAME));
         let mut file = write(fs, path, &text, CiWorkflowState::Created).await?;
@@ -243,26 +176,14 @@ async fn install_preview(
     {
         // Salp wrote it, so it may follow a renamed build workflow.
         return match build {
-            Some(name) if options.update && listed.as_deref() != Some(name) => {
+            Some(name) if update && listed.as_deref() != Some(name) => {
                 write(fs, path, &preview_workflow(name), CiWorkflowState::Updated).await
             }
             Some(_) => Ok(kept(path, CiWorkflowState::Current, None)),
             None => Ok(kept(path, CiWorkflowState::Current, Some(unnamed()))),
         };
     }
-    if options.update
-        && listed
-            .as_deref()
-            .is_some_and(|name| is_earlier_preview_workflow(text, name))
-    {
-        let text = preview_workflow(build.unwrap_or(BUILD_NAME));
-        let mut file = write(fs, path, &text, CiWorkflowState::Updated).await?;
-        file.advice = build.is_none().then(unnamed);
-        return Ok(file);
-    }
-    let advice = if let Some(advice) = renamed_steps(text) {
-        Some(advice)
-    } else if !uses(text, PREVIEW_ACTION) {
+    let advice = if !uses(text, PREVIEW_ACTION) {
         Some(format!(
             "It doesn't use `{PREVIEW_ACTION}@main`, so no previews are posted."
         ))
@@ -301,8 +222,8 @@ async fn write(
     Ok(kept(path, state, None))
 }
 
-fn build_workflow(template: &str, branch: &str, directory: &str) -> String {
-    let mut text = template.replace(
+fn build_workflow(branch: &str, directory: &str) -> String {
+    let mut text = BUILD_WORKFLOW.replace(
         &format!("branches: [{DEFAULT_BRANCH}]"),
         &format!("branches: [{branch}]"),
     );
@@ -315,19 +236,8 @@ fn build_workflow(template: &str, branch: &str, directory: &str) -> String {
 }
 
 fn preview_workflow(build: &str) -> String {
-    name_build(PREVIEW_WORKFLOW, BUILD_NAME, build)
-}
-
-fn is_earlier_preview_workflow(text: &str, build: &str) -> bool {
-    EARLIER_PREVIEW_WORKFLOWS
-        .into_iter()
-        .any(|(template, name)| text == name_build(template, name, build))
-}
-
-/// A preview template that waits for `build` instead of `name`.
-fn name_build(template: &str, name: &str, build: &str) -> String {
-    template.replace(
-        &format!("workflows: [{name}]"),
+    PREVIEW_WORKFLOW.replace(
+        &format!("workflows: [{BUILD_NAME}]"),
         &format!("workflows: [{}]", yaml(build)),
     )
 }
@@ -346,13 +256,6 @@ fn uses(text: &str, action: &str) -> bool {
                     .is_some_and(|rest| rest.starts_with('@'))
             })
     })
-}
-
-/// Whether a step uses `action` under a name it had before.
-fn uses_earlier(text: &str, action: &str) -> bool {
-    RENAMED_ACTIONS
-        .into_iter()
-        .any(|(earlier, current)| current == action && uses(text, earlier))
 }
 
 /// What follows `key` on the first line that starts with it.
@@ -448,83 +351,6 @@ mod tests {
             .unwrap();
         assert_eq!(install(&fs, &OPTIONS()).await, [Current, Kept]);
         assert_eq!(read(&fs, PREVIEW_WORKFLOW_PATH).await, changed);
-    }
-
-    #[tokio::test]
-    async fn renamed_actions_update_in_place() {
-        use CiWorkflowState::{Current, Kept, Updated};
-        const OLD_PATH: &str = ".github/workflows/salp.yml";
-        let [(first, _), (second, _)] = EARLIER_PREVIEW_WORKFLOWS;
-        for (build, preview) in EARLIER_BUILD_WORKFLOWS
-            .into_iter()
-            .zip([first, first, second])
-        {
-            let fs = MemFs::with_files([
-                (OLD_PATH, build.as_bytes()),
-                (PREVIEW_WORKFLOW_PATH, preview.as_bytes()),
-            ]);
-            // New projects leave them alone, but say what to change.
-            let files = install_ci_workflows(&fs, &CiWorkflowOptions::default())
-                .await
-                .unwrap();
-            for file in files {
-                assert_eq!(file.state, Kept);
-                assert!(file.advice.unwrap().contains("have new names"));
-            }
-            assert_eq!(read(&fs, OLD_PATH).await, build);
-            assert_eq!(install(&fs, &OPTIONS()).await, [Updated, Updated]);
-            assert_eq!(read(&fs, OLD_PATH).await, BUILD_WORKFLOW);
-            assert_eq!(read(&fs, PREVIEW_WORKFLOW_PATH).await, PREVIEW_WORKFLOW);
-            assert!(!fs.exists(Utf8Path::new(BUILD_WORKFLOW_PATH)).await.unwrap());
-            assert_eq!(install(&fs, &OPTIONS()).await, [Current, Current]);
-        }
-
-        let build = format!("{}# ours\n", EARLIER_BUILD_WORKFLOWS[1]);
-        let preview = format!("{first}# ours\n");
-        let fs = MemFs::with_files([
-            (OLD_PATH, build.as_bytes()),
-            (PREVIEW_WORKFLOW_PATH, preview.as_bytes()),
-        ]);
-        let files = install_ci_workflows(&fs, &OPTIONS()).await.unwrap();
-        for (file, action) in files.iter().zip([BUILD_ACTION, PREVIEW_ACTION]) {
-            assert_eq!(file.state, Kept);
-            let advice = file.advice.as_deref().unwrap();
-            assert!(advice.contains(&format!("to `{action}@main`")), "{advice}");
-        }
-        assert_eq!(read(&fs, OLD_PATH).await, build);
-
-        // A step that was missed is still named after the build step is right.
-        for earlier in [
-            "salpland/salp-action/release@v1",
-            "salpland/actions/release@main",
-        ] {
-            let release = format!("{BUILD_WORKFLOW}      - uses: {earlier}\n");
-            fs.write_string(Utf8Path::new(OLD_PATH), &release)
-                .await
-                .unwrap();
-            let files = install_ci_workflows(&fs, &OPTIONS()).await.unwrap();
-            let advice = files[0].advice.as_deref().unwrap();
-            assert!(
-                advice.contains("to `salplabs/actions/release@main`"),
-                "{advice}"
-            );
-            assert!(!advice.contains(BUILD_ACTION), "{advice}");
-        }
-    }
-
-    #[tokio::test]
-    async fn updates_only_unchanged_files_of_earlier_versions() {
-        use CiWorkflowState::{Created, Kept, Updated};
-        let earlier = EARLIER_BUILD_WORKFLOWS[0].replace("[main]", "[master]");
-        let fs = MemFs::with_files([(BUILD_WORKFLOW_PATH, earlier.as_bytes())]);
-        let states = install(&fs, &CiWorkflowOptions::default()).await;
-        assert_eq!(states, [Kept, Created]);
-        assert_eq!(read(&fs, BUILD_WORKFLOW_PATH).await, earlier);
-        assert_eq!(install(&fs, &OPTIONS()).await[0], Updated);
-        assert_eq!(
-            read(&fs, BUILD_WORKFLOW_PATH).await,
-            BUILD_WORKFLOW.replace("[main]", "[master]")
-        );
     }
 
     #[tokio::test]

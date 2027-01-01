@@ -1,7 +1,9 @@
+import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import { cloneJson } from '@salplabs/json-source'
+import { SharedTape, TapeReader, valueOf } from '@salplabs/json-source/tape'
 import type { Changes } from '@salplabs/pegea/document'
 import { replay, type FieldChange } from './runtime/geometryDraft'
-import { geometryEdits, animationEdits, curveEdits, modelTape } from './modelSourceEdits'
+import { geometryEdits, animationEdits, curveEdits } from './modelSourceEdits'
 import {
   getOwner,
   createMemo,
@@ -27,8 +29,8 @@ import {
   animationEditorDataPath,
   serializeGeometryDocument,
   parseGeometryDocument,
-  parseAnimationDocument,
-  restoreAnimationEditorData,
+  parseAnimationValue,
+  restoreAnimationEditorValue,
   type FaceName,
   type GeometryDocument
 } from '@salplabs/editor-model'
@@ -81,11 +83,11 @@ export type ModelResourceState = {
   selection: ModelSelectionSnapshot
 }
 
-/** Take ownership of an imported, mutable model. Visual commands already
- * share immutable branches and never need to import their own projection. */
-export function createModelResourceState(input: ModelResourceState): ModelResourceState {
-  return snapshotModelResourceState(input)
-}
+/** A state without the text of its files. */
+type ModelProjection = Omit<
+  ModelResourceState,
+  'geometrySourceSnapshot' | 'animationSourceSnapshot'
+>
 
 /**
  * Resolve the source snapshot for a state capture. Existing state owns the
@@ -129,8 +131,6 @@ export function snapshotModelResourceState(value: ModelResourceState): ModelReso
 type ModelSourceBinding = {
   geometryPath?: string | null
   animationPath?: string | null
-  parseGeometry: (source: string) => Promise<GeometryDocument | null>
-  parseAnimation: (source: string) => Promise<AnimationDocument | null>
 }
 
 type ModelMembers = {
@@ -178,7 +178,7 @@ export function acquireModelResource(
   animationPath: string | null,
   store: EditorResourceRegistry,
   acquireDocument: (path: string) => EditorResourceHandle<DocumentResource<unknown>>,
-  publishOverlay?: (path: string, source: string, dirty: boolean) => void | Promise<void>
+  publishOverlay?: (path: string, source: DraftSource, dirty: boolean) => void | Promise<void>
 ): EditorResourceHandle<ModelResource> {
   const moved = store
     .forPath(geometryPath)
@@ -201,6 +201,7 @@ export function acquireModelResource(
     let seedAnimation = animationPath
     let binding: ModelSourceBinding | null = null
     let handles: EditorResourceHandle<DocumentResource<unknown>>[] = []
+    let readers: TapeReader[] = []
     let stop: (() => void) | undefined
     let apply: ModelApplyState = initialModelApply()
     const queue = new SerialQueue()
@@ -243,6 +244,8 @@ export function acquireModelResource(
         apply = { phase: 'disposed', gate: apply.gate }
         previewPublication.dispose()
         stop?.()
+        for (const reader of readers) reader.dispose()
+        readers = []
         for (const handle of handles) handle.release()
         handles = []
         updateMembers({ geometry: null, animation: null, curves: null })
@@ -268,20 +271,27 @@ export function acquireModelResource(
     const versions = new WeakMap<DocumentResource<unknown>, number>()
     const changed = (doc: DocumentResource<unknown> | null) =>
       !!doc && versions.get(doc) !== doc.snapshot().revision
-    const update = (state: ModelResourceState) => {
+    /** `changes` come separately: a copy of `state` would read its files, which can be large. */
+    const update = (state: ModelResourceState, changes: Partial<ModelProjection> = {}) => {
       if (!modelApplyAcceptsWork(apply)) return
       const { geometry, animation } = memberDraft
       for (const doc of members()) versions.set(doc, doc.snapshot().revision)
       const geo = geometry?.snapshot(),
         anim = animation?.snapshot()
-      collection.setValue({
+      const next: ModelProjection = {
         geometry: state.geometry,
         animation: state.animation,
         geometryPath: state.geometryPath,
         animationPath: state.animationPath,
         animationDirty: state.animationDirty,
-        locks: { ...state.locks },
-        selection: { ...state.selection },
+        locks: state.locks,
+        selection: state.selection,
+        ...changes
+      }
+      collection.setValue({
+        ...next,
+        locks: { ...next.locks },
+        selection: { ...next.selection },
         get geometrySourceSnapshot() {
           return geo?.source ?? null
         },
@@ -304,18 +314,28 @@ export function acquireModelResource(
         (!current.animation && !!animation?.snapshot().source)
       if (!isGeometryNew && !isAnimationNew) return
       const revisions = members().map(doc => doc.snapshot().revision)
-      const [nextGeometry, parsedAnimation] = await Promise.all([
-        isGeometryNew && geometry
-          ? binding.parseGeometry(geometry.snapshot().source)
-          : current.geometry,
-        isAnimationNew && animation
-          ? binding.parseAnimation(animation.snapshot().source)
-          : current.animation
-      ])
-      let nextAnimation = parsedAnimation
-      if (isAnimationNew && nextAnimation && curves?.snapshot().source) {
+      const readGeometry = (doc: DocumentResource<unknown>): GeometryDocument | null => {
         try {
-          nextAnimation = await restoreAnimationEditorData(nextAnimation, curves.snapshot().source)
+          return parseGeometryDocument(valueOf(doc.document, doc.document))
+        } catch {
+          return null
+        }
+      }
+      const readAnimation = (doc: DocumentResource<unknown>): AnimationDocument | null => {
+        try {
+          return parseAnimationValue(valueOf(doc.document, doc.document))
+        } catch {
+          return null
+        }
+      }
+      const nextGeometry = isGeometryNew && geometry ? readGeometry(geometry) : current.geometry
+      let nextAnimation = isAnimationNew && animation ? readAnimation(animation) : current.animation
+      if (isAnimationNew && nextAnimation && curves && curves.document.text.length) {
+        try {
+          nextAnimation = await restoreAnimationEditorValue(
+            nextAnimation,
+            valueOf(curves.document, curves.document)
+          )
         } catch (cause) {
           curves.setEditError(cause instanceof Error ? cause.message : String(cause))
         }
@@ -327,8 +347,7 @@ export function acquireModelResource(
         members().some((doc, i) => doc.snapshot().revision !== revisions[i])
       )
         return
-      update({
-        ...current,
+      update(current, {
         geometry: nextGeometry ?? current.geometry,
         animation: nextAnimation ?? current.animation,
         animationDirty: !!animation?.snapshot().dirty,
@@ -342,6 +361,7 @@ export function acquireModelResource(
       apply.gate.bump()
       stop?.()
       const previous = handles
+      const previousReaders = readers
       const geometry = next.geometryPath ? acquireDocument(next.geometryPath) : null
       const animation = next.animationPath ? acquireDocument(next.animationPath) : null
       const curves = next.animationPath
@@ -350,11 +370,13 @@ export function acquireModelResource(
       handles = [geometry, animation, curves].filter(
         (handle): handle is EditorResourceHandle<DocumentResource<unknown>> => !!handle
       )
+      readers = handles.map(handle => new TapeReader(handle.resource.document, () => {}))
       updateMembers({
         geometry: geometry?.resource ?? null,
         animation: animation?.resource ?? null,
         curves: curves?.resource ?? null
       })
+      for (const reader of previousReaders) reader.dispose()
       for (const handle of previous) handle.release()
       const observation = createLifetime(owner)
       stop = observation.dispose
@@ -381,21 +403,7 @@ export function acquireModelResource(
         return
       bindSources({
         geometryPath: state.geometryPath,
-        animationPath: state.animationPath,
-        parseGeometry: async source => {
-          try {
-            return parseGeometryDocument(JSON.parse(source))
-          } catch {
-            return null
-          }
-        },
-        parseAnimation: async source => {
-          try {
-            return await parseAnimationDocument(source)
-          } catch {
-            return null
-          }
-        }
+        animationPath: state.animationPath
       })
     }
     const flush = async () => {
@@ -422,7 +430,7 @@ export function acquireModelResource(
         await collection.flush()
         await project()
         const projected = collection.snapshot().value
-        if (projected) update({ ...projected, ...views[direction] })
+        if (projected) update(projected, views[direction])
       })
       if (fields?.length && geometry) {
         const delta = fields
@@ -437,8 +445,7 @@ export function acquireModelResource(
             return
           const value = collection.snapshot().value
           if (!value?.geometry) return
-          update({
-            ...value,
+          update(value, {
             geometry: replay(value.geometry, delta, direction),
             ...views[direction]
           })
@@ -468,7 +475,6 @@ export function acquireModelResource(
         if (!modelApplyAcceptsWork(apply)) return false
         const before = options.before ?? collection.snapshot().value
         if (options.addHistory === false || !before) {
-          if (memberDraft.animation) modelTape(memberDraft.animation.document)
           update(state)
           return true
         }
@@ -495,7 +501,7 @@ export function acquireModelResource(
           if (fields.length && geometry && before.geometry && state.geometry)
             stage(
               geometry,
-              geometryEdits(modelTape(geometry.document), before.geometry, state.geometry)
+              geometryEdits(SharedTape.tapeOf(geometry.document), before.geometry, state.geometry)
             )
           if (
             animation &&
@@ -505,7 +511,11 @@ export function acquireModelResource(
           )
             stage(
               animation,
-              animationEdits(modelTape(animation.document), before.animation, state.animation)
+              animationEdits(
+                SharedTape.tapeOf(animation.document),
+                before.animation,
+                state.animation
+              )
             )
         } else {
           // Explicit source imports can also replace opaque files with no editable projection.
@@ -526,7 +536,10 @@ export function acquireModelResource(
             curves.document.text.length ||
             !fields)
         )
-          stage(curves, curveEdits(modelTape(curves.document), before.animation, state.animation))
+          stage(
+            curves,
+            curveEdits(SharedTape.tapeOf(curves.document), before.animation, state.animation)
+          )
         if (!changes.length) {
           update(state)
           return true
@@ -650,8 +663,6 @@ export function acquireModelResource(
           if (!modelApplyAcceptsWork(apply)) return false
         }
         update(state)
-        if (memberDraft.geometry) modelTape(memberDraft.geometry.document)
-        if (memberDraft.animation) modelTape(memberDraft.animation.document)
         return true
       },
       publish(state, dirty = true, geometry) {
@@ -666,7 +677,7 @@ export function acquireModelResource(
           return Promise.resolve()
         let preview = state.geometrySourceSnapshot
         if (geometry && child && state.geometry) {
-          const tape = modelTape(child.document)
+          const tape = SharedTape.tapeOf(child.document)
           const changes = geometryEdits(tape, state.geometry, geometry)
           preview = tape.text.edit(changes).toString()
           if (state.geometrySourceSnapshot?.includes('\r\n'))

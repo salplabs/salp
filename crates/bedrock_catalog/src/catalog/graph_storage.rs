@@ -1,4 +1,6 @@
 //! Storage and reference resolution shared by the two compiled schema walks.
+//!
+//! Compile-only, so its functions are `#[inline]`: see `salp_bedrock_bundle`.
 
 use super::{schema_reach::SchemaReach, Schema, SchemaArc};
 use crate::pattern::{self, Pattern};
@@ -17,6 +19,7 @@ pub(super) struct Span {
 impl Span {
     pub(super) const EMPTY: Self = Self { start: 0, len: 0 };
 
+    #[inline]
     pub(super) fn new(start: usize, end: usize) -> Self {
         Self {
             start: start as u32,
@@ -24,6 +27,7 @@ impl Span {
         }
     }
 
+    #[inline]
     pub(super) fn range(self) -> Range<usize> {
         self.start as usize..(self.start + self.len) as usize
     }
@@ -78,9 +82,6 @@ impl<Node: Clone> GraphStorage<Node> {
                 first + offset as u32,
             ));
         }
-        let names = &self.names;
-        self.properties[start..]
-            .sort_unstable_by(|left, right| names[left.0.range()].cmp(&names[right.0.range()]));
         Span::new(start, self.properties.len())
     }
 
@@ -208,6 +209,7 @@ impl ParentEdges {
         Self { parents, ends }
     }
 
+    #[inline]
     pub(super) fn of(&self, id: u32) -> &[u32] {
         let start = id
             .checked_sub(1)
@@ -226,6 +228,7 @@ pub(super) struct ReferenceTargets<'a> {
 }
 
 impl<'a> ReferenceTargets<'a> {
+    #[inline]
     pub(super) fn new(reach: &'a SchemaReach) -> Self {
         Self {
             reach,
@@ -273,10 +276,12 @@ impl<'a> ReferenceTargets<'a> {
         node
     }
 
+    #[inline]
     pub(super) fn next(&mut self) -> Option<(u32, u32, usize, SchemaArc)> {
         self.pending.pop()
     }
 
+    #[inline]
     pub(super) fn pointer(&self, document: u32, index: usize) -> &str {
         &self.targets[document as usize][index].0
     }

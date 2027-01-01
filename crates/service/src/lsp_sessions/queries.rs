@@ -211,7 +211,7 @@ pub(super) fn answer_layered(
             skip_validation,
             known,
         } => {
-            let answer = analysis.json_editor_models_without(
+            let answer = analysis.json_editor_models(
                 &uri,
                 &pointers,
                 recursive,

@@ -1,8 +1,6 @@
-import { Strings } from '@salplabs/columns'
-import { isJsonObject } from '@salplabs/json-source'
-import { ARRAY, OBJECT, NONE, Edits, Tape } from '@salplabs/json-source/tape'
+import { OBJECT, NONE, Edits, type Tape } from '@salplabs/json-source/tape'
 import { jsonEquals } from '@salplabs/json-source/jsonEquals'
-import type { Changes, EditorDocument } from '@salplabs/pegea/document'
+import type { Changes } from '@salplabs/pegea/document'
 import {
   animationDocumentValue,
   animationEditorDataValue,
@@ -14,84 +12,6 @@ import {
   type AnimationDocument
 } from '@salplabs/editor-model'
 
-/** One index per open text. The weak key and the document's own listener
- * have the same lifetime, including when a code pane also owns the file. */
-const indexes = new WeakMap<EditorDocument, Tape>()
-export function modelTape(document: EditorDocument) {
-  let tape = indexes.get(document)
-  if (!tape) {
-    const index = new Tape(document.text, new Strings())
-    document.subscribe(({ after, changes }) => index.update(after, changes))
-    indexes.set(document, index)
-    tape = index
-  }
-  return tape
-}
-
-/** Walk only a projected, changed branch. Compare model values with each
- * other, never with normalized source (defaults can be absent on disk). */
-function patch(tape: Tape, edits: Edits, entry: number, a: unknown, b: unknown) {
-  if (isJsonObject(a) && isJsonObject(b) && tape.kind(entry) === OBJECT) {
-    const removed: number[] = []
-    const added: [string, unknown][] = []
-    for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
-      const before = Object.hasOwn(a, key) ? a[key] : undefined
-      const after = Object.hasOwn(b, key) ? b[key] : undefined
-      if (before === after) continue
-      const child = tape.named(entry, key)
-      if (child !== NONE && after !== undefined) patch(tape, edits, child, before, after)
-      else if (child !== NONE) removed.push(child)
-      else if (!jsonEquals(before, after)) added.push([key, after])
-    }
-    // Reuse a vacated slot when a key is renamed or moved. Appending
-    // after a removed last child could otherwise strand a comma.
-    while (removed.length && added.length) {
-      const old = removed.pop()!
-      const [key, value] = added.pop()!
-      edits.rename(old, key)
-      patch(tape, edits, old, tape.value(old), value)
-    }
-    if (added.length) edits.appendAll(entry, added)
-    if (removed.length)
-      edits.removeAll(
-        entry,
-        removed.sort((x, y) => x - y)
-      )
-  } else if (Array.isArray(a) && Array.isArray(b) && tape.kind(entry) === ARRAY) {
-    let from = 0,
-      end = a.length,
-      to = b.length
-    while (from < end && from < to && jsonEquals(a[from], b[from])) from++
-    while (from < end && from < to && jsonEquals(a[end - 1], b[to - 1])) {
-      end--
-      to--
-    }
-    if (from === end && from === to) return
-    const items: number[] = []
-    for (let at = entry + 1; at < tape.after(entry); at = tape.after(at)) items.push(at)
-    if (items.length !== a.length) return edits.replace(entry, b)
-    const last = end - 1
-    // One item went to the other end of what changed, the rest moved up.
-    const isMove = (x: unknown[], y: unknown[]) =>
-      end === to &&
-      from < last &&
-      jsonEquals(x[from], y[last]) &&
-      jsonEquals(x.slice(from + 1, end), y.slice(from, last))
-    if (isMove(a, b) && edits.move(entry, from, last)) return
-    if (isMove(b, a) && edits.move(entry, last, from)) return
-    for (; from < end && from < to; from++) patch(tape, edits, items[from]!, a[from], b[from])
-    if (from < end) return edits.removeAll(entry, items.slice(from, end))
-    const added = b.slice(from, to)
-    if (!added.length) return
-    if (end < a.length) edits.insertBefore(items[end]!, added)
-    else
-      edits.appendAll(
-        entry,
-        added.map(value => [null, value])
-      )
-  } else if (!jsonEquals(a, b)) edits.replace(entry, b)
-}
-
 function initial(tape: Tape, value: unknown): Changes {
   const source = value ? new Edits(tape).print(value, '') + '\n' : ''
   return [{ from: 0, to: tape.text.length, insert: tape.text.create(source) }]
@@ -99,7 +19,7 @@ function initial(tape: Tape, value: unknown): Changes {
 
 /** An empty file gets its first value. A broken one stays as it is. */
 function isEmpty(tape: Tape) {
-  if (!tape.count && !tape.text.toString().trim()) return true
+  if (!tape.count && (!tape.text.length || !tape.text.toString().trim())) return true
   if (tape.isBroken) throw new Error('Invalid model source.')
   return false
 }
@@ -138,9 +58,7 @@ export function geometryEdits(
     })
   }
   if (!before.legacy && (list === NONE || tape.kind(list) !== OBJECT)) {
-    patch(
-      tape,
-      edits,
+    edits.writeDifference(
       0,
       geometryDocumentValue(before, valueIn(after)),
       geometryDocumentValue(after, valueIn(before))
@@ -153,7 +71,7 @@ export function geometryEdits(
     const b = after.geometries[i]!
     if (a === b) return
     const [left, right] = [valueIn(after)(a, i), valueIn(before)(b, i)]
-    if (!before.legacy) return patch(tape, edits, list, left, right)
+    if (!before.legacy) return edits.writeDifference(list, left, right)
     const [old, name] = [a.description.identifier!, b.description.identifier!]
     const entry = tape.named(0, old)
     if (entry === NONE) throw new Error('Geometry is missing from source.')
@@ -162,7 +80,7 @@ export function geometryEdits(
       edits.rename(entry, name)
     }
     const legacy = (value: unknown) => legacyValue(tape, entry, value as Record<string, unknown>)
-    patch(tape, edits, entry, legacy(left), legacy(right))
+    edits.writeDifference(entry, legacy(left), legacy(right))
   })
   return edits.finish()
 }
@@ -196,9 +114,7 @@ export function animationEdits(
 ): Changes {
   if (isEmpty(tape)) return initial(tape, animationDocumentValue(after))
   const edits = new Edits(tape)
-  patch(
-    tape,
-    edits,
+  edits.writeDifference(
     0,
     animationDocumentValue(changedAnimations(before, after)),
     animationDocumentValue(changedAnimations(after, before))
@@ -233,11 +149,11 @@ export function curveEdits(
         side.authored = { [id]: { bones: {} }, ...(side.authored as object) }
       }
     }
-    patch(tape, edits, 0, left, right)
+    edits.writeDifference(0, left, right)
   } else {
     const value = whole()
     if (!value) return initial(tape, null)
-    patch(tape, edits, 0, tape.value(0), value)
+    edits.writeDifference(0, tape.value(0), value)
   }
   return edits.finish()
 }

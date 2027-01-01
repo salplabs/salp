@@ -152,15 +152,10 @@ export function formSchemaFromEditorProperty(property: JsonEditorProperty): Form
   const types = property.types.filter(isFormJsonType)
   if (property.properties.length && !types.includes('object')) types.push('object')
   if (property.items && !types.includes('array')) types.push('array')
-  const options: FormOption[] = property.value_options.length
-    ? property.value_options.map(option => ({
-        value: option.value,
-        description: option.description ?? null
-      }))
-    : property.values.map(value => ({
-        value,
-        description: property.value_descriptions[value] ?? null
-      }))
+  const options = property.value_options.map(option => ({
+    value: option.value,
+    description: option.description ?? null
+  }))
   return emptyFormSchema({
     title: property.title ?? null,
     description: property.description || property.markdown_description || null,
@@ -183,15 +178,12 @@ export function formSchemaFromEditorProperty(property: JsonEditorProperty): Form
 
 function formDynamicFromEditor(dynamic: JsonEditorDynamicProperty): FormDynamicProperties {
   const types = dynamic.value_types.filter(isFormJsonType)
-  const literals = dynamic.value_literals ?? []
   return {
     schema: emptyFormSchema({
       title: dynamic.title ?? null,
       description: dynamic.description ?? null,
       types,
-      options: literals.length
-        ? literals.map(value => ({ value }))
-        : dynamic.values.map(value => ({ value })),
+      options: dynamic.value_literals.map(value => ({ value })),
       default: dynamic.default,
       snippets: dynamic.default_snippets
     }),

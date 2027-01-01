@@ -18,7 +18,7 @@ describe('debugger shortcuts', () => {
   it('shows the keys the user set', () => {
     expect(debuggerShortcuts().stop).toEqual(displayKeybindParts(DEBUG_KEYBINDS.stop))
     setKeybindOverride('debug.stop', [{ key: 'n', alt: true }])
-    setKeybindOverride('work.debugScripts', [])
+    setKeybindOverride('debug.start', [])
     expect(debuggerShortcuts().stop).toEqual(displayKeybindParts({ key: 'n', alt: true }))
     expect(debuggerShortcuts().start).toEqual([])
   })

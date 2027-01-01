@@ -5,17 +5,10 @@ use std::thread;
 
 use salp_architecture::*;
 
+/// The crates that ship with `package`. What only runs while building it does not.
 fn resolved(package: &str, features: Option<&str>, target: Option<&str>) -> BTreeSet<String> {
     let mut args = vec![
-        "tree",
-        "--locked",
-        "-p",
-        package,
-        "--edges",
-        "normal,build",
-        "--prefix",
-        "none",
-        "--format",
+        "tree", "--locked", "-p", package, "--edges", "normal", "--prefix", "none", "--format",
         "{p}",
     ];
     if let Some(features) = features {

@@ -6,7 +6,7 @@ use criterion::{criterion_group, criterion_main, Criterion, Throughput};
 use salp_bedrock::{feature_group_for_path, feature_groups, LightningFileEntry, LightningStore};
 
 fn entry(file_type: &str, data: BTreeMap<&str, Vec<&str>>) -> LightningFileEntry {
-    LightningFileEntry::from_data(file_type, data)
+    LightningFileEntry::from_data(file_type.to_owned(), data)
 }
 
 fn ensure_bedrock_data() {

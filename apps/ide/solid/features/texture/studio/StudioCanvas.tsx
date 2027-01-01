@@ -1,5 +1,14 @@
 import { frameLoop } from '@salplabs/pyrosome/orbit'
-import { createEffect, createSignal, onCleanup, onSettled, Show, untrack } from 'solid-js'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  onSettled,
+  Show,
+  untrack,
+  useContext
+} from 'solid-js'
 import {
   Icon,
   Menu,
@@ -9,7 +18,8 @@ import {
   ViewportBar,
   ViewportBarDivider,
   ViewportSlot,
-  ViewportToolRail
+  ViewportToolRail,
+  ViewShown
 } from '@salplabs/ui'
 import {
   DARK_RENDER_THEME,
@@ -23,6 +33,7 @@ import {
 } from '@salplabs/editor-texture/sprite'
 import { isTgaViewMode, TGA_VIEW_MODES } from '@salplabs/editor-texture'
 import type { TextureStudio } from '../../../../app/features/texture/studio/createTextureStudio'
+import { MissingAssetsNotice } from '../../../vanillaPacks/MissingAssetsNotice'
 import { StudioToolOptions } from './StudioToolOptions'
 
 export const STUDIO_TOOLS = [
@@ -122,17 +133,23 @@ export function StudioCanvas(props: {
     }
   }
 
+  /** The preview has its size from the start, before its first drawing. */
+  const previewSize = createMemo(
+    () => {
+      const { width, height } = studio.sprite() ?? { width: 1, height: 1 }
+      const scale = Math.max(1, Math.min(4, Math.floor(96 / Math.max(width, height))))
+      return {
+        width: Math.max(1, Math.round(width * Math.min(scale, 96 / width))),
+        height: Math.max(1, Math.round(height * Math.min(scale, 96 / height)))
+      }
+    },
+    { equals: (before, next) => before.width === next.width && before.height === next.height }
+  )
+
   function drawPreview() {
-    const current = untrack(studio.sprite)
     const source = renderer?.frameCanvas
-    if (!current || !source) return
-    const scale = Math.max(1, Math.min(4, Math.floor(96 / Math.max(current.width, current.height))))
-    const width = Math.max(1, Math.round(current.width * Math.min(scale, 96 / current.width)))
-    const height = Math.max(1, Math.round(current.height * Math.min(scale, 96 / current.height)))
-    if (preview.width !== width || preview.height !== height) {
-      preview.width = width
-      preview.height = height
-    }
+    if (!source) return
+    const { width, height } = untrack(previewSize)
     const context = preview.getContext('2d')
     if (!context) return
     context.imageSmoothingEnabled = false
@@ -253,16 +270,20 @@ export function StudioCanvas(props: {
     () => draw()
   )
 
-  // Marching ants walk while there is a selection.
-  createEffect(studio.selection, selection => {
-    if (!selection) return
-    const timer = setInterval(() => {
-      if (!renderer) return
-      renderer.antsPhase = (renderer.antsPhase + 1) % 8
-      draw()
-    }, 90)
-    return () => clearInterval(timer)
-  })
+  // Marching ants walk while a selection shows.
+  const isShown = useContext(ViewShown)
+  createEffect(
+    () => isShown() && studio.selection(),
+    selection => {
+      if (!selection) return
+      const timer = setInterval(() => {
+        if (!renderer) return
+        renderer.antsPhase = (renderer.antsPhase + 1) % 8
+        draw()
+      }, 90)
+      return () => clearInterval(timer)
+    }
+  )
   onCleanup(frames.dispose)
   // Switching windows mid-press never delivers the release.
   const onBlur = () => {
@@ -478,7 +499,7 @@ export function StudioCanvas(props: {
         ariaLabel="Tools"
         tools={STUDIO_TOOLS}
         value={studio.tool()}
-        onValueChange={tool => studio.commands.setTool(tool)}
+        onValueChange={tool => studio.commands.setTool(tool as ToolId)}
       >
         <StudioToolOptions studio={studio} />
       </ViewportToolRail>
@@ -570,6 +591,9 @@ export function StudioCanvas(props: {
           )}
         </Show>
       </ViewportSlot>
+      <ViewportSlot position="bottom-center" class="bottom-10!">
+        <MissingAssetsNotice missing={studio.uv.missing()} />
+      </ViewportSlot>
       <div
         class="pointer-events-none absolute bottom-2 left-12 flex items-center gap-2 rounded-md bg-[var(--salp-surface)]/90 px-2 py-1 font-mono text-3xs tabular-nums text-[var(--salp-text-muted)]"
         aria-live="off"
@@ -601,6 +625,8 @@ export function StudioCanvas(props: {
           ref={element => {
             preview = element
           }}
+          width={previewSize().width}
+          height={previewSize().height}
           aria-label="Actual size preview"
           class="block [image-rendering:pixelated]"
         />

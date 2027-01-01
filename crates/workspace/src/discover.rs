@@ -7,7 +7,7 @@ use globset::{Glob, GlobSet, GlobSetBuilder};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use salp_fs::{
     canonical_path_str, normalize_pack_path, normalize_slashes, FsError, PathStr, ProjectFs,
-    ProjectFsExt, WalkFile,
+    ProjectFsExt, Walk, WalkFile,
 };
 use thiserror::Error;
 
@@ -32,7 +32,7 @@ const PROJECT_PRUNE_RULES: &[&str] = &["/salp", "/target", ".git", "node_modules
 const DASH_OUTPUT_ROOT_NAME: &str = "builds";
 
 /// Operating-system metadata files that must not become pack inputs.
-pub const IGNORED_METADATA_NAMES: &[&str] = &[
+pub(crate) const IGNORED_METADATA_NAMES: &[&str] = &[
     ".DS_Store",
     ".AppleDouble",
     ".LSOverride",
@@ -129,7 +129,7 @@ impl ProjectIgnore {
     }
 
     /// Load for a root whose `config.json` the caller has not parsed.
-    pub async fn load_project(fs: &(impl ProjectFs + ?Sized)) -> Self {
+    pub(crate) async fn load_project(fs: &(impl ProjectFs + ?Sized)) -> Self {
         let config = Self::load_project_config(fs).await;
         Self::load(fs, config.as_ref()).await
     }
@@ -171,6 +171,13 @@ impl ProjectIgnore {
 
     /// Whether this project-relative path is generated or ignored output.
     pub fn excludes(&self, path: &Utf8Path) -> bool {
+        self.excludes_with(path, true)
+    }
+
+    fn excludes_with(&self, path: &Utf8Path, include_gitignore: bool) -> bool {
+        if !self.packs.dash_output && (!include_gitignore || self.gitignore.matcher.is_none()) {
+            return false;
+        }
         let mut dependency = false;
         for part in path.components() {
             match part.as_str() {
@@ -179,7 +186,7 @@ impl ProjectIgnore {
                 _ => {}
             }
         }
-        !dependency && self.gitignore.is_ignored(path)
+        include_gitignore && !dependency && self.gitignore.is_ignored(path)
     }
 }
 
@@ -265,17 +272,56 @@ pub async fn discover_pack_files_with_exclusions(
     excluded: &SourceExclusions,
 ) -> Result<Vec<Utf8PathBuf>, DiscoverError> {
     let pruned = excluded.ignore().prune_rules();
-    let exclusions = excluded
+    let mut exclusions = excluded
         .lexical
         .iter()
         .chain(&excluded.physical)
         .map(|path| path.as_str())
         .collect::<Vec<_>>();
+    // Callers that write elsewhere, as a check that builds in memory does,
+    // share the remembered walk.
+    if packs_are_no_links(fs, config).await {
+        exclusions.retain(|output| overlaps_pack(output, config));
+    }
     let key = walk_key(config, excluded.ignore(), &pruned, &exclusions);
-    remembered_walk(fs, "pack-files", &key, config, &pruned, async {
+    remembered_walk(fs, "pack-files", &key, async {
         walk_source_files(fs, config, excluded, &pruned).await
     })
     .await
+}
+
+/// Whether every pack root is where its path says. Links inside one are no
+/// concern here: a walk that finds any isn't remembered.
+async fn packs_are_no_links(fs: &(impl ProjectFs + ?Sized), config: &ProjectConfig) -> bool {
+    for root in config.packs.values() {
+        let root = canonical_path_str(root.trim_end_matches('/'));
+        let root = Utf8Path::new(root.as_ref());
+        if !matches!(fs.canonicalize(root).await, Ok(physical) if physical == root) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether the folder `output` is in a pack or holds one, in any case.
+fn overlaps_pack(output: &str, config: &ProjectConfig) -> bool {
+    let output = canonical_path_str(output).to_lowercase();
+    config.packs.values().any(|root| {
+        let root = canonical_path_str(root.trim_end_matches('/')).to_lowercase();
+        // A pack at the project root holds everything.
+        root.is_empty()
+            || root == "."
+            || salp_fs::is_within(&output, &root)
+            || salp_fs::is_within(&root, &output)
+    })
+}
+
+/// The pack files found, and the folders to look at to know they still are all;
+/// see [`salp_fs::Walk::folders`].
+#[derive(Default)]
+struct PackWalk {
+    files: Vec<Utf8PathBuf>,
+    folders: Option<Vec<(Utf8PathBuf, u128)>>,
 }
 
 async fn walk_source_files(
@@ -283,31 +329,46 @@ async fn walk_source_files(
     config: &ProjectConfig,
     excluded: &SourceExclusions,
     pruned: &[&str],
-) -> Result<Vec<Utf8PathBuf>, DiscoverError> {
+) -> Result<PackWalk, DiscoverError> {
     let excluded_ref = excluded;
     let pruned_ref = pruned;
     let per_pack = try_join_all(config.packs.values().map(|pack_path| async move {
         let root = Utf8Path::new(pack_path);
-        if salp_fs::is_pruned_directory(root, pruned_ref) || !fs.exists(root).await? {
-            return Ok::<Vec<Utf8PathBuf>, DiscoverError>(Vec::new());
+        if salp_fs::is_pruned_directory(root, pruned_ref) {
+            return Ok::<_, DiscoverError>(PackWalk {
+                files: Vec::new(),
+                folders: Some(Vec::new()),
+            });
         }
+        if !fs.exists(root).await? {
+            return Ok(PackWalk::default());
+        }
+        let walk = fs.walk_files_with_identity(root, pruned_ref).await?;
         let mut pack_files = Vec::new();
-        for file in fs.walk_files_with_identity(root, pruned_ref).await? {
+        for file in walk.files {
             if !has_ignored_component(&file.path) && !excluded_ref.contains_file(&file) {
                 pack_files.push(canonical_path(file.path));
             }
         }
-        Ok(pack_files)
+        Ok(PackWalk {
+            files: pack_files,
+            folders: walk.folders,
+        })
     }))
     .await?;
-    let total = per_pack.iter().map(Vec::len).sum();
+    let total = per_pack.iter().map(|pack| pack.files.len()).sum();
     let mut files = Vec::with_capacity(total);
-    for pack_files in per_pack {
-        files.extend(pack_files);
+    let mut folders = Some(Vec::new());
+    for pack in per_pack {
+        files.extend(pack.files);
+        folders = folders.zip(pack.folders).map(|(mut all, folders)| {
+            all.extend(folders);
+            all
+        });
     }
     files.sort_by(|left, right| PathStr::new(left.as_str()).cmp(PathStr::new(right.as_str())));
     files.dedup();
-    Ok(files)
+    Ok(PackWalk { files, folders })
 }
 
 /// Drive two futures concurrently without adding a `futures-util` dependency to
@@ -481,9 +542,7 @@ async fn remembered_walk(
     fs: &(impl ProjectFs + ?Sized),
     name: &str,
     key: &str,
-    config: &ProjectConfig,
-    pruned: &[&str],
-    walk: impl std::future::Future<Output = Result<Vec<Utf8PathBuf>, DiscoverError>>,
+    walk: impl std::future::Future<Output = Result<PackWalk, DiscoverError>>,
 ) -> Result<Vec<Utf8PathBuf>, DiscoverError> {
     let path = walk_record_path(name);
     let record = fs
@@ -494,21 +553,27 @@ async fn remembered_walk(
         .filter(|(version, record)| *version == WALK_RECORD_VERSION && record.key == key)
         .map(|(_, record)| record);
     if let Some(record) = record {
-        if folders_unchanged(fs, &record).await {
+        // One-shot build snapshots use the pack walk's strict order directly.
+        // A damaged record must fall back to discovery, just like a stale one.
+        if (name != "pack-files" || ordered_pack_paths(&record.files))
+            && folders_unchanged(fs, &record).await
+        {
             return Ok(record.files.into_iter().map(Utf8PathBuf::from).collect());
         }
     }
     let started = now_ns();
-    let files = walk.await?;
-    if let Some(started) = started {
-        let folders = match trusted_folders(fs, config, pruned, started).await {
-            Some(folders) if folder_times_follow_entries(fs).await => Some(folders),
-            _ => None,
-        };
-        if let Some(folders) = folders {
+    let PackWalk { files, folders } = walk.await?;
+    if let (Some(started), Some(folders)) = (started, folders) {
+        let settled = folders
+            .iter()
+            .all(|(_, modified)| modified.saturating_add(RACY_MARGIN_NS) < started);
+        if settled && folder_times_follow_entries(fs).await {
             let record = WalkRecord {
                 key: key.to_owned(),
-                folders,
+                folders: folders
+                    .into_iter()
+                    .map(|(path, modified)| (canonical_path(path).into_string(), modified))
+                    .collect(),
                 files: files.iter().map(|path| path.to_string()).collect(),
             };
             if let Ok(bytes) = serde_json::to_vec(&(WALK_RECORD_VERSION, record)) {
@@ -519,12 +584,27 @@ async fn remembered_walk(
     Ok(files)
 }
 
+fn ordered_pack_paths(files: &[String]) -> bool {
+    let mut previous = None;
+    for file in files {
+        if !matches!(canonical_path_str(file), Cow::Borrowed(_)) {
+            return false;
+        }
+        let key = PathStr::new(file);
+        if previous.is_some_and(|last| last >= key) {
+            return false;
+        }
+        previous = Some(key);
+    }
+    true
+}
+
 /// Whether adding an entry to a folder changes the folder's modification time
 /// where this project's files live, which a remembered walk relies on. FAT and
 /// exFAT volumes, and some network mounts, don't. A folder in the cache gets
 /// an entry and loses it again; one whose time stays put fails the probe, as
 /// does one changed within the same timestamp tick, which a later walk retries.
-async fn folder_times_follow_entries(fs: &(impl ProjectFs + ?Sized)) -> bool {
+pub async fn folder_times_follow_entries(fs: &(impl ProjectFs + ?Sized)) -> bool {
     let folder = walk_record_path("probe").with_extension("");
     let entry = folder.join(format!("entry-{}", std::process::id()));
     if fs.create_dir_all(&folder).await.is_err() {
@@ -560,69 +640,6 @@ async fn folders_unchanged(fs: &(impl ProjectFs + ?Sized), record: &WalkRecord) 
                 .as_ref()
                 .is_some_and(|found| found.is_dir && found.modified_ns == Some(*modified))
         })
-}
-
-/// Every folder under the pack roots and its modification time, when all of
-/// them exist and are older than `started` by the margin.
-async fn trusted_folders(
-    fs: &(impl ProjectFs + ?Sized),
-    config: &ProjectConfig,
-    pruned: &[&str],
-    started: u128,
-) -> Option<Vec<(String, u128)>> {
-    let mut pending = config
-        .packs
-        .values()
-        .map(|root| Utf8PathBuf::from(canonical_path_str(root.trim_end_matches('/')).as_ref()))
-        .filter(|root| !salp_fs::is_pruned_directory(root, pruned))
-        .collect::<Vec<_>>();
-    let mut folders = Vec::new();
-    while let Some(folder) = pending.pop() {
-        let found = fs
-            .metadata(&folder)
-            .await
-            .ok()
-            .filter(|found| found.is_dir)?;
-        let modified = found
-            .modified_ns
-            .filter(|modified| modified.saturating_add(RACY_MARGIN_NS) < started)?;
-        // A folder's time doesn't follow what its links point to: a link to
-        // nothing is left out of listings until its target appears, and a
-        // link can loop back to a parent. Such walks aren't remembered.
-        if fs
-            .native_root()
-            .is_some_and(|root| has_link(&root.join(folder.as_str())))
-        {
-            return None;
-        }
-        pending.extend(
-            fs.read_dir(&folder)
-                .await
-                .ok()?
-                .into_iter()
-                .filter(|entry| entry.is_dir && !salp_fs::is_pruned_directory(&entry.path, pruned))
-                .map(|entry| entry.path),
-        );
-        folders.push((folder.to_string(), modified));
-    }
-    folders.sort();
-    folders.dedup();
-    Some(folders)
-}
-
-/// Whether `folder` holds a symbolic link (or, on Windows, a junction).
-fn has_link(folder: &std::path::Path) -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
-    return std::fs::read_dir(folder).is_ok_and(|entries| {
-        entries
-            .filter_map(Result::ok)
-            .any(|entry| entry.file_type().is_ok_and(|kind| kind.is_symlink()))
-    });
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = folder;
-        false
-    }
 }
 
 /// Wall-clock nanoseconds, where the host has a clock files are stamped by.
@@ -662,7 +679,10 @@ pub struct SourceExclusions {
 }
 
 fn output_roots(config: Option<&ProjectConfig>) -> Vec<Utf8PathBuf> {
-    let mut roots = vec!["target".into(), salp_fs::layout::INTERNAL_DIR.into()];
+    let mut roots: Vec<_> = SourceExclusions::DEFAULT_ROOTS
+        .into_iter()
+        .map(Utf8PathBuf::from)
+        .collect();
     if let Some(config) = config {
         roots.extend(project_output_roots(config));
     }
@@ -694,6 +714,8 @@ fn normalized_outputs(roots: Vec<Utf8PathBuf>) -> Vec<Utf8PathBuf> {
 }
 
 impl SourceExclusions {
+    const DEFAULT_ROOTS: [&'static str; 2] = ["target", salp_fs::layout::INTERNAL_DIR];
+
     pub fn from_config(config: Option<&ProjectConfig>) -> Self {
         let ignore = ProjectIgnore::from_config(config);
         let lexical = match config {
@@ -756,17 +778,45 @@ impl SourceExclusions {
         exclusions
     }
 
-    pub fn contains_path(&self, path: &Utf8Path) -> bool {
+    fn under_output<'a>(path: &Utf8Path, mut roots: impl Iterator<Item = &'a str>) -> bool {
         let normalized = if path.as_str().contains('\\') {
             Cow::Owned(normalize_slashes(path.as_str()))
         } else {
             Cow::Borrowed(path.as_str())
         };
-        self.lexical.iter().any(|root| {
-            normalized
-                .strip_prefix(root.as_str())
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-        }) || self.ignore.excludes(path)
+        roots.any(|root| salp_fs::is_within(&normalized, root))
+    }
+
+    /// Synchronous saves use config rules alone. A loaded policy already
+    /// has those output roots, but its .gitignore must not hide an open file.
+    pub(crate) fn excludes_save(
+        loaded: Option<&Self>,
+        config: Option<&ProjectConfig>,
+        path: &Utf8Path,
+    ) -> bool {
+        match (loaded, config) {
+            (_, None) => Self::under_output(path, Self::DEFAULT_ROOTS.into_iter()),
+            (Some(policy), Some(_)) => {
+                policy.under_lexical_root(path) || policy.ignore.excludes_with(path, false)
+            }
+            (None, Some(_)) => Self::from_config(config).contains_path(path),
+        }
+    }
+
+    fn under_lexical_root(&self, path: &Utf8Path) -> bool {
+        Self::under_output(path, self.lexical.iter().map(|root| root.as_str()))
+    }
+
+    pub fn contains_path(&self, path: &Utf8Path) -> bool {
+        self.under_lexical_root(path) || self.ignore.excludes(path)
+    }
+
+    /// Replacing this folder with a link can redirect an output root.
+    pub(crate) fn has_output_under(&self, path: &Utf8Path) -> bool {
+        self.lexical
+            .iter()
+            .chain(&self.physical)
+            .any(|root| Self::alias_under(root, path, true))
     }
 
     /// Virtual walks can use a different spelling even when the host
@@ -839,24 +889,27 @@ impl SourceExclusions {
             })
     }
 
-    fn output_alias(&self, path: &Utf8Path, physical: Option<&Utf8Path>, native: bool) -> bool {
-        let alias = |path: &Utf8Path, root: &Utf8Path| {
-            let mut parts = path.iter();
-            root.iter().all(|part| {
-                parts.next().is_some_and(|name| {
-                    name.eq_ignore_ascii_case(part)
-                        || (native
-                            && (!name.is_ascii() || !part.is_ascii())
-                            && name.to_lowercase() == part.to_lowercase())
-                })
+    fn alias_under(path: &Utf8Path, root: &Utf8Path, native: bool) -> bool {
+        let mut parts = path.iter();
+        root.iter().all(|part| {
+            parts.next().is_some_and(|name| {
+                name.eq_ignore_ascii_case(part)
+                    || (native
+                        && (!name.is_ascii() || !part.is_ascii())
+                        && name.to_lowercase() == part.to_lowercase())
             })
-        };
-        self.lexical.iter().any(|root| alias(path, root))
+        })
+    }
+
+    fn output_alias(&self, path: &Utf8Path, physical: Option<&Utf8Path>, native: bool) -> bool {
+        self.lexical
+            .iter()
+            .any(|root| Self::alias_under(path, root, native))
             || physical.is_some_and(|path| {
                 self.physical
                     .iter()
                     .chain(&self.lexical)
-                    .any(|root| alias(path, root))
+                    .any(|root| Self::alias_under(path, root, native))
             })
     }
 
@@ -868,7 +921,7 @@ impl SourceExclusions {
 
     /// [`Self::contains`] for each path, resolving the ones not excluded
     /// lexically in one batch.
-    pub async fn contains_batch(
+    pub(crate) async fn contains_batch(
         &self,
         fs: &(impl ProjectFs + ?Sized),
         paths: &[Utf8PathBuf],
@@ -880,10 +933,7 @@ impl SourceExclusions {
         let unresolved = (0..paths.len())
             .filter(|&index| !excluded[index])
             .collect::<Vec<_>>();
-        let unresolved_paths = unresolved
-            .iter()
-            .map(|&index| paths[index].clone())
-            .collect::<Vec<_>>();
+        let unresolved_paths = selected_paths(paths, &unresolved);
         let physical = fs
             .canonicalize_batch(&unresolved_paths)
             .await
@@ -899,11 +949,22 @@ impl SourceExclusions {
     }
 }
 
+/// Batch indices are a sorted subset. The common all-files batch already
+/// has the exact slice the host needs.
+pub(crate) fn selected_paths<'a>(
+    paths: &'a [Utf8PathBuf],
+    indices: &[usize],
+) -> Cow<'a, [Utf8PathBuf]> {
+    if indices.len() == paths.len() {
+        Cow::Borrowed(paths)
+    } else {
+        Cow::Owned(indices.iter().map(|&i| paths[i].clone()).collect())
+    }
+}
+
 /// Enumerate searchable files, and where they physically are, without reading
 /// contents.
-pub async fn discover_search_files(
-    fs: &(impl ProjectFs + ?Sized),
-) -> Result<Vec<WalkFile>, FsError> {
+pub async fn discover_search_files(fs: &(impl ProjectFs + ?Sized)) -> Result<Walk, FsError> {
     let ignore = ProjectIgnore::load_project(fs).await;
     discover_search_files_with_ignore(fs, &ignore).await
 }
@@ -912,12 +973,14 @@ pub async fn discover_search_files(
 pub async fn discover_search_files_with_ignore(
     fs: &(impl ProjectFs + ?Sized),
     ignore: &ProjectIgnore,
-) -> Result<Vec<WalkFile>, FsError> {
-    let mut files = fs
+) -> Result<Walk, FsError> {
+    let mut walk = fs
         .walk_files_with_identity(Utf8Path::new(""), &ignore.prune_rules())
         .await?;
-    files.retain(|file| !has_ignored_component(&file.path) && !ignore.excludes(&file.path));
-    Ok(files)
+    let is_searched = |path: &Utf8Path| !has_ignored_component(path) && !ignore.excludes(path);
+    walk.files.retain(|file| is_searched(&file.path));
+    walk.links.retain(|link| is_searched(link));
+    Ok(walk)
 }
 
 /// Whether a path belongs to authored project-wide search (including binary files).
@@ -1132,8 +1195,11 @@ pub struct ExtensionManifests {
 #[derive(Debug)]
 pub struct CapturedExtensionManifest {
     pub path: Utf8PathBuf,
-    pub source: Result<std::sync::Arc<str>, salp_fs::FsError>,
-    pub manifest: Option<salp_project_config::extension::ExtensionManifest>,
+    pub source: Result<salp_revision::Revision, salp_fs::FsError>,
+    /// What [`ExtensionManifest::parse_project`] made of `source`.
+    ///
+    /// [`ExtensionManifest::parse_project`]: salp_project_config::extension::ExtensionManifest::parse_project
+    pub manifest: Result<Option<salp_project_config::extension::ExtensionManifest>, String>,
 }
 
 impl CapturedExtensionManifest {
@@ -1145,7 +1211,7 @@ impl CapturedExtensionManifest {
         Utf8PathBuf,
     )> {
         let root = self.path.parent().expect("manifest directory");
-        let manifest = self.manifest.iter();
+        let manifest = self.manifest.iter().flatten();
         manifest
             .flat_map(|manifest| &manifest.contributes.languages)
             .filter_map(|language| {
@@ -1179,7 +1245,10 @@ impl ExtensionManifests {
     /// ids such as `todo/no-todo`, with their descriptions. Bundled extensions
     /// have none.
     pub fn rules(&self) -> Vec<(String, Option<String>)> {
-        let manifests = self.entries.iter().filter_map(|it| it.manifest.as_ref());
+        let manifests = self
+            .entries
+            .iter()
+            .flat_map(|it| it.manifest.iter().flatten());
         let mut rules: Vec<_> = manifests
             .flat_map(|manifest| {
                 let rules = manifest.contributes.rules.iter();
@@ -1238,7 +1307,7 @@ impl ExtensionManifests {
         let manifests = project_manifests(fs).await;
         let listed = manifests.is_ok();
         let entries: Vec<_> = stream::iter(manifests.unwrap_or_default())
-            .map(|(id, path)| async move {
+            .map(|(_, path)| async move {
                 let source = match sources {
                     Some(sources) => sources.read_shared(fs, &path).await,
                     None => fs.read(&path).await.map(SourceContent::from),
@@ -1246,7 +1315,7 @@ impl ExtensionManifests {
                 .and_then(|source| match source {
                     SourceContent::Text(text) => Ok(text),
                     SourceContent::Binary(bytes) => std::str::from_utf8(&bytes)
-                        .map(std::sync::Arc::from)
+                        .map(salp_revision::Revision::from)
                         .map_err(|source| salp_fs::FsError::InvalidUtf8 {
                             path: path.clone(),
                             source,
@@ -1258,8 +1327,8 @@ impl ExtensionManifests {
                 }
                 let manifest = source
                     .as_deref()
-                    .ok()
-                    .and_then(|source| ExtensionManifest::parse(source, &id).ok());
+                    .map_err(|error| error.to_string())
+                    .and_then(|source| ExtensionManifest::parse_project(&path, source));
                 Some(CapturedExtensionManifest {
                     path,
                     source,
@@ -1271,7 +1340,11 @@ impl ExtensionManifests {
             .collect()
             .await;
         Self {
-            files: ExtensionFiles::of(entries.iter().filter_map(|entry| entry.manifest.as_ref())),
+            files: ExtensionFiles::of(
+                entries
+                    .iter()
+                    .flat_map(|entry| entry.manifest.iter().flatten()),
+            ),
             entries,
             listed,
         }
@@ -1318,6 +1391,33 @@ mod tests {
     use super::*;
     use salp_fs::MemFs;
     use salp_project_config::parse_project_config;
+
+    #[tokio::test]
+    async fn malformed_pack_walk_order_requires_rediscovery() {
+        let config = parse_project_config(r#"{"name":"t","packs":{"behaviorPack":"BP"}}"#).unwrap();
+        let fs = MemFs::with_files([("BP/current.json", "{}")]);
+        let ignore = ProjectIgnore::from_config(Some(&config));
+        let key = walk_key(&config, &ignore, &ignore.prune_rules(), &[]);
+        for files in [
+            vec!["BP/z.json".into(), "BP/a.json".into()],
+            vec!["BP/a.json".into(), "BP/a.json".into()],
+            vec!["BP/./a.json".into()],
+        ] {
+            let record = WalkRecord {
+                key: key.clone(),
+                folders: Vec::new(),
+                files,
+            };
+            let bytes = serde_json::to_vec(&(WALK_RECORD_VERSION, record)).unwrap();
+            fs.write(&walk_record_path("pack-files"), &bytes)
+                .await
+                .unwrap();
+            assert_eq!(
+                discover_pack_files(&fs, &config).await.unwrap(),
+                ["BP/current.json"]
+            );
+        }
+    }
 
     #[test]
     fn only_unknown_file_types_of_own_loaders_need_a_build() {
@@ -1378,8 +1478,8 @@ mod tests {
     }
 
     async fn search_paths(fs: &MemFs) -> Vec<Utf8PathBuf> {
-        let files = discover_search_files(fs).await.unwrap();
-        files.into_iter().map(|file| file.path).collect()
+        let walk = discover_search_files(fs).await.unwrap();
+        walk.files.into_iter().map(|file| file.path).collect()
     }
 
     #[tokio::test]
@@ -1701,7 +1801,7 @@ mod tests {
         );
         let excluded = SourceExclusions::new(&native, Some(&config)).await;
         // What a walk found out about its files answers as resolving each does.
-        for file in discover_search_files(&native).await.unwrap() {
+        for file in discover_search_files(&native).await.unwrap().files {
             let resolved = excluded.contains(&native, &file.path).await;
             assert_eq!(excluded.contains_file(&file), resolved, "{file:?}");
         }
@@ -1836,26 +1936,54 @@ mod tests {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             self.inner.read_dir(path)
         }
+
+        /// The walk lists each of its folders once.
+        fn walk_files_with_identity<'a>(
+            &'a self,
+            root: &'a Utf8Path,
+            ignored: &'a [&'a str],
+        ) -> salp_fs::FsFuture<'a, salp_fs::Walk> {
+            Box::pin(async move {
+                let walk = self.inner.walk_files_with_identity(root, ignored).await?;
+                let folders = walk.folders.as_ref().map_or(0, Vec::len);
+                self.count
+                    .fetch_add(folders, std::sync::atomic::Ordering::Relaxed);
+                Ok(walk)
+            })
+        }
+    }
+
+    // On coarse clocks the probe folder and its first entry can get the
+    // same timestamp. Start it a tick behind before expecting a record.
+    fn age_probe(project: &std::path::Path) {
+        let probe = project.join(walk_record_path("probe").with_extension("").as_str());
+        std::fs::create_dir_all(&probe).unwrap();
+        age(&probe);
     }
 
     fn age(path: &std::path::Path) {
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        if path.is_symlink() {
+            return;
+        }
         if path.is_dir() {
             for entry in std::fs::read_dir(path).unwrap() {
                 age(&entry.unwrap().path());
             }
-            std::fs::File::open(path)
-                .unwrap()
-                .set_modified(old)
-                .unwrap();
-        } else {
-            std::fs::File::options()
-                .write(true)
-                .open(path)
-                .unwrap()
-                .set_modified(old)
-                .unwrap();
         }
+        let mut options = std::fs::File::options();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+            options
+                .access_mode(FILE_WRITE_ATTRIBUTES)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+        }
+        #[cfg(not(windows))]
+        options.read(true);
+        options.open(path).unwrap().set_modified(old).unwrap();
     }
 
     #[tokio::test]
@@ -1878,6 +2006,10 @@ mod tests {
             count: Default::default(),
         };
         let listed = |fs: &Listings| fs.count.swap(0, std::sync::atomic::Ordering::Relaxed);
+        age_probe(&project);
+        discover_pack_files(&fs, &config).await.unwrap();
+        // The packs' three folders, each once.
+        assert_eq!(listed(&fs), 3);
         for _ in 0..2 {
             let packs = discover_pack_files(&fs, &config).await.unwrap();
             let sources = discover_source_files(&fs, &config).await.unwrap();
@@ -1922,13 +2054,9 @@ mod tests {
             std::fs::remove_file(project.join(".gitignore")).unwrap();
             let shared = project.with_extension("shared");
             std::os::unix::fs::symlink(&shared, project.join("BP/shared")).unwrap();
-            age(&project.join("BP/empty"));
-            age(&project.join("BP/entities"));
-            std::fs::File::open(project.join("BP"))
-                .unwrap()
-                .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60))
-                .unwrap();
+            age(&project.join("BP"));
             let native = salp_fs::NativeFs::new(&project);
+            age_probe(&project);
             discover_pack_files(&native, &config).await.unwrap();
             std::fs::create_dir_all(&shared).unwrap();
             std::fs::write(shared.join("c.json"), b"{}").unwrap();
@@ -1940,6 +2068,65 @@ mod tests {
             );
         }
         std::fs::remove_dir_all(&project).unwrap();
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn a_draft_and_its_project_never_share_a_remembered_walk() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("BP/entities")).unwrap();
+        std::fs::write(dir.path().join("BP/entities/a.json"), b"{}").unwrap();
+        age(&dir.path().join("BP"));
+        let config = parse_project_config(r#"{"name":"t","packs":{"behaviorPack":"BP"}}"#).unwrap();
+        let project: std::sync::Arc<dyn ProjectFs> =
+            std::sync::Arc::new(salp_fs::NativeFs::new(dir.path()));
+        let draft = std::sync::Arc::new(crate::draft::DraftFs::new(project.clone(), "a"));
+        draft.create("Test", None).await.unwrap();
+        let added = Utf8Path::new("BP/entities/b.json");
+        draft.write(added, b"{}").await.unwrap();
+        let sources = std::sync::Arc::new(crate::WorkspaceSources::default());
+        let session = sources.filesystem(draft.clone());
+        age_probe(dir.path());
+        for _ in 0..2 {
+            let files = discover_pack_files(project.as_ref(), &config)
+                .await
+                .unwrap();
+            assert_eq!(files, ["BP/entities/a.json"]);
+            for fs in [session.as_ref(), draft.as_ref()] {
+                let files = discover_pack_files(fs, &config).await.unwrap();
+                assert_eq!(files, ["BP/entities/a.json", "BP/entities/b.json"]);
+            }
+        }
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn outputs_outside_the_packs_share_a_remembered_walk() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("BP/entities");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("a.json"), b"{}").unwrap();
+        age(&dir.path().join("BP"));
+        let config = parse_project_config(r#"{"name":"t","packs":{"behaviorPack":"BP"}}"#).unwrap();
+        let fs = salp_fs::NativeFs::new(dir.path());
+        let discover = async |outputs: &[&str]| {
+            age_probe(dir.path());
+            let outputs = outputs.iter().map(Utf8PathBuf::from).collect();
+            let excluded = SourceExclusions::with_outputs(&fs, Some(&config), outputs).await;
+            let files = discover_pack_files_with_exclusions(&fs, &config, &excluded)
+                .await
+                .unwrap();
+            let record = dir.path().join(walk_record_path("pack-files").as_str());
+            (files, std::fs::read_to_string(record).unwrap())
+        };
+        let (files, record) = discover(&[]).await;
+        assert_eq!(files, ["BP/entities/a.json"]);
+        assert_eq!(discover(&["elsewhere"]).await, (files, record.clone()));
+        for inside in ["BP/entities", "bp/other"] {
+            let (files, other) = discover(&[inside]).await;
+            assert_eq!(files.is_empty(), inside == "BP/entities", "{inside}");
+            assert_ne!(other, record, "{inside}");
+        }
     }
 
     /// Native filesystem whose folders keep one modification time, as on FAT.
@@ -1958,6 +2145,20 @@ mod tests {
                     found.modified_ns = Some(1);
                 }
                 Ok(found)
+            })
+        }
+
+        fn walk_files_with_identity<'a>(
+            &'a self,
+            root: &'a Utf8Path,
+            ignored: &'a [&'a str],
+        ) -> salp_fs::FsFuture<'a, salp_fs::Walk> {
+            Box::pin(async move {
+                let mut walk = self.0.walk_files_with_identity(root, ignored).await?;
+                for (_, modified) in walk.folders.iter_mut().flatten() {
+                    *modified = 1;
+                }
+                Ok(walk)
             })
         }
     }

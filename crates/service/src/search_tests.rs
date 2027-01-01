@@ -4,7 +4,7 @@ use salp_fs::{FsFuture, FsMetadata, MemFs};
 use salp_protocol::{SearchDocument, SearchQuery};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
-type MetadataGate = (
+type Gate = (
     tokio::sync::oneshot::Sender<()>,
     tokio::sync::oneshot::Receiver<()>,
 );
@@ -13,7 +13,7 @@ struct CountingFs {
     inner: MemFs,
     reads: AtomicUsize,
     stamp: AtomicU64,
-    metadata_gate: Mutex<Option<MetadataGate>>,
+    metadata_gate: Mutex<Option<Gate>>,
 }
 impl CountingFs {
     fn new() -> Self {
@@ -224,11 +224,14 @@ async fn supersession_after_metadata_discards_partial_work_before_reading() {
         sources: Arc::new(WorkspaceSources::default()),
         revision: None,
     };
-    let cancellation = SearchCancellation::default();
-    let generation = cancellation.generation.clone();
+    let cancellation = SearchCancellation {
+        expected: Some(0),
+        ..Default::default()
+    };
+    let signal = cancellation.signal.clone();
     let (result, ()) = tokio::join!(state.find(request(1, vec![]), &cancellation), async move {
         entered.await.unwrap();
-        generation.fetch_add(1, Ordering::Relaxed);
+        signal.generation.fetch_add(1, Ordering::Relaxed);
         release.send(()).unwrap();
     });
     assert_eq!(
@@ -275,6 +278,41 @@ async fn search_session() -> (
     (service, session_id, session)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[tokio::test]
+async fn closing_a_session_interrupts_an_independent_search_waiting_for_metadata() {
+    let (service, session_id, session) = search_session().await;
+    let fs = Arc::new(CountingFs::new());
+    let (started, entered) = tokio::sync::oneshot::channel();
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *fs.metadata_gate.lock().unwrap() = Some((started, gate));
+    session
+        .actor
+        .call(move |state| Box::pin(async move { state.fs = fs }))
+        .await
+        .unwrap();
+    drop(session);
+    let mut query = request(0, vec![]);
+    query.session_id = session_id.clone();
+    query.supersede = None;
+    let search = handle(&service, SearchRequest::SearchSession(query));
+    let close = async {
+        entered.await.unwrap();
+        let close = SearchRequest::CloseSession(salp_protocol::SessionIdRequest { session_id });
+        handle(&service, close).await.unwrap();
+    };
+    let (result, ()) = crate::test_support::within(crate::test_support::PATIENCE, async {
+        tokio::join!(search, close)
+    })
+    .await
+    .expect("close waited for the pending read");
+    assert!(release.is_closed());
+    assert_eq!(
+        result.unwrap_err().code,
+        salp_protocol::ErrorCode::Cancelled
+    );
+}
+
 #[tokio::test]
 async fn newest_queued_query_completes_and_older_query_reports_cancellation() {
     async fn assert_pending<F: std::future::Future>(mut future: std::pin::Pin<&mut F>) {
@@ -309,7 +347,7 @@ async fn newest_queued_query_completes_and_older_query_reports_cancellation() {
     assert_pending(older.as_mut()).await;
     let mut newest = Box::pin(handle(&service, SearchRequest::SearchSession(query)));
     assert_pending(newest.as_mut()).await;
-    assert_eq!(session.generation.load(Ordering::Relaxed), 2);
+    assert_eq!(session.signal.generation.load(Ordering::Relaxed), 2);
     release.send(()).unwrap();
     let (older, newest, blocked, independent) = tokio::join!(older, newest, blocked, independent);
     let SearchResponse::Matches { matches } = independent.unwrap() else {
@@ -362,7 +400,7 @@ async fn older_rpc_admission_cannot_cancel_newer_client_intent() {
     independent.supersede_generation = Some(999);
     let mut independent = Box::pin(handle(&service, SearchRequest::SearchSession(independent)));
     assert!(independent.as_mut().now_or_never().is_none());
-    assert_eq!(session.generation.load(Ordering::Relaxed), 1);
+    assert_eq!(session.signal.generation.load(Ordering::Relaxed), 1);
     release.send(()).unwrap();
     let (newest, independent, blocked) = tokio::join!(newest, independent, blocked);
     for result in [newest, independent] {
@@ -648,6 +686,48 @@ async fn a_saved_compiler_change_affects_search_with_a_retained_config() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn a_watched_output_link_changes_which_files_are_sources() {
+    for (link, folder) in [
+        ("target", "generated"),
+        ("Custom", "generated/Release/BP_release"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("config.json"), PROFILE).unwrap();
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+        std::fs::write(root.join(folder).join("a.json"), "needle").unwrap();
+        let mut state = SearchState {
+            fs: Arc::new(salp_fs::NativeFs::new(root)),
+            sources: Arc::default(),
+            revision: None,
+        };
+        let _watch = salp_workspace::SourceWatch::new(state.sources.clone());
+        let cancel = SearchCancellation::default();
+        assert_eq!(
+            state.find(request(0, vec![]), &cancel).await.unwrap().len(),
+            1
+        );
+        std::os::unix::fs::symlink("generated", root.join(link)).unwrap();
+        state.sources.watched_change(Utf8Path::new(link));
+        assert!(
+            state
+                .find(request(0, vec![]), &cancel)
+                .await
+                .unwrap()
+                .is_empty(),
+            "{link}"
+        );
+        std::fs::remove_file(root.join(link)).unwrap();
+        state.sources.watched_change(Utf8Path::new(link));
+        assert_eq!(
+            state.find(request(0, vec![]), &cancel).await.unwrap().len(),
+            1
+        );
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn a_new_document_under_an_alias_to_build_output_is_excluded_before_save() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("target/generated")).unwrap();
@@ -799,7 +879,7 @@ async fn missing_output_roots_follow_the_volume_case_rules() {
         .walk_files_with_identity(Utf8Path::new(""), &[])
         .await
         .unwrap();
-    let file = walk.iter().find(|file| file.path == path).unwrap();
+    let file = walk.files.iter().find(|file| file.path == path).unwrap();
     assert_eq!(
         excluded.contains_search_file(
             file,
@@ -831,23 +911,26 @@ async fn missing_output_roots_follow_the_volume_case_rules() {
 
 #[tokio::test]
 async fn supersession_stops_discovery_before_the_next_directory() {
-    struct SupersedingFs(MemFs, Arc<AtomicU64>);
+    struct SupersedingFs(MemFs, Arc<SearchSignal>);
     impl ProjectFs for SupersedingFs {
         salp_fs::delegate_project_fs!(0; read, write, remove_file, create_dir_all, remove_dir_all, exists, is_dir);
         fn read_dir<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<salp_fs::DirEntry>> {
             Box::pin(async move {
                 assert_ne!(path, "BP", "continued into a child after cancellation");
-                self.1.fetch_add(1, Ordering::Relaxed);
+                self.1.generation.fetch_add(1, Ordering::Relaxed);
                 tokio::task::yield_now().await;
                 self.0.read_dir(path).await
             })
         }
     }
-    let cancellation = SearchCancellation::default();
+    let cancellation = SearchCancellation {
+        expected: Some(0),
+        ..Default::default()
+    };
     let mut state = SearchState {
         fs: Arc::new(SupersedingFs(
             MemFs::with_files([("BP/file.json", "needle")]),
-            cancellation.generation.clone(),
+            cancellation.signal.clone(),
         )),
         sources: Arc::default(),
         revision: None,
@@ -861,7 +944,7 @@ async fn supersession_stops_discovery_before_the_next_directory() {
 
 #[tokio::test]
 async fn supersession_stops_an_unsaved_path_before_its_next_ancestor() {
-    struct SupersedingFs(MemFs, Arc<AtomicU64>);
+    struct SupersedingFs(MemFs, Arc<SearchSignal>);
     impl ProjectFs for SupersedingFs {
         salp_fs::delegate_project_fs!(0; read, write, remove_file, create_dir_all, remove_dir_all, exists, is_dir, read_dir);
         fn canonicalize<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, camino::Utf8PathBuf> {
@@ -871,7 +954,7 @@ async fn supersession_stops_an_unsaved_path_before_its_next_ancestor() {
                     "an obsolete request continued resolving ancestors"
                 );
                 if path == "BP/new/file.json" {
-                    self.1.fetch_add(1, Ordering::Relaxed);
+                    self.1.generation.fetch_add(1, Ordering::Relaxed);
                     tokio::task::yield_now().await;
                     return Err(FsError::NotFound { path: path.into() });
                 }
@@ -879,12 +962,12 @@ async fn supersession_stops_an_unsaved_path_before_its_next_ancestor() {
             })
         }
     }
-    let cancellation = SearchCancellation::default();
+    let cancellation = SearchCancellation {
+        expected: Some(0),
+        ..Default::default()
+    };
     let mut state = SearchState {
-        fs: Arc::new(SupersedingFs(
-            MemFs::default(),
-            cancellation.generation.clone(),
-        )),
+        fs: Arc::new(SupersedingFs(MemFs::default(), cancellation.signal.clone())),
         sources: Arc::default(),
         revision: None,
     };
@@ -919,5 +1002,504 @@ async fn media_is_neither_read_nor_held() {
     // A Blockbench model is an asset, but its text is searched.
     assert_eq!(paths, ["BP/a.json", "RP/model.bbmodel"]);
     assert_eq!(fs.reads.load(Ordering::SeqCst), 2);
-    assert_eq!(sources.snapshot(None).sources().len(), 2);
+    assert_eq!(sources.snapshot(None).len(), 2);
+}
+
+/// Counts every question it is asked.
+struct AskedFs {
+    inner: MemFs,
+    calls: AtomicUsize,
+    reads: AtomicUsize,
+    listing_gate: Mutex<Option<Gate>>,
+    during_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+impl AskedFs {
+    fn new(files: &[(&str, &str)]) -> Arc<Self> {
+        Arc::new(Self {
+            inner: MemFs::with_files(files.iter().copied()),
+            calls: AtomicUsize::new(0),
+            reads: AtomicUsize::new(0),
+            listing_gate: Mutex::default(),
+            during_read: Mutex::default(),
+        })
+    }
+
+    fn ask(&self) -> &MemFs {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        &self.inner
+    }
+
+    async fn put(&self, path: &str, text: &str) {
+        let path = Utf8Path::new(path);
+        self.inner.write(path, text.as_bytes()).await.unwrap();
+    }
+}
+
+impl ProjectFs for AskedFs {
+    salp_fs::delegate_project_fs!(inner; write, remove_file, create_dir_all, remove_dir_all);
+
+    fn read<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<u8>> {
+        Box::pin(async move {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            let bytes = self.ask().read(path).await;
+            if path != "config.json" && path != ".gitignore" {
+                if let Some(change) = self.during_read.lock().unwrap().take() {
+                    change();
+                }
+            }
+            bytes
+        })
+    }
+    fn metadata<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, FsMetadata> {
+        Box::pin(async move {
+            let mut metadata = self.ask().metadata(path).await?;
+            // As if every edit fell into one tick of the clock.
+            metadata.modified_ns = Some(1);
+            Ok(metadata)
+        })
+    }
+    fn exists<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, bool> {
+        self.ask().exists(path)
+    }
+    fn is_dir<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, bool> {
+        self.ask().is_dir(path)
+    }
+    fn read_dir<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<salp_fs::DirEntry>> {
+        Box::pin(async move {
+            let entries = self.ask().read_dir(path).await?;
+            if path == "BP" {
+                let gate = self.listing_gate.lock().unwrap().take();
+                if let Some((listed, resume)) = gate {
+                    listed.send(()).unwrap();
+                    resume.await.unwrap();
+                }
+            }
+            Ok(entries)
+        })
+    }
+    fn canonicalize<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, camino::Utf8PathBuf> {
+        self.ask().canonicalize(path)
+    }
+    fn case_insensitive(&self) -> FsFuture<'_, bool> {
+        self.ask().case_insensitive()
+    }
+}
+
+struct Watched {
+    fs: Arc<AskedFs>,
+    state: SearchState,
+    watch: Option<salp_workspace::SourceWatch>,
+}
+
+impl Watched {
+    fn new(files: &[(&str, &str)]) -> Self {
+        let fs = AskedFs::new(files);
+        let sources = Arc::new(WorkspaceSources::default());
+        Self {
+            fs: fs.clone(),
+            watch: Some(salp_workspace::SourceWatch::new(sources.clone())),
+            state: SearchState {
+                fs,
+                sources,
+                revision: None,
+            },
+        }
+    }
+
+    /// What the search finds, how many calls it made, and how many reads.
+    async fn find(&mut self, include: &str, overlays: Vec<SearchDocument>) -> Asked {
+        let mut query = request(0, overlays);
+        query.query.include_globs = vec![include.into()];
+        self.fs.calls.store(0, Ordering::SeqCst);
+        self.fs.reads.store(0, Ordering::SeqCst);
+        let cancel = SearchCancellation::default();
+        let matches = self.state.find(query, &cancel).await.unwrap();
+        Asked {
+            paths: matches.into_iter().map(|found| found.path).collect(),
+            calls: self.fs.calls.load(Ordering::SeqCst),
+            reads: self.fs.reads.load(Ordering::SeqCst),
+        }
+    }
+
+    async fn all(&mut self) -> Asked {
+        self.find("**", vec![]).await
+    }
+
+    fn saw(&self, path: &str) {
+        self.state.sources.watched_change(Utf8Path::new(path));
+    }
+}
+
+struct Asked {
+    paths: Vec<String>,
+    calls: usize,
+    reads: usize,
+}
+
+const WATCHED: &[(&str, &str)] = &[
+    ("BP/a.json", "needle"),
+    ("BP/b.json", "nothing"),
+    ("BP/sub/c.json", "needle"),
+    ("RP/d.txt", "needle"),
+    ("RP/large.png", "needle"),
+    ("target/out.json", "needle"),
+];
+
+#[tokio::test]
+async fn a_watched_project_is_searched_again_without_any_call() {
+    let mut project = Watched::new(WATCHED);
+    let first = project.all().await;
+    assert_eq!(first.paths, ["BP/a.json", "BP/sub/c.json", "RP/d.txt"]);
+    assert!(first.calls > 0);
+    let second = project.all().await;
+    assert_eq!((second.paths, second.calls), (first.paths, 0));
+    let narrow = project.find("BP/*.json", vec![]).await;
+    assert_eq!(narrow.calls, 0);
+    // Open documents of known files need no look at the disk either.
+    let overlay = |path: &str, source: &str| SearchDocument {
+        path: path.into(),
+        source: source.into(),
+    };
+    let edited = vec![overlay("BP/a.json", "gone"), overlay("BP/b.json", "needle")];
+    let edited = project.find("**", edited).await;
+    assert_eq!(edited.paths, ["BP/b.json", "BP/sub/c.json", "RP/d.txt"]);
+    assert_eq!(edited.calls, 0);
+    // One that is not saved yet does, to respect the exclusions.
+    let unsaved = vec![
+        overlay("BP/new.json", "needle"),
+        overlay("target/new.json", "needle"),
+    ];
+    let unsaved = project.find("**/*.json", unsaved).await;
+    assert_eq!(unsaved.paths, ["BP/a.json", "BP/new.json", "BP/sub/c.json"]);
+
+    // Other consumers of the root may hold files a search must not show.
+    let excluded = Utf8Path::new("target/out.json");
+    let sources = project.state.sources.clone();
+    sources
+        .read_shared(project.fs.as_ref(), excluded)
+        .await
+        .unwrap();
+    assert_eq!(project.all().await.paths.len(), 3);
+
+    project.watch = None;
+    assert!(project.all().await.calls > 0);
+    assert!(project.all().await.calls > 0, "nobody reports changes");
+}
+
+#[tokio::test]
+async fn files_a_first_search_left_out_are_read_when_needed() {
+    let mut project = Watched::new(WATCHED);
+    let first = project.find("RP/**", vec![]).await;
+    assert_eq!((first.paths, first.reads), (vec!["RP/d.txt".into()], 1));
+    let next = project.all().await;
+    assert_eq!(next.paths, ["BP/a.json", "BP/sub/c.json", "RP/d.txt"]);
+    assert_eq!(next.reads, 3);
+    assert_eq!(project.all().await.calls, 0);
+}
+
+#[tokio::test]
+async fn watched_files_wait_for_a_query_that_needs_the_saved_text() {
+    let mut project = Watched::new(&[("BP/a.json", "needle")]);
+    project.find("BP/**", vec![]).await;
+    project.fs.put("RP/private.txt", "needle").await;
+    project.saw("RP/private.txt");
+    let narrow = project.find("BP/**", vec![]).await;
+    assert_eq!(narrow.reads, 0);
+    assert_eq!(project.find("BP/**", vec![]).await.calls, 0);
+
+    let overlay = || SearchDocument {
+        path: "./RP/private.txt".into(),
+        source: "absent".into(),
+    };
+    let edited = project.find("**", vec![overlay()]).await;
+    assert_eq!(edited.paths, ["BP/a.json"]);
+    assert_eq!(edited.calls, 0);
+    let saved = project.all().await;
+    assert_eq!(saved.paths, ["BP/a.json", "RP/private.txt"]);
+    assert_eq!(saved.reads, 1);
+
+    project.fs.put("RP/private.txt", "absent").await;
+    project.saw("RP/private.txt");
+    assert_eq!(project.find("**", vec![overlay()]).await.reads, 0);
+    assert_eq!(project.find("**", vec![overlay()]).await.calls, 0);
+    let saved = project.all().await;
+    assert_eq!(saved.paths, ["BP/a.json"]);
+    assert_eq!(saved.reads, 1);
+}
+
+#[tokio::test]
+async fn watched_changes_reach_the_next_search() {
+    let mut project = Watched::new(WATCHED);
+    project.all().await;
+    // The same length and timestamp.
+    project.fs.put("BP/a.json", "absent").await;
+    project.saw("BP/a.json");
+    let edited = project.all().await;
+    assert_eq!(edited.paths, ["BP/sub/c.json", "RP/d.txt"]);
+    assert_eq!(edited.reads, 1);
+    assert_eq!(project.all().await.calls, 0);
+
+    let file = Utf8Path::new("RP/d.txt");
+    project.fs.inner.remove_file(file).await.unwrap();
+    project.saw("RP/d.txt");
+    assert_eq!(project.all().await.paths, ["BP/sub/c.json"]);
+    assert_eq!(project.all().await.calls, 0);
+
+    // One event for a whole folder, even when the search is for files in it.
+    let folder = Utf8Path::new("BP/sub");
+    project.fs.inner.remove_dir_all(folder).await.unwrap();
+    project.saw("BP/sub");
+    assert!(project.find("BP/**/*.json", vec![]).await.paths.is_empty());
+    project.fs.put("BP/moved/e.json", "needle").await;
+    project.saw("BP/moved");
+    let moved = project.find("BP/**/*.json", vec![]).await;
+    assert_eq!(moved.paths, ["BP/moved/e.json"]);
+
+    project.fs.put("BP/new.json", "needle").await;
+    project.fs.put("BP/new.png", "needle").await;
+    project.fs.put("target/new.json", "needle").await;
+    for path in ["BP/new.json", "BP/new.png", "target/new.json"] {
+        project.saw(path);
+    }
+    let created = project.all().await;
+    assert_eq!(created.paths, ["BP/moved/e.json", "BP/new.json"]);
+    assert_eq!(project.all().await.calls, 0);
+
+    project.fs.put(".gitignore", "BP/moved\n").await;
+    project.saw(".gitignore");
+    assert_eq!(project.all().await.paths, ["BP/new.json"]);
+    assert_eq!(project.all().await.calls, 0);
+}
+
+#[tokio::test]
+async fn a_file_in_place_of_a_folder_hides_what_the_folder_had() {
+    // The first search leaves the folder's file unread.
+    for first in ["RP/**", "**"] {
+        let mut project = Watched::new(WATCHED);
+        project.find(first, vec![]).await;
+        let folder = Utf8Path::new("BP/sub");
+        project.fs.inner.remove_dir_all(folder).await.unwrap();
+        project.fs.put("BP/sub", "needle").await;
+        project.saw("BP/sub");
+        let found = project.all().await;
+        assert_eq!(found.paths, ["BP/a.json", "BP/sub", "RP/d.txt"], "{first}");
+        assert_eq!(project.all().await.calls, 0);
+    }
+}
+
+#[tokio::test]
+async fn lost_events_cost_one_walk() {
+    let mut project = Watched::new(WATCHED);
+    project.all().await;
+    project.fs.put("BP/new.json", "needle").await;
+    assert_eq!(project.all().await.paths.len(), 3, "nobody told");
+    // What was told before the loss still counts.
+    project.fs.put("BP/a.json", "absent").await;
+    project.saw("BP/a.json");
+    project.state.sources.watched_loss();
+    let walked = project.all().await;
+    assert_eq!(walked.paths, ["BP/new.json", "BP/sub/c.json", "RP/d.txt"]);
+    assert_eq!(project.all().await.calls, 0);
+    // More changes than are worth looking at one by one.
+    for index in 0..3000 {
+        project.saw(&format!("BP/{index}.json"));
+    }
+    let walked = project.all().await;
+    assert_eq!(walked.paths.len(), 3);
+    assert!(walked.calls < 100);
+    assert_eq!(project.all().await.calls, 0);
+}
+
+#[tokio::test]
+async fn an_older_walk_cannot_remove_a_file_another_search_found() {
+    let mut project = Watched::new(&[("BP/a.json", "needle")]);
+    let mut older = SearchState {
+        fs: project.fs.clone(),
+        sources: project.state.sources.clone(),
+        revision: None,
+    };
+    let (listed, ready) = tokio::sync::oneshot::channel();
+    let (release, resume) = tokio::sync::oneshot::channel();
+    *project.fs.listing_gate.lock().unwrap() = Some((listed, resume));
+    let cancel = SearchCancellation::default();
+    let (first, ()) = tokio::join!(older.find(request(0, vec![]), &cancel), async {
+        ready.await.unwrap();
+        project.fs.put("BP/new.json", "needle").await;
+        project.saw("BP/new.json");
+        assert_eq!(project.all().await.paths, ["BP/a.json", "BP/new.json"]);
+        release.send(()).unwrap();
+    });
+    assert_eq!(first.unwrap().len(), 1);
+    let again = project.all().await;
+    assert_eq!(again.paths, ["BP/a.json", "BP/new.json"]);
+    assert_eq!(again.calls, 0);
+}
+
+#[tokio::test]
+async fn a_change_to_an_output_root_during_discovery_costs_one_more_walk() {
+    let mut project = Watched::new(&[("BP/a.json", "needle")]);
+    let sources = project.state.sources.clone();
+    *project.fs.during_read.lock().unwrap() = Some(Box::new(move || {
+        sources.watched_change(Utf8Path::new("target"));
+    }));
+    project.all().await;
+    assert!(project.all().await.calls > 0);
+    project.saw("target/out.json");
+    assert_eq!(project.all().await.calls, 0);
+}
+
+#[tokio::test]
+async fn changes_during_the_walk_are_not_lost() {
+    for lost in [false, true] {
+        let mut project = Watched::new(&[("BP/a.json", "needle")]);
+        let (fs, sources) = (project.fs.clone(), project.state.sources.clone());
+        *project.fs.during_read.lock().unwrap() = Some(Box::new(move || {
+            use futures_util::FutureExt;
+            let path = Utf8Path::new("BP/a.json");
+            let written = fs.inner.write(path, b"absent").now_or_never();
+            written.expect("memory is written at once").unwrap();
+            if lost {
+                sources.watched_loss();
+            } else {
+                sources.watched_change(path);
+            }
+        }));
+        assert_eq!(project.all().await.paths.len(), 1);
+        // A lost edit within one tick of the clock can't be found by itself.
+        if lost {
+            project.state.sources.invalidate(Utf8Path::new(""));
+        }
+        assert!(project.all().await.paths.is_empty());
+        assert_eq!(project.all().await.calls, 0);
+    }
+}
+
+#[tokio::test]
+async fn watched_searches_find_what_fresh_ones_do_after_random_changes() {
+    let mut project = Watched::new(WATCHED);
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut below = |end: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 20) as usize % end
+    };
+    let mut free = 0;
+    for step in 0..1500 {
+        for _ in 0..below(4) {
+            let folder = ["BP", "BP/sub", "RP", "target", "BP/sub/deep"][below(5)];
+            let path = format!("{folder}/{}.{}", below(6), ["json", "png"][below(2)]);
+            let inner = &project.fs.inner;
+            match below(12) {
+                0 => {
+                    let _ = inner.remove_dir_all(Utf8Path::new(folder)).await;
+                    project.saw(folder);
+                }
+                1 => {
+                    let ignored = ["", "RP\n", "*.json\n", "BP/sub\n"][below(4)];
+                    project.fs.put(".gitignore", ignored).await;
+                    project.saw(".gitignore");
+                }
+                2 => project.state.sources.watched_loss(),
+                3..6 => {
+                    let _ = inner.remove_file(Utf8Path::new(&path)).await;
+                    project.saw(&path);
+                }
+                6 => {
+                    // The build or an editor reads it before the search does.
+                    let sources = project.state.sources.clone();
+                    let _ = sources
+                        .read_shared(project.fs.as_ref(), Utf8Path::new(&path))
+                        .await;
+                }
+                _ => {
+                    let text = ["needle", "absent"][below(2)];
+                    project.fs.put(&path, text).await;
+                    project.saw(&path);
+                }
+            }
+        }
+        let include = ["**", "BP/**", "**/*.json"][below(3)];
+        let mut fresh = Watched::new(&[]);
+        fresh.fs = project.fs.clone();
+        fresh.state.fs = project.fs.clone();
+        let expected = fresh.find(include, vec![]).await.paths;
+        let found = project.find(include, vec![]).await;
+        assert_eq!(found.paths, expected, "step {step}, {include}");
+        free += usize::from(found.calls == 0);
+    }
+    assert!(free > 300, "{free}");
+}
+
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn a_real_watcher_keeps_searches_right() {
+    use std::time::{Duration, Instant};
+    let folder = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(folder.path()).unwrap();
+    std::fs::create_dir_all(root.join("BP")).unwrap();
+    std::fs::write(root.join("BP/a.json"), "needle").unwrap();
+    let sources = Arc::new(WorkspaceSources::default());
+    let watcher = crate::watch::ProjectWatcher::for_sources(root.clone(), &sources).unwrap();
+    let mut state = SearchState {
+        fs: Arc::new(salp_fs::NativeFs::new(root.to_str().unwrap())),
+        sources: sources.clone(),
+        revision: None,
+    };
+    async fn settles(state: &mut SearchState, expected: &[&str]) {
+        let start = Instant::now();
+        loop {
+            let cancel = SearchCancellation::default();
+            let found = state.find(request(0, vec![]), &cancel).await.unwrap();
+            let paths = found.iter().map(|found| found.path.as_str());
+            if paths.eq(expected.iter().copied()) {
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "{found:?}");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+    settles(&mut state, &["BP/a.json"]).await;
+    std::fs::write(root.join("BP/a.json"), "absent").unwrap();
+    settles(&mut state, &[]).await;
+    std::fs::create_dir_all(root.join("BP/x")).unwrap();
+    std::fs::write(root.join("BP/x/b.json"), "needle").unwrap();
+    settles(&mut state, &["BP/x/b.json"]).await;
+    std::fs::rename(root.join("BP/x"), root.join("BP/y")).unwrap();
+    settles(&mut state, &["BP/y/b.json"]).await;
+    std::fs::remove_dir_all(root.join("BP/y")).unwrap();
+    settles(&mut state, &[]).await;
+
+    // No event tells about files behind a link, so they are always looked at.
+    let outside = tempfile::tempdir().unwrap();
+    let target = outside.path().join("c.json");
+    std::fs::write(&target, "needle").unwrap();
+    std::os::unix::fs::symlink(&target, root.join("BP/c.json")).unwrap();
+    // Change a known file after each link operation. Wait for the search
+    // to see that later event before changing the unwatched target.
+    let marker = root.join("BP/a.json");
+    std::fs::write(&marker, "needle").unwrap();
+    settles(&mut state, &["BP/a.json", "BP/c.json"]).await;
+    std::fs::write(&target, "without it").unwrap();
+    let cancel = SearchCancellation::default();
+    let found = state.find(request(0, vec![]), &cancel).await.unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].path, "BP/a.json");
+
+    // Nor does one tell that the target of a broken link is there now.
+    std::fs::remove_file(root.join("BP/c.json")).unwrap();
+    std::fs::write(&marker, "absent").unwrap();
+    settles(&mut state, &[]).await;
+    let target = outside.path().join("later");
+    std::os::unix::fs::symlink(&target, root.join("BP/later")).unwrap();
+    std::fs::write(&marker, "needle").unwrap();
+    settles(&mut state, &["BP/a.json"]).await;
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("d.json"), "needle").unwrap();
+    let cancel = SearchCancellation::default();
+    let found = state.find(request(0, vec![]), &cancel).await.unwrap();
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[1].path, "BP/later/d.json");
+    drop(watcher);
 }

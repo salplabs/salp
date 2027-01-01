@@ -4,6 +4,8 @@ mod block_states;
 mod classification;
 use classification::ClassificationCandidates;
 pub use classification::FileClassification;
+#[cfg(any(test, feature = "compile"))]
+mod definitions;
 mod embedded_languages;
 pub(crate) mod known_members;
 #[cfg(any(test, feature = "compile"))]
@@ -15,17 +17,21 @@ pub(crate) mod sources;
 
 pub(crate) use embedded_languages::EmbeddedLanguageSet;
 pub use embedded_languages::{EmbeddedLanguages, EmbeddedRule};
+#[cfg(any(test, feature = "compile"))]
 mod graph_storage;
 mod index_graph;
+pub(crate) use index_graph::IndexGraphs;
 #[cfg(test)]
 mod index_graph_tests;
 mod indexing;
+#[cfg(any(test, feature = "compile"))]
 mod reference_graph;
 #[cfg(any(test, feature = "compile"))]
 mod schema_graph;
+#[cfg(any(test, feature = "compile"))]
 mod schema_reach;
-pub(crate) use schema_reach::SchemaReach;
 
+mod spelling;
 mod validation;
 mod validator;
 #[cfg(test)]
@@ -33,6 +39,8 @@ pub(crate) use validator::TestValidator;
 pub use validator::UNDECLARED_HELP;
 
 mod completion;
+mod menus;
+pub use menus::{schema_value_snippet, PropertyMatch, PropertyMatches};
 
 mod traversal;
 
@@ -41,14 +49,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// Each definition's compiled index graph by definition position, built by
-/// whichever caller asks first; `None` when its schema does not load.
-type IndexGraphs = Arc<OnceLock<Box<[OnceLock<Option<index_graph::IndexSchemaGraph>>]>>>;
-
 use crate::schema_ir::{self, bundle::SchemaBundle, Kind, Schema, SchemaArc};
 use crate::schema_keywords::{
     compare_versions, record_reads, recording_reads, ContextRead, DocumentVersion, OutsideNames,
-    REFERENCE_SET_KEYWORD,
+    ReferenceDescriptions, REFERENCE_SET_KEYWORD,
 };
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use salp_bedrock_data::BedrockDataHandle;
@@ -64,7 +68,6 @@ pub use salp_editor_types::{
 
 use salp_json::JsonPathSegment;
 
-const MAX_COMPLETION_VALUE_CACHE_ENTRIES: usize = 128;
 /// Shared projections and fragments outlive contexts; one component container
 /// alone resolves several hundred of them.
 const MAX_SHARED_FRAGMENT_CACHE_ENTRIES: usize = 8192;
@@ -97,10 +100,10 @@ fn consume_schema_property_traversal_budget(budget: &mut usize, depth: usize) ->
 pub struct BedrockSchemaDiagnostic {
     /// An error for a violation; a warning where checking stopped undecided.
     pub severity: salp_syntax::Severity,
-    pub code: String,
+    pub code: &'static str,
     pub instance_path: String,
     pub message: String,
-    pub help: String,
+    pub help: &'static str,
     /// Edits that resolve the finding, best first. Editors offer them as quick
     /// fixes (text) or buttons (visual editors).
     pub fixes: Vec<BedrockSchemaFix>,
@@ -336,18 +339,6 @@ struct Definition {
     pack_types: Vec<String>,
 }
 
-#[cfg(any(test, feature = "compile"))]
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct RawFeatureView {
-    category: String,
-    group: Option<String>,
-    label: String,
-    folder_label: String,
-    #[serde(default)]
-    show_file_name: bool,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileFeatureView {
     pub category: String,
@@ -355,20 +346,6 @@ pub struct FileFeatureView {
     pub label: String,
     pub folder_label: String,
     pub show_file_name: bool,
-}
-
-#[cfg(any(test, feature = "compile"))]
-impl FileFeatureView {
-    fn group_labels(&self) -> (&str, &str, bool) {
-        (&self.label, &self.folder_label, self.show_file_name)
-    }
-}
-
-#[cfg(any(test, feature = "compile"))]
-#[derive(Debug, Default, Deserialize)]
-struct RawDocumentation {
-    #[serde(default, rename = "baseUrl")]
-    base_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -462,21 +439,6 @@ pub(crate) struct PreparedDefinitions {
     feature_presentation: BTreeMap<String, FeaturePresentation>,
 }
 
-impl PreparedDefinitions {
-    /// Each definition's schema entry, `(id, document)`, for chunking.
-    #[cfg(any(test, feature = "compile"))]
-    pub(crate) fn schema_entries(&self) -> Vec<(String, String)> {
-        let mut entries: Vec<(String, String)> = Vec::new();
-        for definition in &self.definitions {
-            if !definition.schema.is_empty() && !entries.iter().any(|(id, _)| *id == definition.id)
-            {
-                entries.push((definition.id.clone(), definition.schema.clone()));
-            }
-        }
-        entries
-    }
-}
-
 #[derive(Serialize, Deserialize)]
 struct PreparedDefinition {
     #[cfg(any(test, feature = "compile"))]
@@ -492,79 +454,8 @@ struct PreparedDefinition {
     pack_types: Vec<String>,
 }
 
-#[cfg(any(test, feature = "compile"))]
-#[derive(Debug, Deserialize)]
-struct RawDefinition {
-    #[serde(default, rename = "numericKeyOrder")]
-    numeric_key_order: Vec<String>,
-    #[cfg(any(test, feature = "compile"))]
-    #[serde(default, rename = "molangContext")]
-    molang_context: Option<String>,
-    id: String,
-    #[serde(default)]
-    schema: Option<String>,
-    #[serde(default)]
-    detect: RawDetect,
-    #[serde(default, rename = "packSpiderSeed")]
-    pack_spider_seed: bool,
-    #[serde(default, rename = "packSpiderSeedPriority")]
-    pack_spider_seed_priority: Option<u32>,
-    #[serde(default, rename = "lightningCache")]
-    lightning_cache: Option<String>,
-    /// One file per pack that many features add records to.
-    #[serde(default)]
-    shared: bool,
-    #[serde(default)]
-    feature: FeatureMembership,
-    #[serde(default)]
-    duplicate: Option<FeatureDuplication>,
-    #[serde(rename = "featureView")]
-    feature_view: RawFeatureView,
-    #[serde(default)]
-    documentation: Option<RawDocumentation>,
-}
-
-#[cfg(any(test, feature = "compile"))]
-#[derive(Debug, Default, Deserialize)]
-struct RawDetect {
-    #[serde(default)]
-    matcher: Matchers,
-    #[serde(default)]
-    scope: Matchers,
-    #[serde(default, rename = "fileExtensions")]
-    file_extensions: Vec<String>,
-    #[serde(default, rename = "fileContent")]
-    file_content: Vec<String>,
-    /// A matching folder may hold other JSON. Require one of these paths in nonempty documents.
-    #[serde(default, rename = "pathContent")]
-    path_content: Vec<String>,
-    #[serde(default, rename = "packType")]
-    pack_type: Matchers,
-}
-
-#[cfg(any(test, feature = "compile"))]
-#[derive(Debug, Default, Deserialize)]
-#[serde(untagged)]
-enum Matchers {
-    One(String),
-    Many(Vec<String>),
-    #[default]
-    None,
-}
-
-#[cfg(any(test, feature = "compile"))]
-impl Matchers {
-    fn into_vec(self) -> Vec<String> {
-        match self {
-            Self::One(value) => vec![value],
-            Self::Many(values) => values,
-            Self::None => Vec::new(),
-        }
-    }
-}
-
-/// Reference-set values with their `"Label - path"` descriptions.
-pub(crate) type DescribedValueSet = (Arc<Vec<String>>, Arc<BTreeMap<String, String>>);
+/// Reference-set values with their `"Label · path"` descriptions.
+pub(crate) type DescribedValueSet = (crate::Names, ReferenceDescriptions);
 
 /// Bundled schemas are sizeable, so keep their JSON text indexed separately
 /// from the parsed documents.  A CLI lint normally touches only a handful of
@@ -716,47 +607,6 @@ struct Shared<T> {
     value: T,
 }
 
-/// A shallow property record and the context answers it read.
-type ShallowProperty = Shared<Arc<BedrockSchemaProperty>>;
-
-/// A shallow property record of the [`is_shared_property_node`] at `at` in a
-/// bundled chunk.
-#[derive(Debug)]
-struct ShallowSlot {
-    chunk: usize,
-    at: u32,
-    /// Whether `record` holds full editor-model metadata rather than the
-    /// completion-only subset.
-    full: bool,
-    record: ShallowProperty,
-}
-
-/// Bounds [`EmbeddedSchemas::shallow_properties`]; it starts over when full.
-const MAX_SHALLOW_PROPERTIES: usize = 8192;
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct CompletionValueCacheKey {
-    context_hash: u64,
-    schema_path: String,
-    schema_hash: u64,
-}
-
-#[derive(Debug, Clone)]
-struct CompletionValueSet {
-    values: Arc<Vec<String>>,
-    /// `"Label - path"` per set member when lightning provenance is available.
-    descriptions: Arc<BTreeMap<String, String>>,
-}
-
-#[derive(Debug, Clone)]
-struct CompletionValueMetadata {
-    options: Arc<CompletionValueOptions>,
-    /// Shared sorted project reference sets, ranked in place.
-    sets: Vec<CompletionValueSet>,
-    property_description: Option<String>,
-    types: Vec<String>,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SchemaMetadataRequest {
     title: bool,
@@ -870,34 +720,49 @@ enum SchemaMetadataField<'a> {
     SortText(&'a str),
 }
 
-trait SchemaMetadataSink {
+/// Receives what [`BedrockCatalog::collect_schema_metadata`] finds. Nodes live
+/// as long as the catalog and the schema walked, so a sink can keep them.
+trait SchemaMetadataSink<'s> {
     fn request(&self) -> SchemaMetadataRequest;
-    fn record_field(&mut self, field: SchemaMetadataField<'_>);
+
+    /// Whether to read `schema`, of the document at `schema_path`. Sinks for
+    /// which a repeated node adds nothing skip it.
+    fn enter(&mut self, schema_path: &str, schema: Schema<'s>) -> bool {
+        let _ = (schema_path, schema);
+        true
+    }
+
+    fn record_field(&mut self, field: SchemaMetadataField<'s>);
+
+    /// Whether `schema` asks not to be offered. The compiler of menus also
+    /// asks what follows when a project lacks its requirements.
+    fn hides(&mut self, schema_path: &str, schema: Schema<'s>) -> bool {
+        let _ = schema_path;
+        schema.get("doNotSuggest").and_then(Schema::as_bool) == Some(true)
+    }
+
+    /// Whether to read what a schema refers to in `document`.
+    fn follows(&mut self, document: &str) -> bool {
+        let _ = document;
+        true
+    }
+
     /// An allowed value, read where it is stored; sinks copy what they keep.
-    fn record_value(
-        &mut self,
-        value: MetadataValue<'_>,
-        description: Option<MetadataValue<'_>>,
-        is_const: bool,
-    );
-    /// A project reference set allowed here. Sinks that keep their own value
-    /// list receive each member as a plain value, using `descriptions` when
-    /// lightning provenance is available (`Item - BP/items/new.json`).
-    fn record_value_set(
-        &mut self,
-        values: &Arc<Vec<String>>,
-        descriptions: &Arc<BTreeMap<String, String>>,
-    ) {
-        for value in values.iter() {
-            self.record_value(
-                MetadataValue::Text(value),
-                descriptions
-                    .get(value)
-                    .map(|description| MetadataValue::Text(description)),
-                false,
-            );
+    fn record_value(&mut self, value: Schema<'s>, description: Option<Schema<'s>>);
+
+    /// The values of an `enum`, one by one unless the sink reads the array.
+    fn record_enum(&mut self, values: EnumValues<'s>) {
+        for (index, value) in values.values.iter().enumerate() {
+            self.record_value(value, values.description(index));
+            if !self.wants_values() {
+                break;
+            }
         }
     }
+
+    /// A project reference set allowed here, sorted and without repetition.
+    fn record_value_set(&mut self, values: crate::Names, descriptions: ReferenceDescriptions);
+
     fn is_complete(&self) -> bool {
         false
     }
@@ -930,28 +795,38 @@ struct SchemaMetadata {
     sort_text: Option<String>,
     value_options: Vec<BedrockSchemaValue>,
     value_index: ValueIndex,
-    value_descriptions: BTreeMap<String, String>,
     embedded_languages: Vec<BedrockEmbeddedLanguage>,
     constraints: BedrockSchemaConstraints,
     examples: Vec<Value>,
 }
 
 impl SchemaMetadata {
+    /// Keeps `value` once, with its first description.
+    fn add_value(&mut self, value: MetadataValue<'_>, description: Option<&str>) {
+        let hash = value.hash();
+        let options = &self.value_options;
+        let found = self
+            .value_index
+            .find(hash, |index| value.equals_value(&options[index].value));
+        if let Some(index) = found {
+            if self.value_options[index].description.is_none() {
+                self.value_options[index].description = description.map(str::to_owned);
+            }
+        } else {
+            self.value_index.insert(hash, self.value_options.len());
+            self.value_options.push(BedrockSchemaValue {
+                value: value.to_value(),
+                description: description.map(str::to_owned),
+            });
+        }
+    }
+
     fn into_property(self, name: &str) -> BedrockSchemaProperty {
-        let mut values = self
-            .value_options
-            .iter()
-            .filter_map(|option| option.value.as_str().map(str::to_owned))
-            .collect::<Vec<_>>();
-        values.sort();
-        values.dedup();
         BedrockSchemaProperty {
             name: name.to_owned(),
             title: self.title,
             description: self.description,
             markdown_description: self.markdown_description,
-            values,
-            value_descriptions: self.value_descriptions,
             value_options: self.value_options,
             types: self.types.into_iter().collect(),
             default: self.default,
@@ -972,12 +847,12 @@ impl SchemaMetadata {
     }
 }
 
-impl SchemaMetadataSink for SchemaMetadata {
+impl<'s> SchemaMetadataSink<'s> for SchemaMetadata {
     fn request(&self) -> SchemaMetadataRequest {
         SchemaMetadataRequest::full_property()
     }
 
-    fn record_field(&mut self, field: SchemaMetadataField<'_>) {
+    fn record_field(&mut self, field: SchemaMetadataField<'s>) {
         match field {
             SchemaMetadataField::Title(value) if self.title.is_none() => {
                 self.title = Some(value.to_owned());
@@ -1015,35 +890,17 @@ impl SchemaMetadataSink for SchemaMetadata {
         }
     }
 
-    fn record_value(
-        &mut self,
-        value: MetadataValue<'_>,
-        description: Option<MetadataValue<'_>>,
-        is_const: bool,
-    ) {
-        let description = description.and_then(MetadataValue::as_str);
-        let hash = value.hash();
-        let options = &self.value_options;
-        let found = self
-            .value_index
-            .find(hash, |index| value.equals_value(&options[index].value));
-        if let Some(index) = found {
-            if self.value_options[index].description.is_none() {
-                self.value_options[index].description = description.map(str::to_owned);
-            }
-        } else {
-            self.value_index.insert(hash, self.value_options.len());
-            self.value_options.push(BedrockSchemaValue {
-                value: value.to_value(),
-                description: description.map(str::to_owned),
-            });
-        }
-        if is_const {
-            if let (Some(value), Some(description)) = (value.as_str(), description) {
-                self.value_descriptions
-                    .entry(value.to_owned())
-                    .or_insert_with(|| description.to_owned());
-            }
+    fn record_value(&mut self, value: Schema<'s>, description: Option<Schema<'s>>) {
+        self.add_value(
+            MetadataValue::Node(value),
+            description.and_then(Schema::as_str),
+        );
+    }
+
+    fn record_value_set(&mut self, values: crate::Names, descriptions: ReferenceDescriptions) {
+        for value in values.iter() {
+            let description = descriptions.get(value);
+            self.add_value(MetadataValue::Text(value), description.as_deref());
         }
     }
 }
@@ -1065,36 +922,7 @@ struct CompletionPropertyMetadata {
     sort_text: Option<String>,
 }
 
-impl CompletionPropertyMetadata {
-    fn into_property(self, name: &str) -> BedrockSchemaProperty {
-        BedrockSchemaProperty {
-            name: name.to_owned(),
-            title: self.title,
-            description: self.description,
-            markdown_description: self.markdown_description,
-            values: Vec::new(),
-            value_descriptions: BTreeMap::new(),
-            value_options: self.first_value_option.into_iter().collect(),
-            types: self.types.into_iter().collect(),
-            default: self.default,
-            default_snippets: self.first_default_snippet.into_iter().collect(),
-            deprecated: self.deprecated,
-            do_not_suggest: self.do_not_suggest,
-            read_only: false,
-            required: false,
-            sort_text: self.sort_text,
-            properties: Vec::new(),
-            items: None,
-            dynamic: None,
-            embedded_languages: Vec::new(),
-            reference: None,
-            constraints: BedrockSchemaConstraints::default(),
-            examples: Vec::new(),
-        }
-    }
-}
-
-impl SchemaMetadataSink for CompletionPropertyMetadata {
+impl<'s> SchemaMetadataSink<'s> for CompletionPropertyMetadata {
     fn request(&self) -> SchemaMetadataRequest {
         SchemaMetadataRequest::completion_property()
     }
@@ -1108,7 +936,7 @@ impl SchemaMetadataSink for CompletionPropertyMetadata {
         false
     }
 
-    fn record_field(&mut self, field: SchemaMetadataField<'_>) {
+    fn record_field(&mut self, field: SchemaMetadataField<'s>) {
         match field {
             SchemaMetadataField::Title(value) if self.title.is_none() => {
                 self.title = Some(value.to_owned());
@@ -1139,34 +967,23 @@ impl SchemaMetadataSink for CompletionPropertyMetadata {
         }
     }
 
-    fn record_value(
-        &mut self,
-        value: MetadataValue<'_>,
-        description: Option<MetadataValue<'_>>,
-        _is_const: bool,
-    ) {
+    fn record_value(&mut self, value: Schema<'s>, description: Option<Schema<'s>>) {
         if self.first_value_option.is_some() {
             return;
         }
         self.first_value_option = Some(BedrockSchemaValue {
             value: value.to_value(),
-            description: description
-                .and_then(MetadataValue::as_str)
-                .map(str::to_owned),
+            description: description.and_then(Schema::as_str).map(str::to_owned),
         });
     }
 
-    fn record_value_set(
-        &mut self,
-        values: &Arc<Vec<String>>,
-        _descriptions: &Arc<BTreeMap<String, String>>,
-    ) {
+    fn record_value_set(&mut self, values: crate::Names, _descriptions: ReferenceDescriptions) {
         if self.first_value_option.is_some() {
             return;
         }
-        if let Some(value) = values.first() {
+        if let Some(value) = values.get(0) {
             self.first_value_option = Some(BedrockSchemaValue {
-                value: Value::String(value.clone()),
+                value: Value::String(value.to_owned()),
                 description: None,
             });
         }
@@ -1174,31 +991,39 @@ impl SchemaMetadataSink for CompletionPropertyMetadata {
 }
 
 mod metadata_values;
-use metadata_values::{
-    CandidateValueRef, CompletionValueOptions, CompletionValueOptionsBuilder, MetadataValue,
-    ValueIndex,
-};
+use metadata_values::{EnumValues, MetadataValue, ValueIndex};
 mod model_projection;
 mod reference_places;
 mod schema_shape;
+mod value_menu;
 pub use model_projection::BedrockPropertyProjection;
+pub use value_menu::{ValuePage, MENU_PAGE};
+
+/// Whether the caller no longer wants the answer. Once true it stays true: a
+/// walk that sees it ends early, and its caller discards what it found.
+pub type Stopped<'a> = &'a dyn Fn() -> bool;
 
 trait RootPropertySink<'s> {
-    fn checkpoint(&self) {}
-
-    /// Whether the sink sorts what it receives, and so wants each object's
-    /// properties in key order: sorted runs to merge. Others receive them
-    /// in authored order, which limits that truncate keep.
-    fn sorts_by_name(&self) -> bool {
+    fn stopped(&self) -> bool {
         false
     }
+
+    /// Takes over the object at the end of the path: a sink that knows its
+    /// menu needs no walk below it.
+    fn takes(&mut self, schema: Schema<'s>, schema_path: &'s str) -> bool {
+        let _ = (schema, schema_path);
+        false
+    }
+
+    /// The walk met `propertyNames`, or ended before it could tell.
+    fn may_list_names(&mut self) {}
 
     fn add(
         &mut self,
         catalog: &BedrockCatalog,
         name: &'s str,
         schema: Schema<'s>,
-        schema_path: &str,
+        schema_path: &'s str,
         required: bool,
         recursive: bool,
     );
@@ -1210,7 +1035,7 @@ impl<'s> RootPropertySink<'s> for BTreeMap<String, BedrockSchemaProperty> {
         catalog: &BedrockCatalog,
         name: &'s str,
         schema: Schema<'s>,
-        schema_path: &str,
+        schema_path: &'s str,
         required: bool,
         recursive: bool,
     ) {
@@ -1228,223 +1053,6 @@ impl<'s> RootPropertySink<'s> for BTreeMap<String, BedrockSchemaProperty> {
     }
 }
 
-/// Shared property records, for [`BedrockResolvedSchema::properties_shared`].
-/// The walk only notes where each property's schema is; once it ends, the
-/// notes are sorted by name and a name that several branches list keeps its
-/// first schema, so only one record is ever built per name.
-pub(crate) struct SharedProperties<'s> {
-    found: Vec<FoundProperty<'s>>,
-    /// The schema paths the notes name, each once in a row.
-    paths: Vec<String>,
-    /// Whether records describe their shape recursively.
-    recursive: bool,
-}
-
-struct FoundProperty<'s> {
-    name: &'s str,
-    schema: Schema<'s>,
-    path: u32,
-    required: bool,
-}
-
-impl SharedProperties<'_> {
-    pub(crate) fn new(recursive: bool) -> Self {
-        Self {
-            found: Vec::new(),
-            paths: Vec::new(),
-            recursive,
-        }
-    }
-
-    pub(crate) fn into_sorted(self, catalog: &BedrockCatalog) -> Vec<Arc<BedrockSchemaProperty>> {
-        self.into_sorted_filtered(catalog, true, |_| true)
-    }
-
-    pub(crate) fn into_sorted_completion(
-        self,
-        catalog: &BedrockCatalog,
-        keep_name: impl FnMut(&str) -> bool,
-    ) -> Vec<Arc<BedrockSchemaProperty>> {
-        self.into_sorted_filtered(catalog, false, keep_name)
-    }
-
-    fn into_sorted_filtered(
-        mut self,
-        catalog: &BedrockCatalog,
-        full: bool,
-        mut keep_name: impl FnMut(&str) -> bool,
-    ) -> Vec<Arc<BedrockSchemaProperty>> {
-        // Filtering before sorting skips non-matching names before touching
-        // schema metadata or the shared shallow-property table.
-        self.found.retain(|found| keep_name(found.name));
-        // Each object's properties arrive in key order, so this merges a
-        // few sorted runs. Stable, so the first schema of a repeated name
-        // stays in front.
-        self.found.sort_by(|left, right| left.name.cmp(right.name));
-        self.found.dedup_by(|later, first| {
-            // A later branch can only make the property required.
-            first.required |= later.required && later.name == first.name;
-            later.name == first.name
-        });
-        if self.found.is_empty() {
-            return Vec::new();
-        }
-        if self.recursive
-            || !catalog.schemas.overrides.is_empty()
-            || catalog.schemas.context.place.is_some()
-        {
-            return self
-                .found
-                .iter()
-                .map(|found| {
-                    let path = &self.paths[found.path as usize];
-                    let property = catalog.schema_property_arc_with_shape_mode(
-                        found.name,
-                        found.schema,
-                        path,
-                        self.recursive,
-                        full,
-                    );
-                    if full && found.required && !property.required {
-                        let mut owned = (*property).clone();
-                        owned.required = true;
-                        Arc::new(owned)
-                    } else {
-                        property
-                    }
-                })
-                .collect();
-        }
-        // Batch lookups under one lock instead of locking the shallow table
-        // once per property across hundreds of components.
-        let mut results: Vec<Option<Arc<BedrockSchemaProperty>>> = vec![None; self.found.len()];
-        let mut misses = Vec::new();
-        {
-            let table = catalog.schemas.shallow_properties.lock().unwrap();
-            for (index, found) in self.found.iter().enumerate() {
-                let (chunk, at) = found.schema.position();
-                if chunk.is_bundled() {
-                    let key = (chunk as *const schema_ir::Chunk as usize, at);
-                    let hit = shallow_slots(&table, key).find(|slot| {
-                        (!full || slot.full)
-                            && slot.record.value.name == found.name
-                            && catalog.schemas.answers_alike(&slot.record)
-                    });
-                    if let Some(slot) = hit {
-                        record_reads(&slot.record.reads);
-                        let property = Arc::clone(&slot.record.value);
-                        results[index] = Some(if full && found.required && !property.required {
-                            let mut owned = (*property).clone();
-                            owned.required = true;
-                            Arc::new(owned)
-                        } else {
-                            property
-                        });
-                        continue;
-                    }
-                }
-                misses.push(index);
-            }
-        }
-        if !misses.is_empty() {
-            let mut inserts: Vec<ShallowSlot> = Vec::new();
-            for index in misses {
-                let found = &self.found[index];
-                let path = &self.paths[found.path as usize];
-                let (chunk, at) = found.schema.position();
-                let node = chunk
-                    .is_bundled()
-                    .then_some((chunk as *const schema_ir::Chunk as usize, at))
-                    .filter(|_| is_shared_property_node(found.schema));
-                let (property, reads) = recording_reads(|| {
-                    catalog.compute_shallow_property_arc(found.name, found.schema, path, full)
-                });
-                if let Some((chunk, at)) = node {
-                    inserts.push(ShallowSlot {
-                        chunk,
-                        at,
-                        full,
-                        record: Shared {
-                            base: catalog.schemas.base,
-                            reads: reads.into(),
-                            value: Arc::clone(&property),
-                        },
-                    });
-                }
-                results[index] = Some(if full && found.required && !property.required {
-                    let mut owned = (*property).clone();
-                    owned.required = true;
-                    Arc::new(owned)
-                } else {
-                    property
-                });
-            }
-            if !inserts.is_empty() {
-                let mut table = catalog.schemas.shallow_properties.lock().unwrap();
-                if table.len() + inserts.len() >= MAX_SHALLOW_PROPERTIES {
-                    table.clear();
-                }
-                let sorted_len = table.len();
-                let counts = |slot: &ShallowSlot| catalog.schemas.answers_alike(&slot.record);
-                for slot in inserts {
-                    let key = (slot.chunk, slot.at);
-                    let sorted = &table[..sorted_len];
-                    let start =
-                        sorted.partition_point(|existing| (existing.chunk, existing.at) < key);
-                    let end = start + shallow_slots(&sorted[start..], key).count();
-                    match (start..end)
-                        .find(|&at| table[at].record.value.name == slot.record.value.name)
-                    {
-                        Some(at) => {
-                            if slot.full || !table[at].full || !counts(&table[at]) {
-                                table[at].full = slot.full;
-                                table[at].record = slot.record;
-                            }
-                        }
-                        None => {
-                            table.push(slot);
-                        }
-                    }
-                }
-                if table.len() > sorted_len {
-                    table.sort_by_key(|slot| (slot.chunk, slot.at));
-                }
-            }
-        }
-        results
-            .into_iter()
-            .map(|property| property.expect("every property resolved"))
-            .collect()
-    }
-}
-
-impl<'s> RootPropertySink<'s> for SharedProperties<'s> {
-    fn sorts_by_name(&self) -> bool {
-        true
-    }
-
-    fn add(
-        &mut self,
-        _catalog: &BedrockCatalog,
-        name: &'s str,
-        schema: Schema<'s>,
-        schema_path: &str,
-        required: bool,
-        _recursive: bool,
-    ) {
-        // An object's properties arrive together, under one path.
-        if self.paths.last().is_none_or(|last| last != schema_path) {
-            self.paths.push(schema_path.to_owned());
-        }
-        self.found.push(FoundProperty {
-            name,
-            schema,
-            path: (self.paths.len() - 1) as u32,
-            required,
-        });
-    }
-}
-
 /// One property of a [`BTreeMap<String, BedrockSchemaProperty>`] sink: the
 /// same record, without materializing the others.
 struct NamedPropertySink<'a> {
@@ -1458,7 +1066,7 @@ impl<'s> RootPropertySink<'s> for NamedPropertySink<'_> {
         catalog: &BedrockCatalog,
         name: &'s str,
         schema: Schema<'s>,
-        schema_path: &str,
+        schema_path: &'s str,
         required: bool,
         recursive: bool,
     ) {
@@ -1477,37 +1085,6 @@ impl<'s> RootPropertySink<'s> for NamedPropertySink<'_> {
     }
 }
 
-#[derive(Debug)]
-struct TargetPropertySchemaSink<'a, 's> {
-    target: &'a str,
-    schemas: Vec<(String, Schema<'s>)>,
-}
-
-impl<'a> TargetPropertySchemaSink<'a, '_> {
-    fn new(target: &'a str) -> Self {
-        Self {
-            target,
-            schemas: Vec::new(),
-        }
-    }
-}
-
-impl<'a, 's> RootPropertySink<'s> for TargetPropertySchemaSink<'a, 's> {
-    fn add(
-        &mut self,
-        _catalog: &BedrockCatalog,
-        name: &'s str,
-        schema: Schema<'s>,
-        schema_path: &str,
-        _required: bool,
-        _recursive: bool,
-    ) {
-        if name == self.target {
-            self.schemas.push((schema_path.to_owned(), schema));
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 struct EmbeddedSchemas {
     /// The bundled documents, compiled; read through [`Self::bundle`].
@@ -1515,7 +1092,6 @@ struct EmbeddedSchemas {
     /// Chunks handed out by this instance, kept so borrowed nodes outlive
     /// cache evictions for as long as the instance does.
     kept: Arc<Kept>,
-    completion_values: Arc<Mutex<HashMap<CompletionValueCacheKey, Arc<CompletionValueMetadata>>>>,
     context: Arc<crate::BedrockSchemaContext>,
     /// `context.projection_base()`, taken once per context.
     base: crate::schema_keywords::ProjectionBase,
@@ -1523,23 +1099,9 @@ struct EmbeddedSchemas {
     /// Projections by (document, validation), shared by every catalog
     /// instance so they outlive context changes such as an edit.
     shared: SharedCache<(usize, bool), SchemaArc>,
-    /// Compiled `x-salp-index` schema graphs, one slot per definition. They
-    /// read projected fragments, so only catalogs sharing a context share
-    /// them. Each slot compiles once: concurrent first uses wait for it
-    /// instead of compiling the same graph again.
-    index_graphs: IndexGraphs,
-    /// Which documents reach a declaration, for these sources and overrides.
     /// A test catalog's own reach over its overrides.
     #[cfg(test)]
     reach: Arc<OnceLock<schema_reach::SchemaReach>>,
-    /// Shallow editor properties of bare references and format-bounded
-    /// members in bundled chunks, sorted by (chunk, node position); a node may
-    /// hold several names. Bundled references are absolute, so the node names
-    /// its target, and a
-    /// bundled chunk's address is stable for the process. Shared by every
-    /// catalog instance, so warm lists such as entity `components` return
-    /// hundreds of records without building them.
-    shallow_properties: Arc<Mutex<Vec<ShallowSlot>>>,
     /// Validators by (schema selection, `format_version`). Every edit starts
     /// a new context, so validators and the references they resolved outlive
     /// contexts like projections.
@@ -1588,15 +1150,12 @@ impl EmbeddedSchemas {
         Ok(Self {
             bundle: crate::compiled::schema_bundle()?,
             kept: Default::default(),
-            completion_values: Arc::new(Mutex::new(HashMap::new())),
             context: Arc::new(crate::BedrockSchemaContext::default()),
             base: crate::BedrockSchemaContext::default().projection_base(),
             projected: Default::default(),
             shared: Default::default(),
-            index_graphs: Default::default(),
             #[cfg(test)]
             reach: Default::default(),
-            shallow_properties: Default::default(),
             shared_validators: Default::default(),
             overrides: Default::default(),
         })
@@ -1615,15 +1174,12 @@ impl EmbeddedSchemas {
         Self {
             bundle: self.bundle,
             kept: Default::default(),
-            completion_values: Arc::new(Mutex::new(HashMap::new())),
             context: Arc::new(crate::BedrockSchemaContext::default()),
             base: crate::BedrockSchemaContext::default().projection_base(),
             projected: Default::default(),
             shared: Default::default(),
-            index_graphs: Default::default(),
             #[cfg(test)]
             reach: Default::default(),
-            shallow_properties: Default::default(),
             shared_validators: Default::default(),
             overrides: Arc::new(overrides),
         }
@@ -1633,12 +1189,10 @@ impl EmbeddedSchemas {
         Self {
             bundle: self.bundle,
             kept: Default::default(),
-            completion_values: Arc::clone(&self.completion_values),
             base: context.projection_base(),
             context,
             projected: Default::default(),
             shared: Arc::clone(&self.shared),
-            index_graphs: Default::default(),
             // This context drops overrides, which the answers count.
             #[cfg(test)]
             reach: if self.overrides.is_empty() {
@@ -1646,7 +1200,6 @@ impl EmbeddedSchemas {
             } else {
                 Default::default()
             },
-            shallow_properties: Arc::clone(&self.shallow_properties),
             shared_validators: Arc::clone(&self.shared_validators),
             overrides: Default::default(),
         }
@@ -1657,15 +1210,12 @@ impl EmbeddedSchemas {
         Self {
             bundle: self.bundle,
             kept: Default::default(),
-            completion_values: Arc::new(Mutex::new(HashMap::new())),
             context: Arc::clone(&self.context),
             base: self.base,
             projected: Default::default(),
             shared: Arc::clone(&self.shared),
-            index_graphs: Arc::clone(&self.index_graphs),
             #[cfg(test)]
             reach: Arc::clone(&self.reach),
-            shallow_properties: Arc::clone(&self.shallow_properties),
             shared_validators: Arc::clone(&self.shared_validators),
             overrides: Arc::clone(&self.overrides),
         }
@@ -1793,12 +1343,14 @@ impl EmbeddedSchemas {
 
     /// Which documents reach a declaration: the bundle's, or a test
     /// catalog's over its overrides.
+    #[cfg(any(test, feature = "compile"))]
+    #[inline]
     fn reach(&self) -> &schema_reach::SchemaReach {
         #[cfg(test)]
         if !self.overrides.is_empty() {
             return self.reach.get_or_init(|| self.build_reach());
         }
-        &crate::compiled::inventory().reach
+        sources::reach()
     }
 
     #[cfg(test)]
@@ -1880,6 +1432,13 @@ impl EmbeddedSchemas {
         self.form_arc_keyed(key, validation).map(|(_, form)| form)
     }
 
+    /// The bundle's `chunk`, if its menus hold here: an override may replace
+    /// what they were compiled from.
+    fn menu_chunk(&self, chunk: &schema_ir::Chunk) -> Option<&'static schema_ir::Chunk> {
+        let chunk = self.bundle.same_chunk(chunk)?;
+        self.overrides.is_empty().then_some(chunk)
+    }
+
     /// [`Self::form_arc`] with the document's stored key, from one lookup.
     fn form_arc_keyed(
         &self,
@@ -1911,7 +1470,6 @@ impl EmbeddedSchemas {
         // Shared caches would answer without projecting anything.
         Self {
             shared: Default::default(),
-            shallow_properties: Default::default(),
             shared_validators: Default::default(),
             ..self.with_fresh_context_caches()
         }
@@ -1952,8 +1510,6 @@ pub struct BedrockCatalog {
     /// A test catalog's embedded languages, compiled over its overrides.
     #[cfg(test)]
     embedded_overrides: Arc<Mutex<HashMap<String, EmbeddedLanguages>>>,
-    #[cfg(any(test, feature = "compile"))]
-    embedded_reachable: Arc<Mutex<HashMap<String, Arc<EmbeddedReachableSchemas>>>>,
 }
 
 impl Clone for BedrockCatalog {
@@ -1968,8 +1524,6 @@ impl Clone for BedrockCatalog {
             validators: Arc::clone(&self.validators),
             #[cfg(test)]
             embedded_overrides: Arc::clone(&self.embedded_overrides),
-            #[cfg(any(test, feature = "compile"))]
-            embedded_reachable: Arc::clone(&self.embedded_reachable),
         }
     }
 }
@@ -2103,8 +1657,6 @@ impl BedrockResolvedSchema<'_> {
     ) -> BedrockResolvedSchema<'_> {
         let place = crate::schema_keywords::Place::of(path, instance);
         let mut catalog = self.catalog.clone().into_owned();
-        // What this place narrows is of no use to another.
-        catalog.schemas.completion_values = Default::default();
         catalog.schemas.context = Arc::new(catalog.schemas.context.at(place));
         BedrockResolvedSchema {
             catalog: Cow::Owned(catalog),
@@ -2252,14 +1804,8 @@ impl BedrockCatalog {
             feature_presentation: Arc::clone(&self.feature_presentation),
             schemas: self.schemas.with_fresh_context_caches(),
             validators: Arc::new(Mutex::new(ValidatorCache::default())),
-            #[cfg(any(test, feature = "compile"))]
-            // These caches depend only on immutable bundled schemas. Sharing
-            // them avoids repeating the large entity-schema walk for every
-            // language-server/session instance.
             #[cfg(test)]
             embedded_overrides: Arc::clone(&self.embedded_overrides),
-            #[cfg(any(test, feature = "compile"))]
-            embedded_reachable: Arc::clone(&self.embedded_reachable),
         }
     }
 
@@ -2280,6 +1826,13 @@ impl BedrockCatalog {
             .unwrap_or(kind)
     }
 
+    /// The category a file-definition kind is listed under, when authored.
+    pub fn feature_category(&self, kind: &str) -> Option<&str> {
+        self.feature_presentation
+            .get(kind)
+            .map(|presentation| presentation.view.category.as_str())
+    }
+
     pub fn file_feature_views(&self) -> impl Iterator<Item = (&str, &FileFeatureView)> {
         self.feature_presentation
             .iter()
@@ -2296,189 +1849,6 @@ impl BedrockCatalog {
     /// Title/description text for a lightning-backed reference target.
     pub fn reference_source_label(&self, kind: &str, path: &str) -> String {
         crate::schema_keywords::format_reference_source(self.feature_label(kind), path)
-    }
-
-    #[cfg(any(test, feature = "compile"))]
-    pub(crate) fn prepare_definitions() -> Result<PreparedDefinitions, BedrockSchemaError> {
-        let mut numeric_key_order = Vec::new();
-        let definition_files = BedrockDataHandle::current()?.folder_files("fileDefinition/")?;
-        let mut definitions = Vec::new();
-        let mut file_type_meta = BTreeMap::new();
-        let mut feature_presentation: BTreeMap<String, FeaturePresentation> = BTreeMap::new();
-        let mut group_labels = BTreeMap::from([
-            (
-                "file".to_owned(),
-                ("File".to_owned(), "Files".to_owned(), true),
-            ),
-            (
-                "imported".to_owned(),
-                ("Imported".to_owned(), "Imported Files".to_owned(), true),
-            ),
-        ]);
-        for file in &definition_files {
-            let text = std::str::from_utf8(file.contents()).map_err(|error| {
-                BedrockSchemaError::Data(format!("{}: {error}", file.path().display()))
-            })?;
-            let raw: RawDefinition = salp_json::from_str(text).map_err(|error| {
-                BedrockSchemaError::Data(format!("{}: {error}", file.path().display()))
-            })?;
-            numeric_key_order.extend(raw.numeric_key_order);
-            if raw.lightning_cache.is_some()
-                || raw.feature != FeatureMembership::default()
-                || raw.shared
-                || raw.duplicate.is_some()
-            {
-                file_type_meta.insert(
-                    raw.id.clone(),
-                    FileTypeMeta {
-                        pack_spider_seed: raw.pack_spider_seed,
-                        pack_spider_seed_priority: raw.pack_spider_seed_priority,
-                        lightning_cache: raw.lightning_cache.clone(),
-                        shared: raw.shared,
-                        feature: raw.feature.clone(),
-                        duplicate: raw.duplicate.clone(),
-                    },
-                );
-            }
-            let view = FileFeatureView {
-                category: raw.feature_view.category,
-                group: raw.feature_view.group.unwrap_or_else(|| raw.id.clone()),
-                label: raw.feature_view.label,
-                folder_label: raw.feature_view.folder_label,
-                show_file_name: raw.feature_view.show_file_name,
-            };
-            for (field, value) in [
-                ("id", raw.id.as_str()),
-                ("featureView.category", &view.category),
-                ("featureView.group", &view.group),
-                ("featureView.label", &view.label),
-                ("featureView.folderLabel", &view.folder_label),
-            ] {
-                if value.trim().is_empty() || value.trim() != value {
-                    return Err(BedrockSchemaError::Data(format!(
-                        "{}: {field} needs a nonempty string without surrounding whitespace",
-                        file.path().display()
-                    )));
-                }
-            }
-            if feature_presentation
-                .get(&raw.id)
-                .is_some_and(|previous| previous.view != view)
-            {
-                return Err(BedrockSchemaError::Data(format!(
-                    "{}: duplicate classifier aliases declare conflicting featureView metadata",
-                    raw.id
-                )));
-            }
-            let (label, folder, show_file_name) = view.group_labels();
-            if let Some((previous_label, previous_folder, previous_show_file_name)) =
-                group_labels.get(&view.group)
-            {
-                if (
-                    previous_label.as_str(),
-                    previous_folder.as_str(),
-                    *previous_show_file_name,
-                ) != (label, folder, show_file_name)
-                {
-                    return Err(BedrockSchemaError::Data(format!(
-                        "{}: conflicting presentation for shared group {}",
-                        raw.id, view.group
-                    )));
-                }
-            } else {
-                group_labels.insert(
-                    view.group.clone(),
-                    (label.to_owned(), folder.to_owned(), show_file_name),
-                );
-            }
-            let docs_url = raw
-                .documentation
-                .and_then(|docs| docs.base_url)
-                .filter(|url| !url.is_empty());
-            feature_presentation.insert(raw.id.clone(), FeaturePresentation { view, docs_url });
-            let key = |member: &str, url: Option<String>| match url {
-                Some(url) => match url.strip_prefix(BUNDLED_SCHEMA_URL) {
-                    Some(key) => Ok(Some(key.to_owned())),
-                    None => Err(BedrockSchemaError::Data(format!(
-                        "{}: `{member}` must start with {BUNDLED_SCHEMA_URL}",
-                        file.path().display()
-                    ))),
-                },
-                None => Ok(None),
-            };
-            // Schema-less definitions such as texture and sound still
-            // belong to the classifier even though they cannot validate.
-            let schema = key("schema", raw.schema)?.unwrap_or_default();
-            let molang_context = key("molangContext", raw.molang_context)?;
-            let matchers = raw.detect.matcher.into_vec();
-            let matchers = if matchers.is_empty() {
-                vec![format!(
-                    "**/{}",
-                    file.path().file_name().unwrap().to_string_lossy()
-                )]
-            } else {
-                matchers
-            };
-            let mut positive = Vec::new();
-            let mut negative = Vec::new();
-            for matcher in matchers {
-                if let Some(negated) = matcher.strip_prefix('!') {
-                    if negated.is_empty() {
-                        return Err(BedrockSchemaError::Data(format!(
-                            "{}: empty negated matcher",
-                            raw.id
-                        )));
-                    }
-                    negative.push(negated.to_owned());
-                } else {
-                    positive.push(matcher);
-                }
-            }
-            if positive.is_empty() {
-                return Err(BedrockSchemaError::Data(format!(
-                    "{}: matcher list has no positive glob",
-                    raw.id
-                )));
-            }
-            let pack_types = raw.detect.pack_type.into_vec();
-            let scope_prefixes = scope_needles(&pack_types, &raw.detect.scope.into_vec());
-            // Validate authored globs when compiling source definitions even
-            // when runtime classification uses `scope_prefixes` instead.
-            let _ = build_glob_set(&positive)?;
-            definitions.push(PreparedDefinition {
-                molang_context,
-                id: raw.id,
-                schema,
-                positive,
-                negative,
-                scope_prefixes,
-                extensions: raw.detect.file_extensions,
-                content_paths: raw.detect.file_content,
-                path_content: raw.detect.path_content,
-                pack_types,
-            });
-        }
-        // Without project pack-type context, `manifest.json` is the ordinary
-        // Bedrock pack manifest. Prefer it over editor/client manifests that
-        // share the same file name.
-        definitions.sort_by(|a, b| (a.id != "manifest", &a.id).cmp(&(b.id != "manifest", &b.id)));
-        Ok(PreparedDefinitions {
-            numeric_key_order,
-            definitions,
-            file_type_meta,
-            feature_presentation,
-        })
-    }
-
-    #[cfg(any(test, feature = "compile"))]
-    pub(crate) fn seed_prepared_definitions(
-        inputs: PreparedDefinitions,
-    ) -> Result<Self, BedrockSchemaError> {
-        BUNDLED
-            .get_or_init(|| Self::from_prepared_definitions(inputs))
-            .as_ref()
-            .map(Self::fresh)
-            .map_err(Clone::clone)
     }
 
     /// A catalog of its own, not shared with [`Self::bundled`], for tests.
@@ -2526,15 +1896,21 @@ impl BedrockCatalog {
             validators: Arc::new(Mutex::new(ValidatorCache::default())),
             #[cfg(test)]
             embedded_overrides: Arc::new(Mutex::new(HashMap::new())),
-            #[cfg(any(test, feature = "compile"))]
-            embedded_reachable: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
     /// Whether the active document's format version admits `schema`'s
     /// `x-salp-requires` `formatVersion` bound, for completion and hover.
     pub(super) fn admits_format(&self, schema: Schema<'_>) -> bool {
-        self.schemas.context.admits_format(schema)
+        crate::schema_keywords::format_requirement(schema)
+            .is_none_or(|requirement| self.admits_requirement(requirement))
+    }
+
+    pub(super) fn admits_requirement(
+        &self,
+        requirement: crate::schema_keywords::FormatRequirement,
+    ) -> bool {
+        self.schemas.context.admits_requirement(requirement)
     }
 
     /// The live branch of a condition on the document's format version alone
@@ -2614,7 +1990,7 @@ impl BedrockCatalog {
         if !bare(only) {
             return None;
         }
-        Some(if self.schemas.context.admits_requirement(requirement) {
+        Some(if self.admits_requirement(requirement) {
             BoundedMember::Live(only)
         } else {
             BoundedMember::Absent
@@ -2631,13 +2007,11 @@ impl BedrockCatalog {
             return None;
         }
         let requirement = crate::schema_keywords::format_requirement(condition)?;
-        Some(
-            schema.get(if self.schemas.context.admits_requirement(requirement) {
-                "then"
-            } else {
-                "else"
-            }),
-        )
+        Some(schema.get(if self.admits_requirement(requirement) {
+            "then"
+        } else {
+            "else"
+        }))
     }
 
     /// [`schema_condition_matches`] for completion and hover: a condition
@@ -2668,8 +2042,6 @@ impl BedrockCatalog {
             validators: Arc::clone(&self.validators),
             #[cfg(test)]
             embedded_overrides: Arc::clone(&self.embedded_overrides),
-            #[cfg(any(test, feature = "compile"))]
-            embedded_reachable: Arc::clone(&self.embedded_reachable),
         }
     }
 
@@ -2688,8 +2060,22 @@ impl BedrockCatalog {
     /// stored key, which later references resolve against, its identity and
     /// the node. Nothing here allocates.
     fn resolve_schema_ref(&self, base: &str, reference: &str) -> Option<(&str, RefId, Schema<'_>)> {
+        self.resolve_schema_ref_if(base, reference, |_| true)
+    }
+
+    /// [`Self::resolve_schema_ref`] if `follows` accepts the document, which
+    /// is not loaded for that.
+    fn resolve_schema_ref_if(
+        &self,
+        base: &str,
+        reference: &str,
+        follows: impl FnOnce(&str) -> bool,
+    ) -> Option<(&str, RefId, Schema<'_>)> {
         let (document, fragment) = reference.split_once('#').unwrap_or((reference, ""));
         let key = self.reference_document(base, document)?;
+        if !follows(key) {
+            return None;
+        }
         let referenced = self.schemas.fragment(key, fragment, false).ok()??;
         Some((key, (key.as_ptr() as usize, referenced.id()), referenced))
     }
@@ -2710,78 +2096,15 @@ impl BedrockCatalog {
         schema_path: &str,
         recursive: bool,
     ) -> BedrockSchemaProperty {
-        Arc::unwrap_or_clone(self.schema_property_arc_with_shape(
-            name,
-            schema,
-            schema_path,
-            recursive,
-        ))
-    }
-
-    fn schema_property_arc_with_shape(
-        &self,
-        name: &str,
-        schema: Schema<'_>,
-        schema_path: &str,
-        recursive: bool,
-    ) -> Arc<BedrockSchemaProperty> {
-        self.schema_property_arc_with_shape_mode(name, schema, schema_path, recursive, true)
-    }
-
-    fn schema_property_arc_with_shape_mode(
-        &self,
-        name: &str,
-        schema: Schema<'_>,
-        schema_path: &str,
-        recursive: bool,
-        full: bool,
-    ) -> Arc<BedrockSchemaProperty> {
         let mut shape_budget = if recursive {
             MAX_RECURSIVE_SCHEMA_SHAPE_NODES
         } else {
             0
         };
-        self.schema_property_arc_depth_checked_mode(
-            name,
-            schema,
-            schema_path,
-            0,
-            &mut shape_budget,
-            None,
-            full,
-        )
+        self.schema_property_depth(name, schema, schema_path, 0, &mut shape_budget, None)
     }
 
-    fn compute_shallow_property_arc(
-        &self,
-        name: &str,
-        schema: Schema<'_>,
-        schema_path: &str,
-        full: bool,
-    ) -> Arc<BedrockSchemaProperty> {
-        match self.bounded_member(schema) {
-            Some(BoundedMember::Live(live)) => self.schema_property_arc_depth_checked_mode(
-                name,
-                live,
-                schema_path,
-                0,
-                &mut 0,
-                None,
-                full,
-            ),
-            Some(BoundedMember::Absent) => {
-                let mut property = SchemaMetadata::default().into_property(name);
-                property.do_not_suggest = true;
-                Arc::new(property)
-            }
-            None if full => {
-                Arc::new(self.schema_property_uncached(name, schema, schema_path, 0, &mut 0, None))
-            }
-            None => Arc::new(self.schema_completion_property_uncached(name, schema, schema_path)),
-        }
-    }
-
-    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
     fn schema_property_depth(
         &self,
         name: &str,
@@ -2789,184 +2112,55 @@ impl BedrockCatalog {
         schema_path: &str,
         depth: usize,
         shape_budget: &mut usize,
+        stopped: Option<Stopped<'_>>,
     ) -> BedrockSchemaProperty {
-        Arc::unwrap_or_clone(self.schema_property_arc_depth_checked(
-            name,
-            schema,
-            schema_path,
-            depth,
-            shape_budget,
-            None,
-        ))
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn schema_property_depth_checked(
-        &self,
-        name: &str,
-        schema: Schema<'_>,
-        schema_path: &str,
-        depth: usize,
-        shape_budget: &mut usize,
-        checkpoint: Option<&dyn Fn()>,
-    ) -> BedrockSchemaProperty {
-        Arc::unwrap_or_clone(self.schema_property_arc_depth_checked(
-            name,
-            schema,
-            schema_path,
-            depth,
-            shape_budget,
-            checkpoint,
-        ))
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn schema_property_arc_depth_checked(
-        &self,
-        name: &str,
-        schema: Schema<'_>,
-        schema_path: &str,
-        depth: usize,
-        shape_budget: &mut usize,
-        checkpoint: Option<&dyn Fn()>,
-    ) -> Arc<BedrockSchemaProperty> {
-        self.schema_property_arc_depth_checked_mode(
-            name,
-            schema,
-            schema_path,
-            depth,
-            shape_budget,
-            checkpoint,
-            true,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn schema_property_arc_depth_checked_mode(
-        &self,
-        name: &str,
-        schema: Schema<'_>,
-        schema_path: &str,
-        depth: usize,
-        shape_budget: &mut usize,
-        checkpoint: Option<&dyn Fn()>,
-        full: bool,
-    ) -> Arc<BedrockSchemaProperty> {
-        if let Some(checkpoint) = checkpoint {
-            checkpoint();
-        }
-        // A shallow property behind a bare reference is the same in every
-        // context that answers its recorded reads alike; component catalogs
-        // list hundreds of them. So is a member that format-version bounds
-        // select, so that a hit skips walking its bounds. Bundled references
-        // are absolute, so the node names what it reads as, and the record
-        // lives in a table on the chunk that holds the node, sorted by its
-        // position.
-        let shallow = depth == 0 && *shape_budget == 0 && self.schemas.overrides.is_empty();
-        // Only shared nodes hold records, so a node is looked up by its
-        // position first: a probe of the sorted table costs less than
-        // deciding whether the node is shareable, which only a miss needs.
-        // What a place narrows is of no use to another.
-        let position = (shallow && self.schemas.context.place.is_none())
-            .then(|| schema.position())
-            .filter(|(chunk, _)| chunk.is_bundled())
-            .map(|(chunk, at)| (chunk as *const schema_ir::Chunk as usize, at));
-        if let Some(key) = position {
-            let table = self.schemas.shallow_properties.lock().unwrap();
-            // Equal nodes are shared, so several names can hold one.
-            let hit = shallow_slots(&table, key).find(|slot| {
-                (!full || slot.full)
-                    && slot.record.value.name == name
-                    && self.schemas.answers_alike(&slot.record)
-            });
-            if let Some(slot) = hit {
-                record_reads(&slot.record.reads);
-                return Arc::clone(&slot.record.value);
-            }
-        }
-        let node = position.filter(|_| is_shared_property_node(schema));
-        let (property, reads) = recording_reads(|| match self.bounded_member(schema) {
-            // A bounded member reads as its live link, which a bare reference
-            // shares with every list naming it.
-            Some(BoundedMember::Live(live)) => self.schema_property_arc_depth_checked_mode(
-                name,
-                live,
-                schema_path,
-                depth,
-                shape_budget,
-                checkpoint,
-                full,
-            ),
+        let schema = match self.bounded_member(schema) {
+            // A bounded member reads as its live link.
+            Some(BoundedMember::Live(live)) => live,
             // A version that lacks the member has nothing to describe.
             Some(BoundedMember::Absent) => {
                 let mut property = SchemaMetadata::default().into_property(name);
                 property.do_not_suggest = true;
-                Arc::new(property)
+                return property;
             }
-            None if full || !shallow => Arc::new(self.schema_property_uncached(
-                name,
-                schema,
-                schema_path,
-                depth,
-                shape_budget,
-                checkpoint,
-            )),
-            None => Arc::new(self.schema_completion_property_uncached(name, schema, schema_path)),
-        });
-        if let Some((chunk, at)) = node {
-            let record = Shared {
-                base: self.schemas.base,
-                reads: reads.into(),
-                value: Arc::clone(&property),
-            };
-            let mut table = self.schemas.shallow_properties.lock().unwrap();
-            if table.len() >= MAX_SHALLOW_PROPERTIES {
-                table.clear();
-            }
-            let start = table.partition_point(|slot| (slot.chunk, slot.at) < (chunk, at));
-            let end = start + shallow_slots(&table[start..], (chunk, at)).count();
-            // Replace this name's record from another context, else add one. A
-            // full record serves completion too, for as long as it counts.
-            match (start..end).find(|&slot| table[slot].record.value.name == name) {
-                Some(slot) => {
-                    if full || !table[slot].full || !self.schemas.answers_alike(&table[slot].record)
-                    {
-                        table[slot].full = full;
-                        table[slot].record = record;
-                    }
-                }
-                None => table.insert(
-                    end,
-                    ShallowSlot {
-                        chunk,
-                        at,
-                        full,
-                        record,
-                    },
-                ),
-            }
-        }
-        property
+            None => schema,
+        };
+        self.schema_property_uncached(name, schema, schema_path, depth, shape_budget, stopped)
     }
 
-    fn schema_completion_property_uncached(
-        &self,
-        name: &str,
-        schema: Schema<'_>,
+    /// What a menu shows and inserts for a property with `schema`, read into
+    /// `metadata`: whether its types include an object no `type` names, or
+    /// `None` when the document's format version lacks the property.
+    fn completion_metadata<'s, S: SchemaMetadataSink<'s>>(
+        &'s self,
+        schema: Schema<'s>,
         schema_path: &str,
-    ) -> BedrockSchemaProperty {
-        let mut metadata = CompletionPropertyMetadata::default();
-        self.collect_schema_metadata(schema, schema_path, &mut HashSet::new(), &mut metadata);
-        let mut property = metadata.into_property(name);
+        metadata: &mut S,
+    ) -> Option<bool> {
+        let schema = self.collect_property_metadata(schema, schema_path, metadata)?;
         if matches!(self.format_branch(schema), Some(None)) {
-            property.do_not_suggest = true;
+            metadata.record_field(SchemaMetadataField::DoNotSuggest(true));
         }
-        if !property.types.iter().any(|kind| kind == "object")
-            && self.schema_is_objectish(schema, schema_path, &mut HashSet::new())
-        {
-            property.types.push("object".to_owned());
-        }
-        property
+        Some(self.schema_is_objectish(schema, schema_path, &mut HashSet::default()))
+    }
+
+    /// Hand `metadata` what the property `schema` says about itself. Returns
+    /// the schema it reads as, if its format version has it.
+    fn collect_property_metadata<'s, S: SchemaMetadataSink<'s>>(
+        &'s self,
+        schema: Schema<'s>,
+        schema_path: &str,
+        metadata: &mut S,
+    ) -> Option<Schema<'s>> {
+        let schema = match self.bounded_member(schema) {
+            // The bound can come with requirements on the project, which only
+            // the compiler of menus knows to be there when they are met.
+            Some(BoundedMember::Live(live)) if !metadata.hides(schema_path, schema) => live,
+            Some(BoundedMember::Absent) => return None,
+            _ => schema,
+        };
+        self.collect_schema_metadata(schema, schema_path, &mut HashSet::default(), metadata);
+        Some(schema)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2977,10 +2171,10 @@ impl BedrockCatalog {
         schema_path: &str,
         depth: usize,
         shape_budget: &mut usize,
-        checkpoint: Option<&dyn Fn()>,
+        stopped: Option<Stopped<'_>>,
     ) -> BedrockSchemaProperty {
         let mut metadata = SchemaMetadata::default();
-        self.collect_schema_metadata(schema, schema_path, &mut HashSet::new(), &mut metadata);
+        self.collect_schema_metadata(schema, schema_path, &mut HashSet::default(), &mut metadata);
         let mut property = metadata.into_property(name);
         // A member only its format versions define is not offered elsewhere.
         if matches!(self.format_branch(schema), Some(None)) {
@@ -2989,11 +2183,11 @@ impl BedrockCatalog {
         self.collect_embedded_language_rules(
             schema,
             schema_path,
-            &mut HashSet::new(),
+            &mut HashSet::default(),
             &mut property.embedded_languages,
         );
-        property.reference = self.schema_reference(schema, schema_path, &mut HashSet::new());
-        let objectish = self.schema_is_objectish(schema, schema_path, &mut HashSet::new());
+        property.reference = self.schema_reference(schema, schema_path, &mut HashSet::default());
+        let objectish = self.schema_is_objectish(schema, schema_path, &mut HashSet::default());
         if objectish {
             if !property.types.iter().any(|kind| kind == "object") {
                 property.types.push("object".to_owned());
@@ -3005,16 +2199,15 @@ impl BedrockCatalog {
             // constraints, embedded languages) so editors can render and add
             // list entries without a recursive request.
             let mut item_schemas = Vec::new();
-            self.collect_item_schemas(schema, schema_path, &mut HashSet::new(), &mut item_schemas);
+            self.collect_item_schemas(
+                schema,
+                schema_path,
+                &mut HashSet::default(),
+                &mut item_schemas,
+            );
             for (item, item_path) in item_schemas {
-                let item = self.schema_property_depth_checked(
-                    "[]",
-                    item,
-                    &item_path,
-                    depth + 1,
-                    &mut 0,
-                    checkpoint,
-                );
+                let item =
+                    self.schema_property_depth("[]", item, &item_path, depth + 1, &mut 0, stopped);
                 match property.items.as_mut() {
                     Some(existing) => merge_schema_property_value(existing, item),
                     None => property.items = Some(Box::new(item)),
@@ -3034,7 +2227,7 @@ impl BedrockCatalog {
             schema_path,
             depth,
             shape_budget,
-            checkpoint,
+            stopped,
         )
     }
 
@@ -3236,7 +2429,7 @@ impl BedrockCatalog {
             schema,
             schema_path,
             None::<&Value>,
-            &mut HashSet::new(),
+            &mut HashSet::default(),
             &mut metadata,
             &mut found,
         );
@@ -3251,19 +2444,20 @@ impl BedrockCatalog {
         metadata.property_name_values.dedup();
         metadata.value_types.sort();
         metadata.value_types.dedup();
-        metadata.values.sort();
-        metadata.values.dedup();
         dedup_json_values(&mut metadata.value_literals);
         Some(metadata)
     }
 
-    fn collect_schema_metadata<S: SchemaMetadataSink>(
-        &self,
-        schema: Schema<'_>,
+    fn collect_schema_metadata<'s, S: SchemaMetadataSink<'s>>(
+        &'s self,
+        schema: Schema<'s>,
         schema_path: &str,
         visited: &mut Visited,
         sink: &mut S,
     ) {
+        if !sink.enter(schema_path, schema) {
+            return;
+        }
         let request = sink.request();
         // A property the document's format version excludes is not offered;
         // excluded branches below are skipped rather than hiding it.
@@ -3341,12 +2535,8 @@ impl BedrockCatalog {
                     .unwrap_or(false)
                     || schema.get("deprecationMessage").is_some(),
             ));
-            sink.record_field(SchemaMetadataField::DoNotSuggest(
-                schema
-                    .get("doNotSuggest")
-                    .and_then(Schema::as_bool)
-                    .unwrap_or(false),
-            ));
+            let hidden = sink.hides(schema_path, schema);
+            sink.record_field(SchemaMetadataField::DoNotSuggest(hidden));
             sink.record_field(SchemaMetadataField::ReadOnly(
                 schema
                     .get("readOnly")
@@ -3360,38 +2550,13 @@ impl BedrockCatalog {
             }
         }
         if request.values && sink.wants_values() {
-            let enum_descriptions = schema
-                .get("markdownEnumDescriptions")
-                .and_then(Schema::as_array)
-                .or_else(|| schema.get("enumDescriptions").and_then(Schema::as_array));
-            let enum_description = schema.get("description").filter(|node| node.is_string());
-            for (index, value) in schema
-                .get("enum")
-                .and_then(Schema::as_array)
-                .into_iter()
-                .flatten()
-                .enumerate()
-            {
-                let description = enum_descriptions
-                    .and_then(|descriptions| descriptions.get(index))
-                    .filter(|node| node.is_string())
-                    .or(enum_description);
-                sink.record_value(
-                    MetadataValue::Node(value),
-                    description.map(MetadataValue::Node),
-                    false,
-                );
-                if !sink.wants_values() {
-                    break;
-                }
+            if let Some(values) = EnumValues::of(schema) {
+                sink.record_enum(values);
             }
             if sink.wants_values() {
                 if let Some(value) = schema.get("const") {
-                    sink.record_value(
-                        MetadataValue::Node(value),
-                        enum_description.map(MetadataValue::Node),
-                        true,
-                    );
+                    let description = schema.get("description").filter(|node| node.is_string());
+                    sink.record_value(value, description);
                 }
             }
             if sink.wants_values() {
@@ -3402,7 +2567,7 @@ impl BedrockCatalog {
                         .map(|values| (values, Default::default()))
                 };
                 if let Some((values, descriptions)) = set {
-                    sink.record_value_set(&values, &descriptions);
+                    sink.record_value_set(values, descriptions);
                 }
             }
         }
@@ -3411,7 +2576,9 @@ impl BedrockCatalog {
         }
         if let Some(reference) = schema.get("$ref").and_then(Schema::as_str) {
             if let Some((reference_path, reference_id, referenced)) =
-                self.resolve_schema_ref(schema_path, reference)
+                self.resolve_schema_ref_if(schema_path, reference, |document| {
+                    sink.follows(document)
+                })
             {
                 if self.admits_format(referenced) && visited.insert((reference_id, WHOLE)) {
                     self.collect_schema_metadata(referenced, reference_path, visited, sink);
@@ -3430,19 +2597,19 @@ impl BedrockCatalog {
                     .flatten()
                     .filter(|branch| self.admits_format(*branch))
             };
-            let hidden = |branch: &Schema<'_>| {
-                branch.get("doNotSuggest").and_then(Schema::as_bool) == Some(true)
-            };
             // An alternative can be accepted without being offered. Its
             // siblings still are, so the flag must not reach the value. It
             // does if it's all there is, as for components of older versions.
             let mut others_offered = None;
-            for branch in branches().filter(|branch| {
-                keyword == "allOf"
-                    || !hidden(branch)
-                    || !*others_offered
-                        .get_or_insert_with(|| branches().any(|branch| !hidden(&branch)))
-            }) {
+            for branch in branches() {
+                if keyword != "allOf"
+                    && sink.hides(schema_path, branch)
+                    && *others_offered.get_or_insert_with(|| {
+                        branches().any(|branch| !sink.hides(schema_path, branch))
+                    })
+                {
+                    continue;
+                }
                 self.collect_schema_metadata(branch, schema_path, visited, sink);
                 if sink.is_complete() {
                     return;
@@ -3650,10 +2817,7 @@ fn schema_condition_matches<'v, I: JsonRead<'v>>(
             }
         }
         if let Some(values) = condition.get("enum").and_then(Schema::as_array) {
-            if !values
-                .iter()
-                .any(|expected| schema_ir::instance_equals(value, expected))
-            {
+            if !schema_ir::instance_is_one_of(value, values) {
                 return Some(false);
             }
         }
@@ -3676,78 +2840,6 @@ fn json_type_matches<'v>(kind: &str, instance: impl JsonRead<'v>) -> bool {
         "integer" => instance.is_integer(),
         "string" => instance.is_string(),
         _ => true,
-    }
-}
-
-struct CompletionValueMetadataBuilder<'c> {
-    options: CompletionValueOptionsBuilder<'c>,
-    sets: Vec<CompletionValueSet>,
-    property_description: Option<String>,
-    types: BTreeSet<String>,
-}
-
-impl<'c> CompletionValueMetadataBuilder<'c> {
-    fn new(schemas: &'c EmbeddedSchemas) -> Self {
-        Self {
-            options: CompletionValueOptionsBuilder::new(schemas),
-            sets: Vec::new(),
-            property_description: None,
-            types: BTreeSet::new(),
-        }
-    }
-
-    fn finish(self) -> CompletionValueMetadata {
-        CompletionValueMetadata {
-            options: Arc::new(self.options.finish()),
-            sets: self.sets,
-            property_description: self.property_description,
-            types: self.types.into_iter().collect(),
-        }
-    }
-}
-
-impl SchemaMetadataSink for CompletionValueMetadataBuilder<'_> {
-    fn request(&self) -> SchemaMetadataRequest {
-        SchemaMetadataRequest::value_completion()
-    }
-
-    fn record_field(&mut self, field: SchemaMetadataField<'_>) {
-        match field {
-            SchemaMetadataField::Description(value) if self.property_description.is_none() => {
-                self.property_description = Some(value.to_owned());
-            }
-            SchemaMetadataField::Type(value) => {
-                self.types.insert(value.to_owned());
-            }
-            SchemaMetadataField::Default(value)
-            | SchemaMetadataField::DefaultSnippet(value)
-            | SchemaMetadataField::Example(value) => {
-                self.options.push(MetadataValue::Node(value), None)
-            }
-            _ => {}
-        }
-    }
-
-    fn record_value(
-        &mut self,
-        value: MetadataValue<'_>,
-        description: Option<MetadataValue<'_>>,
-        _is_const: bool,
-    ) {
-        self.options.push(value, description);
-    }
-
-    fn record_value_set(
-        &mut self,
-        values: &Arc<Vec<String>>,
-        descriptions: &Arc<BTreeMap<String, String>>,
-    ) {
-        if !self.sets.iter().any(|set| Arc::ptr_eq(&set.values, values)) {
-            self.sets.push(CompletionValueSet {
-                values: Arc::clone(values),
-                descriptions: Arc::clone(descriptions),
-            });
-        }
     }
 }
 
@@ -3810,7 +2902,7 @@ impl CompletionDocumentationBuilder {
     }
 }
 
-impl SchemaMetadataSink for CompletionDocumentationBuilder {
+impl<'s> SchemaMetadataSink<'s> for CompletionDocumentationBuilder {
     fn request(&self) -> SchemaMetadataRequest {
         match self.target {
             BedrockCompletionTarget::Property { include_values, .. } => {
@@ -3820,7 +2912,7 @@ impl SchemaMetadataSink for CompletionDocumentationBuilder {
         }
     }
 
-    fn record_field(&mut self, field: SchemaMetadataField<'_>) {
+    fn record_field(&mut self, field: SchemaMetadataField<'s>) {
         match field {
             SchemaMetadataField::Title(value) if self.title.is_none() => {
                 self.title = Some(value.to_owned());
@@ -3837,12 +2929,30 @@ impl SchemaMetadataSink for CompletionDocumentationBuilder {
         }
     }
 
-    fn record_value(
-        &mut self,
-        value: MetadataValue<'_>,
-        description: Option<MetadataValue<'_>>,
-        _is_const: bool,
-    ) {
+    fn record_enum(&mut self, values: EnumValues<'s>) {
+        let BedrockCompletionTarget::Value(label) = &self.target else {
+            for value in values.values {
+                self.record_value(value, None);
+            }
+            return;
+        };
+        if !values.values.is_sorted_strings() {
+            for (index, value) in values.values.iter().enumerate() {
+                self.record_value(value, values.description(index));
+            }
+            return;
+        }
+        let position = values.values.sorted_start(label);
+        if values.sorted_text(position) != Some(label) {
+            return;
+        }
+        self.value_found = true;
+        if self.value_description.is_none() {
+            self.value_description = values.sorted_description(position).map(str::to_owned);
+        }
+    }
+
+    fn record_value(&mut self, value: Schema<'s>, description: Option<Schema<'s>>) {
         if matches!(
             &self.target,
             BedrockCompletionTarget::Property {
@@ -3862,56 +2972,31 @@ impl SchemaMetadataSink for CompletionDocumentationBuilder {
         let BedrockCompletionTarget::Value(label) = &self.target else {
             return;
         };
-        if !value.displays_as(label) {
+        if !MetadataValue::Node(value).displays_as(label) {
             return;
         }
         self.value_found = true;
         if self.value_description.is_none() {
-            self.value_description = description
-                .and_then(MetadataValue::as_str)
-                .map(str::to_owned);
+            self.value_description = description.and_then(Schema::as_str).map(str::to_owned);
         }
     }
 
-    fn record_value_set(
-        &mut self,
-        values: &Arc<Vec<String>>,
-        descriptions: &Arc<BTreeMap<String, String>>,
-    ) {
+    fn record_value_set(&mut self, values: crate::Names, descriptions: ReferenceDescriptions) {
         if let BedrockCompletionTarget::Value(label) = &self.target {
-            if !values.iter().any(|value| value == label) {
+            if !values.contains(label) {
                 return;
             }
             self.value_found = true;
             if self.value_description.is_none() {
-                self.value_description = descriptions.get(label).cloned();
+                self.value_description = descriptions.get(label);
             }
             return;
         }
-        if matches!(
-            self.target,
-            BedrockCompletionTarget::Property {
-                include_values: true,
-                ..
-            }
-        ) {
-            // Only the unique strings matter here; skip the per-value JSON
-            // wrapper and description lookup `record_value` would do.
-            for value in values.iter() {
-                if !self.allowed_values.contains(value.as_str()) {
-                    self.allowed_values.insert(value.clone());
-                }
-            }
-            return;
-        }
+        // A property asks for values only to list them, without descriptions.
         for value in values.iter() {
-            self.record_value(
-                MetadataValue::Text(value),
-                descriptions
-                    .get(value)
-                    .map(|description| MetadataValue::Text(description)),
-                false,
-            );
+            if !self.allowed_values.contains(value) {
+                self.allowed_values.insert(value.to_owned());
+            }
         }
     }
 
@@ -3969,16 +3054,13 @@ impl BedrockCatalog {
     /// The sorted project values a [`REFERENCE_SET_KEYWORD`] node allows, read
     /// from this catalog's context instead of an `enum` copied into the schema.
     /// An empty set constrains nothing, as the projected `{}` it replaces did.
-    pub(crate) fn reference_set_at(&self, schema: Schema<'_>) -> Option<Arc<Vec<String>>> {
+    pub(crate) fn reference_set_at(&self, schema: Schema<'_>) -> Option<crate::Names> {
         self.reference_names_at(schema).map(|(_, values)| values)
     }
 
     /// The names a [`REFERENCE_SET_KEYWORD`] node allows here, if any, and the
     /// query they answer.
-    fn reference_names_at(
-        &self,
-        schema: Schema<'_>,
-    ) -> Option<(crate::IndexQuery, Arc<Vec<String>>)> {
+    fn reference_names_at(&self, schema: Schema<'_>) -> Option<(crate::IndexQuery, crate::Names)> {
         use serde::Deserialize;
         let query =
             crate::schema_keywords::IndexQuery::deserialize(schema.get(REFERENCE_SET_KEYWORD)?)
@@ -3990,7 +3072,7 @@ impl BedrockCatalog {
     }
 
     /// The strings a string completion source offers here, if any.
-    fn completion_names_at(&self, schema: Schema<'_>) -> Option<Arc<Vec<String>>> {
+    fn completion_names_at(&self, schema: Schema<'_>) -> Option<crate::Names> {
         self.schemas
             .context
             .completion_set_for(schema.get(crate::schema_keywords::COMPLETION_SET_KEYWORD)?)
@@ -3999,7 +3081,7 @@ impl BedrockCatalog {
 
     /// The strings a value set marker allows here: a project reference set or
     /// a string completion source, both read from this catalog's context.
-    fn value_names_at(&self, schema: Schema<'_>) -> Option<Arc<Vec<String>>> {
+    fn value_names_at(&self, schema: Schema<'_>) -> Option<crate::Names> {
         self.reference_set_at(schema)
             .or_else(|| self.completion_names_at(schema))
     }
@@ -4011,12 +3093,16 @@ impl BedrockCatalog {
             let values = self.completion_names_at(schema)?;
             return Some((values, Default::default()));
         };
-        let descriptions = self.schemas.context.reference_set_descriptions(
-            &query,
+        Some((values, self.describe_names(&query)))
+    }
+
+    /// Where the names `query` finds are from.
+    fn describe_names(&self, query: &crate::IndexQuery) -> ReferenceDescriptions {
+        self.schemas.context.reference_set_descriptions(
+            query,
             &|kind| self.feature_label(kind).to_owned(),
             &|kind| self.feature_unit(kind).to_ascii_lowercase(),
-        );
-        Some((values, descriptions))
+        )
     }
 
     /// [`Self::value_names_at`] as the owner's list itself,
@@ -4203,10 +3289,10 @@ fn missing_required_root_diagnostics(
             declare: None,
             accepts_string: false,
             severity: salp_syntax::Severity::Error,
-            code: "required".into(),
+            code: "required",
             instance_path: String::new(),
             message: format!("Missing required property `{name}`."),
-            help: "Add the required property to this object.".into(),
+            help: "Add the required property to this object.",
             fixes: vec![BedrockSchemaFix {
                 title: format!("Add `{name}`"),
                 pointer: format!("/{}", salp_json::escape_pointer_segment(name)),
@@ -4251,32 +3337,13 @@ fn build_glob_set(patterns: &[String]) -> Result<GlobSet, BedrockSchemaError> {
         .map_err(|error| BedrockSchemaError::Data(error.to_string()))
 }
 
-/// Bridge `prefixMatchers` approximation: bare scope plus pack-root prefixes.
-#[cfg(any(test, feature = "compile"))]
-fn scope_needles(pack_types: &[String], scopes: &[String]) -> Vec<String> {
-    let mut needles = Vec::with_capacity(scopes.len() * (1 + pack_types.len()));
-    for scope in scopes {
-        needles.push(scope.clone());
-        for pack_type in pack_types {
-            let Some(prefix) = salp_bedrock_data::default_pack_path(pack_type)
-                .ok()
-                .flatten()
-            else {
-                continue;
-            };
-            needles.push(format!("{}/{scope}", prefix.trim_end_matches('/')));
-        }
-    }
-    needles
-}
-
 /// A resolved `$ref` target: its document, by the stored key's address, and
 /// its node. Walks compare these instead of building `key#fragment` strings.
 pub(crate) type RefId = (usize, schema_ir::NodeId);
 
 /// References a walk followed, with the length of the path still to walk
 /// below them ([`WHOLE`] when the walk does not continue along a path).
-pub(crate) type Visited = HashSet<(RefId, usize)>;
+pub(crate) type Visited = salp_syntax::FastSet<(RefId, usize)>;
 
 /// The path length of a [`Visited`] entry for walks without a path.
 pub(crate) const WHOLE: usize = usize::MAX;
@@ -4288,6 +3355,7 @@ thread_local! {
 
 /// The bundled document key a non-empty `$ref` document part names, relative to `base`.
 #[cfg(any(test, feature = "compile"))]
+#[inline]
 fn schema_reference_key(base: &str, document: &str) -> String {
     let mut key = String::new();
     resolve_schema_reference_into(base, document, &mut key);
@@ -4339,14 +3407,6 @@ fn push_schema_key_part(key: &mut String, part: &str) {
     key.push_str(part);
 }
 
-/// The shallow property slots of the node `key` names, one per name.
-fn shallow_slots(table: &[ShallowSlot], key: (usize, u32)) -> impl Iterator<Item = &ShallowSlot> {
-    let start = table.partition_point(|slot| (slot.chunk, slot.at) < key);
-    table[start..]
-        .iter()
-        .take_while(move |slot| (slot.chunk, slot.at) == key)
-}
-
 /// A format-bounded member, read in the active document's version.
 #[derive(Clone, Copy)]
 enum BoundedMember<'s> {
@@ -4354,20 +3414,6 @@ enum BoundedMember<'s> {
     Live(Schema<'s>),
     /// The version lacks the member.
     Absent,
-}
-
-/// Whether `schema`'s shallow property records are shared: a schema that is
-/// only a `$ref`, or a member bounded by the document's format version. Only
-/// nodes of bundled chunks, whose addresses name them for the process, are
-/// recorded.
-fn is_shared_property_node(schema: Schema<'_>) -> bool {
-    schema.has_format_bound()
-        || schema
-            .get("if")
-            .is_some_and(crate::schema_ir::Schema::has_format_bound)
-        || schema.as_object().is_some_and(|object| {
-            object.len() == 1 && object.get("$ref").and_then(Schema::as_str).is_some()
-        })
 }
 
 /// The URL prefix of bundled schema documents. The rest is the document's
@@ -4480,49 +3526,6 @@ fn embedded_activation_prefixes(value: Option<Schema<'_>>) -> Result<Vec<String>
     }
 }
 
-#[cfg(any(test, feature = "compile"))]
-fn collect_embedded_schema_dependencies(
-    value: Schema<'_>,
-    schema_key: &str,
-    dependencies: &mut BTreeSet<String>,
-    markers: &mut [bool; 2],
-) {
-    match value.kind() {
-        Kind::Object(object) => {
-            if let Some(language) = embedded_language_kind(value) {
-                markers[language as usize] = true;
-            }
-            if let Some(reference) = object.get("$ref").and_then(Schema::as_str) {
-                if let Some(target) = resolve_schema_reference(schema_key, reference) {
-                    dependencies.insert(target);
-                }
-            }
-            for child in object.values() {
-                collect_embedded_schema_dependencies(child, schema_key, dependencies, markers);
-            }
-        }
-        Kind::Array(values) => {
-            for child in values {
-                collect_embedded_schema_dependencies(child, schema_key, dependencies, markers);
-            }
-        }
-        _ => {}
-    }
-}
-
-#[cfg(any(test, feature = "compile"))]
-/// Schemas reachable from one root that can lead to each embedded language,
-/// indexed by [`EmbeddedLanguageKind`].
-#[derive(Debug)]
-struct EmbeddedReachableSchemas([BTreeSet<String>; 2]);
-
-#[cfg(any(test, feature = "compile"))]
-impl EmbeddedReachableSchemas {
-    fn get(&self, language: EmbeddedLanguageKind) -> &BTreeSet<String> {
-        &self.0[language as usize]
-    }
-}
-
 /// The document key `reference` names from `base`, without its fragment;
 /// `None` for a reference with an empty document part. Compiled references
 /// are absolute, so a reference into its own document names that document,
@@ -4577,49 +3580,6 @@ fn normalize_schema_reference(reference: &str) -> Option<(String, Option<String>
         return None;
     }
     Some((path.to_owned(), fragment))
-}
-
-/// Display details of every reference-set node reachable from `value`.
-fn collect_value_descriptions(
-    catalog: &BedrockCatalog,
-    schema_key: &str,
-    value: Schema<'_>,
-    depth: usize,
-    out: &mut BTreeMap<String, String>,
-) {
-    if depth > 6 || !catalog.admits_format(value) {
-        return;
-    }
-    if let Some((_, descriptions)) = catalog.value_set_at(value) {
-        for (value, description) in descriptions.iter() {
-            out.entry(value.clone())
-                .or_insert_with(|| description.clone());
-        }
-        return;
-    }
-    if let Some(reference) = value.get("$ref").and_then(Schema::as_str) {
-        if let Some((target, pointer)) =
-            resolve_schema_reference_with_pointer(schema_key, reference)
-        {
-            if let Ok(schema) = catalog.schemas.get(&target) {
-                let node = pointer
-                    .as_deref()
-                    .and_then(|pointer| schema.pointer(pointer))
-                    .unwrap_or(schema);
-                collect_value_descriptions(catalog, &target, node, depth + 1, out);
-            }
-        }
-    }
-    for keyword in ["anyOf", "oneOf", "allOf"] {
-        for item in value
-            .get(keyword)
-            .and_then(Schema::as_array)
-            .into_iter()
-            .flatten()
-        {
-            collect_value_descriptions(catalog, schema_key, item, depth + 1, out);
-        }
-    }
 }
 
 /// `x-salp-reference` queries in an unprojected schema, following the same
@@ -4720,12 +3680,12 @@ enum SchemaValueList {
     /// define more; `outside` are the names from elsewhere, when a name
     /// nothing defines is reported.
     Names {
-        values: Arc<Vec<String>>,
+        values: crate::Names,
         open: bool,
         outside: Option<Box<OutsideNames>>,
     },
     /// A reference or completion set: sorted and deduplicated.
-    Sorted(Arc<Vec<String>>),
+    Sorted(crate::Names),
     /// A large all-string `enum` of a chunk, read in place.
     Shared(SchemaArc),
     /// An authored `enum`, in authored order.
@@ -4735,9 +3695,7 @@ enum SchemaValueList {
 impl SchemaValueList {
     fn iter(&self) -> Box<dyn Iterator<Item = &str> + '_> {
         match self {
-            Self::Names { values, .. } | Self::Sorted(values) => {
-                Box::new(values.iter().map(String::as_str))
-            }
+            Self::Names { values, .. } | Self::Sorted(values) => Box::new(values.iter()),
             Self::Inline(values) => Box::new(values.iter().map(String::as_str)),
             Self::Shared(set) => Box::new(
                 set.get()
@@ -4754,21 +3712,16 @@ impl SchemaValueList {
     }
 
     fn contains(&self, value: &str) -> bool {
-        let sorted = |values: &[String]| {
-            values
-                .binary_search_by(|known| known.as_str().cmp(value))
-                .is_ok()
-        };
         match self {
             Self::Names {
                 values, outside, ..
             } => {
-                sorted(values)
+                values.contains(value)
                     || outside
                         .as_ref()
                         .is_some_and(|outside| outside.contains(value))
             }
-            Self::Sorted(values) => sorted(values),
+            Self::Sorted(values) => values.contains(value),
             Self::Shared(set) => set
                 .get()
                 .as_array()

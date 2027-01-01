@@ -1,7 +1,8 @@
 //! Data-only schema and editor projections shared by catalog, analysis and wire contracts.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+
+pub mod editor_wire;
 
 /// Image formats Bedrock reads for a texture, in the order a reference
 /// without an extension resolves them. One list for packs, previews and the
@@ -23,11 +24,7 @@ pub struct BedrockSchemaProperty {
     pub title: Option<String>,
     pub description: Option<String>,
     pub markdown_description: Option<String>,
-    pub values: Vec<String>,
-    pub value_descriptions: BTreeMap<String, String>,
-    /// Typed enum/const values. `values` remains for older consumers that
-    /// only understand strings, while this field preserves the JSON shape
-    /// required to insert booleans, numbers, nulls, and mixed enums safely.
+    /// Enum and const values with their JSON types and descriptions.
     pub value_options: Vec<BedrockSchemaValue>,
     /// JSON types accepted directly by this property. This is intentionally
     /// additive metadata: schemas that express their type only through a
@@ -194,10 +191,8 @@ pub struct BedrockDynamicProperty {
     pub property_name_patterns: Vec<BedrockPropertyNamePattern>,
     pub property_name_values: Vec<String>,
     pub value_types: Vec<String>,
-    pub values: Vec<String>,
-    /// Raw enum/const values, including numbers and booleans that cannot be
-    /// represented by the legacy string-only `values` field.
-    #[cfg_attr(feature = "typescript", ts(type = "unknown[]", optional = nullable))]
+    /// Enum and const values for dynamic keys.
+    #[cfg_attr(feature = "typescript", ts(type = "unknown[]"))]
     pub value_literals: Vec<Value>,
     #[cfg_attr(feature = "typescript", ts(type = "unknown", optional))]
     pub default: Option<Value>,

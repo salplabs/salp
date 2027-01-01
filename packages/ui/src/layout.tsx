@@ -74,22 +74,6 @@ export function WorkbenchLayout(props: WorkbenchLayoutProps) {
   )
 }
 
-export function WorkbenchMain(props: JSX.HTMLAttributes<HTMLElement>) {
-  const rest = omit(props, 'class', 'children')
-  return (
-    <main
-      {...rest}
-      data-slot="root"
-      class={classes(
-        'salp-workbench-main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
-        props.class
-      )}
-    >
-      {props.children}
-    </main>
-  )
-}
-
 export interface PanelProps extends Omit<JSX.HTMLAttributes<HTMLElement>, 'title'> {
   title?: JSX.Element
   description?: JSX.Element

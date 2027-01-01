@@ -1,4 +1,4 @@
-import type { Accessor } from '@solidjs/signals'
+import type { LatePart } from '~/runtime/latePart'
 import type { Notifications } from '../notifications'
 import type { AgentView } from '../agent/agentView'
 import type { Notices } from '../notices'
@@ -13,13 +13,13 @@ import type { Panels } from '../panels'
 import type { Output } from '../output'
 import type { EditorWorkspace } from '../editor/group'
 import type { WorkbenchHostController } from '../host'
-import type { SidebarPaneId } from '~/utils/sidebarPanes'
+import type { WorkbenchRestorePlan } from './restorePlan'
 
 type WorkbenchPage = ReturnType<typeof useIdeIndexPage>
 export type SessionContext = {
   notices: Notices
   notifications: Notifications
-  agent: AgentView
+  agent: LatePart<AgentView>
   windows: Windows
   page: WorkbenchPage
   host: WorkbenchHostController
@@ -30,6 +30,7 @@ export type SessionContext = {
   outputContent: Output
   editorWorkspace: () => EditorWorkspace | null
   colorMode: ReturnType<typeof useColorMode>
-  activeSidebarPane: Accessor<SidebarPaneId | null>
+  /** What was open in the project that opens by itself. */
+  savedPlan: WorkbenchRestorePlan | null
   safely: (operation: () => unknown) => void
 }

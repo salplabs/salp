@@ -194,6 +194,16 @@ test('contribution text is treated as data', () => {
   assert.equal(globalThis[marker], undefined)
 })
 
+test('recognizes the Dash crate and the CLI packager', () => {
+  for (const [file, area] of [
+    ['crates/dash/src/lib.rs', 'build'],
+    ['.github/scripts/package-cli.mjs', 'cli']
+  ]) {
+    const labels = inferLabels({ title: 'Changes', isPullRequest: true, files: [file] })
+    assert.ok(labels.includes(`area: ${area}`), file)
+  }
+})
+
 test('uses pull request filenames, including both sides of a rename', () => {
   assert.deepEqual(
     inferLabels({

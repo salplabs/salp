@@ -1,6 +1,7 @@
 use super::emit::OutputChanges;
 use super::*;
 use salp_fs::FileId;
+use std::borrow::Cow;
 
 impl BuildHost {
     pub(super) async fn rebuild_inner(
@@ -65,6 +66,8 @@ impl BuildHost {
                     .graph
                     .get(path)
                     .is_some_and(|node| node.dependency_only)
+                // A generator looked for it.
+                || self.graph.imported_by(path).next().is_some()
             {
                 script_changed.push(path.clone());
                 let key = PathKey::from(path.clone());
@@ -199,18 +202,11 @@ impl BuildHost {
             }
             self.hydrate_rebuild_sources(&hydrate_targets, txn).await?;
         }
-        // What a full build would discover, for hooks that read the project.
-        let files = if pipeline.registry().reading_bindings().next().is_some() {
-            self.pack_files()
-        } else {
-            Vec::new()
-        };
-        let reads = pipeline.registry().prepare_reads(&files);
+        let reads = pipeline.registry().prepare_reads(self.pack_files());
         self.reload_reading_users(&mut changed, &reads, pipeline);
         // Only snapshot the changed paths: ScriptSession serves host sources
         // directly from `SourceCapture` without copying the whole project.
         let snapshot = self.capture.snapshot_paths(&changed);
-        let input_revision = snapshot.revision;
 
         let mut dirty = BTreeSet::new();
         let mut virtual_queue = VecDeque::new();
@@ -333,8 +329,8 @@ impl BuildHost {
                     delta: RebuildGraphDelta::default(),
                 });
             }
-            let bytes = snapshot
-                .bytes(path)
+            let source = snapshot
+                .content(path)
                 .expect("hydrated snapshot must contain remaining rebuild inputs");
             let Some(loader) = loader else {
                 self.remove_generated_children(path, txn);
@@ -342,7 +338,7 @@ impl BuildHost {
                     path.to_path_buf(),
                     path.to_path_buf(),
                     "passthrough".into(),
-                    crate::graph::ModuleContent::bytes(bytes.to_vec()),
+                    crate::graph::ModuleContent::Bytes(source.clone()),
                     vec![],
                     true,
                 )));
@@ -380,24 +376,18 @@ impl BuildHost {
             }
             // A queried load already applied the manifest rules.
             let queried = super::super::load::query_load(
-                &self.capture,
+                &mut self.capture,
                 pipeline.registry(),
                 Some(&loader),
                 path,
                 self.options.mode,
                 &reads,
             )?;
-            let finished = queried.is_some();
-            let (prepared, script_topology_changed) = if let Some(loaded) = queried {
-                (
-                    salp_pipeline::PreparedLoad {
-                        loaded: Some(loaded),
-                        ..Default::default()
-                    },
-                    true,
-                )
+            let (loaded, (imports, absent), script_topology_changed) = if let Some(loaded) = queried
+            {
+                (loaded, Default::default(), true)
             } else {
-                let file_states = self.capture.shared_file_states();
+                let bytes = source.bytes();
                 let script_session = crate::queries::ScriptSession::with_incremental(
                     &mut self.capture,
                     &restricted_program,
@@ -409,12 +399,9 @@ impl BuildHost {
                         &loader.name,
                         path,
                         bytes,
-                        &PrepareContext::new(&ExcludingFingerprints {
-                            inner: &*file_states,
-                            exclude: &changed,
-                        })
-                        .with_load(self.options.mode, loader.options.as_ref(), Some(&snapshot))
-                        .with_compiler(&script_session),
+                        &PrepareContext::new()
+                            .with_load(self.options.mode, loader.options.as_ref(), Some(&snapshot))
+                            .with_compiler(&script_session),
                     )
                     .await;
                 let topology_changed = if prepared.is_ok() {
@@ -423,33 +410,36 @@ impl BuildHost {
                     true
                 };
                 drop(script_session);
-                (prepared?, topology_changed)
-            };
-            if let Some(manifest) = prepared.no_script_module.clone() {
-                left_out
-                    .entry(manifest)
-                    .or_default()
-                    .push(path.clone().into_path_buf());
-            }
-            self.remove_generated_children(path, txn);
-            let mut loaded = prepared.finish(
-                pipeline.registry(),
-                &loader.name,
-                path,
-                bytes,
-                self.options.mode,
-                &loader.options.clone().unwrap_or_default(),
-            )?;
-            if !finished {
+                let prepared = prepared?;
+                if let Some(manifest) = prepared.no_script_module.clone() {
+                    left_out
+                        .entry(manifest)
+                        .or_default()
+                        .push(path.clone().into_path_buf());
+                }
+                let mut loaded = prepared.finish(
+                    pipeline.registry(),
+                    &loader.name,
+                    path,
+                    bytes,
+                    self.options.mode,
+                    &loader.options.clone().unwrap_or_default(),
+                )?;
                 super::super::load::finish_load(
                     pipeline.registry(),
                     &loader,
                     path,
-                    bytes,
+                    salp_pipeline::TransformerSource::Bytes(bytes),
                     &reads,
                     &mut loaded,
                 )?;
-            }
+                (
+                    loaded,
+                    (prepared.imports, prepared.absent),
+                    topology_changed,
+                )
+            };
+            self.remove_generated_children(path, txn);
             let virtual_files = loaded.virtual_files.clone();
             if matches!(loader.name.as_str(), "generator" | "script") {
                 let module = insert_loaded_owned(
@@ -464,7 +454,8 @@ impl BuildHost {
                     super::super::load::record_script_imports(
                         &mut self.graph,
                         module,
-                        &prepared.imports,
+                        &imports,
+                        &absent,
                         self.source_fs.as_ref(),
                         &mut self.capture,
                         Some(txn),
@@ -490,7 +481,6 @@ impl BuildHost {
         }
 
         drop(restricted_program);
-        let file_states = self.capture.shared_file_states();
         process_virtual_inputs(
             &mut virtual_queue,
             &mut self.capture,
@@ -499,10 +489,6 @@ impl BuildHost {
             &self.loaders,
             pipeline,
             self.options.mode,
-            &ExcludingFingerprints {
-                inner: &*file_states,
-                exclude: &changed,
-            },
             &reads,
             &mut self.graph,
             &mut self.virtual_backups,
@@ -688,6 +674,7 @@ impl BuildHost {
             left_out,
             &bundled_sources,
         ));
+        let input_revision = self.capture.revision();
         let mut stats = self
             .prepare_dirty(
                 OutputChanges {
@@ -709,9 +696,6 @@ impl BuildHost {
             profile.transform_ms = evaluation.transform_ms;
             profile.finalize_ms = evaluation.finalize_ms;
             profile.plugin_hooks = pipeline.registry().hook_profile();
-            let (hits, misses) = pipeline.script_cache_profile();
-            profile.script_cache_hits = hits;
-            profile.script_cache_misses = misses;
             stats.profile = Some(profile);
         }
         Ok(RebuildResult {
@@ -727,15 +711,17 @@ impl BuildHost {
 }
 
 impl BuildHost {
-    /// Every source in the packs, text or not, in path order.
-    fn pack_files(&self) -> Vec<Utf8PathBuf> {
-        self.capture
-            .file_states()
-            .as_map()
-            .keys()
-            .filter(|path| self.is_pack_path(path))
-            .map(|path| path.to_path_buf())
-            .collect()
+    /// Lists every source now in the packs, text or not, in path order: what a
+    /// full build would discover. That visits the whole project, so call it
+    /// only for hooks that read it.
+    fn pack_files<'a>(&self) -> impl FnOnce() -> Cow<'a, [Utf8PathBuf]> + Send {
+        let sources = self.capture.shared_file_states();
+        let ignore = self.exclusions.ignore().clone();
+        move || {
+            let paths = sources.as_map().keys().map(|path| path.as_path());
+            let files = paths.filter(|path| ignore.is_pack_source_path(path));
+            files.map(Utf8Path::to_path_buf).collect()
+        }
     }
 
     /// A binding that reads project files took their paths as arguments when
@@ -747,12 +733,17 @@ impl BuildHost {
         files: &salp_pipeline::TransformerReads<'_>,
         pipeline: &dyn BuildPipeline,
     ) {
+        // Editing a file changes nobody's arguments.
+        let listed = changed
+            .iter()
+            .filter(|path| self.graph.contains(path) != self.capture.has_effective_source(path))
+            .collect::<Vec<_>>();
         let mut users = Vec::new();
         for binding in pipeline.registry().reading_bindings() {
             let Some(reads) = &binding.reads else {
                 continue;
             };
-            if !changed.iter().any(|path| reads.is_match(path.as_str())) {
+            if !listed.iter().any(|path| reads.is_match(path.as_str())) {
                 continue;
             }
             let read = files.matching_files(&binding.name);

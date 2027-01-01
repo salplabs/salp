@@ -206,7 +206,7 @@ fn request_profile(request: &ExportRequest) -> String {
 }
 
 /// A session's built packs by logical path.
-pub(crate) type BuiltPacks = BTreeMap<String, Arc<[u8]>>;
+pub(crate) type BuiltPacks = BTreeMap<String, salp_fs::SharedSource>;
 
 /// An open session's view of the project: its configuration and unsaved edits.
 pub(crate) struct SessionSources {
@@ -387,7 +387,7 @@ pub fn export_report(
 
 /// Each pack's entries with its folder stripped, as a `.mcpack` holds them.
 /// `files` are published entries: an archive-level file goes into every pack.
-pub fn mcpack_files(
+pub(crate) fn mcpack_files(
     files: &salp_export::ArchiveFiles,
     packs: &[ExportPack],
 ) -> Result<Vec<(ExportPack, salp_export::ArchiveFiles)>, HostError> {
@@ -466,7 +466,7 @@ fn archive_packs(
             };
             let kind = built
                 .get(&manifest)
-                .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                .and_then(|bytes| std::str::from_utf8(bytes.bytes()).ok())
                 .map(PackKind::from_manifest)
                 .filter(|kind| *kind != PackKind::Unknown)
                 .unwrap_or_else(|| PackKind::from_pack_id(id));
@@ -522,7 +522,7 @@ fn check_pack_dependencies(
         };
         files
             .get(&path)
-            .and_then(|bytes| salp_export::parse_manifest_value(bytes).ok())
+            .and_then(|bytes| salp_export::parse_manifest_value(bytes.bytes()).ok())
     };
     let header = |manifest: &serde_json::Value| {
         manifest["header"]["uuid"]
@@ -695,7 +695,9 @@ impl Packager {
             ),
             None => None,
         };
-        let copy = |(path, bytes): (&String, &Arc<[u8]>)| (path.clone(), bytes.to_vec());
+        let copy = |(path, bytes): (&String, &salp_fs::SharedSource)| {
+            (path.clone(), bytes.bytes().to_vec())
+        };
         // Entries stay unzipped until they are published, so each archive is zipped once.
         let (mut files, options, world_name, world_packs, packs) =
             if let Some((world_name, world_files)) = world {
@@ -710,7 +712,7 @@ impl Packager {
                     .built
                     .iter()
                     .filter_map(|(path, bytes)| {
-                        Some((self.world_pack_path(path, &world_roots)?, bytes.as_ref()))
+                        Some((self.world_pack_path(path, &world_roots)?, bytes.bytes()))
                     })
                     .collect();
                 let archive = if plan.format == ExportFormat::Mcworld {
@@ -922,14 +924,9 @@ async fn build<H: Host + ?Sized>(
                     if let Some(dash) = &dash {
                         dash.add_warnings(&mut stats.warnings);
                     }
-                    // Unsaved edits, Dash and hooks that read outside the inventory can't be
-                    // vouched for by file metadata.
                     #[cfg(not(target_arch = "wasm32"))]
-                    if !unsaved
-                        && dash.is_none()
-                        && !salp_std::BuildPipeline::registry(&pipeline).has_project_global_hooks()
-                    {
-                        inputs = session.trusted_sources(read_started).await;
+                    if !unsaved && dash.is_none() {
+                        inputs = session.trusted_sources(&pipeline, read_started).await;
                     }
                     let files = session
                         .built_files()
@@ -948,7 +945,7 @@ async fn build<H: Host + ?Sized>(
                 .filter(|(path, _)| {
                     path.as_str() == "manifest.json" || path.ends_with("/manifest.json")
                 })
-                .map(|(path, bytes)| (path.clone(), bytes.to_vec()))
+                .map(|(path, bytes)| (path.clone(), bytes.bytes().to_vec()))
                 .collect();
             let authored_version = salp_export::authored_version(&manifests).ok();
             let releases = if plans.iter().any(|plan| plan.channel.is_none()) {
@@ -1006,7 +1003,7 @@ fn pack_releases(
         };
         if let Some(index) = packs.iter().position(|pack| pack == owner) {
             let inner = path[owner.root.len()..].trim_start_matches('/');
-            files[index].push((inner, bytes));
+            files[index].push((inner, bytes.bytes()));
         }
     }
     packs
@@ -1230,9 +1227,7 @@ mod tests {
     use crate::host::ProjectAdmit;
     use crate::test_support::MemHost;
     use crate::Service;
-    use salp_protocol::{
-        BuildRequest, BuildSessionOpenRequest, ChangeKind, ExportChannel, SessionChange,
-    };
+    use salp_protocol::{BuildSessionOpenRequest, ChangeKind, ExportChannel, SessionChange};
 
     const SAVED_MANIFEST: &str = r#"{"format_version":2,"header":{"name":"Behavior","uuid":"11111111-1111-4111-8111-111111111111","version":[1,0,0]},"modules":[{"type":"data","uuid":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","version":[1,0,0]}]}"#;
 
@@ -1296,7 +1291,7 @@ mod tests {
         .unwrap();
         let built: BuiltPacks = ["BP/a.json", "RP/b.json", "shared.json"]
             .into_iter()
-            .map(|path| (path.to_owned(), Arc::from(b"{}".as_slice())))
+            .map(|path| (path.to_owned(), "{}".into()))
             .collect();
         let mut packager = Packager {
             root: "/project".into(),
@@ -1319,10 +1314,9 @@ mod tests {
         assert_eq!(subset.into_keys().collect::<Vec<_>>(), ["RP/b.json"]);
 
         packager.plans[0].format = ExportFormat::Mcpack;
-        packager.built.insert(
-            "BP/shared.json".into(),
-            Arc::from(b"pack-specific".as_slice()),
-        );
+        packager
+            .built
+            .insert("BP/shared.json".into(), "pack-specific".into());
         for selection in [
             Some(vec!["resourcePack".into(), "behaviorPack".into()]),
             None,
@@ -2122,6 +2116,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_first_export_includes_scripts_imported_from_outside_the_packs() {
+        let manifest = SAVED_MANIFEST.replace(
+            r#""type":"data""#,
+            r#""type":"script","entry":"scripts/main.js""#,
+        );
+        let host = MemHost::new(&[
+            (
+                "config.json",
+                r#"{"name":"Demo","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":["json","script"]}}}"#,
+            ),
+            ("BP/manifest.json", &manifest),
+            ("BP/scripts/main.ts", "import '../../shared.ts';"),
+            ("shared.ts", "console.log('shared source');"),
+        ]);
+        let files = unpack(export_project(&host, export_request()).await.unwrap());
+        let bundle = std::str::from_utf8(&files["BP/scripts/main.js"]).unwrap();
+        assert!(bundle.contains("shared source"));
+        assert!(!files.contains_key("shared.ts"));
+    }
+
+    #[tokio::test]
     async fn exports_fresh_saved_sources_without_publishing_custom_targets_or_using_stale_output() {
         let host = MemHost::new(&[
             ("BP/manifest.json", SAVED_MANIFEST),
@@ -2203,20 +2218,15 @@ mod tests {
             ),
             ("BP/readme.txt", "built source"),
         ]));
-        let opened = service
-            .request(BuildRequest::open_session(BuildSessionOpenRequest {
+        let id = service
+            .open_build(BuildSessionOpenRequest {
                 path: "/project".into(),
                 config_path: None,
                 options: Default::default(),
-            }))
+            })
             .await
             .unwrap();
-        service
-            .request(BuildRequest::build_session(
-                opened.session_id.clone().into(),
-            ))
-            .await
-            .unwrap();
+        service.run_build(id.clone().into()).await.unwrap();
         // Saved after the build: the export carries what the session built.
         service
             .host()
@@ -2227,11 +2237,11 @@ mod tests {
             .await
             .unwrap();
         let development = service
-            .request(BuildRequest::export(ExportRequest {
+            .export(ExportRequest {
                 profile: Some("dev".into()),
-                session_id: Some(opened.session_id.clone()),
+                session_id: Some(id.clone()),
                 ..export_request()
-            }))
+            })
             .await
             .unwrap();
         assert_eq!(development.stats.files_written, 0);
@@ -2245,11 +2255,11 @@ mod tests {
 
         // Another mode than the session compiled in builds afresh.
         let release = service
-            .request(BuildRequest::export(ExportRequest {
+            .export(ExportRequest {
                 profile: Some("release".into()),
-                session_id: Some(opened.session_id.clone()),
+                session_id: Some(id.clone()),
                 ..export_request()
-            }))
+            })
             .await
             .unwrap();
         let files = unpack(release);
@@ -2257,12 +2267,7 @@ mod tests {
         let manifest: serde_json::Value =
             serde_json::from_slice(&files["BP/manifest.json"]).unwrap();
         assert_eq!(manifest["header"]["name"], "Behavior");
-        service
-            .state
-            .builds
-            .dispose_session(&opened.session_id)
-            .await
-            .unwrap();
+        service.dispose_build(&id).await.unwrap();
     }
 
     #[tokio::test]
@@ -2375,19 +2380,17 @@ mod tests {
             ("BP/readme.txt", "saved source"),
             ("BP/texture.png", "saved pixels"),
         ]));
-        let opened = service
-            .request(BuildRequest::open_session(BuildSessionOpenRequest {
+        let id = service
+            .open_build(BuildSessionOpenRequest {
                 path: "/project".into(),
                 config_path: None,
                 options: Default::default(),
-            }))
+            })
             .await
             .unwrap();
         service
-            .state
-            .builds
-            .apply_changes(
-                &opened.session_id,
+            .apply_build_changes(
+                &id,
                 vec![
                     SessionChange::Entry {
                         path: "BP/readme.txt".into(),
@@ -2411,10 +2414,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let saved = service
-            .request(BuildRequest::export(export_request()))
-            .await
-            .unwrap();
+        let saved = service.export(export_request()).await.unwrap();
         let files = unpack(saved);
         assert_eq!(files["BP/readme.txt"], b"saved source");
         assert_eq!(files["BP/texture.png"], b"saved pixels");
@@ -2422,11 +2422,11 @@ mod tests {
         // A session export packages what the session holds, unsaved edits included,
         // with the configuration the session runs with.
         let development = service
-            .request(BuildRequest::export(ExportRequest {
+            .export(ExportRequest {
                 profile: Some("dev".into()),
-                session_id: Some(opened.session_id.clone()),
+                session_id: Some(id.clone()),
                 ..export_request()
-            }))
+            })
             .await
             .unwrap();
         assert!(development.exports[0]
@@ -2441,20 +2441,15 @@ mod tests {
         assert_eq!(files["BP/texture.png"], [8, 9]);
         // Another project's export never picks up this session's edits.
         let elsewhere = service
-            .request(BuildRequest::export(ExportRequest {
+            .export(ExportRequest {
                 path: "/other".into(),
-                session_id: Some(opened.session_id.clone()),
+                session_id: Some(id.clone()),
                 ..export_request()
-            }))
+            })
             .await
             .unwrap_err();
         assert!(elsewhere.message.contains("another project"));
-        service
-            .state
-            .builds
-            .dispose_session(&opened.session_id)
-            .await
-            .unwrap();
+        service.dispose_build(&id).await.unwrap();
     }
 
     #[tokio::test]

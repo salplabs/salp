@@ -1,6 +1,7 @@
 //! Completion of `salp-ignore` comments, in every language: the keyword and
 //! the rules it can name, those reported where the comment applies first.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use lsp_types::{
@@ -93,7 +94,7 @@ pub(crate) fn ignore_completion(
                 // What rules of extensions report is not known here, but they
                 // are few. A group can hide more than intended, so it is last.
                 let order = match () {
-                    () if reported.contains(&rule) => 0,
+                    () if reported.iter().any(|reported| *reported == rule) => 0,
                     () if rule.ends_with('*') => 3,
                     () if !rule.starts_with("std/") => 1,
                     () => 2,
@@ -120,7 +121,7 @@ fn reported_rules(
     document: &Document,
     line: Option<&Range<usize>>,
     mut ignores: Ignores<'_>,
-) -> Vec<String> {
+) -> Vec<Cow<'static, str>> {
     let findings = analysis.findings_of(document, Some(Vec::new()), true);
     let covered = findings.into_iter().filter(|finding| {
         let start = finding.range.start;
@@ -181,8 +182,7 @@ mod tests {
         let script = analysis.typescript_request("textDocument/completion", &params);
         assert_eq!(script, None, "{marked}");
         let (mut items, _) = analysis
-            .shared_completion_items_at(&uri, position, None, false)
-            .map(|(items, incomplete)| (items.to_vec(), incomplete))
+            .completion_items_at(&uri, position, None, false)
             .unwrap();
         items.sort_by_key(|item| item.sort_text.clone());
         let items = items.into_iter().map(|item| {

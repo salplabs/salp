@@ -10,6 +10,7 @@ import {
   type Update
 } from '@salplabs/pegea'
 import { escapeForSearch, Search, type SearchQuery } from '@salplabs/pegea/extensions/search'
+import { showError } from '~/utils/showMessage'
 
 export type EditorPanelAction = {
   title: string
@@ -84,11 +85,6 @@ export interface EditorList extends Placed {
 
 export type EditorDialog = EditorPrompt | EditorActions | EditorList
 
-export type EditorMessage = {
-  message: string
-  severity: 'error' | 'warning' | 'info'
-}
-
 export type EditorSearchModel = {
   hasSelection: boolean
   query: SearchQuery
@@ -106,7 +102,6 @@ export type EditorPanelsSnapshot = {
   panels: EditorPanels
   search: EditorSearchModel | null
   dialog: EditorDialog | null
-  messages: readonly (EditorMessage & { id: number })[]
 }
 
 type Options<T extends EditorDialog> = Omit<T, 'kind' | 'id' | 'anchor' | 'complete'> & {
@@ -114,15 +109,13 @@ type Options<T extends EditorDialog> = Omit<T, 'kind' | 'id' | 'anchor' | 'compl
 }
 
 const LONGEST_SEED = 1000
-const MESSAGE_MS = 6000
-const MOST_MESSAGES = 5
 
 /** Panels never cover more than half of the editor as far as scrolling to a position goes. */
 const LARGEST_INSET = 1 / 2
 
 let lastId = 0
 
-/** The search, dialogs and messages of one editor. The IDE renders them. */
+/** The search and dialogs of one editor. The IDE renders them. */
 export class EditorPanels {
   private stopSearch?: () => void
   private search: Search | null = null
@@ -135,12 +128,8 @@ export class EditorPanels {
     request: 0
   }
   private dialog: EditorDialog | null = null
-  private messages: EditorPanelsSnapshot['messages'] = []
-  private readonly timers = new Set<ReturnType<typeof setTimeout>>()
   /** Where the pointer was pressed last. A key means that it is not what started an action. */
   private pointer: { x: number; y: number } | null = null
-  /** What had the keyboard last: the code, or something between its lines like a peek. */
-  private focused: HTMLElement | null = null
   private frame = 0
   private readonly abort = new AbortController()
   private readonly unsubscribe: () => void
@@ -154,11 +143,6 @@ export class EditorPanels {
     view.dom.addEventListener('mousedown', pressed, options)
     view.dom.addEventListener('contextmenu', pressed, options)
     view.dom.addEventListener('keydown', () => (this.pointer = null), options)
-    view.dom.addEventListener(
-      'focusin',
-      ({ target }) => (this.focused = target as HTMLElement),
-      options
-    )
     this.unsubscribe = view.model.subscribe(update => this.updated(update))
   }
 
@@ -166,7 +150,6 @@ export class EditorPanels {
     this.abort.abort()
     this.unsubscribe()
     cancelAnimationFrame(this.frame)
-    for (const timer of this.timers) clearTimeout(timer)
     this.stopSearch?.()
     this.replacing?.dispose()
     this.replacing = null
@@ -176,10 +159,6 @@ export class EditorPanels {
 
   get isSearching(): boolean {
     return !!this.search
-  }
-
-  get hasDialog(): boolean {
-    return !!this.dialog
   }
 
   /** Height at the top that panels cover, so that what is scrolled to stays below them. */
@@ -198,8 +177,7 @@ export class EditorPanels {
       dialog:
         this.dialog?.kind === 'list' && this.dialog.refresh
           ? { ...this.dialog, items: this.dialog.refresh() }
-          : this.dialog,
-      messages: this.messages
+          : this.dialog
     })
   }
 
@@ -412,43 +390,8 @@ export class EditorPanels {
         this.closeDialog()
       await result
     } catch (error) {
-      this.showError(error)
+      showError('code', `Could not open “${item.title}”`, error)
     }
-  }
-
-  // Messages
-
-  showMessage(message: string, severity: EditorMessage['severity'] = 'info'): void {
-    if (this.abort.signal.aborted) return
-    const id = ++lastId
-    this.messages = [...this.messages, { message, severity, id }].slice(-MOST_MESSAGES)
-    // Problems stay until the user has seen them.
-    if (severity === 'info') {
-      const timer = setTimeout(() => {
-        this.timers.delete(timer)
-        this.dismissMessage(id, false)
-      }, MESSAGE_MS)
-      this.timers.add(timer)
-    }
-    this.show()
-  }
-
-  showError(error: unknown, about?: string): void {
-    const reason = error instanceof Error ? error.message : String(error)
-    this.showMessage(about ? `${about}: ${reason}` : reason, 'error')
-  }
-
-  dismissMessage(id: number, focuses = true): void {
-    const rest = this.messages.filter(message => message.id !== id)
-    if (rest.length === this.messages.length) return
-    this.messages = rest
-    this.show()
-    if (!focuses) return
-    const { view, focused } = this
-    if (!focused?.isConnected || focused === view.input.element) return view.focus()
-    // A peek keeps its scroll position only if it moves the focus to its text itself.
-    const target = focused.closest<HTMLElement>('[data-peek]') ?? focused
-    target.focus({ preventScroll: true })
   }
 
   // Go to line

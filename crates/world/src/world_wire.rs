@@ -450,7 +450,7 @@ mod tests {
                 picks: vec![pick(5, 0, 3), pick(6, 0, 257), pick(8, 8, 300)],
             }],
             bounds: None,
-            visibility: crate::ALL_FACES_CONNECTED,
+            visibility: crate::section_visibility::ALL_FACES_CONNECTED,
         };
         let outcome = |mesh| WorldRegionWireOutcome {
             region_x: 0,

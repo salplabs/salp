@@ -232,7 +232,7 @@ fn json_members_after_project_edit(c: &mut Criterion) {
                             assert!(job.run_next().expect("model"));
                             let model = job.models()[0].as_ref().expect("model");
                             let mut members = model.properties.iter();
-                            assert!(members.any(|member| member.values.len() >= names));
+                            assert!(members.any(|member| member.value_options.len() >= names));
                         } else {
                             let (items, _) = analysis
                                 .completion_items_at(&typed_uri, position, None, false)

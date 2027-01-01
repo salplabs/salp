@@ -49,6 +49,10 @@ pub fn remap_completion_item_ranges(
 #[derive(Debug, Clone)]
 pub struct LineIndex {
     pages: Arc<Vec<Page>>,
+    // The original start of the row after one edited ASCII line. All
+    // positions from here move together. Zero means no pending change.
+    pivot: usize,
+    delta: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,7 +148,10 @@ impl LineInfo<'_> {
             let characters = (utf16_column - run.utf16_start) / run.character_units();
             return run.byte_start + characters as usize * usize::from(run.character_bytes);
         }
-        (run.byte_end + (utf16_column - run.utf16_end) as usize).min(self.byte_len)
+        // A client can send any column, which 32 bits may not hold in bytes.
+        run.byte_end
+            .saturating_add((utf16_column - run.utf16_end) as usize)
+            .min(self.byte_len)
     }
 }
 
@@ -266,6 +273,47 @@ impl LineIndex {
     pub fn new(source: &str) -> Self {
         Self {
             pages: Arc::new(pages(0, 0, scan(source), PAGE)),
+            pivot: 0,
+            delta: 0,
+        }
+    }
+
+    #[inline]
+    fn current(&self, byte: usize) -> usize {
+        if byte >= self.pivot {
+            byte.wrapping_add(self.delta)
+        } else {
+            byte
+        }
+    }
+
+    // Only the row lookup needs an old coordinate. For a growing line all
+    // additional bytes still belong to that same row, including its LF.
+    #[inline]
+    fn original(&self, byte: usize) -> usize {
+        if byte >= self.pivot.wrapping_add(self.delta) {
+            byte.wrapping_sub(self.delta)
+        } else {
+            byte.min(self.pivot - 1)
+        }
+    }
+
+    #[inline]
+    fn info<'a>(&self, page: &'a Page, row: usize) -> LineInfo<'a> {
+        let mut info = page.info(row);
+        if self.pivot != 0 && page.start(row + 1) == self.pivot {
+            info.byte_len = info.byte_len.wrapping_add(self.delta);
+        }
+        info
+    }
+
+    fn flush_shift(&mut self) {
+        if self.pivot != 0 {
+            let at = self.pivot - 1;
+            let a = self.page_at(at);
+            self.shift_row(a, self.pages[a].row(at), self.delta, 0);
+            self.pivot = 0;
+            self.delta = 0;
         }
     }
 
@@ -288,19 +336,92 @@ impl LineIndex {
         end: usize,
         inserted_len: usize,
     ) {
+        let range = self.changed_lines(source.len(), start, end, inserted_len);
+        self.update_lines(&source[range], source.len(), start, end, inserted_len);
+    }
+
+    /// A splice strictly inside an ASCII row leaves its terminator and
+    /// column mapping unchanged. Avoid joining even a giant minified line.
+    pub fn edit_ascii_row(&mut self, start: usize, end: usize, text: &str) -> bool {
+        let old = self.original(start);
+        let page = &self.pages[self.page_at(old)];
+        let row = page.row(old);
+        let info = self.info(page, row);
+        if info.non_ascii.is_some()
+            || end >= self.current(page.start(row)) + info.byte_len
+            || !text.is_ascii()
+            || text.contains('\n')
+        {
+            return false;
+        }
+        let delta = text.len().wrapping_sub(end - start);
+        if delta != 0 {
+            let pivot = page.start(row + 1);
+            if self.pivot != pivot {
+                let current = self.current(pivot);
+                self.flush_shift();
+                self.pivot = current;
+            }
+            self.delta = self.delta.wrapping_add(delta);
+            if self.delta == 0 {
+                self.pivot = 0;
+            }
+        }
+        true
+    }
+
+    fn shift_row(&mut self, a: usize, from: usize, delta: usize, toggle_cr: usize) {
+        // The row count and sparse Unicode column are unchanged.
+        // Shift packed ends directly, preserving the other CRLF bits.
+        let directory = Arc::make_mut(&mut self.pages);
+        let ends = Arc::make_mut(&mut directory[a].ends);
+        for packed in &mut ends[from..] {
+            *packed = packed.wrapping_add(delta << 1);
+        }
+        ends[from] ^= toggle_cr;
+        for page in &mut directory[a + 1..] {
+            page.byte = page.byte.wrapping_add(delta);
+        }
+    }
+
+    /// The new bytes needed for a splice, including both boundary rows.
+    pub fn changed_lines(
+        &self,
+        len: usize,
+        start: usize,
+        end: usize,
+        inserted_len: usize,
+    ) -> Range<usize> {
+        let left = self.original(start);
+        let right = self.original(end);
+        let first = &self.pages[self.page_at(left)];
+        let last = &self.pages[self.page_at(right)];
+        self.current(first.start(first.row(left)))
+            ..(self.current(last.start(last.row(right) + 1)) - (end - start) + inserted_len)
+                .min(len)
+    }
+
+    /// Same update from just the segment returned by `changed_lines`.
+    pub fn update_lines(
+        &mut self,
+        segment: &str,
+        len: usize,
+        start: usize,
+        end: usize,
+        inserted_len: usize,
+    ) {
+        self.flush_shift();
         let a = self.page_at(start);
         let b = self.page_at(end);
         let first = &self.pages[a];
         let last = &self.pages[b];
         let from = first.row(start);
         let to = last.row(end) + 1;
-        let left = first.start(from);
         let right = last.start(to) - (end - start) + inserted_len;
-        let segment = &source[left..right.min(source.len())];
         // An actual LF ends the last touched row before an unchanged
         // suffix. At EOF the virtual LF adds one final (possibly empty) row.
-        let changed_count = memchr::memchr_iter(b'\n', segment.as_bytes()).count()
-            + usize::from(right > source.len());
+        let changed_count =
+            memchr::memchr_iter(b'\n', segment.as_bytes()).count() + usize::from(right > len);
         let mut changed = scan(segment).take(changed_count).peekable();
         if a == b && to == from + 1 && changed_count == 1 {
             let old = first.rows(from..to).next().unwrap();
@@ -309,18 +430,12 @@ impl LineIndex {
                 if old.0 == new.0 && old.1 == new.1 {
                     return;
                 }
-                // The row count and sparse Unicode column are unchanged.
-                // Shift packed ends directly, preserving the other CRLF bits.
-                let delta = inserted_len.wrapping_sub(end - start);
-                let directory = Arc::make_mut(&mut self.pages);
-                let ends = Arc::make_mut(&mut directory[a].ends);
-                for packed in &mut ends[from..] {
-                    *packed = packed.wrapping_add(delta << 1);
-                }
-                ends[from] ^= old.1 ^ new.1;
-                for page in &mut directory[a + 1..] {
-                    page.byte = page.byte.wrapping_add(delta);
-                }
+                self.shift_row(
+                    a,
+                    from,
+                    inserted_len.wrapping_sub(end - start),
+                    old.1 ^ new.1,
+                );
                 return;
             }
         }
@@ -350,11 +465,13 @@ impl LineIndex {
 
     pub fn position(&self, source: &str, offset: usize) -> Position {
         let offset = char_boundary_at_or_before(source, offset);
-        let page = &self.pages[self.page_at(offset)];
-        let row = page.row(offset);
+        let old = self.original(offset);
+        let page = &self.pages[self.page_at(old)];
+        let row = page.row(old);
         Position::new(
             (page.line + row) as u32,
-            page.info(row).utf16_column(offset - page.start(row)),
+            self.info(page, row)
+                .utf16_column(offset - self.current(page.start(row))),
         )
     }
 
@@ -367,12 +484,12 @@ impl LineIndex {
 
     pub fn line_start(&self, line: usize) -> usize {
         let (page, row) = self.locate(line);
-        page.start(row)
+        self.current(page.start(row))
     }
 
     pub fn line_end(&self, line: usize) -> usize {
         let (page, row) = self.locate(line);
-        page.start(row) + page.info(row).byte_len
+        self.current(page.start(row)) + self.info(page, row).byte_len
     }
 
     pub fn offset(&self, source_len: usize, position: Position) -> usize {
@@ -380,7 +497,8 @@ impl LineIndex {
         if row >= page.ends.len() {
             return source_len;
         }
-        (page.start(row) + page.info(row).byte_column(position.character)).min(source_len)
+        (self.current(page.start(row)) + self.info(page, row).byte_column(position.character))
+            .min(source_len)
     }
 
     pub fn cursor(&self) -> LineCursor<'_> {
@@ -406,9 +524,9 @@ impl<'a> LineCursor<'a> {
             index,
             page,
             row,
-            start: p.start(row),
-            next: p.start(row + 1),
-            info: p.info(row),
+            start: index.current(p.start(row)),
+            next: index.current(p.start(row + 1)),
+            info: index.info(p, row),
         }
     }
 
@@ -417,10 +535,11 @@ impl<'a> LineCursor<'a> {
             let page = &self.index.pages[self.page];
             if offset >= self.next
                 && self.row + 1 < page.ends.len()
-                && offset < page.start(self.row + 2)
+                && offset < self.index.current(page.start(self.row + 2))
             {
                 *self = Self::new(self.index, self.page, self.row + 1);
             } else {
+                let offset = self.index.original(offset);
                 let page = self.index.page_at(offset);
                 *self = Self::new(self.index, page, self.index.pages[page].row(offset));
             }
@@ -446,8 +565,9 @@ impl<'a> LineCursor<'a> {
             return self.info.utf16_column(offset.saturating_sub(self.start));
         }
         let (page, row) = self.index.locate(line);
-        page.info(row)
-            .utf16_column(offset.saturating_sub(page.start(row)))
+        self.index
+            .info(page, row)
+            .utf16_column(offset.saturating_sub(self.index.current(page.start(row))))
     }
 
     pub fn index(&self) -> &LineIndex {
@@ -623,12 +743,51 @@ mod line_index_tests {
                         let mut edited = original.to_owned();
                         edited.replace_range(start..end, replacement);
                         check_positions(&edited, &index);
+                        let mut direct = initial.clone();
+                        if direct.edit_ascii_row(start, end, replacement) {
+                            check_positions(&edited, &direct);
+                        }
                     }
                 }
             }
             // Editor and background snapshots may continue reading the old index.
             check_positions(original, &initial);
         }
+    }
+
+    #[test]
+    fn typing_shares_the_directory_across_page_boundaries_and_undo() {
+        let mut text = "abcd\r\n".repeat(PAGE + 2) + "😀\nend";
+        let mut index = LineIndex::new(&text);
+        for line in [PAGE - 1, PAGE, 0, PAGE + 3] {
+            let start = index.line_start(line) + 1;
+            for (n, insert) in [(0, "123456789"), (10, ""), (0, "b")] {
+                assert!(index.edit_ascii_row(start, start + n, insert));
+                text.replace_range(start..start + n, insert);
+                check_positions(&text, &index);
+                let mut cursor = index.cursor();
+                for offset in (0..=text.len()).chain((0..text.len()).rev()) {
+                    assert_eq!(
+                        cursor.position(&text, offset),
+                        index.position(&text, offset)
+                    );
+                }
+            }
+        }
+        let old = index.clone();
+        assert!(index.edit_ascii_row(1, 1, "bytes"));
+        text.insert_str(1, "bytes");
+        assert!(Arc::ptr_eq(&old.pages, &index.pages));
+        assert!(index.edit_ascii_row(2, 3, ""));
+        text.remove(2);
+        assert!(Arc::ptr_eq(&old.pages, &index.pages));
+        let next = index.line_start(PAGE);
+        assert!(index.edit_ascii_row(next, next, "more"));
+        text.insert_str(next, "more");
+        check_positions(&text, &index);
+        text.replace_range(2..next + 2, "😀\r\n");
+        index.update_after_replace(&text, 2, next + 2, 6);
+        check_positions(&text, &index);
     }
 
     #[test]

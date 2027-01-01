@@ -32,14 +32,28 @@ pub struct JsonDiagnostic {
 #[derive(Debug)]
 pub struct JsonParseError {
     pub issue: JsonIssue,
-    src: NamedSource<String>,
+    src: NamedSource<DiagnosticSource>,
+}
+
+#[derive(Debug)]
+struct DiagnosticSource(salp_revision::Revision);
+
+impl SourceCode for DiagnosticSource {
+    fn read_span<'a>(
+        &'a self,
+        span: &miette::SourceSpan,
+        before: usize,
+        after: usize,
+    ) -> Result<Box<dyn miette::SpanContents<'a> + 'a>, miette::MietteError> {
+        self.0.as_ref().read_span(span, before, after)
+    }
 }
 
 impl JsonParseError {
     /// The diagnostic for a document's first error, if it has one.
     pub fn from_document(document: &crate::JsonDocument, path: Option<&str>) -> Option<Self> {
         let issue = *document.first_error()?;
-        let source = document.source().to_owned();
+        let source = DiagnosticSource(document.revision().clone());
         Some(Self {
             issue,
             src: NamedSource::new(path.unwrap_or("<json>"), source),

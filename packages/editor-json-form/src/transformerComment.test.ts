@@ -1,11 +1,34 @@
 import { describe, expect, it } from 'vite-plus/test'
 import {
-  applyStructuredTransformerEdit,
-  applyTransformerEdit,
   formatTransformerStatement,
+  notesIn,
+  planTransformerEdit,
   type TransformerCommentSource,
   type TransformerEdit
 } from './transformerComment'
+
+function applyTransformerEdit(
+  source: string,
+  current: TransformerCommentSource | null,
+  edit: TransformerEdit
+): string | null {
+  const change = planTransformerEdit(source, current, edit)
+  return change ? `${source.slice(0, change.from)}${change.insert}${source.slice(change.to)}` : null
+}
+
+function applyStructuredTransformerEdit(
+  source: string,
+  current: TransformerCommentSource | null,
+  edit: TransformerEdit
+): { source: string; comment: TransformerCommentSource | null } | null {
+  const change = planTransformerEdit(source, current, edit)
+  return change
+    ? {
+        source: `${source.slice(0, change.from)}${change.insert}${source.slice(change.to)}`,
+        comment: change.comment
+      }
+    : null
+}
 
 /** What the language server reports for these fixtures. */
 function comment(source: string, names: string[]): TransformerCommentSource {
@@ -90,6 +113,36 @@ describe('transformer comment edits', () => {
     ).toBe('/* salp-ignore a/b: set\n by others \n@omit */\n{}')
   })
 
+  it('leaves numbers and switches as they are, but quotes names that look like one', () => {
+    const edit = applyStructuredTransformerEdit('{}', null, {
+      kind: 'add',
+      statement: {
+        name: 'variant',
+        arguments: ['./base.json', '3', 'null', '1e3', 'x, y', 'step_1'],
+        options: { level: '5', omit: 'true', id: '42' },
+        names: ['1e3', 'x, y', 'step_1', '42']
+      }
+    })!
+    expect(edit.source).toBe(
+      '/* @variant<level=5, omit=true, id="42">(./base.json, 3, null, "1e3", "x, y", step_1) */\n{}'
+    )
+  })
+
+  it('keeps the quotes of a name that stays', () => {
+    const source = "/* @debug('a:b') */\n{}"
+    const parsed = comment(source, ['debug'])
+    const statement = parsed.statements[0]!
+    statement.arguments = ['a:b']
+    statement.argumentLiterals = ["'a:b'"]
+    const names = ['a:b', 'c:d']
+    const edit = applyStructuredTransformerEdit(source, parsed, {
+      kind: 'set',
+      index: 0,
+      statement: { name: 'debug', arguments: names, options: {}, names }
+    })!
+    expect(edit.source).toBe("/* @debug('a:b', c:d) */\n{}")
+  })
+
   it.each(['"false"', 'false', '"42"', '42', '""'])(
     'keeps the argument and option literal %s when changing only mode',
     literal => {
@@ -150,15 +203,7 @@ describe('transformer comment edits', () => {
     ).toBe('/**\n * Shared settings for this pack.\n */\n{}')
   })
 
-  it('edits prose and malformed directives without changing JSON or allowing comment terminators', () => {
-    const source = '/* @import( */\n{ "a": 1 }'
-    const parsed = { start: 0, end: source.indexOf('*/') + 2, statements: [] }
-    expect(applyTransformerEdit(source, parsed, { kind: 'comment', body: ' Notes. @omit ' })).toBe(
-      '/* Notes. @omit */\n{ "a": 1 }'
-    )
-    expect(
-      applyTransformerEdit(source, parsed, { kind: 'comment', body: '*/ injected' })
-    ).toBeNull()
+  it('refuses values that would end the comment', () => {
     expect(
       applyTransformerEdit('{}', null, {
         kind: 'add',
@@ -173,7 +218,7 @@ describe('transformer comment edits', () => {
       comment: null
     }
     const statement = { name: 'import', arguments: ['./über.json'], options: {} }
-    const edits: Array<Exclude<TransformerEdit, { kind: 'comment' }>> = [
+    const edits: Array<TransformerEdit> = [
       { kind: 'add' as const, statement },
       { kind: 'add' as const, statement },
       {
@@ -186,7 +231,11 @@ describe('transformer comment edits', () => {
         }
       },
       { kind: 'remove' as const, index: 0 },
-      { kind: 'set' as const, index: 0, statement: { name: 'omit', arguments: [], options: {} } },
+      {
+        kind: 'set' as const,
+        index: 0,
+        statement: { name: 'omit', arguments: [], options: {} }
+      },
       { kind: 'remove' as const, index: 0 }
     ]
     for (const edit of edits) {
@@ -221,5 +270,50 @@ describe('transformer comment edits', () => {
     const source = '/* @omit */\n{}'
     const stale = comment(source, ['omit'])
     expect(applyTransformerEdit(`  ${source}`, stale, { kind: 'remove', index: 0 })).toBeNull()
+  })
+})
+
+describe('notes beside the statements', () => {
+  it.each([
+    ['only statements', '/* @omit */', []],
+    ['several on one line', '/* @extend(./a.json, "b (1).json") @omit @debug */', []],
+    ['one on each line', '/**\n * @import<array=replace>(./a.json)\n *\n * @omit\n */', []],
+    ['windows line ends', '/**\r\n * @omit\r\n */', []],
+    ['a list on several lines', '/* @import(\n  ./a.json,\n  ./b.json\n) */', []],
+    ['one with nothing in its lists', '/* @omit<>() @mine:step< >( ) */', []],
+    ['one with a comma at the end', '/* @import<array=replace, >(./a.json, ) */', []],
+    ['one with quotes', `/* @mine:step<a=",=>", b=''>(",)", '@') */`, []],
+    ['a note on the same line', '/* A bee. @omit */', ['/* A bee. */']],
+    ['a note behind one', '/* @extend(./a.json) for its wings */', ['/* for its wings */']],
+    [
+      'notes above',
+      '/**\n * A bee.\n *\n * It stings.\n *\n * @omit\n */',
+      ['/**', '* A bee.', '*', '* It stings.', '*/']
+    ],
+    ['notes below', '/* @omit\n\n * A bee.\n */', ['/*', '* A bee.', '*/']],
+    ['an ignore', '/* salp-ignore a/b: hits @s\n @omit */', ['/* salp-ignore a/b: hits @s', '*/']]
+  ])('leaves out %s', (_, source, notes) => {
+    expect(notesIn(source)).toEqual(notes)
+  })
+
+  it.each([
+    '/* A bee. */',
+    '/**\n * A bee.\n *\n */',
+    '/* */',
+    '/* Ask me@bees.example why */',
+    '/* salp-ignore a/b: hits @s */',
+    // The user has to see what is wrong with these.
+    '/* @import(./a.json */',
+    '/* @omit this one */',
+    '/* @import(,./a.json) */',
+    '/* @import(./a.json, ,./b.json) */',
+    '/* @import(./a@b.json) */',
+    '/* @import<array=replace>(,./a.json) */',
+    '/* @import<omit>(./a.json) */',
+    '/* @import<omit=>(./a.json) */',
+    '/* @import<=true>(./a.json) */',
+    '/* @import<a=b=c>(./a.json) */'
+  ])('leaves %j as it is', source => {
+    expect(notesIn(source)).toBeNull()
   })
 })

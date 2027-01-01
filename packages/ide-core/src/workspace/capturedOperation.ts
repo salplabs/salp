@@ -10,7 +10,10 @@ export class OperationRetiredError extends Error {
     super(message)
   }
 }
+/** Several failures at once count only if each of them is a retirement. */
 export function isOperationRetired(error: unknown): boolean {
+  if (error instanceof AggregateError)
+    return error.errors.length > 0 && error.errors.every(isOperationRetired)
   return (
     error instanceof OperationRetiredError ||
     (typeof error === 'object' && error !== null && retiredErrors.has(error))

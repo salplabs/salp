@@ -69,7 +69,7 @@ type Layer = 'editor' | 'entity'
 type Parts = { runtime?: ParticleRuntime; player?: AnimationSoundPlayer }
 
 function viewer() {
-  const setEffectLayer = vi.fn((_layer: Layer, _parts: Parts) => {})
+  const setEffectLayer = vi.fn((_layer: Layer, _parts: Parts) => true)
   const clearEffectLayer = vi.fn((_layer: Layer, _parts: Parts) => ({
     runtime: true,
     player: true
@@ -104,11 +104,32 @@ describe('createEntityEffectSet', () => {
     expect(set.particles.get('test:smoke')).toBe(set.particles.get('smoke'))
     expect([...set.sounds.keys()]).toEqual(['roar'])
     expect(target.setParticleEffects).toHaveBeenCalledWith(set.particles)
-    expect(target.set('entity')).toEqual([
-      { runtime: expect.any(ParticleRuntime), player: expect.any(Object) }
-    ])
+    expect(target.runtimes().entity).toBeInstanceOf(ParticleRuntime)
     expect(target.particleEffectsLoaded).toHaveBeenCalledWith(['smoke'])
     expect(target.set('editor')).toEqual([])
+    set.dispose()
+  })
+
+  it('gives a layer its runtime with the first particle, before its states start theirs', async () => {
+    const { context } = project()
+    const set = createEntityEffectSet(context)
+    const target = viewer()
+    void set.setOwners('entity', blaze)
+    set.attach(target, 'entity')
+    await set.require('entity', { particles: [], sounds: ['roar'] })
+    expect(target.set('entity')).toEqual([{ player: expect.any(Object) }])
+
+    await set.require('entity', { particles: ['smoke'], sounds: ['roar'] })
+    const [, added] = target.set('entity')
+    expect(added).toEqual({ runtime: expect.any(ParticleRuntime) })
+    const [, attached] = target.setEffectLayer.mock.invocationCallOrder
+    expect(attached).toBeLessThan(target.particleEffectsLoaded.mock.invocationCallOrder[0]!)
+
+    // Another particle needs no other runtime.
+    await set.require('entity', { particles: ['smoke', 'flame'], sounds: ['roar'] })
+    expect(target.set('entity')).toHaveLength(2)
+    set.detachViewer(target)
+    expect(target.cleared('entity')).toEqual([{ ...added, player: expect.any(Object) }])
     set.dispose()
   })
 
@@ -138,17 +159,13 @@ describe('createEntityEffectSet', () => {
     const set = createEntityEffectSet(context)
     void set.setOwners('document', blaze)
     await set.require('document', { particles: ['smoke', 'ghost'], sounds: ['roar'] })
-    expect(set.unresolved()).toEqual({ particles: ['ghost'], sounds: [] })
-    expect(set.unresolved({ particles: ['smoke'], sounds: [] })).toEqual({
-      particles: [],
-      sounds: []
-    })
+    expect(set.missing()).toEqual([{ kind: 'particle', name: 'ghost' }])
 
     // The entity's owner wins over the document's.
     await set.setOwners('entity', { paths: ['RP/entity/other.json'] })
     expect(set.hasEntityOwner()).toBe(true)
     expect(set.particles.get('smoke')).toMatchObject({ path: 'RP/particles/flame.json' })
-    expect(set.unresolved().sounds).toEqual(['roar'])
+    expect(set.missing()).toContainEqual({ kind: 'sound', name: 'roar' })
     set.dispose()
   })
 
@@ -340,7 +357,7 @@ describe('createEntityEffectSet', () => {
     const set = createEntityEffectSet(context)
     void set.setOwners('entity', blaze)
     await set.require('document', { particles: [], sounds: ['step'] })
-    expect(set.unresolved().sounds).toEqual(['step'])
+    expect(set.missing()).toEqual([{ kind: 'sound', name: 'step' }])
     const resolved = vi.fn()
     set.onResolved(resolved)
     const owner = files['RP/entity/blaze.json'] as {
@@ -349,7 +366,7 @@ describe('createEntityEffectSet', () => {
     owner['minecraft:client_entity'].description.sound_effects.step = 'mob.blaze.roar'
     change('RP/entity/blaze.json', 'unknown')
     await vi.waitFor(() => expect(resolved).toHaveBeenCalled())
-    expect(set.unresolved().sounds).toEqual([])
+    expect(set.missing()).toEqual([])
     set.dispose()
   })
 
@@ -430,6 +447,7 @@ describe('createEntityEffectSet', () => {
     target.setEffectLayer.mockImplementation((_layer, parts) => {
       parts.runtime?.dispose()
       parts.player?.dispose()
+      return false
     })
     set.attach(target, 'editor')
     set.attach(target, 'editor')

@@ -11,7 +11,7 @@
 
 use std::ops::Range;
 
-use crate::{CommentKind, Trivia};
+use crate::{Comment, CommentKind, Trivia};
 
 /// What every ignore comment contains.
 const IGNORE_MARKER: &str = "salp-ignore";
@@ -76,31 +76,33 @@ pub fn mentions_ignore(text: &str) -> bool {
 /// Whether one line of a comment, with or without its markers, is an ignore.
 /// Its text is never anything else, such as a transformer statement.
 pub fn is_ignore_line(line: &str) -> bool {
-    directive(line).is_some()
+    Keyword::read(line.trim_start_matches(starts_comment)).is_some()
 }
 
-struct Directive {
+/// Whether `c` may stand before the keyword of an ignore on its line.
+fn starts_comment(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '/' | '*' | '#' | '-' | ';' | '\u{feff}')
+}
+
+/// `salp-ignore` or `salp-ignore-file`.
+struct Keyword {
     whole_file: bool,
-    /// Where the keyword and the text after it start in the line.
-    keyword: usize,
-    rules: usize,
+    length: usize,
 }
 
-fn directive(line: &str) -> Option<Directive> {
-    let text = line.trim_start_matches(|c: char| {
-        c.is_whitespace() || matches!(c, '/' | '*' | '#' | '-' | ';' | '\u{feff}')
-    });
-    let rest = text.strip_prefix(IGNORE_MARKER)?;
-    let (whole_file, rest) = match rest.strip_prefix("-file") {
-        Some(rest) => (true, rest),
-        None => (false, rest),
-    };
-    let ends = !rest.starts_with(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_'));
-    ends.then_some(Directive {
-        whole_file,
-        keyword: line.len() - text.len(),
-        rules: line.len() - rest.len(),
-    })
+impl Keyword {
+    fn read(text: &str) -> Option<Self> {
+        let rest = text.strip_prefix(IGNORE_MARKER)?;
+        let (whole_file, rest) = match rest.strip_prefix("-file") {
+            Some(rest) => (true, rest),
+            None => (false, rest),
+        };
+        let ends = !rest.starts_with(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_'));
+        ends.then_some(Self {
+            whole_file,
+            length: text.len() - rest.len(),
+        })
+    }
 }
 
 /// Which findings a pass produced, and so which ignores it can judge.
@@ -118,20 +120,21 @@ pub enum IgnorePass {
     Plugin,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Ignore<'a> {
     /// A rule id or a group such as `std/molang/*`; empty when none is named.
     rule: &'a str,
+    /// Whether `rule` has the form of a rule id or a group.
+    names_rule: bool,
     /// Where to report the ignore.
     range: Range<usize>,
+    whole_file: bool,
+    /// Covers findings that start here, the end included.
+    covers: Range<usize>,
     used: bool,
 }
 
 impl Ignore<'_> {
-    fn names_rule(&self) -> bool {
-        self.rule.contains('/') && !self.rule.contains(char::is_whitespace)
-    }
-
     fn matches(&self, rule: &str) -> bool {
         match self.rule.strip_suffix("/*") {
             Some(group) => rule
@@ -143,9 +146,14 @@ impl Ignore<'_> {
 
     /// Marks the ignore used if it silences findings of `rule` where it covers.
     fn silence(&mut self, rule: &str) -> bool {
-        let silenced = self.names_rule() && self.matches(rule);
+        let silenced = self.names_rule && self.matches(rule);
         self.used |= silenced;
         silenced
+    }
+
+    /// The line it covers; `None` for a `salp-ignore-file`.
+    fn line(&self) -> Option<Range<usize>> {
+        (!self.whole_file).then(|| self.covers.clone())
     }
 
     /// The part before the slash if it is neither `std` nor one of the
@@ -153,12 +161,15 @@ impl Ignore<'_> {
     fn missing_extension(&self, installed: Option<&[String]>) -> Option<&str> {
         let (extension, _) = self.rule.split_once('/')?;
         let missing =
-            self.names_rule() && extension != "std" && !installed?.iter().any(|id| id == extension);
+            self.names_rule && extension != "std" && !installed?.iter().any(|id| id == extension);
         missing.then_some(extension)
     }
 
     fn judged_by(&self, pass: IgnorePass, installed: Option<&[String]>) -> bool {
-        let own = !self.names_rule() || self.rule.starts_with("std/");
+        if self.whole_file && self.matches_file_rule() {
+            return false;
+        }
+        let own = !self.names_rule || self.rule.starts_with("std/");
         match pass {
             IgnorePass::Language => own || self.missing_extension(installed).is_some(),
             IgnorePass::IncompleteLanguage => self.missing_extension(installed).is_some(),
@@ -180,8 +191,7 @@ impl Ignore<'_> {
             .filter(|rule| !is_syntax_rule(rule) && !CONFIG_ONLY_RULES.contains(&rule.as_str()))
     }
 
-    /// Whether the ignore, covering a whole file, may silence what no pass
-    /// over the file's text reports.
+    /// Whether the ignore may silence what no pass over the file's text reports.
     fn matches_file_rule(&self) -> bool {
         PROJECT_WIDE_RULES
             .iter()
@@ -189,13 +199,13 @@ impl Ignore<'_> {
             .any(|rule| self.matches(rule))
     }
 
-    fn unused_message(&self, place: &str, installed: Option<&[String]>) -> String {
+    fn unused_message(&self, installed: Option<&[String]>) -> String {
         let rule = self.rule;
         if rule.is_empty() {
             "Name the rule to ignore, such as `salp-ignore std/molang/unknown-query`.".into()
         } else if rule.contains(char::is_whitespace) {
             "Separate rules with commas and put a colon before the reason.".into()
-        } else if !self.names_rule() {
+        } else if !self.names_rule {
             format!(
                 "`{rule}` is not a rule id. Use a full id such as `std/molang/unknown-query` or a group such as `std/molang/*`."
             )
@@ -213,6 +223,11 @@ impl Ignore<'_> {
         } else if is_file_rule(rule) {
             format!("`{rule}` is about the whole file. Use `salp-ignore-file {rule}`.")
         } else {
+            let place = if self.whole_file {
+                "in this file"
+            } else {
+                "on the next line"
+            };
             format!(
                 "Nothing {place} is reported as `{rule}`. Remove this ignore or check the rule id."
             )
@@ -248,25 +263,23 @@ pub struct IgnoreSlot<'a> {
     pub line: Option<Range<usize>>,
 }
 
-/// A `salp-ignore` or `salp-ignore-file`.
+/// A `salp-ignore` or `salp-ignore-file` with its rules.
 #[derive(Debug)]
-struct Keyword {
-    range: Range<usize>,
-    /// The text after it that lists rules, up to a colon or the line's end.
-    list: Range<usize>,
-    /// The line it covers.
-    line: Option<Range<usize>>,
+struct Directive<'a> {
+    /// The keyword itself, naming no rule.
+    keyword: Ignore<'a>,
+    /// Where the rules after it end: at a colon or the line's end.
+    end: usize,
 }
 
 /// The ignores of one file.
 #[derive(Debug, Default)]
 pub struct Ignores<'a> {
-    keywords: Vec<Keyword>,
+    directives: Vec<Directive<'a>>,
     file: Vec<Ignore<'a>>,
-    /// With the line each covers: findings starting in the range, its end
-    /// included. Comments and so these ranges are in source order, and two of
-    /// them are the same line or apart.
-    lines: Vec<(Range<usize>, Ignore<'a>)>,
+    /// Comments and so the lines they cover are in source order, and two of
+    /// these are the same line or apart.
+    lines: Vec<Ignore<'a>>,
 }
 
 impl<'a> Ignores<'a> {
@@ -281,70 +294,95 @@ impl<'a> Ignores<'a> {
     fn parse_with_line_break(
         source: &'a str,
         trivia: &Trivia,
-        line_break: impl Fn(char) -> bool + Copy,
+        line_break: fn(char) -> bool,
     ) -> Self {
         let marker = memchr::memmem::Finder::new(IGNORE_MARKER);
         let mut ignores = Self::default();
+        // What the comments before `next` cover, as they follow each other.
+        let (mut next, mut line) = (0, 0..0);
         for (index, comment) in trivia.comments().iter().enumerate() {
             let text = comment.span.text(source);
-            if marker.find(text.as_bytes()).is_none() {
-                continue;
-            }
-            let text = text.strip_suffix("*/").unwrap_or(text);
-            let mut covered = None;
-            let mut start = comment.span.start as usize;
-            for line in text.split_inclusive(line_break) {
-                let line_start = start;
-                start += line.len();
-                let Some(directive) = directive(line) else {
+            let mut searched = 0;
+            while let Some(found) = marker.find(&text.as_bytes()[searched..]) {
+                let at = searched + found;
+                searched = at + IGNORE_MARKER.len();
+                let Some(keyword) = Keyword::read(&text[at..]) else {
                     continue;
                 };
-                let listed = line[directive.rules..].split(':').next().unwrap_or("");
-                let keyword = line_start + directive.keyword..line_start + directive.rules;
-                let covers = (!directive.whole_file).then(|| {
-                    covered
-                        .get_or_insert_with(|| covered_line(source, trivia, index, line_break))
-                        .clone()
-                });
-                let list = listed.trim_end_matches(is_ecmascript_line_break);
-                let mut list_end = keyword.end + list.len();
+                // Only what can start a comment line may stand before it.
+                let before = text[..at].chars().rev();
+                let before = before.skip_while(|&c| starts_comment(c) && !line_break(c));
+                if !before.take(1).all(line_break) {
+                    continue;
+                }
+                let covers = if keyword.whole_file {
+                    0..source.len()
+                } else {
+                    if index >= next {
+                        let comments = &trivia.comments()[index..];
+                        let (count, covered) = covered_line(source, comments, line_break);
+                        (next, line) = (index + count, covered);
+                    }
+                    line.start.max(comment.span.end as usize)..line.end
+                };
+                let rules = &text[at + keyword.length..];
+                let rules = rules.strip_suffix("*/").unwrap_or(rules);
+                let rules = rules.split(|c| c == ':' || line_break(c)).next();
+                let rules = rules
+                    .unwrap_or("")
+                    .trim_end_matches(is_ecmascript_line_break);
+                let start = comment.span.start as usize + at;
+                let mut end = start + keyword.length + rules.len();
                 // Some parsers leave out the white space that ends a comment.
-                if comment.kind == CommentKind::Line && list_end == comment.span.end as usize {
-                    let rest = &source[list_end..];
-                    list_end += rest.len() - rest.trim_start_matches([' ', '\t']).len();
+                if comment.kind == CommentKind::Line && end == comment.span.end as usize {
+                    let rest = &source[end..];
+                    end += rest.len() - rest.trim_start_matches([' ', '\t']).len();
                 }
-                ignores.keywords.push(Keyword {
-                    range: keyword.clone(),
-                    list: keyword.end..list_end,
-                    line: covers.clone(),
-                });
-                let mut push = |rule, range| {
-                    let ignore = Ignore {
-                        rule,
-                        range,
+                ignores.add(
+                    rules,
+                    end,
+                    Ignore {
+                        rule: "",
+                        names_rule: false,
+                        range: start..start + keyword.length,
+                        whole_file: keyword.whole_file,
+                        covers,
                         used: false,
-                    };
-                    match &covers {
-                        None => ignores.file.push(ignore),
-                        Some(line) => ignores.lines.push((line.clone(), ignore)),
-                    }
-                };
-                if listed.split(',').all(|part| part.trim().is_empty()) {
-                    push("", keyword);
-                    continue;
-                }
-                let mut at = line_start + directive.rules;
-                for part in listed.split(',') {
-                    let rule = part.trim();
-                    let rule_start = at + (part.len() - part.trim_start().len());
-                    at += part.len() + 1;
-                    if !rule.is_empty() {
-                        push(rule, rule_start..rule_start + rule.len());
-                    }
-                }
+                    },
+                );
             }
         }
         ignores
+    }
+
+    /// Adds the ignores of the comma-separated `rules` right after `keyword`.
+    /// Another rule can be written up to `end`.
+    fn add(&mut self, rules: &'a str, end: usize, keyword: Ignore<'a>) {
+        let ignores = if keyword.whole_file {
+            &mut self.file
+        } else {
+            &mut self.lines
+        };
+        let known = ignores.len();
+        let mut at = keyword.range.end;
+        for part in rules.split(',') {
+            let rule = part.trim_start();
+            let start = at + (part.len() - rule.len());
+            let rule = rule.trim_end();
+            if !rule.is_empty() {
+                ignores.push(Ignore {
+                    rule,
+                    names_rule: rule.contains('/') && !rule.contains(char::is_whitespace),
+                    range: start..start + rule.len(),
+                    ..keyword.clone()
+                });
+            }
+            at += part.len() + 1;
+        }
+        if ignores.len() == known {
+            ignores.push(keyword.clone());
+        }
+        self.directives.push(Directive { keyword, end });
     }
 
     pub fn is_empty(&self) -> bool {
@@ -353,53 +391,48 @@ impl<'a> Ignores<'a> {
 
     /// The keyword or rule of an ignore comment at `offset`.
     pub fn part_at(&self, offset: usize) -> Option<IgnorePart<'a>> {
-        let keywords = self.keywords.iter();
-        let keywords = keywords.map(|keyword| (None, &keyword.range, keyword.line.as_ref()));
-        let file = self.file.iter().map(|ignore| (ignore, None));
-        let lines = self.lines.iter().map(|(line, ignore)| (ignore, Some(line)));
-        let rules = file.chain(lines);
-        keywords
-            .chain(rules.map(|(ignore, line)| (Some(ignore.rule), &ignore.range, line)))
-            .find(|(_, range, _)| range.contains(&offset))
-            .map(|(rule, range, line)| IgnorePart {
-                rule,
-                range: range.clone(),
-                line: line.cloned(),
-            })
+        let keywords = self.directives.iter().map(|it| (None, &it.keyword));
+        let ignores = self.file.iter().chain(&self.lines);
+        let (rule, ignore) = keywords
+            .chain(ignores.map(|ignore| (Some(ignore.rule), ignore)))
+            .find(|(_, ignore)| ignore.range.contains(&offset))?;
+        Some(IgnorePart {
+            rule,
+            range: ignore.range.clone(),
+            line: ignore.line(),
+        })
     }
 
     /// Where a rule written at `offset` goes. `None` outside of the rules of a
     /// comment, and beside a rule without a comma in between. `source` is the
     /// text the ignores were read from.
     pub fn slot_at(&self, source: &'a str, offset: usize) -> Option<IgnoreSlot<'a>> {
-        let mut keywords = self.keywords.iter();
-        let keyword =
-            keywords.find(|keyword| keyword.range.end < offset && offset <= keyword.list.end)?;
-        let (before, after) = (
-            &source[keyword.list.start..offset],
-            &source[offset..keyword.list.end],
-        );
+        let mut directives = self.directives.iter();
+        let Directive { keyword, end } =
+            directives.find(|it| it.keyword.range.end < offset && offset <= it.end)?;
+        let list = keyword.range.end;
+        let (before, after) = (&source[list..offset], &source[offset..*end]);
         let (listed, before) = before.rsplit_once(',').unwrap_or(("", before));
         let (after, more) = after.split_once(',').unwrap_or((after, ""));
         let start = offset - before.trim_start().len();
         let end = offset + after.trim_end().len();
         // White space next to the offset is between it and a rule.
         let apart = source[start..end].contains(char::is_whitespace);
-        if apart || start == keyword.list.start {
+        if apart || start == list {
             return None;
         }
         let others = listed.split(',').chain(more.split(',')).map(str::trim);
         Some(IgnoreSlot {
             range: start..end,
             others: others.filter(|rule| !rule.is_empty()).collect(),
-            line: keyword.line.clone(),
+            line: keyword.line(),
         })
     }
 
     /// Forgets the rule written at `range`, as if the comment didn't name it.
     pub fn remove(&mut self, range: &Range<usize>) {
         self.file.retain(|ignore| ignore.range != *range);
-        self.lines.retain(|(_, ignore)| ignore.range != *range);
+        self.lines.retain(|ignore| ignore.range != *range);
     }
 
     /// Whether a comment silences a finding of `rule` starting at `start`.
@@ -413,9 +446,11 @@ impl<'a> Ignores<'a> {
             silenced |= ignore.silence(rule);
         }
         if let Some(start) = start {
-            let first = self.lines.partition_point(|(line, _)| line.end < start);
-            for (line, ignore) in &mut self.lines[first..] {
-                if line.start > start {
+            let first = self
+                .lines
+                .partition_point(|ignore| ignore.covers.end < start);
+            for ignore in &mut self.lines[first..] {
+                if ignore.covers.start > start {
                     break;
                 }
                 silenced |= ignore.silence(rule);
@@ -428,54 +463,49 @@ impl<'a> Ignores<'a> {
     /// to [`Ignores::silence`]. Call it once every finding of the pass was.
     /// `installed` holds the ids of the installed extensions, if known.
     pub fn unused(&self, pass: IgnorePass, installed: Option<&[String]>) -> Vec<UnusedIgnore> {
-        let kept = self
-            .file
-            .iter()
-            .any(|ignore| ignore.names_rule() && ignore.matches(UNUSED_IGNORE_RULE));
-        if kept {
+        let mut file = self.file.iter();
+        if file.any(|ignore| ignore.matches(UNUSED_IGNORE_RULE)) {
             return Vec::new();
         }
-        let file = self
-            .file
-            .iter()
-            .filter(|ignore| !ignore.matches_file_rule());
-        let file = file.map(|ignore| ("in this file", ignore));
-        let lines = self.lines.iter();
-        file.chain(lines.map(|(_, ignore)| ("on the next line", ignore)))
-            .filter(|(_, ignore)| !ignore.used && ignore.judged_by(pass, installed))
-            .map(|(place, ignore)| UnusedIgnore {
-                range: ignore.range.clone(),
-                message: ignore.unused_message(place, installed),
-            })
-            .collect()
+        let mut unused = Vec::new();
+        for ignore in self.file.iter().chain(&self.lines) {
+            if !ignore.used && ignore.judged_by(pass, installed) {
+                unused.push(UnusedIgnore {
+                    range: ignore.range.clone(),
+                    message: ignore.unused_message(installed),
+                });
+            }
+        }
+        unused
     }
 }
 
-/// The first line after comment `index` that holds more than comments.
+/// The first line after the first of `comments` that holds more than comments,
+/// and how many of them stand before it.
 fn covered_line(
     source: &str,
-    trivia: &Trivia,
-    index: usize,
-    line_break: impl Fn(char) -> bool + Copy,
-) -> Range<usize> {
-    let comments = &trivia.comments()[index..];
+    comments: &[Comment],
+    line_break: fn(char) -> bool,
+) -> (usize, Range<usize>) {
     let end = comments[0].span.end as usize;
     let mut content = end;
-    for (position, comment) in comments.iter().enumerate() {
-        if position > 0 && comment.span.start as usize != content {
+    let mut count = 0;
+    for comment in comments {
+        if count > 0 && comment.span.start as usize != content {
             break;
         }
+        count += 1;
         content = comment.span.end as usize;
         content += source[content..].len() - source[content..].trim_start().len();
     }
-    let line_start = source[..content]
+    let line_start = source[end..content]
         .rmatch_indices(line_break)
         .next()
-        .map_or(0, |(at, separator)| at + separator.len());
+        .map_or(end, |(at, separator)| end + at + separator.len());
     let line_end = source[content..]
         .find(line_break)
         .map_or(source.len(), |at| content + at);
-    line_start.max(end)..line_end
+    (count, line_start..line_end)
 }
 
 #[cfg(test)]
@@ -513,6 +543,20 @@ mod tests {
         assert!(!found.silence("a/b", at(source, "\"w\"")));
         assert!(found.silence("a/b", at(source, "\"x\"")));
         assert!(!found.silence("a/b", at(source, "\"y\"")));
+    }
+
+    #[test]
+    fn ignores_that_follow_each_other_cover_the_same_line() {
+        let source = "// salp-ignore a/b\n/* salp-ignore a/c */ /* salp-ignore a/d */ x\n\
+                      // salp-ignore a/e\ny";
+        let mut found = ignores(source);
+        for rule in ["a/b", "a/c", "a/d"] {
+            assert!(!found.silence(rule, at(source, "y")), "{rule}");
+            assert!(found.silence(rule, at(source, "x")), "{rule}");
+        }
+        assert!(!found.silence("a/c", at(source, "/* salp-ignore a/c")));
+        assert!(!found.silence("a/e", at(source, "x")));
+        assert!(found.silence("a/e", at(source, "y")));
     }
 
     #[test]
@@ -686,5 +730,8 @@ mod tests {
         assert!(ignores("// salp-ignored a/b\nx").is_empty());
         assert!(ignores("// use salp-ignore a/b\nx").is_empty());
         assert!(ignores("\"// salp-ignore a/b\"\nx").is_empty());
+        let source = "// salp-ignore a/b: unlike salp-ignore a/c\nx";
+        assert!(ignores(source).silence("a/b", at(source, "x")));
+        assert!(!ignores(source).silence("a/c", at(source, "x")));
     }
 }

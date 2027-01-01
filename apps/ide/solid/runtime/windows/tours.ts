@@ -1,12 +1,12 @@
 import { createEffect, createMemo, type Accessor } from '@solidjs/signals'
 import { untrack } from 'solid-js'
+import type { GuidedTourId } from '~/shared/guidedTours'
 import {
-  guidedTour,
-  type GuidedTourId,
+  guidedTourSteps,
   type TourCommand,
   type TourEnvironment,
   type TourOs
-} from '~/shared/guidedTours'
+} from '~/shared/guidedTourSteps'
 import { readStored, writeStored, type PersistentStorage } from '~/utils/persistentStorage'
 
 export const GUIDED_TOURS_OFFERED_KEY = 'salp-ide-guided-tours-offered'
@@ -93,9 +93,7 @@ export function createGuidedTours(options: GuidedToursOptions) {
     }
   )
   const stepIds = (id: GuidedTourId, environment: TourEnvironment) =>
-    guidedTour(id)
-      ?.steps(environment)
-      .map(step => step.id) ?? []
+    guidedTourSteps(id, environment).map(step => step.id)
   const tour = createMemo(
     () => {
       const active = options.active()

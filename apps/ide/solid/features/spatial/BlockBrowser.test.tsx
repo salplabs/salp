@@ -122,3 +122,58 @@ it('offers recent, used and all blocks as grids with one tab stop each, marking 
   fireEvent.click(options[1]!)
   expect(choose.mock.calls.map(([block]) => block.name)).toEqual(['minecraft:dirt'])
 })
+
+it('keeps the card, the focus and the scroll position of every block that an edit leaves alone', async () => {
+  const block = (name: string) => ({ name: `minecraft:${name}`, states: {}, version: 1 })
+  const [used, setUsed] = createSignal([block('stone'), block('dirt')])
+  const icons = { icon: vi.fn(async () => null) } as unknown as BlockIconCache
+  const view = render(() => (
+    <div data-testid="scroller" style={{ height: '400px', overflow: 'auto' }}>
+      <BlockBrowser
+        library={null}
+        used={used()}
+        recent={[]}
+        active={null}
+        icons={icons}
+        usedLabel="Nearby"
+        onChoose={() => {}}
+      />
+    </div>
+  ))
+  await Promise.resolve()
+  flush()
+  const scroller = view.getByTestId('scroller')
+  scroller.scrollTop = 40
+  /** The cards by block, with what is in them. */
+  const cards = (label: string) =>
+    new Map(
+      within(view.getByRole('listbox', { name: label }))
+        .getAllByRole('option')
+        .map(card => [card.getAttribute('aria-description'), [card, card.firstElementChild]])
+    )
+  const nearby = cards('Nearby')
+  const all = cards('All blocks')
+  const [dirt] = nearby.get('minecraft:dirt')! as HTMLElement[]
+  dirt!.focus()
+  const drawn = vi.mocked(icons.icon).mock.calls.length
+
+  // Reading the structure again makes new objects, and the block placed most often comes first.
+  setUsed([block('dirt'), block('stone'), block('bedrock')])
+  await Promise.resolve()
+  flush()
+
+  expect([...cards('Nearby').keys()]).toEqual([
+    'minecraft:dirt',
+    'minecraft:stone',
+    'minecraft:bedrock'
+  ])
+  for (const [label, before] of Object.entries({ Nearby: nearby, 'All blocks': all })) {
+    const after = cards(label)
+    for (const [name, parts] of before)
+      expect(parts.every((part, index) => part === after.get(name)![index])).toBe(true)
+  }
+  expect(document.activeElement).toBe(dirt)
+  expect(scroller.scrollTop).toBe(40)
+  // Bedrock, once on its shelf and once among all blocks.
+  expect(vi.mocked(icons.icon).mock.calls.length - drawn).toBe(2)
+})

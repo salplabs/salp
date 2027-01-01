@@ -60,7 +60,7 @@ fn vanilla() -> VanillaLayer {
             version: "1.21.0".into(),
             revision: "0123456789abcdef0123456789abcdef01234567".into(),
         },
-        session.pack_layer(),
+        session,
     )
 }
 
@@ -167,7 +167,7 @@ fn a_file_reference_names_the_project_file_else_the_release_file() {
         "behavior_pack",
         "resource_pack",
     );
-    let vanilla = VanillaLayer::new(vanilla().version().clone(), release.pack_layer());
+    let vanilla = VanillaLayer::new(vanilla().version().clone(), release);
     let project = session(
         vec![file("RP/entity/custom.entity.json", source)],
         "BP",
@@ -198,12 +198,26 @@ fn a_file_reference_names_the_project_file_else_the_release_file() {
 }
 
 #[test]
+fn freezing_a_release_keeps_text_without_the_editable_arena() {
+    let path = "resource_pack/entity/bee.entity.json";
+    let project = session(
+        vec![file(path, &entity("minecraft:bee", "geometry.bee"))],
+        "behavior_pack",
+        "resource_pack",
+    );
+    let (document, tokens) = project.parsed_json(path).unwrap();
+    let source = document.revision().clone();
+    let arena = std::sync::Arc::downgrade(&document);
+    drop((document, tokens));
+    let layer = VanillaLayer::new(vanilla().version().clone(), project);
+    assert!(arena.upgrade().is_none());
+    assert!(source.same(&layer.source(path).unwrap()));
+}
+
+#[test]
 fn a_vanilla_layer_reads_its_indexed_text() {
     let text: std::sync::Arc<str> = geometry("geometry.bee").into();
-    let vanilla = vanilla().with_sources([(
-        "resource_pack/models/entity/bee.geo.json".to_owned(),
-        std::sync::Arc::clone(&text),
-    )]);
+    let vanilla = vanilla();
     assert_eq!(
         vanilla
             .source(&format!("{V}resource_pack/models/entity/bee.geo.json"))
@@ -288,7 +302,7 @@ fn model_assets_ignore_overridden_controllers_in_a_shared_vanilla_file() {
             version: "1.21.0".into(),
             revision: "0123456789abcdef0123456789abcdef01234567".into(),
         },
-        release.pack_layer(),
+        release,
     );
     let assets = Layers::new(Some(&project), Some(&vanilla)).model_assets(path);
     assert_eq!(
@@ -334,7 +348,7 @@ fn feature_group_omits_shadowed_vanilla_sound_records() {
         "behavior_pack",
         "resource_pack",
     );
-    let vanilla = VanillaLayer::new(vanilla().version().clone(), release.pack_layer());
+    let vanilla = VanillaLayer::new(vanilla().version().clone(), release);
     let project = session(
         vec![
             file(
@@ -405,7 +419,7 @@ fn check_nested_controller_paths(shared: bool) {
         ));
     }
     let release = session(files, "behavior_pack", "resource_pack");
-    let vanilla = VanillaLayer::new(vanilla().version().clone(), release.pack_layer());
+    let vanilla = VanillaLayer::new(vanilla().version().clone(), release);
     let owner = "RP/entity/demo.json";
     let mut project = session(
         vec![file(

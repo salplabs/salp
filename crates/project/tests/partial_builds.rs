@@ -20,8 +20,33 @@ struct ReadLog {
 impl ProjectFs for ReadLog {
     salp_fs::delegate_project_fs!(inner; write, metadata, remove_file, create_dir_all, remove_dir_all, exists, is_dir, read_dir);
 
+    fn canonicalize<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, camino::Utf8PathBuf> {
+        self.inner.canonicalize(path)
+    }
+
     fn read<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<u8>> {
         self.reads.lock().unwrap().push(path.to_string());
+        self.inner.read(path)
+    }
+}
+
+/// Someone saves `path` just before a build first reads it.
+struct SavedOnRead {
+    inner: NativeFs,
+    root: std::path::PathBuf,
+    path: &'static str,
+    text: Mutex<Option<&'static str>>,
+}
+
+impl ProjectFs for SavedOnRead {
+    salp_fs::delegate_project_fs!(inner; write, metadata, remove_file, create_dir_all, remove_dir_all, exists, is_dir, read_dir);
+
+    fn read<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<u8>> {
+        if path == self.path {
+            if let Some(text) = self.text.lock().unwrap().take() {
+                write(&self.root, self.path, text, 30);
+            }
+        }
         self.inner.read(path)
     }
 }
@@ -399,4 +424,126 @@ async fn a_changed_file_that_picks_up_an_unchanged_dependency_builds_it_in() {
     );
     build(root).await;
     assert_eq!(output(root, "BP/entities/child.json")["speed"], 9);
+}
+
+/// Every file below `folder` with its text.
+fn texts(folder: &Path) -> std::collections::BTreeMap<String, String> {
+    let mut found = std::collections::BTreeMap::new();
+    let mut folders = vec![folder.to_owned()];
+    while let Some(next) = folders.pop() {
+        for entry in std::fs::read_dir(next).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                let name = path.strip_prefix(folder).unwrap().to_str().unwrap();
+                found.insert(
+                    salp_fs::normalize_slashes(name),
+                    std::fs::read_to_string(&path).unwrap(),
+                );
+            }
+        }
+    }
+    found
+}
+
+#[tokio::test]
+async fn a_base_saved_during_a_build_reaches_everything_that_extends_it() {
+    let dir = entities();
+    let root = dir.path();
+    let child = "/** @extend(./base.json) */\n{\"name\":\"child\"}";
+    write(root, "BP/entities/base.json", r#"{"health":1}"#, 120);
+    write(root, "BP/entities/child.json", child, 120);
+    write(root, "BP/entities/sibling.json", child, 120);
+    build(root).await;
+
+    // Only the child changed, so the build reads the base but not the sibling.
+    let edited = child.replace("child", "edited");
+    write(root, "BP/entities/child.json", &edited, 60);
+    let source = Arc::new(SavedOnRead {
+        inner: NativeFs::new(root),
+        root: root.to_owned(),
+        path: "BP/entities/base.json",
+        text: Mutex::new(Some(r#"{"health":5}"#)),
+    });
+    let config = parse_project_config(CONFIG).unwrap();
+    let output = Arc::new(NativeFs::new(root));
+    let mut session = ProjectBuildHost::open(source.clone(), output, &config, support::options())
+        .await
+        .unwrap();
+    session.build(&BuiltinPipeline::new()).await.unwrap();
+    assert!(source.text.lock().unwrap().is_none(), "the base was read");
+    let during = texts(&root.join("out"));
+    build(root).await;
+    let afterwards = texts(&root.join("out"));
+
+    let fresh = tempfile::tempdir().unwrap();
+    for (path, text) in texts(&root.join("BP")) {
+        write(&fresh.path().join("BP"), &path, &text, 60);
+    }
+    build(fresh.path()).await;
+    let full = texts(&fresh.path().join("out"));
+    assert_eq!(during, full);
+    assert_eq!(afterwards, full);
+}
+
+#[tokio::test]
+async fn a_partial_build_checks_the_ownership_it_reloads() {
+    struct Interleaved {
+        inner: NativeFs,
+        cleared: tokio::sync::Notify,
+        paused: std::sync::atomic::AtomicBool,
+        resume: tokio::sync::Notify,
+    }
+    impl ProjectFs for Interleaved {
+        salp_fs::delegate_project_fs!(inner; read, write, metadata, create_dir_all, remove_dir_all, exists, is_dir, read_dir);
+        fn remove_file<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, ()> {
+            Box::pin(async move {
+                self.inner.remove_file(path).await?;
+                if path.ends_with("production_stamp.json")
+                    && !self.paused.swap(true, std::sync::atomic::Ordering::Relaxed)
+                {
+                    self.cleared.notify_one();
+                    self.resume.notified().await;
+                }
+                Ok(())
+            })
+        }
+    }
+
+    let dir = entities();
+    let root = dir.path();
+    build(root).await;
+    write(root, EDIT, r#"{"id":"edited"}"#, 90);
+    let fs = Arc::new(Interleaved {
+        inner: NativeFs::new(root),
+        cleared: Default::default(),
+        paused: Default::default(),
+        resume: Default::default(),
+    });
+    let config = parse_project_config(CONFIG).unwrap();
+    let mut session = ProjectBuildHost::open(
+        fs.clone(),
+        Arc::new(NativeFs::new(root)),
+        &config,
+        support::options(),
+    )
+    .await
+    .unwrap();
+    let pipeline = BuiltinPipeline::new();
+    let first = session.build(&pipeline);
+    tokio::pin!(first);
+    tokio::select! {
+        _ = &mut first => panic!("the build never cleared its stamp"),
+        () = fs.cleared.notified() => {}
+    }
+    let other = "BP/entities/other-7.json";
+    write(root, other, r#"{"id":777}"#, 60);
+    build(root).await;
+    assert_eq!(output(root, other)["id"], 777);
+    write(root, other, r#"{"id":7}"#, 120);
+    fs.resume.notify_one();
+    first.await.unwrap();
+    build(root).await;
+    assert_eq!(output(root, other)["id"], 7);
 }

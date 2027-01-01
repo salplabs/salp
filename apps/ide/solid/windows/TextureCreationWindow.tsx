@@ -1,12 +1,14 @@
 import { createEffect, createMemo, createSignal, Show } from 'solid-js'
 import { Checkbox, Input, NumberField, Select, Window } from '@salplabs/ui'
 import {
-  normalizeTextureCreateInput,
   TEXTURE_EXTENSIONS,
-  textureCreateLocation,
-  type TextureCreateInput,
   type TextureCreateMode,
   type TextureExtension
+} from '~/shared/assets/textureCreateTarget'
+import {
+  normalizeTextureCreateInput,
+  textureCreateLocation,
+  type TextureCreateInput
 } from '~/shared/assets/textureCreation'
 import { normalizeProjectPath } from '@salplabs/ide-runtime/browser'
 import type { CreationDependencies } from '../runtime/serviceContracts'

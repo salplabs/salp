@@ -25,6 +25,7 @@ import {
 import { WORLD_CHUNK_AXIS } from '@salplabs/protocol'
 import type { WorldBlockLibrary } from '@salplabs/ide-runtime/protocol'
 import type { VoxelClipboardBinding } from '~/shared/voxelClipboardModel'
+import { createMissingAssets } from '~/shared/preview/missingAssets'
 import { createBlockTextureStore, type BlockTextureContext } from './blockTextures'
 import { createBlockIconCache, type BlockIconCache } from './blockIcons'
 import { createNavigation, type Navigation, type NavigationGesture } from './navigation'
@@ -61,13 +62,8 @@ import { createExtrudeTool, createFillTool, createPickTool } from '../tools/fill
 import { createSelectTool } from '../tools/selectTool'
 
 import { controlsDialog } from '~/workbench/panels/controlsDialog'
-import {
-  studioState,
-  HOTBAR_SIZE,
-  type StudioNotice,
-  type StudioHover,
-  type StudioPlacement
-} from './studioState'
+import { showMessage } from '~/utils/showMessage'
+import { studioState, HOTBAR_SIZE, type StudioHover, type StudioPlacement } from './studioState'
 
 /**
  * Wires a document source to the shared renderer, navigation, tools and UI
@@ -112,9 +108,10 @@ export function createVoxelStudio(options: {
   const viewport = createSignal<HTMLElement | null>(null)
   const ready = createSignal(false)
   const stats = createSignal<RendererStats | null>(null)
+  /** What the drawn blocks lack, until the pack files change. */
+  const missing = createMissingAssets()
   const hover = createSignal<StudioHover>(null)
   const hint = createSignal<string | null>(null)
-  const notice = createSignal<StudioNotice | null>(null)
   const gesture = createSignal<NavigationGesture>(null)
   const orientation = createSignal({ yaw: -Math.PI / 4, pitch: -0.5 })
   const touchInput = createSignal(false)
@@ -155,7 +152,6 @@ export function createVoxelStudio(options: {
   ]
   let hoverFrame: number | null = null
   let saveCameraTimer: ReturnType<typeof setTimeout> | null = null
-  let noticeTimer: ReturnType<typeof setTimeout> | null = null
   let lastUpdate = 0
   let lastSourcePosition: Cell | null = null
   /** Until then the camera is not worth keeping: the next pane of the tab has to frame the content. */
@@ -174,16 +170,8 @@ export function createVoxelStudio(options: {
   // ---------------------------------------------------------------------------
   // Feedback
   // ---------------------------------------------------------------------------
-  let noticeId = 0
-  function notify(message: string, tone: 'info' | 'error' = 'info') {
-    notice[1]({ id: ++noticeId, message, tone })
-    if (noticeTimer) clearTimeout(noticeTimer)
-    noticeTimer = setTimeout(
-      () => {
-        notice[1](null)
-      },
-      tone === 'error' ? 5000 : 2200
-    )
+  function notify(message: string, tone?: 'info' | 'error') {
+    showMessage('voxel', message, tone)
   }
 
   function errorMessage(cause: unknown): string {
@@ -922,6 +910,7 @@ export function createVoxelStudio(options: {
       onStats: value => {
         stats[1](value)
       },
+      onMissing: (asset, id) => missing.report(String(id), asset ? [asset] : []),
       onLost: () =>
         notify(
           'The graphics card stopped responding. Close and reopen this file to see it.',
@@ -1073,6 +1062,7 @@ export function createVoxelStudio(options: {
     () => {
       textures.clear()
       icons.clear()
+      missing.clear()
       renderer?.refreshMaterials()
       colorRevision[1](previous => previous + 1)
     },
@@ -1110,7 +1100,6 @@ export function createVoxelStudio(options: {
     }
     if (hoverFrame !== null) cancelAnimationFrame(hoverFrame)
     if (saveCameraTimer) clearTimeout(saveCameraTimer)
-    if (noticeTimer) clearTimeout(noticeTimer)
     for (const run of cleanup.splice(0)) run()
     detachSource?.()
     regionUploads?.dispose()
@@ -1133,10 +1122,12 @@ export function createVoxelStudio(options: {
     canvas,
     viewport,
     ready,
+    /** For a view that nobody sees. The next frame takes the memory again. */
+    rest: () => renderer?.rest(),
     stats,
+    missing: missing.list,
     hover,
     hint,
-    notice,
     gesture,
     view,
     speed,

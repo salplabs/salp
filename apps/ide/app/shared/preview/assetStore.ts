@@ -1,5 +1,7 @@
 import { mapConcurrent } from '@salplabs/task-queue'
 import type { AssetChange, AssetChangeListener } from '@salplabs/asset-source'
+import { valueOf } from '@salplabs/json-source/tape'
+import type { EditorDocument } from '@salplabs/pegea/document'
 import type { TextureSource } from '@salplabs/particle-renderer'
 import type { WorkspaceSources, WorkspaceAssetDocument } from '@salplabs/ide-core/workspace'
 import { imageBytesToPreviewUrl } from '~/shared/image/imageCodec'
@@ -12,6 +14,8 @@ type PreviewAssetContext = {
   readText: (path: string) => Promise<string>
   readBytes: (path: string) => Promise<Uint8Array>
   parseJsonc: (text: string) => Promise<unknown>
+  /** Open editor document for `path`, when available, so previews share its tape on first open. */
+  getDocument?: (path: string) => EditorDocument | undefined
   subscribeAssetChanges?: (listener: AssetChangeListener) => () => void
 }
 
@@ -122,8 +126,7 @@ async function findFirstResolved<T, R>(
 function previewTextureCandidates(
   reference: string,
   sourcePath?: string,
-  preferredPath?: string | null,
-  extraPaths: string[] = []
+  preferredPath?: string | null
 ): string[] {
   const key = reference.trim()
   if (!key) return []
@@ -133,7 +136,6 @@ function previewTextureCandidates(
     : ''
   const candidates = [
     preferredPath,
-    ...extraPaths,
     relative,
     packRoot ? `${packRoot}/${relative}` : null,
     packRoot && !key.includes('/') ? `${packRoot}/textures/particle/${key}` : null,
@@ -151,10 +153,9 @@ async function resolvePreviewTextureBytes(
   context: Pick<PreviewAssetContext, 'readBytes'>,
   reference: string,
   sourcePath?: string,
-  preferredPath?: string | null,
-  extraPaths: string[] = []
+  preferredPath?: string | null
 ): Promise<{ resolvedPath: string; bytes: Uint8Array } | null> {
-  const candidates = previewTextureCandidates(reference, sourcePath, preferredPath, extraPaths)
+  const candidates = previewTextureCandidates(reference, sourcePath, preferredPath)
   return findFirstResolved(candidates, async candidate => {
     const bytes = await context.readBytes(candidate)
     return { resolvedPath: candidate, bytes }
@@ -166,16 +167,9 @@ export async function resolvePreviewTexturePath(
   context: Pick<PreviewAssetContext, 'readBytes'>,
   reference: string,
   sourcePath?: string,
-  preferredPath?: string | null,
-  extraPaths: string[] = []
+  preferredPath?: string | null
 ): Promise<string | null> {
-  const resolved = await resolvePreviewTextureBytes(
-    context,
-    reference,
-    sourcePath,
-    preferredPath,
-    extraPaths
-  )
+  const resolved = await resolvePreviewTextureBytes(context, reference, sourcePath, preferredPath)
   return resolved?.resolvedPath ?? null
 }
 
@@ -184,16 +178,9 @@ export async function resolvePreviewTextureSource(
   context: Pick<PreviewAssetContext, 'readBytes'>,
   reference: string,
   sourcePath?: string,
-  preferredPath?: string | null,
-  extraPaths: string[] = []
+  preferredPath?: string | null
 ): Promise<{ url: string; resolvedPath: string; release: () => void } | null> {
-  const resolved = await resolvePreviewTextureBytes(
-    context,
-    reference,
-    sourcePath,
-    preferredPath,
-    extraPaths
-  )
+  const resolved = await resolvePreviewTextureBytes(context, reference, sourcePath, preferredPath)
   if (!resolved) return null
   try {
     const bytes = new Uint8Array(resolved.bytes)
@@ -318,6 +305,21 @@ export class PreviewAssetStore {
   }
 
   async readAssetJson(path: string, liveText?: string | null): Promise<PreviewJsonDocument> {
+    const open = liveText == null ? this.context.getDocument?.(path) : undefined
+    if (open && open.text.length) {
+      const parsed = valueOf(open, open)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error(`Preview source ${path} must contain a JSON object.`)
+      }
+      let flattened: string | undefined
+      return {
+        path,
+        get text() {
+          return (flattened ??= open.text.toString())
+        },
+        source: parsed as Record<string, unknown>
+      }
+    }
     const text = await this.readAssetText(path, liveText)
     let parsed: unknown
     try {
@@ -407,8 +409,7 @@ export class PreviewAssetStore {
   async resolveAssetReference(
     reference: string,
     sourcePath?: string,
-    preferredPath?: string | null,
-    extraPaths: string[] = []
+    preferredPath?: string | null
   ): Promise<PreviewTextureAsset | null> {
     const key = reference.trim()
     if (!key) return null
@@ -420,7 +421,6 @@ export class PreviewAssetStore {
       ...new Set(
         [
           preferredPath,
-          ...extraPaths,
           relative,
           packRoot ? `${packRoot}/${relative}` : null,
           key,

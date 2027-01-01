@@ -168,8 +168,9 @@ export function use(view: FormView, row: number, part = 0, isSwatch = false): vo
   const { rows } = form
   if (rows.kind[row] === COMMENT) return view.field.comment(row)
   if (rows.kind[row] === PROBLEM) {
-    const [fix] = form.fixesOf(row)
-    if (fix) form.fix(row, fix)
+    const problem = rows.detail[row]!
+    const [fix] = form.fixesOf(problem)
+    if (fix) form.fix(problem, fix)
     return
   }
   const control = form.control(row)
@@ -243,6 +244,16 @@ export function menuOf(view: FormView): FormMenuItem[][] {
   const kind = rows.kind[active]
   const isField = kind === FIELD
   const entry = rows.entry[active]!
+  const fixes = form.problemsOf(active).flatMap(problem => {
+    const part = form.partOf(active, problem)
+    return form
+      .fixesOf(problem)
+      .map(({ title }, index) =>
+        item(`fix-${problem}-${index}`, part + title.replaceAll('`', ''), 'wand-sparkles', () =>
+          form.fixPart(form.rowAt(place), part, title)
+        )
+      )
+  })
   const groups: FormMenuItem[][] =
     kind === COMMENT
       ? [
@@ -251,16 +262,9 @@ export function menuOf(view: FormView): FormMenuItem[][] {
             : []
         ]
       : kind === PROBLEM
-        ? [
-            form.fixesOf(active).map(({ title }, index) =>
-              item(`fix-${index}`, title.replaceAll('`', ''), 'wand-sparkles', () => {
-                const row = form.rowAt(place)
-                const fix = form.fixesOf(row).find(fix => fix.title === title)
-                if (fix) form.fix(row, fix)
-              })
-            )
-          ]
+        ? [fixes]
         : [
+            fixes,
             [
               ...command('goToDefinition', 'Go to definition', 'arrow-up-right'),
               ...command('add', form.hasMembers(active) ? 'Add inside' : 'Add next to it', 'plus'),

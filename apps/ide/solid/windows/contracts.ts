@@ -1,13 +1,6 @@
-import type {
-  AboutDependencies,
-  CreationDependencies,
-  DeviceDependencies,
-  ExportDependencies,
-  LibraryDependencies,
-  SettingsDependencies
-} from '../runtime/serviceContracts'
-import type { Settings } from '../runtime/windows/settings'
-import type { GuidedTours } from '../runtime/windows/tours'
+import type { useColorMode } from '~/composables/useColorMode'
+import type { useIdeIndexPage } from '~/pages/useIdeIndexPage'
+import type { WorkbenchCommands } from '../runtime/hostContracts'
 
 export type SettingsField = {
   disabled?: boolean
@@ -67,13 +60,9 @@ export type KeybindDraft = {
   problem?: string
 }
 
+/** What the open session gives its windows, which make their own settings and tours of it. */
 export type Windows = {
-  page: AboutDependencies &
-    CreationDependencies &
-    DeviceDependencies &
-    ExportDependencies &
-    LibraryDependencies &
-    SettingsDependencies
-  settings: Settings
-  tours: GuidedTours
+  page: ReturnType<typeof useIdeIndexPage>
+  commands: WorkbenchCommands
+  colorMode: ReturnType<typeof useColorMode>
 }

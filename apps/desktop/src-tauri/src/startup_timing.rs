@@ -4,7 +4,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 static PROCESS_LAUNCH: OnceLock<Instant> = OnceLock::new();
 /// OS process age at [`record_process_launch`]; later ages add the monotonic launch clock.
@@ -36,6 +36,8 @@ pub fn process_age_ms() -> Option<f64> {
 
 #[cfg(target_os = "macos")]
 fn os_process_age_ms() -> Option<f64> {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
     let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
     let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
     let ret = unsafe {

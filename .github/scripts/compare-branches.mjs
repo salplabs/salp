@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { bundlePath } from './verify.mjs'
 import { ROOT } from './commands.mjs'
 import { main, required, run } from './performance.mjs'
 
@@ -60,6 +61,14 @@ export async function compareBranches({
         { cwd, env, check: false }
       )
       logs.push(packaged.stdout, packaged.stderr)
+      if (packaged.status !== 0) {
+        const log = join(output, label + '.log')
+        writeFileSync(log, logs.join('\n'))
+        throw new Error(
+          `${label} bedrock-data exited ${packaged.status ?? packaged.signal}; see ${log}`
+        )
+      }
+      env.SALP_BEDROCK_DATA = bundlePath(cwd)
       for (const [packageName, benchmark] of [
         ['salp_project', 'build_pipeline'],
         ['salp_lsp', 'lsp_latency']

@@ -11,6 +11,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { agentServer } from './build/agentServer.ts'
 import { checkPegeaRegistrations, startupPreloads } from './build/pegeaChunks.ts'
+import { webAssetName, webWasm, webWasmPreview } from './build/webWasm.ts'
+import { withStaticImports } from './build/startupModules.ts'
 import { solidIcons } from './build/solidIcons.mjs'
 import { inlineStartupScripts } from './build/inlineStartupAssets.mjs'
 
@@ -21,6 +23,15 @@ const workspacePackages = readdirSync(packages)
   .map(
     name => JSON.parse(readFileSync(join(packages, name, 'package.json'), 'utf8')).name as string
   )
+
+/** Everything the app loads before it shows. */
+let startupModules = new Set<string>()
+/** What the workbench adds to the entry, which runs before it. */
+let workbenchModules = new Set<string>()
+/** The files that run before the app shows. */
+let startupFiles = new Set<string>()
+const iconGlyph = /virtual:salp-solid-glyph\//
+const isStartupIcon = (id: string) => iconGlyph.test(id) && startupModules.has(id)
 
 /**
  * Preload only the dynamic loader's direct imports and their static dependencies.
@@ -36,10 +47,29 @@ function bootChunkPreloads(): Plugin {
       base = config.base
     },
     buildEnd() {
-      if (desktopBuild) return
-      const boot = [...this.getModuleIds()].find(id => id.endsWith('/solid/loadWorkbench.ts'))
-      const imports = boot ? (this.getModuleInfo(boot)?.dynamicallyImportedIds ?? []) : []
-      bootImports = new Set(imports.filter(id => !id.includes('/node_modules/')))
+      const ids = [...this.getModuleIds()]
+      if (!desktopBuild) {
+        const boot = ids.find(id => id.endsWith('/solid/loadWorkbench.ts'))
+        const imports = boot ? (this.getModuleInfo(boot)?.dynamicallyImportedIds ?? []) : []
+        bootImports = new Set(imports.filter(id => !id.includes('/node_modules/')))
+      }
+      const entry = ids.filter(id => id.endsWith('/solid/main.tsx'))
+      const entryModules = withStaticImports(entry, id => this.getModuleInfo(id))
+      startupModules = withStaticImports([...entry, ...bootImports], id => this.getModuleInfo(id))
+      workbenchModules = startupModules.difference(entryModules)
+    },
+    generateBundle(_, bundle) {
+      const chunkOf = (file: string) => {
+        const output = bundle[file]
+        return output?.type === 'chunk' ? output : null
+      }
+      const first = Object.keys(bundle).filter(file =>
+        chunkOf(file)?.moduleIds.some(id => id.endsWith('/solid/main.tsx') || bootImports.has(id))
+      )
+      startupFiles = withStaticImports(first, file => {
+        const chunk = chunkOf(file)
+        return chunk && { importedIds: chunk.imports }
+      })
     },
     transformIndexHtml: {
       order: 'post',
@@ -73,6 +103,8 @@ const desktopBuild = process.env.SALP_DESKTOP_BUILD === '1'
 export default defineConfig(({ mode, command }) => ({
   plugins: [
     deviceLiterals,
+    !desktopBuild && webWasm(),
+    !desktopBuild && webWasmPreview(),
     // Icon literals must be owned before the Solid compiler lowers their JSX props.
     solidIcons({ root }),
     bundledNotices({ root: join(root, '../..') }),
@@ -175,6 +207,12 @@ export default defineConfig(({ mode, command }) => ({
   build: {
     assetsDir: 'assets',
     manifest: true,
+    modulePreload: {
+      // The page runs these already. WebKit would fetch them again for a late chunk, and in the
+      // desktop app that holds up every request behind them.
+      resolveDependencies: (_file, dependencies, { hostType }) =>
+        hostType === 'js' ? dependencies.filter(file => !startupFiles.has(file)) : dependencies
+    },
     // Desktop loads its workbench from the app bundle as one deliberate chunk,
     // about 2 MB; warn only when it grows well past that.
     ...(desktopBuild ? { chunkSizeWarningLimit: 2500 } : {}),
@@ -190,6 +228,7 @@ export default defineConfig(({ mode, command }) => ({
         sidecar: join(root, 'sidecar/index.html')
       },
       output: {
+        ...(!desktopBuild && { assetFileNames: webAssetName }),
         codeSplitting: {
           groups: [
             // Capture the phone page first, so merging small workbench chunks
@@ -245,9 +284,21 @@ export default defineConfig(({ mode, command }) => ({
                     priority: 2
                   }
                 ]),
-            // Collapse dozens of tiny icon modules into one chunk.
-            { name: 'salp-icons', test: /virtual:salp-solid-glyph\// },
-            { name: 'markdown', test: /\/node_modules\/marked\// }
+            // Collapse hundreds of tiny icon modules into two chunks. Startup only needs the first.
+            { name: 'salp-icons', test: isStartupIcon, priority: 1 },
+            { name: 'more-icons', test: iconGlyph },
+            { name: 'markdown', test: /\/node_modules\/marked\// },
+            // Startup loads all of it anyway, and separate chunks would each inline a copy of
+            // what they share.
+            ...(desktopBuild
+              ? []
+              : [
+                  {
+                    name: 'startup',
+                    test: (id: string) => workbenchModules.has(id) && !id.endsWith('.css'),
+                    includeDependenciesRecursively: false
+                  }
+                ])
           ],
           // Only the web build duplicates small shared chunks into importers.
           ...(desktopBuild ? {} : { experimentalInlineCommonChunks: { maxSize: 64 * 1024 } })
@@ -255,7 +306,10 @@ export default defineConfig(({ mode, command }) => ({
       }
     }
   },
-  worker: { format: 'es' },
+  worker: {
+    format: 'es',
+    ...(!desktopBuild && { rollupOptions: { output: { assetFileNames: webAssetName } } })
+  },
   optimizeDeps: {
     noDiscovery: true,
     exclude: ['@tauri-apps/plugin-opener', '@ui-sdk/core', ...workspacePackages],

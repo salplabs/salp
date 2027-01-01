@@ -6,8 +6,6 @@ import {
 } from '~/utils/actions'
 import type { ScriptDebugger } from './scriptDebugger'
 
-const START_KEYBIND_ID = 'work.debugScripts'
-
 /** Same function keys as VS Code and other JavaScript debuggers. */
 export const DEBUG_KEYBINDS = {
   start: { key: 'd', primary: true, shift: true },
@@ -25,8 +23,7 @@ export type DebuggerShortcuts = Record<keyof typeof DEBUG_KEYBINDS, string[]>
 export function debuggerShortcuts(): DebuggerShortcuts {
   return Object.fromEntries(
     Object.entries(DEBUG_KEYBINDS).map(([name, defaultKeybind]) => {
-      const id = name === 'start' ? START_KEYBIND_ID : `debug.${name}`
-      const keybind = resolveKeybind({ id, defaultKeybind })
+      const keybind = resolveKeybind({ id: `debug.${name}`, defaultKeybind })
       return [name, keybind ? displayKeybindParts(keybind) : []]
     })
   ) as DebuggerShortcuts
@@ -54,7 +51,6 @@ export function scriptDebuggerActions(
     {
       ...base,
       id: 'debug.start',
-      keybindId: START_KEYBIND_ID,
       title: 'Debug Scripts',
       icon: 'i-lucide-bug-play',
       keywords: ['Minecraft', 'Script API', 'TypeScript', 'debugger', 'breakpoints', 'attach'],

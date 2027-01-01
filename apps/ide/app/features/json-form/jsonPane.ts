@@ -1,6 +1,6 @@
 import type { FormCommand } from '@salplabs/editor-json-form/view'
 import { canRun, run } from '@salplabs/editor-json-form/view'
-import { COMMENT, type FormIssue } from '@salplabs/editor-json-form'
+import { COMMENT, formIssuesByPointer, type FormIssue } from '@salplabs/editor-json-form'
 import { NONE } from '@salplabs/json-source/tape'
 import { Text } from '@salplabs/pegea/document'
 import { Cell } from '~/utils/cell'
@@ -8,6 +8,8 @@ import { fileRow } from '~/workbench/codeEditor/fileRow'
 import type { CodeEditorInput } from '~/workbench/codeEditor/types'
 import type { EditorPaneHandle, SourcePosition } from '~/workbench/editor/editorRegistry'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
+import { showMessage } from '~/utils/showMessage'
+import { debugTargets } from './buildSettings'
 import type { FormServer } from './formSchemas'
 import { JsonForm } from './jsonForm'
 import { jsonFormViewState, type JsonFormViewState } from './jsonFormViewState'
@@ -21,6 +23,8 @@ export interface JsonPaneOptions {
   codeOptions?(): Partial<CodeEditorInput>
   commandForKey?(event: KeyboardEvent): FormCommand | undefined
   openSource?(position: SourcePosition): void
+  openFile?(path: string): void
+  listFiles?(): Promise<string[]> | string[]
   saveState?(state: JsonFormViewState): void
 }
 
@@ -45,7 +49,10 @@ export interface DefinitionChoice {
 /** Below this width, names and values have no room next to a tree. */
 const NARROW = 600
 
-const UNAVAILABLE = 'Definition lookup is unavailable.'
+/** How many problems the tab remembers. Later ones are far below what anybody sees at first. */
+const MOST_PROBLEMS = 200
+
+const UNAVAILABLE = 'Definition lookup is unavailable'
 
 /** One open Visual Editor: the form of a file, and what the bars around it show and do. */
 export class JsonPane {
@@ -70,6 +77,7 @@ export class JsonPane {
   readonly isPhone = new Cell(false)
   readonly isWaiting = new Cell(false)
   readonly problems = new Cell<readonly FormIssue[]>([])
+  readonly isBuildOpen = new Cell(false)
   readonly canUndo = new Cell(false)
   readonly canRedo = new Cell(false)
 
@@ -100,6 +108,7 @@ export class JsonPane {
       showsKeys: state.showKeys
     })
     view.showsKeys = state.showKeys
+    if (state.problems.length) form.setIssues(formIssuesByPointer(state.problems))
     if (state.query) {
       this.searchMode.set('find')
       form.setQuery(state.query)
@@ -140,6 +149,7 @@ export class JsonPane {
     form.pause()
     view.element.remove()
     this.closeDefinitions()
+    this.isBuildOpen.set(false)
   }
 
   /** Its tab is visible again, maybe in another group. Returns whether this is still its file. */
@@ -158,7 +168,7 @@ export class JsonPane {
     const { server: previous } = schemas
     schemas.connect(server)
     if (previous !== schemas.server) this.closeDefinitions()
-    this.transformers.connect(server.connection, server.uri)
+    this.transformers.connect(server)
   }
 
   setReadonly(isReadonly: boolean): void {
@@ -240,7 +250,7 @@ export class JsonPane {
       file.document !== document ||
       !client.connection.capabilities?.definitionProvider
     )
-      return this.json.warn('Definition', UNAVAILABLE)
+      return showMessage('json-form', UNAVAILABLE, 'warning')
     const entry = rows.entry[active]!
     const { signal } = (this.lookup = new AbortController())
     const version = (this.lookupVersion = document.version)
@@ -251,7 +261,7 @@ export class JsonPane {
       // The first character inside the quotes.
       const locations = await client.findDefinition(file, tape.start(entry) + 1, signal)
       if (!isCurrent()) return
-      if (!locations.length) return this.json.warn('Definition', 'No definition found.')
+      if (!locations.length) return showMessage('json-form', 'No definition found')
       const root = client.project.rootUri.replace(/\/?$/, '/')
       const choices = locations.map(({ uri, range }): DefinitionChoice => {
         const { title, location, detail } = fileRow(uri, root, range.start)
@@ -269,7 +279,7 @@ export class JsonPane {
       if (choices.length === 1) choices[0]!.open()
       else this.definitions.set(choices)
     } catch {
-      if (isCurrent()) this.json.warn('Definition', UNAVAILABLE)
+      if (isCurrent()) showMessage('json-form', UNAVAILABLE, 'warning')
     }
   }
 
@@ -312,9 +322,30 @@ export class JsonPane {
     this.save()
   }
 
+  get filePath(): string {
+    return this.options.filePath
+  }
+
+  openFile(path: string): void {
+    this.options.openFile?.(path)
+  }
+
+  async listFiles(): Promise<readonly string[]> {
+    return (await this.options.listFiles?.()) ?? []
+  }
+
+  toggleBuild(): void {
+    this.isBuildOpen.set(!this.isBuildOpen.now)
+  }
+
   transformerProblems() {
     void this.problems.value
     return this.json.schemas.transformerIssues
+  }
+
+  debugTargets() {
+    void this.options.source.revision.value
+    return debugTargets(this.json.form.tape)
   }
 
   undo(): void {
@@ -342,7 +373,11 @@ export class JsonPane {
   revealProblem(index: number): void {
     const { form, view } = this.json
     const issue = form.problems[index]
-    if (!issue) return
+    if (!issue) {
+      // The ones after those of the form are about the comment at the top.
+      if (index < this.problems.now.length) this.isBuildOpen.set(true)
+      return
+    }
     view.field.finish(true)
     const entry = form.problemEntry(form.problems.indexOf(issue))
     if (entry !== NONE) view.reveal(entry)
@@ -353,7 +388,6 @@ export class JsonPane {
     const { form } = this.json
     this.json.view.field.finish(true)
     const { tape, active, rows } = form
-    const { text } = form.document
     let offset = 0
     if (form.isBroken) offset = tape.problem
     else if (active !== NONE)
@@ -361,6 +395,17 @@ export class JsonPane {
         rows.kind[active] === COMMENT
           ? tape.comments.start(form.commentIndex(active))
           : tape.start(rows.entry[active]!)
+    this.openSourceAt(offset)
+  }
+
+  /** The text editor opens at the comment that says what a build does with the file. */
+  openBuildSource(): void {
+    this.json.view.field.finish(true)
+    this.openSourceAt(this.transformers.state.now?.comment?.start ?? 0)
+  }
+
+  private openSourceAt(offset: number): void {
+    const { text } = this.json.form.document
     const line = text.lineAt(offset)
     this.options.openSource?.({ line, character: offset - text.lineStart(line) })
   }
@@ -374,19 +419,28 @@ export class JsonPane {
   // The tab around it
 
   private save(): void {
-    if (this.isPaused) return
+    if (!this.isPaused) this.options.saveState?.(this.state())
+  }
+
+  /** What the tab needs to look the same the next time. */
+  state(): JsonFormViewState {
     const { form, view } = this.json
     const { query, showsAll, showsKeys } = this.shown.now
     const { active, rows, tape } = form
-    this.options.saveState?.({
+    return {
       open: form.isBroken ? null : form.openPointers(),
       page: form.pagePointer,
       active: active === NONE ? null : tape.pointer(rows.entry[active]!),
       scroll: view.top,
       query,
       showAllOptional: showsAll,
-      showKeys: showsKeys
-    })
+      showKeys: showsKeys,
+      problems: form.problems.slice(0, MOST_PROBLEMS).map(({ message, severity }, index) => ({
+        pointer: tape.pointer(form.problemEntry(index)),
+        message,
+        severity
+      }))
+    }
   }
 
   readonly handle: EditorPaneHandle = {
@@ -408,7 +462,9 @@ export class JsonPane {
           this.problems.value.slice(0, count).map((issue, index) => ({
             location:
               'transformer' in issue
-                ? `@${String(issue.transformer)}`
+                ? issue.transformer
+                  ? `@${String(issue.transformer)}`
+                  : 'Build settings'
                 : this.json.form.pathOf(this.json.form.problemEntry(index)),
             message: issue.message,
             severity: issue.severity
@@ -419,7 +475,20 @@ export class JsonPane {
         toggleShowAllOptional: () => this.toggleAll(),
         showKeys: () => this.shown.value.showsKeys,
         toggleShowKeys: () => this.toggleKeys(),
-        openSource: () => this.openSource()
+        openSource: () => this.openSource(),
+        build: {
+          isAvailable: () => !!this.transformers.state.value,
+          count: () => this.transformers.count,
+          isUnreadable: () => !!this.transformers.state.value?.comment?.error,
+          worstProblem: () => {
+            const problems = this.transformerProblems()
+            if (!problems.length) return null
+            return problems.some(({ severity }) => severity === 'error') ? 'error' : 'warning'
+          },
+          isOpen: () => this.isBuildOpen.value,
+          toggle: () => this.toggleBuild(),
+          isAtBottom: () => this.isPhone.value && !this.isBroken.value
+        }
       }
     }
   }

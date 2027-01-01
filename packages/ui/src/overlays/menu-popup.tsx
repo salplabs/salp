@@ -9,6 +9,7 @@ import type { MenuDensity, MenuItem } from './menu-types'
 import { openPopup, type PopupAnchor, type PopupPlacement } from './place-popup'
 import { usePopupContainer } from './placement'
 import { createElementTypeahead, typesText } from './typeahead'
+import { onViewHidden } from '../view-shown'
 
 /** Where focus starts: keys act on an item at once, a pointer has yet to choose one. */
 export type MenuFocus = 'first' | 'last' | 'menu'
@@ -137,6 +138,7 @@ function MenuLayer(props: MenuPopupProps) {
     }
   }
 
+  onViewHidden(() => props.onClose())
   onSettled(() => {
     props.elementRef?.(menu)
     const close = openPopup(

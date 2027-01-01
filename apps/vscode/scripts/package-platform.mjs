@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { fetchCrates } from '../../../.github/scripts/fetch-crates.mjs'
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 const EXTENSION = join(ROOT, 'apps/vscode')
@@ -25,29 +26,29 @@ if (process.argv.length > 2) {
   console.log('Usage: pnpm package:platform (from apps/vscode)')
   process.exit(process.argv.includes('--help') ? 0 : 1)
 }
-run('pnpm', ['install', '--frozen-lockfile', '--filter', 'salp-vscode'])
+run('pnpm', ['install', '--frozen-lockfile', '--filter', 'salp-ide', '--filter', 'salp-vscode'])
 const { host: target } = await import('./artifact.mjs')
 if (process.env.SALP_VSIX_TARGET && process.env.SALP_VSIX_TARGET !== target) {
   throw new Error(`Expected ${process.env.SALP_VSIX_TARGET}, got ${target}`)
 }
 const binary = process.platform === 'win32' ? 'salp.exe' : 'salp'
-run('cargo', ['build', '-p', 'salp_cli', '--release', '--locked'])
-const metadata = JSON.parse(
-  run('cargo', ['metadata', '--locked', '--no-deps', '--format-version', '1'], {
-    stdio: ['ignore', 'pipe', 'inherit'],
-    encoding: 'utf8'
-  }).stdout
-)
+fetchCrates()
+const { buildCli } = await import('../../../.github/scripts/cli-size.mjs')
+buildCli()
+const { prepareCliNotices } = await import('../../desktop/scripts/native-notices.mjs')
+const { metadata, license } = prepareCliNotices()
 const { version } = JSON.parse(readFileSync(join(EXTENSION, 'package.json'), 'utf8'))
 const cli = metadata.packages.find(pkg => pkg.name === 'salp_cli')
 if (cli?.version !== version) throw new Error(`CLI ${cli?.version} must match extension ${version}`)
 mkdirSync(join(EXTENSION, 'bin'), { recursive: true })
+writeFileSync(join(EXTENSION, 'bin', 'LICENSE'), license)
 cpSync(join(metadata.target_directory, 'release', binary), join(EXTENSION, 'bin', binary))
 run('cargo', ['bedrock-data', '--out-dir', join(EXTENSION, 'bin'), '--no-stamp'])
 // Only include this release's native files, even after packaging another version.
 const ignore = readFileSync(join(EXTENSION, '.vscodeignore'), 'utf8')
 const files = [
   binary,
+  'LICENSE',
   `salp-bedrock-${version}.bin`,
   'bedrock-LICENSE',
   'bedrock-LICENSE.bridge-core',

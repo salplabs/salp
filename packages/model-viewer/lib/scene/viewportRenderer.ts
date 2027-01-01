@@ -12,7 +12,8 @@ import {
   type InstancedMesh,
   type BufferAttribute
 } from '@salplabs/scene'
-import { ParticleDrawList, type ParticleRuntime } from '@salplabs/particle-renderer'
+import { ParticleDrawList } from '@salplabs/particle-renderer/core'
+import type { ParticleRuntime } from '@salplabs/particle-renderer'
 import type { BillboardSurface } from '@salplabs/pyrosome/billboards'
 import {
   openEntity,
@@ -37,8 +38,8 @@ function prepare(surface: Pick<BillboardSurface, 'primitive'>, object: Helper) {
     colors && 'isInstancedBufferAttribute' in colors
       ? (colors as import('@salplabs/scene').InstancedBufferAttribute)
       : undefined
+  const vertexColors = instanceColors ? undefined : colors
   const positionData = positions,
-    colorData = instanceColors ? undefined : colors,
     distanceData = distances
   const index = geometry.index
   const line = 'isLine' in object && object.isLine
@@ -62,7 +63,7 @@ function prepare(surface: Pick<BillboardSurface, 'primitive'>, object: Helper) {
   function update() {
     if (
       version === positionData.version &&
-      colorVersion === (colorData?.version ?? -1) &&
+      colorVersion === (vertexColors?.version ?? -1) &&
       distanceVersion === (distanceData?.version ?? -1) &&
       indexVersion === (index?.version ?? -1) &&
       skin === rig?.version &&
@@ -73,7 +74,7 @@ function prepare(surface: Pick<BillboardSurface, 'primitive'>, object: Helper) {
       opacity === material.opacity
     )
       return false
-    colorVersion = colorData?.version ?? -1
+    colorVersion = vertexColors?.version ?? -1
     distanceVersion = distanceData?.version ?? -1
     indexVersion = index?.version ?? -1
     version = positionData.version
@@ -86,6 +87,8 @@ function prepare(surface: Pick<BillboardSurface, 'primitive'>, object: Helper) {
     let last = -1,
       visible = true
     const m = pose.elements
+    // Without colors of its own, every vertex has the one of the material.
+    color.copy(material.color).convertLinearToSRGB()
     for (let i = 0; i < count; i++) {
       const at = strip ? (i + 1) >> 1 : i
       const j = index ? index.getX(at) : at,
@@ -109,9 +112,8 @@ function prepare(surface: Pick<BillboardSurface, 'primitive'>, object: Helper) {
         vertices[k + 2] = z
       }
       vertices[k + 3] = distances ? distances.getX(j) / (material.dashSize + material.gapSize) : -1
-      if (colors && !instanceColors) color.fromBufferAttribute(colors, j).multiply(material.color)
-      else color.copy(material.color)
-      color.convertLinearToSRGB()
+      if (vertexColors)
+        color.fromBufferAttribute(vertexColors, j).multiply(material.color).convertLinearToSRGB()
       bytes[k * 4 + 16] = Math.round(255 * color.r)
       bytes[k * 4 + 17] = Math.round(255 * color.g)
       bytes[k * 4 + 18] = Math.round(255 * color.b)
@@ -173,6 +175,12 @@ function prepare(surface: Pick<BillboardSurface, 'primitive'>, object: Helper) {
       return line ? 0 : (Math.min(count, geometry.drawRange.count) / 3) * (instanced?.count ?? 1)
     }
   }
+}
+
+function particlesOf(runtime: ParticleRuntime | undefined) {
+  let count = 0
+  if (runtime) for (const effect of runtime.effects) count += effect.billboardBatch?.count ?? 0
+  return count
 }
 
 // A fallback canvas per antialias mode keeps many simultaneous editors below
@@ -354,7 +362,8 @@ export class ViewportRenderer {
     this.meshes.length = meshCount
     this.images.length = this.versions.length = imageCount
     if (replaced) pass.releaseModels(this.meshes, this.images)
-    pass.draw(draws, undefined, undefined, this.after)
+    const sprites = particlesOf(this.first) + particlesOf(this.second)
+    pass.draw(draws, undefined, undefined, this.after, sprites)
     for (let i = 0; i < draws.length; i++) {
       const edits = draws[i]!.mesh.edits
       if (edits)

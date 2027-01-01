@@ -97,6 +97,17 @@ export function EditorPanelHost(props: EditorPanelHostProps) {
   const showRail = (placement: string) =>
     !mobile() &&
     (railPanels(placement).length > 1 || railPanels(placement).some(panel => !visible(panel.id)))
+  /** A panel is made when it first shows. From then on it stays, so it keeps its state while closed. */
+  const Surface = (local: { panel: EditorPanelDescriptor }) => {
+    const isMade = createMemo<boolean>(
+      before => before || local.panel.worksClosed === true || shown(local.panel)
+    )
+    return (
+      <Show when={isMade()}>
+        <EditorPanelSurface {...props} descriptor={local.panel} />
+      </Show>
+    )
+  }
   const Rail = (local: { placement: 'left' | 'right' | 'inline' | 'bottom' }) => (
     <Show when={showRail(local.placement)}>
       <aside
@@ -169,7 +180,7 @@ export function EditorPanelHost(props: EditorPanelHostProps) {
                       : `0 0 ${props.layout.state.sizes[panel().id] ?? panel().defaultSize}px`
                 }}
               >
-                <EditorPanelSurface {...props} descriptor={panel()} />
+                <Surface panel={panel()} />
               </div>
               <Show when={resizable(panel()) && panel().placement !== 'right'}>
                 <EditorPanelResizeHandle
@@ -210,7 +221,7 @@ export function EditorPanelHost(props: EditorPanelHostProps) {
                   : `0 0 ${props.layout.state.sizes[panel().id] ?? panel().defaultSize}px`
               }}
             >
-              <EditorPanelSurface {...props} descriptor={panel()} />
+              <Surface panel={panel()} />
             </div>
           </>
         )}

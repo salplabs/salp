@@ -8,13 +8,12 @@ use std::time::Instant;
 
 use camino::Utf8Path;
 use miette::{
-    Diagnostic, IntoDiagnostic, LabeledSpan, MietteError, MietteSpanContents, Result, Severity,
-    SourceCode, SourceSpan, SpanContents,
+    Diagnostic, IntoDiagnostic, LabeledSpan, MietteError, MietteHandler, MietteSpanContents,
+    ReportHandler, Result, Severity, SourceCode, SourceSpan, SpanContents,
 };
 use salp_fs::ProjectFsExt;
 use salp_protocol::{
-    LintCategory, LintDiagnostic, LintFixMode, LintReport, LintRequest, LintRunRequest,
-    LintSeverity,
+    LintCategory, LintDiagnostic, LintFixMode, LintReport, LintRunRequest, LintSeverity,
 };
 use thiserror::Error;
 
@@ -23,7 +22,6 @@ use crate::cli::CliLintFormat;
 use crate::native_host::CliHost;
 
 pub struct LintArgs {
-    pub command: &'static str,
     pub config: String,
     pub paths: Vec<String>,
     pub fix: LintFixMode,
@@ -52,7 +50,7 @@ pub async fn run(args: LintArgs) -> Result<()> {
                     .downcast_ref::<super::report::ReportedFailure>()
                     .is_none()
             {
-                super::report::failure(args.command, &error)?;
+                super::report::failure("check", &error)?;
             }
             eprintln!("{error:?}");
         }
@@ -107,7 +105,7 @@ pub(super) async fn check_project(
 
     let service = CliHost::service();
     let mut report = service
-        .request(LintRequest::run(request))
+        .lint_saved(request)
         .await
         .map_err(super::diagnostics::host_error_report)?;
     if project.config_file.as_str() != "config.json" {
@@ -412,6 +410,8 @@ pub(super) async fn print_pretty(project: &ProjectRoot, report: &LintReport) {
     }
     let stderr = std::io::stderr();
     let mut out = BufWriter::with_capacity(64 * 1024, stderr.lock());
+    // A `miette::Report` would ask for the terminal's size and colors each time.
+    let printer = MietteHandler::new();
     for (rule, diagnostics) in rules {
         let _ = writeln!(out, "\n{}", ui::warning(rule));
         for diagnostic in diagnostics {
@@ -421,9 +421,9 @@ pub(super) async fn print_pretty(project: &ProjectRoot, report: &LintReport) {
                 }
                 _ => None,
             };
-            let rendered = miette::Report::new(RenderedDiagnostic::new(diagnostic, source));
-            // Fancy miette output (source spans, help) uses Debug.
-            let _ = writeln!(out, "{rendered:?}");
+            let rendered = RenderedDiagnostic::new(diagnostic, source);
+            let text = std::fmt::from_fn(|f| printer.debug(&rendered, f));
+            let _ = writeln!(out, "{text}");
         }
     }
     let _ = out.flush();
@@ -449,9 +449,11 @@ fn annotation_prefix(project: &Path, workspace: Option<&Path>) -> String {
 pub(super) fn print_github(project: &ProjectRoot, report: &LintReport) {
     let workspace = std::env::var_os("GITHUB_WORKSPACE").map(std::path::PathBuf::from);
     let prefix = annotation_prefix(project.path.as_std_path(), workspace.as_deref());
-    for line in github_annotations(report, &prefix) {
-        println!("{line}");
-    }
+    let lines: String = github_annotations(report, &prefix)
+        .map(|line| line + "\n")
+        .collect();
+    // `until_closed` ends the command when nobody reads them.
+    let _ = crate::output::write(lines.as_bytes());
 }
 
 fn github_annotations<'a>(

@@ -16,14 +16,8 @@ export const MathUtils = {
   clamp: (v: number, min: number, max: number) => Math.min(max, Math.max(min, v))
 }
 export class Vector2 extends Pair {
-  override clone(): this {
-    return new Vector2(this.x, this.y) as this
-  }
   fromArray(a: ArrayLike<number>, i = 0) {
     return this.set(a[i]!, a[i + 1]!)
-  }
-  copy(p: Pair) {
-    return this.set(p.x, p.y)
   }
 }
 type View = {
@@ -198,22 +192,28 @@ export class Euler {
       z,
       w
     ).elements
-    if (this.sequence === 'ZXY') {
-      this.a = Math.asin(MathUtils.clamp(zy, -1, 1))
-      this.b = Math.abs(zy) < 0.9999999 ? Math.atan2(-zx, zz) : 0
-      this.c = Math.abs(zy) < 0.9999999 ? Math.atan2(-xy, yy) : Math.atan2(yx, xx)
-    } else if (this.sequence === 'ZYX') {
-      this.b = Math.asin(MathUtils.clamp(-zx, -1, 1))
-      this.a = Math.abs(zx) < 0.9999999 ? Math.atan2(zy, zz) : 0
-      this.c = Math.abs(zx) < 0.9999999 ? Math.atan2(yx, xx) : Math.atan2(-xy, yy)
-    } else if (this.sequence === 'YXZ') {
-      this.a = Math.asin(MathUtils.clamp(-yz, -1, 1))
-      this.b = Math.abs(yz) < 0.9999999 ? Math.atan2(xz, zz) : Math.atan2(-zx, xx)
-      this.c = Math.abs(yz) < 0.9999999 ? Math.atan2(yx, yy) : 0
+    // The middle turn comes from one sine. Near a quarter turn, the other two turn
+    // around the same axis, so one of them takes all of it.
+    const order = this.sequence
+    const sine = order === 'ZXY' ? zy : order === 'ZYX' ? -zx : order === 'YXZ' ? -yz : xz
+    const middle = Math.asin(MathUtils.clamp(sine, -1, 1)),
+      free = Math.abs(sine) < 0.9999999
+    if (order === 'ZXY') {
+      this.a = middle
+      this.b = free ? Math.atan2(-zx, zz) : 0
+      this.c = free ? Math.atan2(-xy, yy) : Math.atan2(yx, xx)
+    } else if (order === 'ZYX') {
+      this.b = middle
+      this.a = free ? Math.atan2(zy, zz) : 0
+      this.c = free ? Math.atan2(yx, xx) : Math.atan2(-xy, yy)
+    } else if (order === 'YXZ') {
+      this.a = middle
+      this.b = free ? Math.atan2(xz, zz) : Math.atan2(-zx, xx)
+      this.c = free ? Math.atan2(yx, yy) : 0
     } else {
-      this.b = Math.asin(MathUtils.clamp(xz, -1, 1))
-      this.a = Math.abs(xz) < 0.9999999 ? Math.atan2(-yz, zz) : Math.atan2(zy, yy)
-      this.c = Math.abs(xz) < 0.9999999 ? Math.atan2(-xy, xx) : 0
+      this.b = middle
+      this.a = free ? Math.atan2(-yz, zz) : Math.atan2(zy, yy)
+      this.c = free ? Math.atan2(-xy, xx) : 0
     }
   }
 }

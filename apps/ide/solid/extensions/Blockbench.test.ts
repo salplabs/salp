@@ -14,6 +14,8 @@ async function setup(existing: Record<string, string> = {}) {
     ])
   )
   const files = {
+    icon: () => ({ icon: 'i-lucide-file' }),
+    editText: vi.fn(async () => false),
     read: vi.fn(async (path: string) => stored.get(path) ?? null),
     write: vi.fn<ProjectFileHost['write']>(async writes => {
       for (const file of writes)

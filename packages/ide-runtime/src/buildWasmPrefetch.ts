@@ -3,7 +3,7 @@ import type { WorkerMessage, WorkerRequest } from './buildWorkerProtocol'
 import { shareWorkspaceWasmWithWorker } from './wasmModuleShare'
 /**
  * Idle-prefetch the browser build worker so Open Folder does not pay the
- * cold ~20 MB WASM compile on the critical path.
+ * cold WASM compile on the critical path.
  *
  * After the Library/shell catalog is interactive, schedule a background warm
  * of `loadWorkspaceWasm` inside `projectSession.worker`. Open Project claims the
@@ -11,9 +11,6 @@ import { shareWorkspaceWasmWithWorker } from './wasmModuleShare'
  *
  * Skipped in Vitest / NODE_ENV=test and when `SALP_SKIP_BUILD_WASM_PREFETCH=1`
  * so unit tests stay deterministic. Desktop (Tauri) does not use this path.
- *
- * Note: this still fetches Bedrock data once inside the worker. Sharing those
- * bytes across workers is intentionally out of scope here.
  */
 
 export type BuildWasmPrefetchOptions = {
@@ -39,8 +36,8 @@ function envRecord(): Record<string, string | undefined> | undefined {
   return (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
 }
 
-/** Data Saver or a 2G-class connection: do not spend ~29 MB (5.7 MB with Brotli) on speculative work. */
-function isConstrainedConnection(): boolean {
+/** Data Saver or a 2G-class connection: download nothing that may not be needed. */
+export function isConstrainedConnection(): boolean {
   const connection = (
     globalThis as {
       navigator?: { connection?: { saveData?: boolean; effectiveType?: string } }

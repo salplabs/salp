@@ -1,8 +1,9 @@
 //! Cold and warm value completion, hover and editor metadata over large
 //! vanilla enums.
 //!
-//! "Cold" starts every sample from a fresh catalog, so completion metadata is
-//! collected again (projections stay shared, as they do between contexts).
+//! "Cold" starts every sample from a fresh catalog (projections stay shared, as
+//! they do between contexts). Value completion keeps nothing between requests,
+//! so its cold and warm times should agree.
 //! "Warm" repeats on one catalog. Prints the median of `SAMPLES` runs, so two
 //! builds can be compared by alternating their binaries.
 

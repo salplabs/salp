@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { defaultBezierHandles, sampleBezierSegment } from './animationBezier'
+import { defaultBezierHandles, graphValueRange, sampleBezierSegment } from './animationBezier'
 import {
   convertBoneKeyframeChannelFormat,
   copyKeyframes,
@@ -314,4 +314,12 @@ it('opens version 1 sidecars and stores only curved bones in version 2', async (
   expect(updated.animations.test!.bones.root!.editorBezier).toEqual(
     doc.animations.test!.bones.root!.editorBezier
   )
+})
+
+describe('graphValueRange', () => {
+  it('pads ranges and handles flat or empty input', () => {
+    expect(graphValueRange([0, 10])).toEqual({ min: -1.2, max: 11.2 })
+    expect(graphValueRange([5, 5])).toEqual({ min: 4, max: 6 })
+    expect(graphValueRange([null])).toEqual({ min: -1, max: 1 })
+  })
 })

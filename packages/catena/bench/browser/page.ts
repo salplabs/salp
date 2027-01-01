@@ -6,6 +6,7 @@ import {
   heightOf,
   leftPin,
   NONE,
+  prepareGraph,
   rightPin,
   rowBits,
   SELECTED,
@@ -135,6 +136,8 @@ const actions: Record<string, (frame: number) => void> = {
 const bench = {
   isReady: true,
   nextFrame,
+  /** What an app does when it has loaded the code of its editor. */
+  prepare: (usesGpu: boolean) => prepareGraph(theme.font, usesGpu),
   async open(count: number, usesGpu: boolean): Promise<void> {
     graph = new Graph()
     cards = []

@@ -1,0 +1,211 @@
+[
+  {
+    "name": "no items",
+    "id": 0,
+    "handle": 0,
+    "isIncomplete": false,
+    "isSorted": true,
+    "items": [],
+    "bytes": [
+      {
+        "hex": "ff0300000000020000000000000000000000000002000000"
+      },
+      {
+        "text": "[]"
+      }
+    ]
+  },
+  {
+    "name": "one shape and one detail for two items",
+    "id": 257,
+    "handle": 4294967305,
+    "isIncomplete": true,
+    "isSorted": true,
+    "items": [
+      {
+        "label": {
+          "text": "a"
+        },
+        "kind": 10,
+        "detail": {
+          "text": "Same"
+        },
+        "textEdit": {
+          "range": {
+            "start": {
+              "line": 0,
+              "character": 1
+            },
+            "end": {
+              "line": 0,
+              "character": 2
+            }
+          },
+          "newText": "\"a\": $1"
+        }
+      },
+      {
+        "label": {
+          "text": "b"
+        },
+        "kind": 10,
+        "detail": {
+          "text": "Same"
+        },
+        "textEdit": {
+          "range": {
+            "start": {
+              "line": 0,
+              "character": 1
+            },
+            "end": {
+              "line": 0,
+              "character": 2
+            }
+          },
+          "newText": "\"b\": $1"
+        }
+      }
+    ],
+    "bytes": [
+      {
+        "hex": "ff030101000003000900000001000000020000009c000000"
+      },
+      {
+        "hex": "0000000000000000"
+      },
+      {
+        "hex": "0100000002000000"
+      },
+      {
+        "hex": "0000000000000000"
+      },
+      {
+        "hex": "0400000004000000"
+      },
+      {
+        "text": "[{\"item\":{\"label\":\"\",\"kind\":10,\"textEdit\":{\"range\":{\"start\":{\"line\":0,\"character\":1},\"end\":{\"line\":0,\"character\":2}},\"newText\":\"\"}},\"text\":[\"\\\"\",\"\\\": $1\"]}]"
+      },
+      {
+        "text": "a"
+      },
+      {
+        "text": "b"
+      },
+      {
+        "text": "Same"
+      }
+    ]
+  },
+  {
+    "name": "not ASCII and in no order",
+    "id": 4294967295,
+    "handle": 9007199254740991,
+    "isIncomplete": false,
+    "isSorted": false,
+    "items": [
+      {
+        "label": {
+          "text": "\ufeff😀雪"
+        },
+        "detail": {
+          "text": "Zwei\nZeilen 雪"
+        },
+        "sortText": "z",
+        "insertText": "whole",
+        "filterText": "\"\ufeff😀雪\""
+      },
+      {
+        "label": {
+          "text": "ü"
+        },
+        "kind": 3,
+        "sortText": "a"
+      }
+    ],
+    "bytes": [
+      {
+        "hex": "ff03ffffffff0000ffffffffffff1f00020000007f000000"
+      },
+      {
+        "hex": "0000000001000000"
+      },
+      {
+        "hex": "0400000005000000"
+      },
+      {
+        "hex": "000000000d000000"
+      },
+      {
+        "hex": "0d0000000d000000"
+      },
+      {
+        "text": "[{\"item\":{\"label\":\"\",\"sortText\":\"z\"},\"text\":[\"whole\",null],\"filter\":[\"\\\"\",\"\\\"\"]},{\"item\":{\"label\":\"\",\"kind\":3,\"sortText\":\"a\"}}]"
+      },
+      {
+        "text": "\ufeff😀雪"
+      },
+      {
+        "text": "ü"
+      },
+      {
+        "text": "Zwei\nZeilen 雪"
+      }
+    ]
+  },
+  {
+    "name": "very long",
+    "id": 1,
+    "handle": 1,
+    "isIncomplete": false,
+    "isSorted": true,
+    "items": [
+      {
+        "label": {
+          "text": "雪a",
+          "times": 40000
+        },
+        "detail": {
+          "text": "é ",
+          "times": 40000
+        }
+      },
+      {
+        "label": {
+          "text": "雪b"
+        }
+      }
+    ],
+    "bytes": [
+      {
+        "hex": "ff0301000000020001000000000000000200000017000000"
+      },
+      {
+        "hex": "0000000000000000"
+      },
+      {
+        "hex": "8038010082380100"
+      },
+      {
+        "hex": "0000000080380100"
+      },
+      {
+        "hex": "8038010080380100"
+      },
+      {
+        "text": "[{\"item\":{\"label\":\"\"}}]"
+      },
+      {
+        "text": "雪a",
+        "times": 40000
+      },
+      {
+        "text": "雪b"
+      },
+      {
+        "text": "é ",
+        "times": 40000
+      }
+    ]
+  }
+]

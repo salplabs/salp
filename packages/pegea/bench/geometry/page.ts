@@ -25,7 +25,7 @@ async function check(gpu: boolean) {
   {
     const model = new EditorModel(new EditorDocument('hello\nworld'))
     const outer = new EditorView(document.getElementById('editor')!, model)
-    const preview = peek(outer, model.text, model.language, 0, 1, 2, async () => ({
+    const preview = peek(outer, model.text, model.language, 0, 'hello\n'.length, 2, async () => ({
       document: model.document,
       release() {},
       retainUnsaved() {}
@@ -385,7 +385,7 @@ async function startPeek(gpu: boolean) {
   const model = new EditorModel(new EditorDocument('[1, 2]\n'.repeat(1000), json))
   const outer = new EditorView(document.getElementById('editor')!, model)
   if (gpu) drawWithGpu(outer)
-  const preview = peek(outer, model.text, json, 500, 502, 7, async () => ({
+  const preview = peek(outer, model.text, json, 500, model.text.lineStart(502), 7, async () => ({
     document: model.document,
     release() {},
     retainUnsaved() {}

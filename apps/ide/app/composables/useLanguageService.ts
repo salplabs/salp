@@ -1,3 +1,4 @@
+import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import {
   Accessor,
   onCleanup,
@@ -12,12 +13,15 @@ import type { Diagnostic as LspDiagnostic } from 'vscode-languageserver-protocol
 import type { PeekLease } from '@salplabs/pegea/extensions/peek'
 import type { EditorDocument } from '@salplabs/pegea/document'
 import type { IdeLanguageClient, LspWorkDoneProgress } from '~/workbench/lsp/ideLanguageClient'
+import { isLspScratchUri } from '~/workbench/lsp/lspScratch'
 import {
+  LanguageServerReleaseError,
   openLanguageServer,
   type LanguageServerConnection,
   type OpenedProject
 } from '@salplabs/ide-runtime/browser'
-import { assertPhase, createGenerationGate, phaseAllows } from '@salplabs/task-queue'
+import { assertPhase, createGenerationGate, phaseAllows, untilAborted } from '@salplabs/task-queue'
+import { ProblemTable } from '~/utils/problemTable'
 import { STARTUP_MARKS, markStartup } from '~/utils/startupMarks'
 import { isProjectTypesPath } from '@salplabs/ide-runtime/protocol'
 import { parseVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
@@ -152,8 +156,6 @@ export type UseLanguageServiceOptions = {
     options: { recursive?: boolean; ignoreIfNotExists?: boolean } | undefined,
     owner: LanguageOperationOwner
   ) => Promise<boolean> | boolean
-  /** Resolve a web directory handle for the active project when available. */
-  resolveDirectoryHandle?: (project: OpenedProject) => Promise<FileSystemDirectoryHandle | null>
 }
 
 /**
@@ -165,6 +167,8 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
 
   const status = createSignal<LanguageServiceStatus>('idle')
   const error = createSignal<string | null>(null)
+  /** A connected server that computes and answers nothing meanwhile. */
+  const busy = createSignal(false)
   const connection = createSignal<LanguageServerConnection | null>(null)
   const client = createSignal<IdeLanguageClient | null>(null)
   /** Revision of the Rust project index visible to preview consumers. */
@@ -194,11 +198,9 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
   }
   /** The server's initial project scan, or null when it is not running. */
   const indexing = createSignal<LanguageServiceIndexing | null>(null)
-  /**
-   * Latest diagnostics per project path, for open and closed files. Paths
-   * without diagnostics are absent.
-   */
-  const problems = createSignal<ReadonlyMap<string, readonly LspDiagnostic[]>>(new Map())
+  /** The problems of the project. The language server's go in here, and others add theirs. */
+  const problemTable = new ProblemTable()
+  const problemRevision = createSignal(0)
   const pendingProblems = new Map<string, readonly LspDiagnostic[]>()
   let problemsTimer: ReturnType<typeof setTimeout> | null = null
   /** Lifecycle events and server log messages for the current IDE session. */
@@ -219,11 +221,12 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
   }
   let currentReady: ReadyConnection | null = null
   let pendingReady: ReturnType<typeof Promise.withResolvers<ReadyConnection>> | null = null
-  let problemSnapshot: ReadonlyMap<string, readonly LspDiagnostic[]> = new Map()
   let logSnapshot: readonly LanguageServiceLogEntry[] = []
   let indexingSnapshot: LanguageServiceIndexing | null = null
+  /** What is still ending. Rejects if something could not be released. */
   const releases = new Set<Promise<void>>()
-  const openings = new Set<Promise<LanguageServerConnection | null>>()
+  /** Ends the server that is opening. A new one only opens once this one is gone. */
+  let opening: AbortController | null = null
 
   function setPhase(next: LanguageConnectionPhase, event: string) {
     const phase = transitionConnection(status[0](), next, event)
@@ -247,14 +250,10 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
   function flushProblems() {
     problemsTimer = null
     if (!pendingProblems.size) return
-    const next = new Map(problemSnapshot)
-    for (const [path, diagnostics] of pendingProblems) {
-      if (diagnostics.length) next.set(path, diagnostics)
-      else next.delete(path)
-    }
+    for (const [path, diagnostics] of pendingProblems)
+      problemTable.set('language', path, diagnostics)
     pendingProblems.clear()
-    problemSnapshot = next
-    problems[1](next)
+    problemRevision[1](problemTable.revision)
   }
 
   function recordProblems(path: string, diagnostics: readonly LspDiagnostic[]) {
@@ -263,11 +262,12 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
   }
 
   function resetServerState() {
+    busy[1](false)
     if (problemsTimer !== null) clearTimeout(problemsTimer)
     problemsTimer = null
     pendingProblems.clear()
-    problemSnapshot = new Map()
-    problems[1](problemSnapshot)
+    problemTable.clear('language')
+    problemRevision[1](problemTable.revision)
     indexingSnapshot = null
     indexing[1](() => null)
     diagnosticsSettled[1](() => false)
@@ -314,7 +314,10 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     if (resetAttempts) recoveryAttempt = 0
   }
 
+  /** Ends the server, also one that is still opening, and fails only if that failed. */
   async function disposeCurrent() {
+    opening?.abort()
+    opening = null
     const previousClient = ownedClient
     const previousConnection = ownedConnection
     ownedClient = null
@@ -343,10 +346,8 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
       releases.add(release)
     }
     const current = [...releases]
-    const currentOpenings = [...openings]
-    const results = await Promise.allSettled([...current, ...currentOpenings])
+    const results = await Promise.allSettled(current)
     for (const release of current) releases.delete(release)
-    for (const opening of currentOpenings) openings.delete(opening)
     const failures = results.flatMap(result =>
       result.status === 'rejected' ? [result.reason] : []
     )
@@ -392,7 +393,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     error[1](() => `Language server stopped responding (${detail}). Reconnecting…`)
     // Detach the failed client immediately. Leaving it attached during the
     // reconnect backoff lets viewport features keep issuing requests to an
-    // already-evicted native session and produces a cascade of timeouts.
+    // already-evicted native session and produces a cascade of failures.
     void disposeCurrent().catch(cause => {
       if (!connectGate.isCurrent(recoveryGeneration)) return
       clearRecovery(false)
@@ -433,6 +434,64 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     }
   }
 
+  /**
+   * Opens a server and makes it `ownedConnection`. Until then `disposeCurrent()` ends it, and
+   * doesn't wait for a host that never answers.
+   */
+  async function openServer(
+    project: OpenedProject,
+    generation: number,
+    clientModule: Promise<unknown>
+  ): Promise<LanguageServerConnection> {
+    const current = new AbortController()
+    opening = current
+    const { signal } = current
+    const opened = (async () => {
+      const lsp = await openLanguageServer({
+        projectId: project.id,
+        projectPath: project.origin === 'native' ? project.locationKey : undefined,
+        directoryHandle: project.directoryHandle,
+        signal,
+        onConnectionError: cause => scheduleRecovery(project, generation, cause),
+        onBusy: isBusy => {
+          if (connectGate.isCurrent(generation)) busy[1](isBusy)
+        }
+      })
+      try {
+        await untilAborted(clientModule, signal)
+        signal.throwIfAborted()
+      } catch (cause) {
+        try {
+          await lsp.dispose()
+        } catch (releaseCause) {
+          throw new LanguageServerReleaseError(
+            [cause, releaseCause],
+            'Language service connection and disposal failed',
+            { cause }
+          )
+        }
+        throw cause
+      }
+      ownedConnection = lsp
+      return lsp
+    })()
+    // An opening that fails otherwise is no concern of the server that replaces it.
+    const released = opened.then(
+      () => {},
+      cause => {
+        if (cause instanceof LanguageServerReleaseError) throw cause
+      }
+    )
+    void released.catch(() => undefined)
+    releases.add(released)
+    try {
+      return await opened
+    } finally {
+      releases.delete(released)
+      if (opening === current) opening = null
+    }
+  }
+
   /** Internal connect path; bindProject and reconnect choose the mode. */
   async function openConnection(project: OpenedProject, mode: 'connect' | 'recover') {
     const recovering = mode === 'recover'
@@ -452,50 +511,14 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
       recovering ? 'Reconnecting to the language server…' : 'Connecting to the language server…'
     )
     try {
+      // Load the client module in parallel with the handshake.
+      const clientModule = import('~/workbench/lsp/ideLanguageClient')
+      void clientModule.catch(() => undefined)
       await disposeCurrent()
       if (!connectGate.isCurrent(generation)) return
-      const directoryHandle = options.resolveDirectoryHandle
-        ? await options.resolveDirectoryHandle(project)
-        : undefined
-      if (!connectGate.isCurrent(generation)) {
-        return
-      }
-      // Load the client module in parallel with the handshake. The opening owns
-      // the connection until both settle, so a stale generation or a failed
-      // import disposes it here and disposeCurrent() can wait on it.
-      const clientModule = import('~/workbench/lsp/ideLanguageClient')
-      const opening = openLanguageServer({
-        projectId: project.id,
-        projectPath: project.origin === 'native' ? project.locationKey : undefined,
-        directoryHandle: directoryHandle ?? undefined,
-        onConnectionError: cause => scheduleRecovery(project, generation, cause)
-      }).then(async lsp => {
-        try {
-          await clientModule
-        } catch (cause) {
-          await lsp.dispose()
-          throw cause
-        }
-        if (!connectGate.isCurrent(generation)) {
-          await lsp.dispose()
-          return null
-        }
-        return lsp
-      })
-      openings.add(opening)
-      let lsp: LanguageServerConnection | null
-      try {
-        lsp = await opening
-      } finally {
-        openings.delete(opening)
-      }
-      if (!lsp) return
+      const lsp = await openServer(project, generation, clientModule)
       const { IdeLanguageClient } = await clientModule
-      if (!connectGate.isCurrent(generation)) {
-        await lsp.dispose()
-        return
-      }
-      ownedConnection = lsp
+      if (!connectGate.isCurrent(generation)) return
 
       // Do not wait for the workspace seed here: the editor connects as soon
       // as the protocol handshake completes so bundled-schema completions and
@@ -573,9 +596,14 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
           }),
         onServerLog: (level, message) => appendLog(level, message),
         onDiagnostics: (uri, diagnostics) => {
-          if (connectGate.isCurrent(generation))
+          // The user has no such file: visual editors ask questions with it.
+          if (connectGate.isCurrent(generation) && !isLspScratchUri(uri))
             recordProblems(lsp.toProjectPath(uri) ?? uri, diagnostics)
         },
+        knownProblems: uri =>
+          connectGate.isCurrent(generation)
+            ? problemTable.languageProblems(lsp.toProjectPath(uri) ?? uri)
+            : undefined,
         onProgress: (token, value) => {
           if (!connectGate.isCurrent(generation)) return
           if (token === INDEXING_PROGRESS_TOKEN) recordProgress(value)
@@ -754,7 +782,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     await owned.client.edits.updateFileReferences(lsp.toFileUri(from), lsp.toFileUri(to))
   }
 
-  type FileChange = { path: string; source: string | null; revision?: number }
+  type FileChange = { path: string; source: DraftSource | null; revision?: number }
 
   /** Whether the server has to be told about a change that it does not follow already. */
   function needsText({ connection, client }: ReadyConnection, change: FileChange): boolean {
@@ -770,7 +798,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     const generation = connectGate.generation
     const ready = currentReady
     const isCurrent = () => currentProject() === project && connectGate.isCurrent(generation)
-    const notify = async (path: string, source: string | null, revision?: number) => {
+    const notify = async (path: string, source: DraftSource | null, revision?: number) => {
       if (!isCurrent()) return
       // An operation admitted during handshake may publish into that same
       // generation once it becomes ready, but never into a reconnect.
@@ -778,14 +806,18 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
       const change = { path, source, revision }
       try {
         if (target && needsText(target, change))
-          await target.connection.applyWorkspaceFileChange(change)
+          await target.connection.applyWorkspaceFileChange({
+            path,
+            source: source?.toString() ?? null,
+            revision
+          })
       } catch (error) {
         if (isCurrent() && currentReady === target) throw error
       }
       if (isCurrent() && currentReady === target) indexRevision[1](++indexVersion)
     }
     return Object.assign(notify, {
-      async batch(changes: readonly FileChange[]) {
+      async batch(changes: readonly (FileChange & { source: string | null })[]) {
         if (!isCurrent()) return
         const target = ready ?? currentReady
         if (!target) return
@@ -827,6 +859,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     captureIndex,
     status,
     error,
+    busy: busy[0],
     connection,
     client,
     indexRevision,
@@ -835,7 +868,8 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     diagnosticsSettled,
     indexError,
     indexing,
-    problems,
+    problemTable,
+    problemRevision: problemRevision[0],
     log,
     clearLog,
     restart,

@@ -119,6 +119,21 @@ export function useNativeTextPane(
       ? previous
       : next
   })
+  // The editor follows the text by itself, so a key must not reach it from here. It still has to
+  // hear when the text has arrived, and of an undo that waited for other files.
+  const resource = createMemo(() => {
+    const context = input.context()
+    return context ? documentResourceFor(context) : undefined
+  })
+  // A text that is there stays the same while its value is still parsed.
+  const awaitsText = createMemo(() => {
+    const document = resource()
+    return !!document?.loading.value && !document.document?.text.length
+  })
+  const restored = createMemo(() => {
+    void resource()?.revision.value
+    return resource()?.historyRestore?.()
+  })
   const connectionId = Symbol('native-text-pane')
   let connected: { key: string; session: EditorSession; detach(): void } | undefined
   const disconnect = () => connected?.detach()
@@ -132,9 +147,9 @@ export function useNativeTextPane(
       if (failure) return { type: 'error', key, message: failure, retry: input.retry }
       return null
     }
-    const resource = documentResourceFor(context)
-    // The editor follows the text by itself. Everything else about the file arrives here.
-    resource?.read()
+    const document = resource()
+    awaitsText()
+    restored()
     const resolved: CodeEditorInput = { ...input.props(), features: features() }
     const viewState = viewStateOf(session)
     return {
@@ -143,7 +158,7 @@ export function useNativeTextPane(
       connectionId,
       options: {
         input: () => resolved,
-        document: () => resource,
+        document: () => document,
         viewState: () => viewState,
         texturePreview: services.texturePreview,
         onCursor: context.onCursor
@@ -157,7 +172,7 @@ export function useNativeTextPane(
             menuGroups(
               editorMenuSections(editor.contextMenuActions(), {
                 hasProject: true,
-                dirtyCount: resource?.snapshot().dirty ? 1 : 0,
+                dirtyCount: document?.snapshot().dirty ? 1 : 0,
                 editorFocused: true
               })
             ),

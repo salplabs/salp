@@ -13,6 +13,7 @@ import type { Face, StudioBlock } from './studioTypes'
 import { resolveBlockModel } from './blockModels'
 import { loadVanillaModelCatalog } from '~/features/shared/vanillaModelCatalog'
 import { layeredFiles, previewRelease } from '~/shared/preview/layeredFiles'
+import { missingTexture, type MissingAsset } from '~/shared/preview/missingAssets'
 import { decodeImageBytes } from '~/shared/image/imageCodec'
 
 /** Edge of every block texture tile, matching the renderer's texture array layers. */
@@ -284,6 +285,9 @@ const LEGACY_TEXTURE_NAMES: Record<string, string> = {
   'minecraft:dirt_path': 'minecraft:grass_path'
 }
 
+const blockDefinition = (library: WorldBlockLibrary, { name }: StudioBlock) =>
+  library.blocks[name] ?? library.blocks[LEGACY_TEXTURE_NAMES[name] ?? '']
+
 type Waiter = {
   resolve: (texture: LoadedBlockTexture | null) => void
   reject: (cause: unknown) => void
@@ -389,13 +393,22 @@ export function createBlockTextureStore(options: {
     return loading
   }
 
+  /** What keeps a face from being drawn: its block or its texture, or nothing if it names none. */
+  function missing(block: StudioBlock, face: Face): MissingAsset | null {
+    const library = options.library()
+    if (!library) return null
+    const definition = blockDefinition(library, block)
+    if (!definition || block.name.startsWith('minecraft:'))
+      return { kind: 'block', name: block.name }
+    const name = texturePath(block, face) ?? faceTextureFor(definition, face, block)?.alias
+    return name ? missingTexture(name) : null
+  }
+
   /** Texture path for a block face and how far the block's rotation turns it. */
   function faceTexture(block: StudioBlock, face: Face): { path: string; turn: TextureTurn } | null {
     const library = options.library()
     if (!library) return null
-    const definition =
-      library.blocks[block.name] ?? library.blocks[LEGACY_TEXTURE_NAMES[block.name] ?? '']
-    const texture = faceTextureFor(definition, face, block)
+    const texture = faceTextureFor(blockDefinition(library, block), face, block)
     const path = texture ? texturePathFor(library, texture.alias, block) : null
     return path
       ? { path: path.replace(/^\/+/, '').replace(IMAGE_EXTENSION, ''), turn: texture!.turn }
@@ -498,7 +511,7 @@ export function createBlockTextureStore(options: {
     return disposed ? null : resolveBlockModel(block, options.library(), inventory)
   }
 
-  return { load, loadModel, model, texturePath, modelTexturePath, clear, dispose }
+  return { load, loadModel, model, missing, texturePath, modelTexturePath, clear, dispose }
 }
 
 export function writeBlockTile(

@@ -161,7 +161,6 @@ export async function gpuWorld(
   const { device, format } = gpu
   const { mipper, pipelines, local, global, sampler } = gpu.programs
   const target = createTarget(canvas, device, format, lost)
-  if (!target) return null
   const queue = device.queue
   const allocate = (size: number, usage: number = GPUBufferUsage.STORAGE) =>
     writable(device, size, usage)
@@ -278,6 +277,7 @@ export async function gpuWorld(
     begin(input, a) {
       sync(a)
       queue.writeBuffer(uniform, 0, input.data)
+      // A world has no most triangles, because it draws all sections that are loaded.
       pass = target.begin()
       pass.setBindGroup(0, frame!)
       current = -1
@@ -332,6 +332,7 @@ export async function gpuWorld(
     end() {
       target.end(pass)
     },
+    rest: target.rest,
     dispose() {
       target.dispose()
       for (const page of pages) page?.buffer.destroy()

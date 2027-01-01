@@ -1,6 +1,6 @@
 import { expect, it } from 'vite-plus/test'
-import { neighbour, nodeAt, nodesIn, pinAt, Visible, wireAt, wireReach } from './geometry'
-import { Scene } from './scene'
+import { neighbour, nodeAt, nodesIn, Visible, wireAt, wireReach } from './geometry'
+import { gridStep, Scene } from './scene'
 import {
   Changes,
   COLLAPSED,
@@ -64,8 +64,8 @@ it('finds pins, wires and nodes at a point', () => {
   const a = addCard(graph, 3)
   const b = addCard(graph, 3, 500, 200)
   const wire = graph.connect(right(graph, a, 2), left(graph, b, 1))
-  expect(pinAt(graph, 203, graph.pinY(right(graph, a, 2)), 8)).toBe(right(graph, a, 2))
-  expect(pinAt(graph, 100, 40, 8)).toBe(NONE)
+  expect(nodeAt(graph, 203, graph.pinY(right(graph, a, 2)), undefined, 8)).toBe(right(graph, a, 2))
+  expect(nodeAt(graph, 100, 40, undefined, 8)).toBe(NONE)
   const y = (graph.pinY(right(graph, a, 2)) + graph.pinY(left(graph, b, 1))) / 2
   expect(wireAt(new Scene(graph), 350, y, 4)).toBe(wire)
   expect(wireAt(new Scene(graph), 350, y + 60, 4)).toBe(NONE)
@@ -343,7 +343,7 @@ it('matches full node and pin hits across a pending move and a raised card', () 
   const check = () => {
     for (const x of [-1, 0, 100, 200, 201, 1500]) {
       expect(nodeAt(graph, x, 12, list)).toBe(nodeAt(graph, x, 12))
-      expect(pinAt(graph, x, 12, 8, list)).toBe(pinAt(graph, x, 12, 8))
+      expect(nodeAt(graph, x, 12, list, 8)).toBe(nodeAt(graph, x, 12, undefined, 8))
     }
     list.update(scene, changes)
     changes.clear()
@@ -357,14 +357,10 @@ it('matches full node and pin hits across a pending move and a raised card', () 
   check()
 })
 
-it('keeps the same physical grid across scale thresholds and fractional densities', () => {
-  const scene = new Scene(new Graph())
+it.each([1, 1.25, 2])('keeps the same grid across scale thresholds at density %s', density => {
   for (const scale of [0.05, 0.0625, 0.1, 0.12499, 0.125, 0.25, 0.499, 0.5, 1, 3]) {
-    scene.scale = scale
-    for (const density of [1, 1.25, 2]) {
-      const expected = 20 * 2 ** Math.max(0, Math.ceil(Math.log2(0.5 / scale))) * scale * density
-      expect(scene.gridStep(density)).toBe(expected)
-    }
+    const spacing = 20 * 2 ** Math.max(0, Math.ceil(Math.log2(0.5 / scale))) * scale
+    expect(gridStep(scale, density)).toBe(spacing * density)
   }
 })
 

@@ -6,9 +6,9 @@ use salp_bedrock_data::{initialize_bedrock_data, BedrockData};
 use salp_fs::{MemFs, ProjectFs, ProjectFsExt};
 use salp_project::{scaffold_catalog, scaffold_project, ScaffoldError, ScaffoldOptions};
 use salp_project_config::parse_project_config;
-use std::{collections::BTreeMap, process::Command, sync::Arc};
+use std::{collections::BTreeMap, process::Command};
 
-fn fixture(malformed_catalog: bool) -> Arc<[u8]> {
+fn fixture(malformed_catalog: bool) -> Box<[u8]> {
     let root = salp_bedrock_data::checkout::source_directory().unwrap();
     let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for path in [
@@ -23,7 +23,6 @@ fn fixture(malformed_catalog: bool) -> Arc<[u8]> {
     // their inventory and text encoding, but never compile schemas or indexes.
     for path in [
         "bedrock/fileDefinition/script.json",
-        "bedrock/language/mcfunction/main.json",
         "bedrock/schema/test.json",
         "bedrock/lightningCache/test.json",
     ] {

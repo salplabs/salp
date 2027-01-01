@@ -70,6 +70,7 @@ impl Builder {
     /// Record that node `id` of another chunk is `word` here, so imports
     /// reference it instead of copying it.
     #[cfg(any(test, feature = "compile"))]
+    #[inline]
     pub(crate) fn know(&mut self, id: NodeId, word: Word) {
         self.imported.insert(id, word);
     }
@@ -142,6 +143,7 @@ impl Builder {
     /// `value` as a schema: objects in schema positions for which `dynamic`
     /// holds are marked [`Tag::Dynamic`], the positions projection visits.
     #[cfg(any(test, feature = "compile"))]
+    #[inline]
     pub(crate) fn schema(
         &mut self,
         value: &Value,
@@ -198,13 +200,7 @@ impl Builder {
         entries.push(0);
         entries.extend_from_slice(&items);
         if sorted {
-            let mut order: Vec<u32> = (0..len as u32).collect();
-            order.sort_by(|&a, &b| {
-                self.text(items[a as usize])
-                    .cmp(self.text(items[b as usize]))
-                    .then(a.cmp(&b))
-            });
-            entries.extend(order);
+            self.extend_by_text(&mut entries, items.iter().copied());
             flags |= SORTED;
         }
         entries[0] = header(len, flags);
@@ -239,17 +235,19 @@ impl Builder {
             entries.push(value);
         }
         if sorted {
-            let mut order: Vec<u32> = (0..len as u32).collect();
-            order.sort_by(|&a, &b| {
-                self.text(members[a as usize].0)
-                    .cmp(self.text(members[b as usize].0))
-            });
-            entries.extend(order);
+            self.extend_by_text(&mut entries, members.iter().map(|&(key, _)| key));
             flags |= SORTED;
         }
         entries[0] = header(len, flags);
         let tag = if dynamic { Tag::Dynamic } else { Tag::Object };
         word(tag, 0, self.aggregate(entries))
+    }
+
+    /// Append the positions of `words`, sorted by their texts.
+    fn extend_by_text(&self, entries: &mut Vec<u32>, words: impl Iterator<Item = Word>) {
+        let mut order: Vec<(&str, u32)> = words.map(|word| self.text(word)).zip(0..).collect();
+        order.sort_unstable();
+        entries.extend(order.into_iter().map(|(_, at)| at));
     }
 
     fn aggregate(&mut self, entries: Vec<u32>) -> usize {
@@ -268,6 +266,7 @@ impl Builder {
 
     /// Nodes of other chunks imported so far, by identity, and their words.
     #[cfg(any(test, feature = "compile"))]
+    #[inline]
     pub(crate) fn imported_words(&self) -> impl Iterator<Item = (NodeId, Word)> + '_ {
         self.imported.iter().map(|(&id, &word)| (id, word))
     }
@@ -322,6 +321,16 @@ impl Builder {
         }
     }
 
+    /// The word that links to `node`, if it lives in a linked chunk.
+    pub(crate) fn link_to(&self, node: Schema<'_>) -> Option<Word> {
+        let (chunk, at) = node.resolve();
+        let position = self
+            .links
+            .iter()
+            .position(|link| std::ptr::eq(&**link, chunk))?;
+        Some(word(node.tag(), position + 1, at))
+    }
+
     /// `node` as a word of this chunk: a link where `node` lives in a linked
     /// chunk, else a copy.
     pub(crate) fn import(&mut self, node: Schema<'_>) -> Word {
@@ -329,13 +338,8 @@ impl Builder {
         if matches!(tag, Tag::Const | Tag::Int | Tag::Keyword) {
             return node.word();
         }
-        let (chunk, at) = node.resolve();
-        if let Some(position) = self
-            .links
-            .iter()
-            .position(|link| std::ptr::eq(&**link, chunk))
-        {
-            return word(tag, position + 1, at);
+        if let Some(linked) = self.link_to(node) {
+            return linked;
         }
         let id = node.id();
         if let Some(&known) = self.imported.get(&id) {

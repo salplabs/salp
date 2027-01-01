@@ -47,8 +47,6 @@ const property = (name: string, types: string[], more: object = {}) => ({
   name,
   title: null,
   description: `What ${name} does, in a sentence that is about as long as the usual ones are.`,
-  values: [],
-  value_descriptions: {},
   value_options: [],
   types,
   default_snippets: [],

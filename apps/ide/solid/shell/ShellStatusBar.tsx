@@ -20,12 +20,18 @@ function languageLabel(snapshot: WorkbenchState): string {
       ? 'Indexing…'
       : `Indexing ${snapshot.status.indexing.percentage}%`
   return {
-    ready: 'Language server ready',
+    ready: snapshot.status.languageBusy ? 'Language server busy' : 'Language server ready',
     connecting: 'Language server connecting',
     recovering: 'Language server recovering',
     error: 'Language server unavailable',
     idle: 'Language server idle'
   }[snapshot.status.languageStatus]
+}
+
+/** Room for the digits of a position. It only changes in long files and lines. */
+function digitsOf(cursor: { line: number; column: number } | null | undefined): number {
+  if (!cursor) return 0
+  return Math.max(4, `${cursor.line}`.length) + Math.max(2, `${cursor.column}`.length)
 }
 
 /** `agentDock` receives the slot the agent activity pill morphs out of. */
@@ -100,7 +106,9 @@ export function ShellStatusBar(props: {
   const languageStatus = () => snapshot().status.languageStatus
   const languageTone = () =>
     languageStatus() === 'ready'
-      ? 'success'
+      ? snapshot().status.languageBusy
+        ? 'warning'
+        : 'success'
       : languageStatus() === 'error'
         ? 'error'
         : languageStatus() === 'idle'
@@ -113,14 +121,21 @@ export function ShellStatusBar(props: {
     languageStatus() === 'connecting' ||
     languageStatus() === 'recovering'
   const languageText = () => {
-    const indexing = snapshot().status.indexing
+    const { indexing, languageBusy: isBusy } = snapshot().status
     if (indexing?.label) return 'Compiling…'
     if (indexing)
       return indexing.percentage == null ? 'Indexing…' : `Indexing ${indexing.percentage}%`
-    if (languageStatus() === 'error') return 'LSP offline'
-    if (languageStatus() === 'connecting' || languageStatus() === 'recovering')
-      return 'LSP starting…'
-    return 'LSP'
+    switch (languageStatus()) {
+      case 'error':
+        return 'LSP offline'
+      case 'connecting':
+      case 'recovering':
+        return 'LSP starting…'
+      case 'idle':
+        return 'LSP'
+      default:
+        return isBusy ? 'LSP busy' : 'LSP ready'
+    }
   }
   return (
     <footer class={s.statusbar} aria-label="Workbench status">
@@ -309,7 +324,7 @@ export function ShellStatusBar(props: {
           />
         </Show>
         <Show when={snapshot().status.cursor}>
-          <span class={s.cursor}>
+          <span class={s.cursor} style={{ '--salp-digits': digitsOf(snapshot().status.cursor) }}>
             {`Ln ${snapshot().status.cursor?.line}, Col ${snapshot().status.cursor?.column}`}
           </span>
         </Show>
@@ -364,7 +379,7 @@ export function ShellStatusBar(props: {
           )}
         />
         <Tooltip
-          content="Language server"
+          content={languageLabel(snapshot())}
           trigger={attributes => (
             <Button
               {...attributes}
@@ -383,14 +398,7 @@ export function ShellStatusBar(props: {
                   <Spinner size="xs" />
                 </Show>
               }
-              children={
-                <>
-                  {languageText()}
-                  <span class={s.languageFull}>
-                    {languageStatus() === 'ready' && !snapshot().status.indexing ? ' ready' : ''}
-                  </span>
-                </>
-              }
+              children={languageText()}
             />
           )}
         />

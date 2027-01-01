@@ -51,6 +51,27 @@ impl MemHost {
     }
 }
 
+/// The turns to give work before a test calls it stuck, see [`within`].
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PATIENCE: u32 = 1000;
+
+/// What `work` returns, if it takes at most `turns` turns of 5 ms. A test must
+/// not count seconds: they also pass while a busy computer runs neither the
+/// test nor the code it waits for.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) async fn within<T>(turns: u32, work: impl std::future::Future<Output = T>) -> Option<T> {
+    let give_up = async {
+        for _ in 0..turns {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    tokio::select! {
+        biased;
+        done = work => Some(done),
+        () = give_up => None,
+    }
+}
+
 impl MemHost {
     /// How many workers named `name` this host has started.
     pub fn workers_started(&self, name: &str) -> usize {

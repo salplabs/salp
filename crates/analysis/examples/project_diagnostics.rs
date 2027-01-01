@@ -19,7 +19,7 @@ async fn main() {
         &NativeFs::new(&root),
         &file_uri(&root),
         CapturePolicy::packs(Utf8Path::new("config.json"), false),
-        |_, _| {},
+        &|_, _| {},
     )
     .await
     .expect("capture project");

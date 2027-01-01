@@ -39,13 +39,13 @@ export function glslFaceUv(wgsl = false): string {
   const lines = UV_FACES.map((face, index) => {
     const { u, v } = UV_AXES[face]
     if (wgsl) return `if(face==${index}){return vec2f(${term(u)},${term(v)});}`
-    return `        if (face == ${index}) return vec2(${term(u)}, ${term(v)});`
+    return `if (face == ${index}) return vec2(${term(u)}, ${term(v)});`
   })
   return [
-    wgsl ? 'fn faceUv(face:i32,p:vec3f)->vec2f{' : '      vec2 faceUv(int face, vec3 p) {',
+    wgsl ? 'fn faceUv(face:i32,p:vec3f)->vec2f{' : 'vec2 faceUv(int face, vec3 p) {',
     ...lines,
-    wgsl ? 'return p.xy;' : '        return vec2(p.x, p.y);',
-    '      }'
+    wgsl ? 'return p.xy;' : 'return vec2(p.x, p.y);',
+    '}'
   ].join('\n')
 }
 

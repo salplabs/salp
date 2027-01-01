@@ -518,6 +518,18 @@ describe('choosing without typing', () => {
     kind: { types: ['string' as const], options: [{ value: 'cow' }, { value: 'pig' }] }
   }
 
+  it('shows no empty list below the field', () => {
+    open({ kind: 'cow' }, { shape: KINDS })
+    const list = view.element.querySelector<HTMLElement>('.form-picker')!
+    view.go(0)
+    press('Enter')
+    expect(list.hidden).toBe(false)
+    type('asd')
+    expect(list.hidden).toBe(true)
+    type('pi')
+    expect(list.hidden).toBe(false)
+  })
+
   it('leaves a value alone that is not in the list', () => {
     open({ kind: 'my:own' }, { shape: KINDS })
     view.go(0)
@@ -652,12 +664,56 @@ describe('edits while something else happens', () => {
     open({ a: 1 })
     const fixes = [{ title: 'Remove', edit: { kind: 'remove' as const, pointer: '/a' } }]
     view.form.setIssues(new Map([['/a', [{ message: 'Bad', severity: 'error', fixes }]]]))
-    view.go(1)
-    expect(menuOf(view).flat()).toHaveLength(1)
+    view.go(0)
+    const fix = () => menuOf(view)[0]!.find(({ id }) => id.startsWith('fix'))
     view.form.isReadonly = true
     view.refresh()
-    expect(menuOf(view)).toEqual([])
-    expect(view.rowsElement.textContent).not.toContain('Remove')
+    expect(fix()).toBeUndefined()
+    view.form.isReadonly = false
+    view.refresh()
+    fix()!.run()
+    expect(value()).toEqual({})
+  })
+
+  it('fixes the number that was chosen, although others have the same fix', () => {
+    const size = { constraints: { min_items: 3, max_items: 3 } }
+    open({ size: [-1, -1, 2] }, { shape: { size } })
+    const issue = (pointer: string) => {
+      const fixes = [{ title: 'To 0', edit: { kind: 'set' as const, pointer, value: 0 } }]
+      return [pointer, [{ message: 'Too low.', severity: 'error' as const, fixes }]] as const
+    }
+    view.form.setIssues(new Map([issue('/size/0'), issue('/size/1')]))
+    view.go(0)
+    view.flush()
+    expect(line('size').getAttribute('aria-description')).toBe(
+      'Number 1: Too low. Number 2: Too low.'
+    )
+    const fixes = menuOf(view)[0]!
+    expect(fixes.map(({ label }) => label)).toEqual(['Number 1: To 0', 'Number 2: To 0'])
+    fixes[1]!.run()
+    expect(value()).toEqual({ size: [-1, 0, 2] })
+  })
+
+  it('draws a line under what is wrong, or under the name if there is no text', () => {
+    open({ text: 'cow', empty: '', is_on: true, group: { a: 1 }, list: [] })
+    const issue = (severity: 'error' | 'warning') => [{ message: 'Bad', severity }]
+    view.form.setIssues(
+      new Map([
+        ['/text', issue('warning')],
+        ['/empty', issue('error')],
+        ['/is_on', issue('error')],
+        ['/group/a', issue('error')]
+      ])
+    )
+    const look = (name: string) =>
+      [...line(name).classList].filter(name => /^form-(error|warning|wrong-name)$/.test(name))
+    expect(look('text')).toEqual(['form-warning'])
+    expect(look('empty')).toEqual(['form-error', 'form-wrong-name'])
+    expect(look('is_on')).toEqual(['form-error', 'form-wrong-name'])
+    expect(look('group')).toEqual([])
+    view.form.setOpen(view.form.tape.find('/group'), false)
+    expect(line('group').dataset.count).toBe('1')
+    expect(look('list')).toEqual([])
   })
 })
 
@@ -682,6 +738,24 @@ describe('a phone', () => {
     expect(names()).toEqual(['Table', 'Count'])
     view.leave()
     expect(view.form.active).toBe(row('loot'))
+  })
+
+  it('shows the problem of its group after one of another group is gone', () => {
+    open({ a: 0, b: {} })
+    view.setLayout(true, true)
+    const issue = (message: string) => [{ message, severity: 'error' as const }]
+    view.form.setIssues(
+      new Map([
+        ['/a', issue('Of A')],
+        ['/b', issue('Of B')]
+      ])
+    )
+    view.enter(view.form.tape.find('/b'))
+    view.flush()
+    expect(names()).toContain('Of B')
+    view.form.setIssues(new Map([['/b', issue('Of B')]]))
+    view.flush()
+    expect(names()).toContain('Of B')
   })
 
   it('removes a row with a swipe', () => {

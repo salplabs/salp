@@ -7,7 +7,7 @@ How to change the app in `apps/ide`. Read the [Solid rules](solid-frontend.md) a
 | To add               | Edit                                                                                             |
 | -------------------- | ------------------------------------------------------------------------------------------------ |
 | A command            | An `IdeAction` from `utils/actions.ts`. Menus, toolbars, shortcuts and command search all use it |
-| A way to open a file | `features/fileOpeners.ts`. **Open With** uses the same list                                      |
+| A way to open a file | `shared/fileOpeners.ts`. **Open With** uses the same list                                      |
 | A setting            | `utils/idePreferences.ts`. Settings builds its control from the definition                       |
 | A sidebar pane       | `utils/sidebarPanes.ts`, and its panel in `solid/panels/`                                        |
 | A panel in an editor | `defineEditorPanels`. Change its size and visibility only through its layout controller          |
@@ -28,7 +28,7 @@ Follow these rules:
 - Load the editor lazily. What the app needs before that, such as the name, settings and **Open With** entry, goes in a small file that imports none of the editor.
 - Put logic that doesn't need the app in a package such as `packages/editor-flow`.
 - To change files that belong to another file, use `acquireLinkedFiles`. Never write them to disk yourself: they stay unsaved until the user saves and are part of the same undo step.
-- Keep selection, scroll position and panel sizes in the view state, so they survive a restart.
+- Keep selection, scroll position and panel sizes in the view state, so they survive a restart. Salp opens the tab with its defaults if the saved view state has a different version.
 
 ## Projects
 
@@ -40,6 +40,10 @@ Follow these rules:
 | Folder on disk                | Desktop | No, only remove it from the list         |
 
 The browser may ask for permission again after a reload. That is normal, and the app has to handle a "no".
+
+## Workspace recovery
+
+The browser stores drafts in IndexedDB. A database upgrade replaces the recovery stores. The desktop app reads and writes only the shell's journal. Both keep one snapshot per window and refuse unsupported records. A window can take over another window's drafts only after the writer lock is free and the revision still matches.
 
 ## The Minecraft connection
 
@@ -54,7 +58,7 @@ The debugger and live reload share one connection to Minecraft, `MinecraftLink` 
 | `needed`  | The setting is off or asks first. **Reload Minecraft World** (Cmd/Ctrl+Shift+R) runs it                                                                                                                                                          |
 
 - **Port:** Minecraft connects to 19155 (`MINECRAFT_LINK_PORT`), because VS Code's Minecraft debugger listens on the default 19144. The port is free while no open project builds into Minecraft and nobody debugs.
-- **Several Salp processes:** one holds the port. Others, such as `salp dev` beside the app, find it through a private file in the live reload storage area and reload through it. The debugger and Performance both ask the holder for the port through `Holder::hand_over`. An idle holder yields automatically. An open world moves only after **Rejoin world**. The offer identifies the current world, even if a replacement loads the same packs. A holder that cannot identify its world must be updated or the world closed first. The holder releases its listeners before acknowledging the selected window. Other followers wait up to three seconds for that window to take the port. An active debugger or Performance viewer keeps priority until it stops. Background recording alone does not reserve the port. Builds follow the new holder and the CLI can listen again when the app quits.
+- **Several Salp processes:** one holds the port. Others, such as `salp dev` beside the app, find it through a private file in the live reload storage area and reload through it. The debugger and Performance both ask the holder for the port through `Holder::hand_over`. An idle holder yields automatically. An open world moves only after **Rejoin world**. The offer identifies the current world, even if a replacement loads the same packs. The holder releases its listeners before acknowledging the selected window. Other followers wait up to three seconds for that window to take the port. An active debugger or Performance viewer keeps priority until it stops. Background recording alone does not reserve the port. Builds follow the new holder and the CLI can listen again when the app quits.
 - **Loading packs again:** only the host player may run `/reload all`, and commands from the debugger come from no player, so Salp sends `execute as @a run reload all`. Minecraft leaves the world and opens it by itself, which ends the connection. Builds before that load with it; builds after it, until the world is back, share one more reload. A world gets 10 seconds to load first, as it may have no player yet. Dedicated servers ignore the command, so the one Salp runs gets `/reload` instead.
 - **Leaving the world:** **Leave World** in the footer follows Minecraft's own link `minecraft://?load=<world folder>` (`crates/world/src/open.rs`), which only leaves a world that is open. This works on Windows with one game connected. `front.rs` beside it gives the user's window the focus back when the game comes to the front. Builds and reloads leave the closing world alone.
 - **Which games reload:** one that has a script module of the project loaded, on this computer. Without scripts, one whose world lists a pack of the project: Salp looks for open worlds that do, and there must be as many as unknown games. The user confirms any other with one manual reload, which lasts until another world opens. The Dedicated Server reloads itself.
@@ -65,7 +69,6 @@ The debugger and live reload share one connection to Minecraft, `MinecraftLink` 
 ## Good to know
 
 - Vite only bundles the dependencies in `optimizeDeps.include`. Add a new CommonJS dependency there, or the desktop window can stay blank.
-- After changing `jsonc.grammar`, run `pnpm -C apps/ide generate:jsonc`.
 - After changing file types or their icons, run `pnpm -C packages/ide-runtime generate`.
 - `SALP_CONTENT_LOG_DIR` sets the folder that content logs are read from. `SALP_COM_MOJANG_PATH` sets the `com.mojang` folder.
 

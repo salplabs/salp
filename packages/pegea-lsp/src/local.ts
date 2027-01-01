@@ -1,8 +1,8 @@
 import {
+  defineColorMark,
   defineColor,
   defineMark,
   mainRange,
-  markValue,
   MarkSet,
   paintOf,
   rangeFrom,
@@ -12,27 +12,23 @@ import {
 } from '@salplabs/pegea'
 import { linkedEditing } from '@salplabs/pegea/extensions/linkedEditing'
 import { pause } from '@salplabs/pegea/extensions/pause'
-import type * as lsp from 'vscode-languageserver-protocol'
 import type { LanguageClient, LanguageFeatures } from './client'
-import { AfterPause } from './afterPause'
 import { showDefinitions } from './definitionLinks'
-import { ServerLabels, LONGEST_EXAMINED } from './labels'
+import { showFolds } from './folds'
+import { ServerLabels } from './labels'
 import { offsetOf, positionOf, rangeOf } from './positions'
 import type { Call } from './connection'
 
-const same = markValue(defineMark({ place: 'text', paint: paintOf(defineColor('same-text')) }), 0)
-const fix = markValue(
-  defineMark({ place: 'icon', icon: '✦', paint: paintOf(defineColor('warning')) }),
-  0
-)
+const same = defineColorMark('text', 'same-text')
+const fix = defineMark({ place: 'icon', icon: '✦', paint: paintOf(defineColor('warning')) })
 
 /** Server data which can wait until after attaching the editor. */
 export class Local {
-  private readonly cleanups: (() => void)[] = []
+  readonly #cleanups: (() => void)[] = []
   fixAt = -1
-  private chain: Selection[] = []
-  private selecting?: Call<'textDocument/selectionRange'>
-  private stopLink?: () => void
+  #chain: Selection[] = []
+  #selecting?: Call<'textDocument/selectionRange'>
+  #stopLink?: () => void
   constructor(
     private readonly editor: LanguageFeatures,
     private readonly client: LanguageClient
@@ -42,32 +38,12 @@ export class Local {
     const { connection, diagnostics } = client
     const caps = connection.capabilities!
     const textDocument = { uri: file.uri }
-    if (options.onStarted) this.cleanups.push(options.onStarted())
-    const labels = new ServerLabels(view, file, connection)
-    this.cleanups.push(() => labels.dispose())
-    if (caps.definitionProvider) this.cleanups.push(showDefinitions(editor, client))
-    let folds: Map<number, number> | undefined
-    if (caps.foldingRangeProvider && view.options.folding !== false) {
-      const load = new AfterPause<lsp.FoldingRange[] | null>(
-        file,
-        450,
-        () => connection.request('textDocument/foldingRange', { textDocument }),
-        (text, result) => {
-          folds = new Map()
-          for (const { startLine, endLine } of result ?? [])
-            if (startLine >= 0 && endLine > startLine && endLine < text.lines)
-              folds.set(startLine, endLine - startLine)
-          view.requestRender()
-        },
-        undefined,
-        LONGEST_EXAMINED
-      )
-      view.foldSource = line => folds?.get(line) ?? 0
-      this.cleanups.push(() => {
-        load.dispose()
-        view.foldSource = undefined
-      })
-    }
+    if (options.onStarted) this.#cleanups.push(options.onStarted())
+    const labels = new ServerLabels(view, file, editor.hints, connection)
+    this.#cleanups.push(() => labels.dispose())
+    if (caps.definitionProvider) this.#cleanups.push(showDefinitions(editor, client))
+    if (caps.foldingRangeProvider && view.options.folding !== false)
+      this.#cleanups.push(showFolds(view, file, connection))
     if (
       !caps.documentHighlightProvider &&
       !caps.codeActionProvider &&
@@ -131,8 +107,8 @@ export class Local {
           )
             return
           const first = answer.ranges[0]!
-          this.stopLink?.()
-          this.stopLink = view.use(
+          this.#stopLink?.()
+          this.#stopLink = view.use(
             linkedEditing(
               Int32Array.from(answer.ranges, r => offsetOf(text, r.start)).sort(),
               offsetOf(text, first.end) - offsetOf(text, first.start),
@@ -203,16 +179,13 @@ export class Local {
       return true
     }
     view.keyHandlers.push(key)
-    this.cleanups.push(
+    this.#cleanups.push(
       view.showMarks(marks),
       view.showMarks(fixes),
       model.subscribe(({ changes }) => {
-        if (changes.length) {
-          folds = undefined
-          this.chain.length = 0
-        }
-        this.selecting?.cancel()
-        if (this.chain.at(-1) !== model.selection) this.chain.length = 0
+        if (changes.length) this.#chain.length = 0
+        this.#selecting?.cancel()
+        if (this.#chain.at(-1) !== model.selection) this.#chain.length = 0
         refresh()
       }),
       diagnostics.subscribe(uri => {
@@ -220,8 +193,8 @@ export class Local {
       }),
       () => {
         check()
-        this.selecting?.cancel()
-        this.stopLink?.()
+        this.#selecting?.cancel()
+        this.#stopLink?.()
         view.keyHandlers.splice(view.keyHandlers.indexOf(key), 1)
         view.gutterHandlers.splice(view.gutterHandlers.indexOf(clicked), 1)
       }
@@ -230,7 +203,7 @@ export class Local {
   }
   linked(enabled: boolean) {
     this.editor.options.linkedEditing = enabled
-    if (!enabled) this.stopLink?.()
+    if (!enabled) this.#stopLink?.()
   }
   async select(grow: boolean) {
     const { view, file } = this.editor
@@ -238,22 +211,22 @@ export class Local {
     const { selection, text } = model
     if (selection.ranges.length !== 1) return
     if (!grow) {
-      if (this.chain.length > 1) {
-        this.chain.pop()
-        model.select(this.chain.at(-1)!)
+      if (this.#chain.length > 1) {
+        this.#chain.pop()
+        model.select(this.#chain.at(-1)!)
         view.reveal()
       }
       return
     }
     const range = mainRange(selection)
-    this.selecting?.cancel()
-    const call = (this.selecting = this.client.connection.request('textDocument/selectionRange', {
+    this.#selecting?.cancel()
+    const call = (this.#selecting = this.client.connection.request('textDocument/selectionRange', {
       textDocument: { uri: file.uri },
       positions: [positionOf(text, rangeFrom(range))]
     }))
     const result = await call.orUndefined()
-    if (call !== this.selecting || model.selection !== selection || text !== model.text) return
-    this.selecting = undefined
+    if (call !== this.#selecting || model.selection !== selection || text !== model.text) return
+    this.#selecting = undefined
     for (let item = result?.[0]; item; item = item.parent) {
       const start = offsetOf(text, item.range.start),
         end = offsetOf(text, item.range.end)
@@ -262,9 +235,9 @@ export class Local {
         end >= rangeTo(range) &&
         end - start > rangeTo(range) - rangeFrom(range)
       ) {
-        if (!this.chain.length) this.chain.push(selection)
+        if (!this.#chain.length) this.#chain.push(selection)
         const next = singleSelection(start, end)
-        this.chain.push(next)
+        this.#chain.push(next)
         model.select(next)
         view.reveal()
         break
@@ -272,6 +245,6 @@ export class Local {
     }
   }
   dispose() {
-    for (const stop of this.cleanups) stop()
+    for (const stop of this.#cleanups) stop()
   }
 }

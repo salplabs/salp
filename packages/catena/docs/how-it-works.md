@@ -10,7 +10,10 @@ Catena keeps card data separate from the list of things to draw.
 - **Events only write down where the pointer is.** The next frame does the work once.
 - **The graph has no texts.** Its owner answers `label(row)` and `detail(row)`, and is only asked for cards on the screen. `graph.rewrite(node)` says that the texts of a card are others now.
 - **Text is laid out when a card is seen for the first time.** Glyphs are drawn once per size, and a zoom scales the last size until the next one is ready.
-- **The DOM reuses its elements.** It builds rows only at zoom levels that display them and retains up to 64 spare cards. A clipped camera layer has 120 CSS pixels of slack on each side. Translate and scale it while it still covers the screen, then rebase at the boundary, above 1.25× or at rest. The two canvases reuse world-space paths until geometry or highlighting changes.
+- **The DOM only has elements for cards that can be read.** They are used again for other cards and stay until the graph closes, because freeing many at once takes longer than a frame. Below a scale of 0.42, where rows are hidden, there are none: the canvas below draws the cards, with one path per color, because thousands of single rectangles cost several times as much. It uses the current path of the canvas: Chrome needs up to 17 ms to free `Path2D` objects of this size. Selected cards are drawn last. Two other cards that overlap from far away can show the wrong header on top.
+- **Elements arrive in slices.** At most about 40 rows get theirs in one frame, those in the view first. Until then, the canvas draws the card. Frames are always on the canvas. When the camera rests, their names and those of far cards are put inside of the canvas element, where screen readers find them.
+- **Moving the camera moves one layer.** Both canvases and all elements are in it, with 120 CSS pixels of slack on each side. It is drawn again when the view leaves it, above 1.25× or at rest.
+- **The GPU gets ready before there is a graph.** `prepareGraph(font, usesGpu)` belongs where the code of an editor loads. It compiles the programs and draws the letters, 48 per frame. A graph that opens afterwards starts on the GPU at once, and the DOM does nothing. All graphs share the letters of a font. Without it, the DOM draws until the GPU is ready.
 - **Hit testing reuses the draw list.** Nodes, pins and wires outside its guaranteed bounds or awaiting a geometry edit use a full scan. A connection edit records the lowest dirty wire ID. Only the suffix starting there needs rebuilding.
 
 | File           | What it does                                                               |
@@ -19,6 +22,7 @@ Catena keeps card data separate from the list of things to draw.
 | `geometry.ts`  | What is at a point or in a rectangle                                       |
 | `view.ts`      | Pointers, wheel, camera and selection                                      |
 | `scene.ts`     | Everything on the screen besides the graph, and what a surface has to draw |
+| `shapes.ts`    | Rectangles and curves for a canvas, sorted by how they are painted         |
 | `gpu/`, `dom/` | The two surfaces                                                           |
 | `minimap.ts`   | The small map in the corner                                                |
 
@@ -28,9 +32,90 @@ Catena keeps card data separate from the list of things to draw.
 pnpm -C packages/catena test                       # tests, with a limit of 25 KiB for the engine
 pnpm -C packages/catena bench:browser --rounds=3
 pnpm -C packages/catena bench:browser --rounds=3 --dom
+node packages/catena/bench/frames.mjs [--dom]      # every single frame, from a trace
 ```
 
 The benchmark opens a browser without a window. It fails if something is slower than in `bench/limits.json`, or if a closed graph leaves memory behind. Only raise a limit as a decision of its own.
+
+## Every frame on the 4,800-card graph
+
+A 120 Hz screen leaves 8.33 ms per frame. `bench/frames.mjs` traces Chrome and
+adds up the CPU time of the main thread in each frame, so an average can't hide
+a slow one. The graph has 4,800 cards and 7,680 wires. "Before" is commit
+`3f2cc302^`. Each cell is median / p95 / worst in ms, with the number of frames
+over 8.33 ms in brackets.
+
+DOM, four browsers per version, machine load around 35:
+
+| Step             | Before                      | After                   |
+| ---------------- | --------------------------- | ----------------------- |
+| Cold open        | 2.14 / 11.22 / 11.22 (6)    | 2.32 / 6.21 / 7.33 (0)  |
+| Pan              | 0.64 / 1.38 / 3.65 (0)      | 0.54 / 1.36 / 3.10 (0)  |
+| Zoom             | 0.65 / 1.48 / 2.55 (0)      | 0.46 / 1.51 / 2.73 (0)  |
+| Drag one card    | 0.27 / 1.19 / 1.72 (0)      | 0.28 / 1.27 / 1.59 (0)  |
+| Enter overview   | 2.16 / 96.60 / 106.19 (4)   | 2.67 / 5.16 / 5.16 (0)  |
+| Pan in overview  | 4.34 / 13.29 / 26.90 (68)   | 0.45 / 1.71 / 3.96 (0)  |
+| Zoom in overview | 2.13 / 10.10 / 22.07 (33)   | 0.52 / 1.60 / 2.75 (0)  |
+| Drag in overview | 13.35 / 18.90 / 23.43 (290) | 2.53 / 3.82 / 13.59 (4) |
+| Leave overview   | 0.09 / 64.28 / 64.98 (4)    | 1.64 / 8.01 / 10.43 (1) |
+
+WebGPU, two runs of two browsers per version, load 25 to 28. Ranges span the runs:
+
+| Step           | Before               | After                           |
+| -------------- | -------------------- | ------------------------------- |
+| Cold open      | worst 10.76 to 11.87 | worst 6.54 to 7.40              |
+| Pan            | 0.38 / 0.60 / 1.29   | 0.30–0.41 / 0.50–0.62 / 1.0–1.3 |
+| Zoom           | 0.39 / 3.13 / 4.91   | 0.33–0.43 / 3.0 / 5.4–5.7       |
+| Drag one card  | 0.43 / 0.62 / 1.04   | 0.33–0.46 / 0.5–0.7 / 1.0       |
+| Enter overview | worst 5.01 to 6.74   | worst 4.17 to 6.78              |
+
+These opens call `prepareGraph` first, whose own worst frame was 7.06 ms with
+WebGPU and 4.63 ms with the DOM. Without it, the worst cold frame was 11.76 and
+9.30 ms.
+
+### Without path objects
+
+After that pass, dragging in the DOM overview and leaving it still had late
+frames. Traces showed why: Chrome was freeing `Path2D` objects
+(`CppGC.SweepInLowPriorityTask`), about ten per frame with thousands of shapes
+each, in single tasks of 12 to 17 ms. Shapes are now kept in one array of
+numbers and drawn with the current path of the canvas, and card elements are
+kept until the graph closes. "Before" is commit `2413ae59`. Both versions
+alternated, three runs of three browsers each, at a machine load of 39 to 135 for the DOM
+and 155 to 184 for WebGPU.
+Each cell is the worst frame of each run in ms, with all frames over 8.33 ms in
+brackets.
+
+| Step             | DOM before               | DOM after          | WebGPU before      | WebGPU after       |
+| ---------------- | ------------------------ | ------------------ | ------------------ | ------------------ |
+| Cold open        | 7.17 / 6.40 / 6.41       | 7.23 / 6.87 / 8.06 | 5.51 / 7.16 / 5.88 | 8.04 / 7.74 / 6.02 |
+| Warm open        | 3.42 / 2.48 / 3.32       | 2.58 / 2.46 / 3.28 | 2.33 / 2.00 / 2.04 | 2.45 / 2.05 / 2.94 |
+| Pan              | 2.82 / 3.82 / 2.93       | 3.67 / 4.39 / 3.30 | 0.99 / 0.93 / 1.29 | 1.56 / 1.23 / 1.45 |
+| Zoom             | 2.98 / 2.53 / 3.76       | 4.57 / 3.24 / 3.47 | 4.20 / 5.84 / 5.60 | 6.74 / 6.02 / 5.05 |
+| Drag one card    | 1.69 / 1.52 / 2.07       | 1.77 / 2.88 / 1.63 | 0.76 / 0.76 / 1.09 | 0.90 / 0.84 / 0.81 |
+| Drag all cards   | 3.92 / 1.86 / 3.42       | 2.53 / 3.40 / 2.38 | 0.91 / 1.09 / 1.02 | 0.93 / 1.09 / 1.19 |
+| Enter overview   | 3.79 / 4.10 / 5.09       | 5.37 / 5.25 / 4.97 | 4.16 / 4.73 / 4.65 | 3.99 / 4.06 / 3.41 |
+| Pan in overview  | 4.09 / 4.16 / 4.85       | 4.02 / 5.84 / 4.43 | 3.19 / 3.68 / 2.50 | 1.73 / 1.68 / 2.14 |
+| Zoom in overview | 2.60 / 1.72 / 3.04       | 2.61 / 2.50 / 2.33 | 2.18 / 1.98 / 1.36 | 1.48 / 1.90 / 2.69 |
+| Drag in overview | 10.04 / 6.35 / 10.70 (4) | 5.33 / 5.51 / 4.97 | 1.81 / 2.43 / 2.18 | 4.55 / 1.77 / 1.30 |
+| Leave overview   | 10.11 / 7.44 / 12.79 (2) | 5.26 / 3.94 / 4.43 | 0.99 / 1.17 / 1.08 | 0.79 / 0.81 / 0.86 |
+
+No frame of the new version was late, out of about 7,000 per renderer. That
+leaves little room in a cold open, whose worst frame took 8.06 ms with the DOM
+and 8.04 ms with WebGPU, and entering the DOM overview took about 1 ms longer than before. Neither came back in two
+more alternating runs per renderer at a load around 50: cold opens took 6.95 and 5.72 ms at worst
+with the DOM (8.57 and 6.63 before) and 6.12 and 4.53 with WebGPU (4.84 and 5.01 before), and
+entering the DOM overview 5.79 and 4.87 (5.62 and 5.81 before). WebGPU enters it faster because `prepareGraph` now also draws the
+letters in the size of the overview. Safari wasn't measured.
+
+The arrays and kept elements cost 0.05 to 0.06 MB per graph (1.47 MB with WebGPU,
+1.37 MB with the DOM). A drag in the DOM makes 2.4 to 2.5 KB of garbage per frame
+instead of 1.8 to 2.0. Under a load above 160, `bench/browser.mjs`
+was over 6 and 7 of its DOM limits, and over 4 and 7 with the old code. With
+WebGPU it was over 2, and 3 with the old code. That has to be repeated on a quiet
+machine.
+
+The sections below describe the earlier passes, which measured averages.
 
 ## What changed on the 4,800-card graph
 

@@ -4,13 +4,11 @@ import type { EditorPanelActionState } from '~/workbench/panels/editorPanels'
 import { DIALOGUE_PANELS } from './dialoguePanels'
 
 export type DialogueEditorActionState = {
-  panels: EditorPanelActionState
+  panels?: EditorPanelActionState
   selectedSceneIndex: number
   sceneCount: number
   hasSelectedScene: boolean
 }
-
-export const dialoguePanelLayoutState = DIALOGUE_PANELS.layoutState
 
 export function createDialogueEditorActions(
   state: DialogueEditorActionState | null,

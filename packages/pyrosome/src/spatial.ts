@@ -28,9 +28,6 @@ export class Vector2 {
     this.y = y
     return this
   }
-  clone(): this {
-    return new Vector2(this.x, this.y) as this
-  }
   toArray(): [number, number] {
     return [this.x, this.y]
   }
@@ -152,9 +149,6 @@ export class Vector4 {
     this.w = w
     return this
   }
-  clone(): this {
-    return new Vector4(this.x, this.y, this.z, this.w) as this
-  }
   copy(q: Rotation) {
     return this.set(q.x, q.y, q.z, q.w)
   }
@@ -175,7 +169,7 @@ export class Vector4 {
   }
 }
 export class Quaternion extends Vector4 {
-  override clone(): this {
+  clone(): this {
     return new Quaternion(this.x, this.y, this.z, this.w) as this
   }
   invert() {

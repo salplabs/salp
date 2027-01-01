@@ -1,3 +1,4 @@
+import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import type { useOpenedFileServices } from './useOpenedFileServices'
 import type { OpenedFileStore } from '~/utils/openedFiles'
 import { validateMcstructurePath } from '@salplabs/ide-runtime/browser/shell'
@@ -57,7 +58,7 @@ export function useProjectDocumentServices(options: ProjectDocumentDependencies)
     openedFiles.has(payload.path)
       ? external.publishBinaryOverlay(payload.path, payload.bytes, payload.dirty)
       : persistence.onImageOverlay(payload)
-  const onOverlay = (payload: { path: string; source: string; dirty?: boolean }) =>
+  const onOverlay = (payload: { path: string; source: DraftSource; dirty?: boolean }) =>
     openedFiles.has(payload.path)
       ? external.publishOverlay(payload.path, payload.source, payload.dirty ?? false)
       : persistence.onOverlay(payload)

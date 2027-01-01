@@ -75,6 +75,7 @@ pub(crate) fn ensure_main_window<R: tauri::Runtime>(
 
 /// Show the workbench window, creating a fresh one when it was closed (macOS keeps
 /// the app running without a window).
+#[cfg(target_os = "macos")]
 pub(crate) fn reveal_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();

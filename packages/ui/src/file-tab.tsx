@@ -3,6 +3,7 @@ import type { JSX } from '@solidjs/web'
 import { STATUS_TONES, type AgentStatusTone } from './status-tone'
 import { Badge, Icon, Spinner } from './primitives'
 import { TabAction, TabLabel, TabStatus, TabTrigger, type TabTriggerProps } from './tabs'
+import { tabStyles } from './tabs.styles'
 import { classes } from './classes'
 
 export type FileTabProps = Omit<TabTriggerProps, 'children' | 'as'> & {
@@ -21,8 +22,6 @@ export type FileTabProps = Omit<TabTriggerProps, 'children' | 'as'> & {
   count?: number
   onExpand?: () => void
   onClose?: () => void
-  closeLabel?: string
-  expandLabel?: string
   closeVisibility?: 'hover' | 'always'
   /** Wraps the resolved icon, for example in an owned menu trigger. */
   renderLeading?: (content: JSX.Element) => JSX.Element
@@ -83,21 +82,19 @@ function FileTabContents(props: FileTabProps) {
     )
     return props.renderLeading ? props.renderLeading(content) : content
   })
-  /** Closing shows on hover, over the end of the label, so the name has the room until then. */
-  const floating = () => !props.dirty && (props.closeVisibility ?? 'hover') === 'hover'
   return (
     <>
       {leading()}
       <Show when={props.collapsed && (props.count ?? 0) > 1 && props.onExpand}>
         <TabAction
           icon="chevron-right"
-          label={props.expandLabel ?? `Expand tab group ${props.label}`}
+          label={`Expand tab group ${props.label}`}
           tooltip="Expand"
           class="size-4! min-h-4!"
           onClick={() => props.onExpand?.()}
         />
       </Show>
-      <TabLabel preview={props.preview} fade={floating()}>
+      <TabLabel preview={props.preview} class={tabStyles.stripLabel}>
         {props.label}
       </TabLabel>
       <Show when={props.status}>{status => <span class="sr-only">{status().label}</span>}</Show>
@@ -117,11 +114,9 @@ function FileTabContents(props: FileTabProps) {
           class="border-0 bg-transparent! px-0.5! font-normal text-[var(--salp-text-dimmed)]!"
         />
       </Show>
+      {/* Always takes its room, so a tab keeps its width when it is selected and nothing is covered. */}
       <span
-        class={classes(
-          'inline-flex size-5 shrink-0 items-center justify-center',
-          floating() ? 'absolute end-1' : 'relative'
-        )}
+        class="relative inline-flex size-5 shrink-0 items-center justify-center"
         data-tab-close-slot
       >
         <TabStatus
@@ -132,10 +127,12 @@ function FileTabContents(props: FileTabProps) {
         <Show when={props.onClose}>
           <TabAction
             icon="x"
-            label={props.closeLabel ?? `Close ${props.label}`}
+            label={`Close ${props.label}`}
             tooltip="Close"
-            class="absolute inset-0"
-            reveal={props.closeVisibility ?? 'hover'}
+            class={classes(
+              'absolute inset-0',
+              (props.closeVisibility ?? 'hover') === 'hover' && tabStyles.revealAction
+            )}
             onClick={() => props.onClose?.()}
           />
         </Show>
@@ -161,8 +158,6 @@ export function FileTab(props: FileTabProps) {
     'count',
     'onExpand',
     'onClose',
-    'closeLabel',
-    'expandLabel',
     'closeVisibility',
     'renderLeading',
     'class'

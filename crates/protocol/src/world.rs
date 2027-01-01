@@ -601,30 +601,23 @@ pub struct JigsawPreviewResult<P> {
     #[cfg_attr(feature = "typescript", ts(type = "number"))]
     pub seed: u64,
     /// Definition selected for this seed, including previews opened from a set.
-    #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional = nullable))]
     pub structure_path: Option<String>,
     /// Encoded `.mcstructure` of the assembly, for retained render sessions.
-    #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(type = "Uint8Array"))]
     pub structure: Blob,
     /// Placed pieces in assembly order, in preview coordinates.
-    #[serde(default)]
     pub pieces: Vec<JigsawPlacedPiece>,
     /// Every connector of every placed piece, in preview coordinates.
-    #[serde(default)]
     pub connectors: Vec<JigsawPlacedConnector>,
     /// The jigsaw files of the previewed feature (its feature group's
     /// structures, sets, pools, processor lists and templates), for editors
     /// that present them together with the preview.
-    #[serde(default)]
     pub related_paths: Vec<String>,
     /// Pack-wide jigsaw resources, available even when assembly fails.
-    #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional = nullable))]
     pub graph: Option<Box<JigsawGraph>>,
     /// Why the assembly failed. The preview is then an empty placeholder.
-    #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional = nullable))]
     pub error: Option<String>,
 }
@@ -638,7 +631,6 @@ pub struct JigsawPlacedPiece {
     /// Template pool the piece was drawn from; empty for feature starts.
     pub pool: String,
     /// Authored element index inside `pool`, when known.
-    #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional = nullable))]
     pub element: Option<u32>,
     pub depth: u32,
@@ -647,7 +639,6 @@ pub struct JigsawPlacedPiece {
     /// Inclusive bounds in preview coordinates.
     pub min: [i32; 3],
     pub max: [i32; 3],
-    #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional = nullable))]
     pub parent: Option<u32>,
 }
@@ -707,14 +698,12 @@ pub struct JigsawGraphStructure {
     pub identifier: String,
     pub path: String,
     pub start_pool: String,
-    #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional = nullable))]
     pub start_jigsaw_name: Option<String>,
     pub max_depth: u32,
     /// Pools reachable from `start_pool`, including fallbacks.
     pub pools: Vec<String>,
     /// Possible targets of authored aliases, scoped to this structure.
-    #[serde(default)]
     pub pool_aliases: std::collections::BTreeMap<String, Vec<String>>,
 }
 
@@ -741,7 +730,6 @@ pub struct JigsawGraphWeighted {
 pub struct JigsawGraphPool {
     pub identifier: String,
     pub path: String,
-    #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional = nullable))]
     pub fallback: Option<String>,
     pub elements: Vec<JigsawGraphElement>,
@@ -766,13 +754,10 @@ pub struct JigsawGraphElement {
     pub weight: u32,
     pub kind: JigsawGraphElementKind,
     /// Resolved template path for single elements and template features.
-    #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional = nullable))]
     pub structure_path: Option<String>,
-    #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional = nullable))]
     pub processors: Option<String>,
-    #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional = nullable))]
     pub feature: Option<String>,
     pub terrain_matching: bool,
@@ -785,7 +770,6 @@ pub struct JigsawGraphTemplate {
     pub path: String,
     pub size: [u32; 3],
     pub connectors: Vec<JigsawGraphConnector>,
-    #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional = nullable))]
     pub error: Option<String>,
 }
@@ -797,7 +781,6 @@ pub struct JigsawGraphConnector {
     pub position: [u32; 3],
     pub facing: FaceDirection,
     /// Quarter turns around the facing axis; matters for up/down connectors.
-    #[serde(default)]
     pub rotation: u8,
     pub data: JigsawConnectorData,
 }
@@ -821,17 +804,9 @@ pub enum WorldGenerator {
     Superflat,
 }
 
+#[cfg(feature = "typescript")]
 impl WorldGenerator {
-    #[cfg(feature = "typescript")]
     pub const VARIANTS: &'static [Self] = &[Self::Void, Self::Superflat];
-
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "void" => Some(Self::Void),
-            "superflat" => Some(Self::Superflat),
-            _ => None,
-        }
-    }
 }
 
 /// Renderer-facing block catalog data, preserving authored insertion order.
@@ -848,7 +823,7 @@ pub enum WorldBlockSource {
 pub struct WorldBlockDefinition {
     pub identifier: String,
     pub texture: Option<String>,
-    #[serde(default, rename = "faceTextures")]
+    #[serde(rename = "faceTextures")]
     #[cfg_attr(feature = "typescript", ts(type = "Record<string, string>"))]
     pub face_textures: indexmap::IndexMap<String, String>,
     pub source: WorldBlockSource,

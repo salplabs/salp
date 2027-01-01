@@ -1,6 +1,8 @@
 import { afterPaint, reserveOverview } from '../features/afterPaint'
+import { scrollTo } from '../features/scrollTo'
 import { viewportOnly } from '../features/visibleMarks'
 import type { MarkSet } from '../marks/markSet'
+import type { Update } from '../model/document'
 import { mainRange, rangeFrom } from '../model/selection'
 import type { EditorView } from '../view/editorView'
 import { markStyle, paintColor, PALETTE } from '../view/palette'
@@ -21,7 +23,10 @@ const lanes = [
   'deleted'
 ]
 
-/** Keep the global ruler independent of the scrolling window of code. */
+/**
+ * Keep the global ruler independent of the scrolling window of code. It belongs to the view, and
+ * follows it from one document to the next.
+ */
 export function overview(map?: MapModule) {
   return (view: EditorView) => {
     const host = view.dom.parentElement!
@@ -34,7 +39,9 @@ export function overview(map?: MapModule) {
   }
 }
 function mount(view: EditorView, map?: MapModule) {
-  const { dom, layout, model } = view
+  const { dom, layout } = view
+  let { model } = view
+  let forget: (() => void) | undefined
   const parent = dom.parentElement!
   const width = map?.width ?? 0
   const strip = document.createElement('div')
@@ -147,16 +154,16 @@ function mount(view: EditorView, map?: MapModule) {
     }
   }
 
-  let frame = 0,
-    needsReset = false
-  function drawMap() {
-    frame = 0
-    draw!.render(first, needsReset)
-    needsReset = false
-  }
+  // Runs in the frame of the editor. Another frame for the strip would cost more than drawing it.
   const render = () => {
     const { height, lineHeight } = view
     if (!height) return
+    // Another document gets the elements of the last one, which are there from its first frame.
+    if (!forget || model !== view.model) {
+      forget?.()
+      model = view.model
+      forget = model.document.subscribe(updated)
+    }
     const reset = pixels.length !== height * 3 || !colors.length
     if (reset) {
       const style = getComputedStyle(dom)
@@ -192,6 +199,7 @@ function mount(view: EditorView, map?: MapModule) {
       needle = wanted
       scale = height / layout.height
       clearTimeout(timer)
+      timer = undefined
       pixels.fill(0)
       if (!total && !needle && !git?.length) paint()
       else {
@@ -205,15 +213,15 @@ function mount(view: EditorView, map?: MapModule) {
           } while (performance.now() < end)
           timer = setTimeout(step, 0)
         }
-        timer = setTimeout(step, needle ? 120 : 0)
+        if (needle) timer = setTimeout(step, 120)
+        else step()
       }
     }
     const extent = Math.max(0, layout.height - height)
     const ratio = extent ? Math.min(1, view.scrollTop / extent) : 0
     if (draw) {
       first = Math.round(Math.max(0, layout.height / lineHeight - (height >> 1)) * ratio)
-      needsReset ||= reset
-      if (!frame) frame = requestAnimationFrame(drawMap)
+      draw.render(first, reset)
     }
     const size = Math.min(height, Math.max(8, height * (draw ? 2 / lineHeight : scale)))
     if (thumb !== size) slider.style.height = (thumb = size) + 'px'
@@ -227,9 +235,7 @@ function mount(view: EditorView, map?: MapModule) {
     rate = 0
   const localY = (e: PointerEvent) => e.clientY - strip.getBoundingClientRect().top
   function scroll(top: number) {
-    const y = Math.max(0, Math.min(layout.height - view.height, top))
-    const line = layout.lineAt(y)
-    view.scrollToLine(line, y - layout.topOf(line))
+    scrollTo(view, Math.max(0, Math.min(layout.height - view.height, top)))
   }
   strip.onpointerdown = e => {
     if (e.button || !rate) return
@@ -243,7 +249,10 @@ function mount(view: EditorView, map?: MapModule) {
   strip.onpointermove = e => {
     if (strip.hasPointerCapture(e.pointerId)) scroll((localY(e) - grab) * rate)
   }
-  const forget = model.document.subscribe(({ before, after, changes }) => {
+  // The layout knows the change by now, because the model gets it first.
+  const updated = (update: Update) => {
+    const { before, after, changes } = update
+    draw?.update(update)
     // One edit that keeps the number of lines moves no mark to another pixel.
     // Drawing that is under way starts again.
     dirty ||=
@@ -252,7 +261,7 @@ function mount(view: EditorView, map?: MapModule) {
       changes.length !== 1 ||
       before.lines !== after.lines ||
       layout.rowsOf(before.lineAt(changes[0]!.from)) > 1
-  })
+  }
   const stop = view.onRendered(render)
   const theme = new MutationObserver(() => {
     colors.length = 0
@@ -266,9 +275,7 @@ function mount(view: EditorView, map?: MapModule) {
   view.requestRender()
   return () => {
     clearTimeout(timer)
-    cancelAnimationFrame(frame)
-    draw?.stop()
-    forget()
+    forget?.()
     stop()
     theme.disconnect()
     strip.remove()

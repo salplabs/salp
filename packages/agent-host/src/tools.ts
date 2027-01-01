@@ -864,7 +864,7 @@ export const IDE_TOOLS: readonly IdeToolSpec[] = [
   {
     name: 'InspectStructure',
     description:
-      'Inspect a .mcstructure before editing. Prefer mode=summary for paged region palette counts or mode=detail for lossless palette-keyed primary-cell runs, with from/to and layers to narrow the region. Follow next_offset and expected_revision to reject source changes between pages. Coordinates start at 0 with Y up; detail order is Y, Z, X (X fastest). Omitting mode/offset/limit preserves legacy top-down slices, jigsaw/entity summaries and bounds. Secondary layers and block-entity data are not decoded in cell runs.',
+      'Inspect a .mcstructure before editing. Prefer mode=summary for paged region palette counts or mode=detail for lossless palette-keyed primary-cell runs, with from/to and layers to narrow the region. Follow next_offset and expected_revision to reject source changes between pages. Coordinates start at 0 with Y up; detail order is Y, Z, X (X fastest). The first whole-structure summary includes non-air bounds, up to 32 jigsaws and 16 entities. Secondary layers and block-entity data are not decoded in cell runs.',
     mutating: false,
     inputSchema: STRUCTURE_INPUT_SCHEMAS.InspectStructure
   },

@@ -78,7 +78,7 @@ export function useVanillaResources(
     options.documents.adoptExternalPath(resource, path)
     options.imported?.([path])
   }
-  const host: ReadonlyResourceHost = {
+  const host: Omit<ReadonlyResourceHost, 'packsStatus' | 'PacksNotice'> = {
     /** Only the release the settings select, as the service resolves it. */
     async listPacks() {
       const status = await (options.selectedRelease ?? vanillaPacks).ensure()

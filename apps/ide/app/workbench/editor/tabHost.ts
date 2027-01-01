@@ -295,8 +295,9 @@ export class TabHost {
   /** Navigation can represent related files without changing canonical save ownership. */
   representedPaths(tab: IdeTab): readonly string[] {
     const related =
-      this.instances.get(tab.id)?.resources.flatMap(resource => resource.navigationPaths ?? []) ??
-      []
+      this.instances
+        .get(tab.id)
+        ?.resources.flatMap(resource => resource.navigationPaths?.() ?? []) ?? []
     return [
       ...new Set(
         [
@@ -324,6 +325,7 @@ export class TabHost {
     } finally {
       this.pathRemapDepth--
       this.adoptingReadonly = false
+      this.resources.pathsChanged()
     }
   }
 
@@ -510,13 +512,16 @@ export class TabHost {
 
   /** Native dirty publication for UI; command admission must keep using isDirty(). */
   readDirty(tabId: string): boolean {
-    this.resources.read()
+    const { unsaved, unsavedPaths, read } = this.resources
+    if (!unsaved().size) return false
+    // A tab may get its session later, with files that were unsaved before.
+    read()
     const instance = this.instances.get(tabId)
     const tab = instance?.tab ?? this.tabs().find(tab => tab.id === tabId)
     if (!tab || !isEditableTab(tab)) return false
-    return (instance?.resources ?? this.dormantResources(tab)).some(
-      resource => resource.dirty.value
-    )
+    return instance
+      ? instance.resources.some(resource => unsaved().has(resource))
+      : this.sourcePaths(tab).some(path => unsavedPaths[normalizeDocumentPath(path)])
   }
 
   /** Cold tab paths still identify already-live canonical resources. */

@@ -135,6 +135,29 @@ it('replaces the marks of one part', () => {
   expect(set.nearest(21, 1)).toBeNull()
 })
 
+it('only counts as changed if other marks replace those of a part', () => {
+  const set = new MarkSet()
+  const replaceWith = (...marks: Mark[]) => {
+    const { version } = set
+    const found = new MarkBuffer()
+    for (const mark of marks) found.push(...mark)
+    set.replace(5, 20, found)
+    return set.version !== version
+  }
+  expect(replaceWith()).toBe(false)
+  expect(replaceWith([9, 11, 7], [15, 16, 8])).toBe(true)
+  expect(replaceWith([9, 11, 7], [15, 16, 8])).toBe(false)
+  set.apply([change(12, 12, 'x')])
+  expect(replaceWith([9, 11, 7], [16, 17, 8])).toBe(false)
+  expect(replaceWith([8, 11, 7], [16, 17, 8])).toBe(true)
+  expect(replaceWith([8, 10, 7], [16, 17, 8])).toBe(true)
+  expect(replaceWith([8, 10, 7], [16, 17, 9])).toBe(true)
+  expect(replaceWith([8, 10, 7], [16, 17, 9], [18, 19, 9])).toBe(true)
+  expect(replaceWith([8, 10, 7], [16, 17, 9])).toBe(true)
+  expect(replaceWith()).toBe(true)
+  expect(replaceWith()).toBe(false)
+})
+
 it('equals replacing marks in a list, along with edits', () => {
   const next = random(5)
   const set = new MarkSet()
@@ -148,6 +171,9 @@ it('equals replacing marks in a list, along with edits', () => {
     for (let at = from + next(9); at < to; at += 1 + next(60)) marks.push([at, at + next(9), round])
     for (const mark of marks) added.push(...mark)
     set.replace(from, to, added)
+    const { version } = set
+    set.replace(from, to, added)
+    expect(set.version).toBe(version)
     expected = [
       ...expected.filter(mark => mark[0] < from),
       ...marks,

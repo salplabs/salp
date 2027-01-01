@@ -1,3 +1,4 @@
+import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import {
   createEffect,
   createMemo,
@@ -17,7 +18,7 @@ import {
   type SalpEditorGroupInput,
   type SalpEditorGroupEmits
 } from '~/workbench/editor/useSalpEditorGroup'
-import { createWorkbenchPane } from '../editor/pane'
+import { createGroupPanes } from '../editor/groupPanes'
 import { createEditorGroup, type EditorWorkspace } from '../editor/group'
 import type { IdeTab } from '~/workbench/editor/ideTabs'
 import type { TabHost } from '~/workbench/editor/tabHost'
@@ -104,7 +105,7 @@ export function createWorkbenchWorkspace(page: EditorWorkspaceDependencies): Edi
     get webProjectRoot() {
       return editor.webRoot
     },
-    publishOverlay: (path: string, source: string, dirty: boolean) =>
+    publishOverlay: (path: string, source: DraftSource, dirty: boolean) =>
       editor.onOverlay({ path, source, dirty }),
     publishBinaryOverlay: (path: string, bytes: Uint8Array, dirty: boolean) =>
       editor.onImageOverlay({ path, bytes, dirty })
@@ -235,7 +236,7 @@ export function createWorkbenchWorkspace(page: EditorWorkspaceDependencies): Edi
     const pane = createMemo(() => {
       if (!group.binding.elements()) return null
       return untrack(() =>
-        createWorkbenchPane({
+        createGroupPanes({
           get tab() {
             return controller.activeTab()
           },
@@ -251,16 +252,21 @@ export function createWorkbenchWorkspace(page: EditorWorkspaceDependencies): Edi
           get tabHost() {
             return props.tabHost
           },
+          tabIds: () => props.group.tabIds,
           currentTabs: api.currentTabs,
           isCurrentTab: props.isCurrentTab,
+          isOpenTab: (tab, host) => api.isOpenTab(id, tab, host),
           binding: group.binding
         })
       )
     })
-    createEffect(pane, handle => {
-      controller.paneRef[1](() => handle)
-      return () => controller.paneRef[1](previous => (previous === handle ? null : previous))
-    })
+    createEffect(
+      () => pane()?.() ?? null,
+      handle => {
+        controller.paneRef[1](() => handle)
+        return () => controller.paneRef[1](previous => (previous === handle ? null : previous))
+      }
+    )
     return { group, controller }
   }
   const groups = mapArray(() => api.groups().flatMap(group => group?.id ?? []), createGroup)

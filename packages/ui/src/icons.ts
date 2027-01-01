@@ -326,3 +326,14 @@ export function builtinIcon(name: string): Readonly<IconData> | undefined {
   bundledIcons.set(key, icon)
   return icon
 }
+
+const LINE =
+  'fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"'
+
+/** The markup of a built-in icon, for elements that no component renders. */
+export function iconSvg(name: string): string | undefined {
+  const icon = builtinIcon(name)
+  if (!icon) return undefined
+  const { body, isLine, left = 0, top = 0, width = 24, height = 24 } = icon
+  return `<svg xmlns="http://www.w3.org/2000/svg" ${isLine ? LINE : ''} viewBox="${left} ${top} ${width} ${height}" focusable="false" aria-hidden="true">${body}</svg>`
+}

@@ -5,26 +5,31 @@ import {
 import { SpatialEditor } from '../../../solid/features/spatial/SpatialEditor'
 import { useNativeSpatialPane } from '../../../solid/runtime/editor/spatial/useNativeSpatialPane'
 import type { IdeFeatureBody } from '~/workbench/editor/ideFeatureCatalog'
+import type { CreateSpatialSource, SpatialResource } from '../voxel-studio/adapters/spatialSource'
+import { createStructureStudioSource } from '../voxel-studio/adapters/structureStudioSourceModel'
 import {
   JIGSAW_PANEL_DESCRIPTORS,
   VOXEL_STUDIO_PANEL_DESCRIPTORS
 } from '../voxel-studio/studioPanels'
 import { structureEditorDefinition } from '../structure/structureEditorDefinition'
-import { worldEditorDefinition } from '../world/worldEditorDefinition'
 
-/** Shared voxel-studio presentation leased once for both spatial editor kinds. */
-const spatialNativeEditors: NativeEditorContribution = {
-  adapters: {
-    structure: useNativeSpatialPane,
-    world: useNativeSpatialPane
-  },
-  renderers: { spatial: nativeRenderer(SpatialEditor) }
+/** The studio that structures and worlds share, for tabs of one kind and the blocks they show. */
+export function spatialStudio<Resource extends SpatialResource>(
+  kind: 'structure' | 'world',
+  createSource: CreateSpatialSource<Resource>
+): NativeEditorContribution {
+  return {
+    adapters: {
+      // A tab only ever has a resource of its kind.
+      [kind]: input => useNativeSpatialPane(input, createSource as CreateSpatialSource)
+    },
+    renderers: { spatial: nativeRenderer(SpatialEditor) }
+  }
 }
 
-/** Full spatial contribution — world and structure share one studio registration. */
 export const spatialFeatureContribution: IdeFeatureBody = {
-  native: spatialNativeEditors,
-  editors: [structureEditorDefinition, worldEditorDefinition],
+  native: spatialStudio('structure', createStructureStudioSource),
+  editors: [structureEditorDefinition],
   panels: () => [
     ...VOXEL_STUDIO_PANEL_DESCRIPTORS,
     ...JIGSAW_PANEL_DESCRIPTORS.filter(panel => panel.id === 'parts')

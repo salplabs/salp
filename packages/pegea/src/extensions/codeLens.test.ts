@@ -67,6 +67,107 @@ it('reserves fixed rows, resolves just a window, preserves the anchor and reuses
   }
 })
 
+it.each([[[]], [[3]]])('needs no frame for the first lenses without a label: %j', async found => {
+  stubPage()
+  vi.useFakeTimers()
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  )
+  const { model, view } = createEditor('word\n'.repeat(100))
+  await vi.advanceTimersByTimeAsync(100)
+  let frames = 0
+  view.onRendered(() => frames++)
+  const lines = Int32Array.from(found)
+  const places = vi.fn(async () => ({ lines, positions: lines.map(line => line * 5), ids: lines }))
+  let count = 0
+  const lens = codeLens(view, {
+    places,
+    counts: async ids => ids.map(() => count),
+    label: String,
+    open: vi.fn()
+  })
+  const buttons = () => view.blockLayer.querySelectorAll('button:not(:empty)').length
+  try {
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(places).toHaveBeenCalledOnce()
+    expect(frames).toBe(0)
+    expect(buttons()).toBe(0)
+    // A label needs room, and so a frame.
+    count = 2
+    lens.refresh()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(buttons()).toBe(lines.length)
+    expect(frames > 0).toBe(lines.length > 0)
+  } finally {
+    lens.dispose()
+    view.dispose()
+    model.dispose()
+    vi.useRealTimers()
+  }
+})
+
+it('draws again after an edit only if the lenses are elsewhere', async () => {
+  stubPage()
+  vi.useFakeTimers()
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  )
+  const { model, view } = createEditor('word\n'.repeat(100))
+  let lines = Int32Array.of()
+  const counts = vi.fn(async (ids: number[]) => ids.map(() => 1))
+  const lens = codeLens(view, {
+    places: async () => ({
+      lines,
+      positions: Int32Array.from(lines, line => model.text.lineStart(line)),
+      ids: lines
+    }),
+    counts,
+    label: String,
+    open: vi.fn()
+  })
+  let frames = 0
+  view.onRendered(() => frames++)
+  /** The frames after the one that shows an edit at the end of a line. */
+  const framesAfterEdit = async (line: number) => {
+    const at = model.text.lineEnd(line)
+    model.edit({ changes: [{ from: at, to: at, insert: model.text.create('x') }] })
+    view.flush()
+    frames = 0
+    await vi.advanceTimersByTimeAsync(1000)
+    return frames
+  }
+  const buttons = () => view.blockLayer.querySelectorAll('button:not(:empty)').length
+  try {
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await framesAfterEdit(0)).toBe(0)
+    lines = Int32Array.of(2, 4)
+    expect(await framesAfterEdit(0)).toBeGreaterThan(0)
+    expect(buttons()).toBe(2)
+    counts.mockClear()
+    expect(await framesAfterEdit(0)).toBe(0)
+    // What a lens says can change although it stays where it is.
+    expect(counts).toHaveBeenCalledOnce()
+    lines = Int32Array.of(2, 5)
+    expect(await framesAfterEdit(0)).toBeGreaterThan(0)
+    lines = Int32Array.of()
+    expect(await framesAfterEdit(0)).toBeGreaterThan(0)
+    expect(buttons()).toBe(0)
+  } finally {
+    lens.dispose()
+    view.dispose()
+    model.dispose()
+    vi.useRealTimers()
+  }
+})
+
 it('collapses empty rows and restores counts after project edits', async () => {
   stubPage()
   vi.useFakeTimers()

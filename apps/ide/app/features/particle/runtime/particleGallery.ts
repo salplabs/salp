@@ -11,7 +11,7 @@ import {
 import type { ParticleRuntime } from '@salplabs/particle-renderer'
 import type { BillboardSurface } from '@salplabs/pyrosome/billboards'
 import { frameLoop } from '@salplabs/pyrosome/orbit'
-import { openBillboardSurface } from '@salplabs/pyrosome/billboards'
+import { openBillboardSurface } from '@salplabs/pyrosome/billboardSurface'
 import { ParticleDrawList } from '@salplabs/particle-renderer'
 import { spriteTextureBytes } from '../particleSpriteTexture'
 import {

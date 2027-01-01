@@ -1,10 +1,16 @@
 import type { WorkerMessage, WorkerRequest } from './buildWorkerProtocol'
 import { deliverBedrockDataToWorker } from './bedrockDataShare'
-import { captureSessionChanges } from './sessionChanges'
+import {
+  captureSessionChanges,
+  isDraftChange,
+  newInChange,
+  trackDrafts,
+  wholeChange,
+  type CapturedChange
+} from './sessionChanges'
 import { HostFailure, hostErrorFromUnknown } from './protocol'
 import { workerPanicMessage } from './workerPanic'
 import type { BuildOptions, BuildStats, LintReport, ProjectSession, SourceDelta } from './contracts'
-import type { SessionChange } from '@salplabs/protocol'
 import {
   beginOwnershipClose,
   createGenerationGate,
@@ -36,7 +42,8 @@ export async function openWorkerProjectSession(
 ): Promise<ProjectSession> {
   let worker: Worker | null = null
   const pending = new Map<number, Pending>()
-  const overlays = new Map<string, SessionChange>()
+  /** The drafts that the worker has, or gets first if there is none now. */
+  const overlays = new Map<string, CapturedChange>()
   let nextId = 1
   let sessionId = ''
   let revision = 0
@@ -209,7 +216,7 @@ export async function openWorkerProjectSession(
         await call({
           type: 'apply',
           session: sessionId,
-          changes: [...overlays.values()],
+          changes: Array.from(overlays.values(), wholeChange),
           expectedRevision: revision
         })
     } catch (error) {
@@ -258,25 +265,22 @@ export async function openWorkerProjectSession(
       const captured = captureSessionChanges(changes)
       if (!worker) {
         if (!ownershipAcceptsWork(ownership)) throw failure('closed', 'Project session is closed')
-        for (const change of captured) {
-          const path = typeof change === 'string' ? change : change.path
-          const kind = typeof change === 'string' ? 'upsert' : (change.kind ?? 'upsert')
-          if (kind === 'overlay' || kind === 'binary-overlay') overlays.set(path, change)
-          else if (kind !== 'directory' && kind !== 'rescan') overlays.delete(path)
-        }
+        trackDrafts(overlays, captured)
         return { revision, changed: [] }
       }
       await ensureWorker()
       const result = await call<SourceDelta>(
-        { type: 'apply', session: sessionId, changes: captured, expectedRevision: revision },
+        {
+          type: 'apply',
+          session: sessionId,
+          changes: captured.map(change =>
+            newInChange(change, typeof change === 'string' ? undefined : overlays.get(change.path))
+          ),
+          expectedRevision: revision
+        },
         progress
       )
-      for (const change of captured) {
-        const path = typeof change === 'string' ? change : change.path
-        const kind = typeof change === 'string' ? 'upsert' : (change.kind ?? 'upsert')
-        if (kind === 'overlay' || kind === 'binary-overlay') overlays.set(path, change)
-        else if (kind !== 'directory' && kind !== 'rescan') overlays.delete(path)
-      }
+      trackDrafts(overlays, captured)
       return result
     },
     async setMode(mode) {
@@ -337,11 +341,7 @@ export async function openWorkerProjectSession(
     },
     applyChanges(changes, progress) {
       const savedChanges = options?.savedOnly
-        ? changes.filter(
-            change =>
-              typeof change === 'string' ||
-              !['overlay', 'binary-overlay', 'overlay-remove'].includes(change.kind ?? 'upsert')
-          )
+        ? changes.filter(change => !isDraftChange(change))
         : changes
       // A draft does not change the saved revision and must not revoke an
       // otherwise valid publication while the worker is compiling saved files.

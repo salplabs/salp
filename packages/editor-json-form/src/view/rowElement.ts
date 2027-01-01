@@ -19,6 +19,9 @@ import { ABSENT, COMMENT, FIELD, PROBLEM } from '../rows'
 import type { FormView } from './formView'
 import { make, mark } from './style'
 
+/** The line under what is wrong, in the colors of the text editor. */
+const WAVES = { error: ' form-error', warning: ' form-warning', info: ' form-info' }
+
 const CONTROLS: string[] = []
 CONTROLS[GROUP] = 'form-group form-stacked'
 CONTROLS[LIST] = 'form-list form-stacked'
@@ -50,6 +53,7 @@ export class RowElement {
   private isVector = false
   private isOpen: boolean | null = null
   private checked: string | null = null
+  private wrong: string | null = null
   private readonly nameText: Text
   private readonly valueText: Text
   private y = -1
@@ -128,11 +132,8 @@ export class RowElement {
         classes += ' form-restore'
       } else classes += ' form-alone'
     } else if (kind === PROBLEM) {
-      const issue = form.problems[rows.detail[row]!]!
-      label = issue.message.replaceAll('`', '')
-      text = form.fixesOf(row)[0]?.title.replaceAll('`', '') ?? ''
-      classes += issue.severity === 'error' ? ' form-problem' : ' form-problem form-warning'
-      if (!text) classes += ' form-alone'
+      label = form.problems[rows.detail[row]!]!.message.replaceAll('`', '')
+      classes += ' form-problem form-alone'
     } else {
       const control = form.control(row)
       const schema = form.schemaOf(row)
@@ -178,6 +179,10 @@ export class RowElement {
         else if (control === CODE && host.paintCode) code = schema
       }
     }
+    const severity = form.severityOf(row)
+    // A switch, a group and an empty text have nothing but their name to draw it under.
+    if (severity)
+      classes += WAVES[severity] + (isVector || (text && isOpen === null) ? '' : ' form-wrong-name')
     const isSelected = form.isSelected(row)
     if (isSelected) classes += ' form-selected'
     if (row === form.active) classes += ' form-active'
@@ -190,7 +195,12 @@ export class RowElement {
       mark(element, 'aria-checked', checked)
     }
     if (label !== this.label) this.nameText.data = this.label = label
-    if (isVector) this.drawParts(form, entry)
+    const wrong = severity && form.messagesOf(row)
+    if (wrong !== this.wrong) {
+      this.wrong = wrong
+      mark(element, 'aria-description', wrong)
+    }
+    if (isVector) this.drawParts(form, row)
     else if (this.isVector || text !== this.text || code !== this.code) {
       if (code) this.value.replaceChildren(host.paintCode!(text, code))
       else {
@@ -218,8 +228,10 @@ export class RowElement {
     }
   }
 
-  private drawParts(form: FormDocument, entry: number): void {
+  private drawParts(form: FormDocument, row: number): void {
     const { tape } = form
+    const entry = form.rows.entry[row]!
+    const wrong = form.problemsOf(row).map(problem => form.problemEntry(problem))
     const { parts, value } = this
     const count = tape.childCount(entry)
     while (parts.length < count) {
@@ -233,6 +245,8 @@ export class RowElement {
     for (let at = 0; at < count; at++) {
       const text = lineOf(tape, entry + 1 + at)
       if (parts[at]!.textContent !== text) parts[at]!.textContent = text
+      const isWrong = wrong.includes(entry) || wrong.includes(entry + 1 + at)
+      parts[at]!.classList.toggle('form-wrong', isWrong)
     }
   }
 }

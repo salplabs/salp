@@ -11,7 +11,7 @@ use salp_bedrock_catalog::{BedrockProjectSettings, PackRoots};
 use salp_host::CacheStore;
 use salp_knowledge::vanilla as samples;
 use salp_protocol::{
-    ErrorCode, HostError, MinecraftEdition, StorageArea, StorageEntry, VanillaCatalog,
+    Blob, ErrorCode, HostError, MinecraftEdition, StorageArea, StorageEntry, VanillaCatalog,
     VanillaCatalogFile, VanillaCatalogRequest, VanillaRequest, VanillaResponse, VanillaStatus,
     VanillaVersion,
 };
@@ -28,16 +28,6 @@ const MAX_EXPANDED_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRIES: usize = 50_000;
 const ARCHIVE_KEY: &str = "full-release-v1.zip";
 const SOURCE_KEY: &str = "release-source-v1";
-type Index = Arc<VanillaIndex>;
-
-/// A release's index: its session for the feature catalog, and the same
-/// packs as a layer every layered language query reads (definitions read
-/// its indexed text).
-struct VanillaIndex {
-    session: Mutex<ProjectIndexSession>,
-    layer: Arc<VanillaLayer>,
-}
-
 struct Recent<T> {
     limit: usize,
     entries: VecDeque<(String, T)>,
@@ -94,9 +84,10 @@ impl Source {
 
 pub(crate) struct Pack {
     catalog: Arc<VanillaCatalog>,
-    bytes: Arc<[u8]>,
-    archive: Mutex<zip::ZipArchive<Cursor<Arc<[u8]>>>>,
-    entries: BTreeMap<String, usize>,
+    bytes: Blob,
+    archive: Mutex<zip::ZipArchive<Cursor<Blob>>>,
+    /// ZIP entry for each file in catalog order.
+    archive_indices: Vec<usize>,
 }
 
 impl Pack {
@@ -110,14 +101,13 @@ impl Pack {
                 "The release ZIP does not match its published SHA256 digest",
             ));
         }
-        let bytes: Arc<[u8]> = bytes.into();
-        let mut archive = zip::ZipArchive::new(Cursor::new(Arc::clone(&bytes)))
+        let bytes = Blob::from(bytes);
+        let mut archive = zip::ZipArchive::new(Cursor::new(bytes.clone()))
             .map_err(|error| invalid(format!("Invalid vanilla release ZIP: {error}")))?;
         if archive.len() > MAX_ARCHIVE_ENTRIES {
             return Err(invalid("The vanilla release ZIP contains too many entries"));
         }
         let mut entries = BTreeMap::new();
-        let mut sizes = BTreeMap::new();
         let mut expanded = 0u64;
         for index in 0..archive.len() {
             let entry = archive.by_index(index).map_err(crate::error::internal)?;
@@ -163,12 +153,11 @@ impl Pack {
                     "{path} exceeds the vanilla file size limit"
                 )));
             }
-            if entries.insert(path.clone(), index).is_some() {
+            if entries.insert(path, (index, entry.size())).is_some() {
                 return Err(invalid(format!(
-                    "Duplicate file in vanilla release ZIP: {path}"
+                    "Duplicate file in vanilla release ZIP: {name}"
                 )));
             }
-            sizes.insert(path, entry.size());
         }
         for required in [
             "behavior_pack/manifest.json",
@@ -182,31 +171,48 @@ impl Pack {
                 )));
             }
         }
+        let (files, archive_indices) = entries
+            .into_iter()
+            .map(|(path, (index, size))| {
+                (
+                    VanillaCatalogFile {
+                        path,
+                        size: Some(size),
+                    },
+                    index,
+                )
+            })
+            .unzip();
         let catalog = Arc::new(VanillaCatalog {
             version: source.version.clone(),
-            files: sizes
-                .into_iter()
-                .map(|(path, size)| VanillaCatalogFile {
-                    path,
-                    size: Some(size),
-                })
-                .collect(),
+            files,
         });
         Ok(Self {
             catalog,
             bytes,
             archive: Mutex::new(archive),
-            entries,
+            archive_indices,
         })
     }
 
+    fn file_index(&self, path: &str) -> Option<usize> {
+        self.catalog
+            .files
+            .binary_search_by(|file| file.path.as_str().cmp(path))
+            .ok()
+    }
+
     fn read(&self, path: &str) -> Result<Vec<u8>, HostError> {
-        let index = self
-            .entries
-            .get(path)
+        let position = self
+            .file_index(path)
             .ok_or_else(|| not_found(format!("The vanilla release has no file {path}")))?;
+        self.read_at(position)
+    }
+
+    fn read_at(&self, position: usize) -> Result<Vec<u8>, HostError> {
+        let index = self.archive_indices[position];
         let mut archive = lock(&self.archive);
-        let mut entry = archive.by_index(*index).map_err(crate::error::internal)?;
+        let mut entry = archive.by_index(index).map_err(crate::error::internal)?;
         let expected = entry.size();
         let mut bytes = Vec::with_capacity(expected as usize);
         (&mut entry)
@@ -214,6 +220,7 @@ impl Pack {
             .read_to_end(&mut bytes)
             .map_err(crate::error::internal)?;
         if bytes.len() as u64 != expected || bytes.len() as u64 > MAX_FILE_BYTES {
+            let path = &self.catalog.files[position].path;
             return Err(invalid(format!("Invalid decompressed size for {path}")));
         }
         Ok(bytes)
@@ -233,7 +240,7 @@ impl Pack {
 
 #[cfg(feature = "language")]
 pub(crate) struct PackReader {
-    archive: zip::ZipArchive<Cursor<Arc<[u8]>>>,
+    archive: zip::ZipArchive<Cursor<Blob>>,
     pack: Arc<Pack>,
 }
 
@@ -243,10 +250,10 @@ impl PackReader {
     /// capacity kept); false when the release has no such file.
     pub(crate) fn read_into(&mut self, path: &str, bytes: &mut Vec<u8>) -> bool {
         bytes.clear();
-        let Some(&index) = self.pack.entries.get(path) else {
+        let Some(position) = self.pack.file_index(path) else {
             return false;
         };
-        let Ok(entry) = self.archive.by_index(index) else {
+        let Ok(entry) = self.archive.by_index(self.pack.archive_indices[position]) else {
             return false;
         };
         let expected = entry.size();
@@ -261,7 +268,7 @@ impl PackReader {
 pub(crate) struct VanillaState {
     store: CacheStore,
     packs: Mutex<Recent<Arc<Pack>>>,
-    indexes: Mutex<Recent<Index>>,
+    indexes: Mutex<Recent<Arc<VanillaLayer>>>,
     progress: Arc<Mutex<Option<salp_protocol::VanillaDownloadProgress>>>,
     downloading: futures_util::lock::Mutex<()>,
     building: futures_util::lock::Mutex<()>,
@@ -526,7 +533,7 @@ pub(crate) async fn handle<H: Host + ?Sized>(
             let pack = trusted(host, state, &request.version).await?;
             let index = index(host, state, pack).await?;
             let entries = host
-                .spawn_blocking(move || Ok(lock(&index.session).feature_catalog(&request.kind)))
+                .spawn_blocking(move || Ok(index.feature_catalog(&request.kind)))
                 .await?;
             Ok(VanillaResponse::FeatureCatalog { entries })
         }
@@ -673,25 +680,23 @@ async fn install<H: Host + ?Sized>(
         host.spawn_blocking(move || Pack::open(&validating, bytes))
             .await?,
     );
-    let paths = pack.entries.keys().cloned().collect::<Vec<_>>();
-    let total = paths.len() as u64;
-    for (index, paths) in paths.chunks(128).enumerate() {
+    let total = pack.catalog.files.len();
+    for start in (0..total).step_by(128) {
         set_progress(
             state,
             source.version.edition,
             &source.version.version,
             "unpack",
-            (index * 128) as u64,
-            total,
+            start as u64,
+            total as u64,
         );
         salp_host::yield_now()
             .await
             .map_err(crate::error::internal)?;
         let reading = Arc::clone(&pack);
-        let paths = paths.to_vec();
         host.spawn_blocking(move || {
-            for path in paths {
-                reading.read(&path)?;
+            for position in start..(start + 128).min(total) {
+                reading.read_at(position)?;
             }
             Ok(())
         })
@@ -801,7 +806,7 @@ pub(crate) async fn layer<H: Host + ?Sized>(
     version: &VanillaVersion,
 ) -> Result<Arc<VanillaLayer>, HostError> {
     let pack = trusted(host, state, version).await?;
-    Ok(Arc::clone(&index(host, state, pack).await?.layer))
+    index(host, state, pack).await
 }
 
 /// An installed release's layer with the pack its answer paths read from.
@@ -812,7 +817,7 @@ pub(crate) async fn files<H: Host + ?Sized>(
     version: &VanillaVersion,
 ) -> Result<(Arc<Pack>, Arc<VanillaLayer>), HostError> {
     let pack = trusted(host, state, version).await?;
-    let layer = Arc::clone(&index(host, state, Arc::clone(&pack)).await?.layer);
+    let layer = index(host, state, Arc::clone(&pack)).await?;
     Ok((pack, layer))
 }
 
@@ -820,7 +825,7 @@ async fn index<H: Host + ?Sized>(
     host: &H,
     state: &VanillaState,
     pack: Arc<Pack>,
-) -> Result<Index, HostError> {
+) -> Result<Arc<VanillaLayer>, HostError> {
     let name = partition_of(&pack.catalog.version);
     if let Some(index) = lock(&state.indexes).get(&name) {
         return Ok(index);
@@ -831,31 +836,25 @@ async fn index<H: Host + ?Sized>(
     }
     let index = host
         .spawn_blocking(move || {
-            let mut files = Vec::new();
-            for file in &pack.catalog.files {
+            let mut files = Vec::with_capacity(pack.catalog.files.len());
+            for (position, file) in pack.catalog.files.iter().enumerate() {
                 let extension = file.path.rsplit_once('.').map(|(_, extension)| extension);
                 // JSON is indexed; the base locale names features.
                 let source = if extension
                     .is_some_and(|extension| matches!(extension, "json" | "jsonc"))
                     || file.path == "resource_pack/texts/en_US.lang"
                 {
-                    Arc::from(
-                        String::from_utf8(pack.read(&file.path)?)
-                            .map_err(crate::error::internal)?,
-                    )
+                    String::from_utf8(pack.read_at(position)?)
+                        .map_err(crate::error::internal)?
+                        .into()
                 } else {
-                    Arc::from("")
+                    "".into()
                 };
                 files.push(BedrockProjectFile {
                     path: file.path.clone(),
                     source,
                 });
             }
-            let sources: Vec<(String, Arc<str>)> = files
-                .iter()
-                .filter(|file| !file.source.is_empty())
-                .map(|file| (file.path.clone(), Arc::clone(&file.source)))
-                .collect();
             let session = ProjectIndexSession::from_files(
                 BedrockProjectSettings::default(),
                 files,
@@ -865,14 +864,10 @@ async fn index<H: Host + ?Sized>(
                     ..PackRoots::default()
                 },
             );
-            let layer = Arc::new(
-                VanillaLayer::new(pack.catalog.version.clone(), session.pack_layer())
-                    .with_sources(sources),
-            );
-            Ok(Arc::new(VanillaIndex {
-                session: Mutex::new(session),
-                layer,
-            }))
+            Ok(Arc::new(VanillaLayer::new(
+                pack.catalog.version.clone(),
+                session,
+            )))
         })
         .await?;
     lock(&state.indexes).put(name, Arc::clone(&index));

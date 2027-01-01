@@ -2370,33 +2370,6 @@ async fn replacing_a_checkpoint_with_identical_files_drops_old_empty_folders() {
 }
 
 #[tokio::test]
-async fn checkpoint_manifests_with_and_without_a_revision_restore_files() {
-    for with_revision in [false, true] {
-        let base = project();
-        let draft = draft(&base, "history").await;
-        let file = Utf8Path::new("BP/notes.txt");
-        draft.write(file, b"saved").await.unwrap();
-        draft.checkpoint("before").await.unwrap();
-        draft.write(file, b"new").await.unwrap();
-        let path = draft.directory.join(MANIFEST);
-        let mut manifest: serde_json::Value =
-            serde_json::from_slice(&base.read(&path).await.unwrap()).unwrap();
-        let checkpoint = manifest["checkpoints"][0].as_object_mut().unwrap();
-        if with_revision {
-            checkpoint.insert("revision".into(), serde_json::json!(draft.revision() - 1));
-        } else {
-            checkpoint.remove("revision");
-        }
-        base.write(&path, &serde_json::to_vec(&manifest).unwrap())
-            .await
-            .unwrap();
-        let reopened = DraftFs::new(base, "history");
-        reopened.restore("before").await.unwrap();
-        assert_eq!(reopened.read(file).await.unwrap(), b"saved");
-    }
-}
-
-#[tokio::test]
 async fn an_empty_addition_is_distinct_from_a_missing_base() {
     let path = Utf8Path::new("BP/new.txt");
     for (project_bytes, draft_bytes) in [

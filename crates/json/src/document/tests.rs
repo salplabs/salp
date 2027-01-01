@@ -1038,10 +1038,10 @@ mod well_formed_path {
     }
 }
 
-/// Every member but the last of each name is shadowed and reported, in name
-/// order, for small objects and ones large enough to hash.
+/// Every member but the last of each name is shadowed, and reported in the
+/// order of what repeats it, for small objects and ones large enough to hash.
 #[test]
-fn duplicate_members_shadow_all_but_the_last_in_name_order() {
+fn duplicate_members_shadow_all_but_the_last_in_the_order_they_repeat() {
     use super::{JsonIssueKind, SHADOWED};
     for size in [3usize, 8, 9, 20, 64, 65, 300] {
         // Names repeat at different distances; `n7` and `n70` share a head.
@@ -1062,13 +1062,15 @@ fn duplicate_members_shadow_all_but_the_last_in_name_order() {
                 .join(", ")
         );
         let document = JsonDocument::parse(source.as_str());
-        let mut expected: Vec<(String, usize)> = names
+        // The nearest earlier member of the same name, by its repetition.
+        let expected: Vec<(String, usize)> = names
             .iter()
             .enumerate()
-            .filter(|(i, name)| names[i + 1..].contains(name))
-            .map(|(i, name)| (name.clone(), i))
+            .filter_map(|(i, name)| {
+                let earlier = names[..i].iter().rposition(|other| other == name)?;
+                Some((name.clone(), earlier))
+            })
             .collect();
-        expected.sort();
         let reported: Vec<String> = document
             .issues()
             .iter()
@@ -1086,7 +1088,7 @@ fn duplicate_members_shadow_all_but_the_last_in_name_order() {
             "size {size}"
         );
         let shadowed = (0..size)
-            .filter(|i| document.nodes[1 + 2 * i].has(SHADOWED))
+            .filter(|i| document.arena.nodes[1 + 2 * i].has(SHADOWED))
             .collect::<Vec<_>>();
         let mut expected_keys: Vec<usize> = expected.iter().map(|(_, i)| *i).collect();
         expected_keys.sort();
@@ -1129,7 +1131,7 @@ fn shared_key_edges_preserve_decoded_duplicates_and_diagnostic_order() {
     let third = source
         .find(r#""minecraft:variant_0002_component_enabled""#)
         .unwrap();
-    assert_eq!(spans, [third, first, second]);
+    assert_eq!(spans, [first, second, third]);
 }
 
 #[test]
@@ -1186,4 +1188,209 @@ fn errors_about_enums_point_at_the_value() {
         panic!("{error}");
     };
     assert_eq!(&source[error.span.unwrap().range()], "5");
+}
+
+#[test]
+fn revisions_preserve_lazy_indexes_and_release_old_sources() {
+    use crate::JsonSourceIndex;
+    for warm in [false, true] {
+        let old: Arc<str> = r#"{"a":[{"x":"😀"}],/*next*/"z\u0065d":"ok"}"#.into();
+        let weak = Arc::downgrade(&old);
+        let doc = JsonDocument::parse(old.clone());
+        let index = JsonSourceIndex::lazy(old);
+        if warm {
+            let at = doc.source().find("ok").unwrap();
+            assert!(index
+                .object_keys_at_offset_str(doc.source(), at)
+                .contains("zed"));
+        }
+        let next: Arc<str> = doc.source().replace("😀", "abcd").into();
+        let (updated, Some(updated_index), _) = doc
+            .reparse_revision(next.clone().into(), Some(&index))
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert!(Arc::ptr_eq(&doc.arena, &updated.arena));
+        assert_eq!(index.ready_tokens().is_some(), warm);
+        assert_eq!(updated_index.ready_tokens().is_some(), warm);
+        if warm {
+            assert!(std::ptr::eq(index.tokens(), updated_index.tokens()));
+        }
+        drop((doc, index));
+        assert!(weak.upgrade().is_none());
+        assert_eq!(
+            updated.to_buffer(true),
+            JsonDocument::parse(next.clone()).to_buffer(true)
+        );
+
+        let mut current = updated;
+        let mut indexed = updated_index;
+        for (from, to) in [
+            ("abcd", "雪😀abc"),
+            ("雪😀abc", "a"),
+            ("a\"}]", r#"\u0062"}]"#),
+            ("\"x\"", "\"y\""),
+        ] {
+            let new: Arc<str> = current.source().replace(from, to).into();
+            let (document, Some(tokens), _) = current
+                .reparse_revision(new.clone().into(), Some(&indexed))
+                .unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(document, JsonDocument::parse(new.clone()));
+            assert_eq!(tokens.tokens(), scan_tokens(&new));
+            let at = new.find("ok").unwrap();
+            assert!(tokens.object_keys_at_offset_str(&new, at).contains("zed"));
+            current = document;
+            indexed = tokens;
+        }
+    }
+}
+
+#[test]
+fn string_edit_cannot_reuse_syntax_across_delimiters_or_errors() {
+    use crate::JsonSourceIndex;
+    for (old, new) in [
+        (r#"["abc"]"#, r#"["a"c"]"#),
+        (r#"["abc"]"#, r#"["a\c"]"#),
+        (r#"["abc"]"#, "[\"a\nc\"]"),
+        (r#"{"a":1,"b":2}"#, r#"{"a":1,"a":2}"#),
+        (r#"{"a":"\u0061"}"#, r#"{"a":"\u0062"}"#),
+    ] {
+        let doc = doc(old);
+        let index = JsonSourceIndex::scan(old);
+        if let Some((updated, tokens, _)) = doc.reparse_revision(new.into(), Some(&index)) {
+            assert!(!Arc::ptr_eq(&doc.arena, &updated.arena));
+            assert_eq!(updated, JsonDocument::parse(new));
+            assert_eq!(tokens.unwrap().tokens(), scan_tokens(new));
+        }
+    }
+}
+
+#[test]
+fn fixed_stride_lookup_handles_empty_children_and_nested_fallback() {
+    for s in ["[]", "[{},[],null,7]", "[[1,2],{},3]", "[true,1,", "[1,,2]"] {
+        let d = doc(s);
+        let a = d.root().unwrap().as_array().unwrap();
+        for index in (0..=a.len()).chain([usize::MAX]) {
+            assert_eq!(a.get(index), a.iter().nth(index));
+        }
+        assert_eq!(a.last(), a.iter().last());
+    }
+    let source = r#"{"a~1/b":1,"a~1/b":2,"c":{},"\u2603":[]}"#;
+    let d = doc(source);
+    assert_eq!(&source[d.pointer_range("/a~01~1b").unwrap()], r#""a~1/b""#);
+    assert!(d.pointer_range("/a~21~1b").is_none());
+    assert_eq!(crate::decode_pointer_segment("~2~01~1~"), "~2~1/~");
+    assert_eq!(d.to_js_json(), r#"{"a~1/b":2,"c":{},"☃":[]}"#);
+}
+
+#[test]
+fn wide_merge_and_comparison_use_visible_ids_in_any_order() {
+    let names = |r: Vec<usize>| {
+        r.into_iter()
+            .map(|i| format!(r#""samehead_key{i}_sametail":{i}"#))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let base = Arc::new(JsonDocument::parse(format!(
+        r#"{{"samehead_key0_sametail":-1,{}}}"#,
+        names((0..256).collect())
+    )));
+    let reversed = Arc::new(JsonDocument::parse(format!(
+        "{{{}}}",
+        names((0..256).rev().collect())
+    )));
+    assert!(base.root().unwrap().json_eq(reversed.root().unwrap()));
+    let mut edited = EditedValue::document(base.clone());
+    edited.merge(EditSource::document(&reversed), false);
+    assert_eq!(edited.to_value(), base.root_value().unwrap());
+    assert_eq!(
+        edited.members().unwrap().next().unwrap().0,
+        "samehead_key0_sametail"
+    );
+}
+
+#[test]
+fn scalar_splices_use_full_lexer_rules_without_a_wrapper() {
+    for (from, to) in [
+        ("1234", "1.34"),
+        ("1234", "1e34"),
+        ("1234", "1e+34"),
+        ("1234", "14"),
+        (r#""a\tb""#, r#""a\u00e9b""#),
+        (r#""key""#, r#""k\u0065y""#),
+    ] {
+        let old = r#"{"key":"a\tb","n":1234,"next":"\n"}"#;
+        let new = old.replace(from, to);
+        let index = crate::JsonSourceIndex::scan(old);
+        let (updated, tokens, bytes) = doc(old)
+            .reparse_revision(new.as_str().into(), Some(&index))
+            .unwrap();
+        let (parsed, expected) = JsonDocument::parse_with_tokens(new.as_str());
+        assert_eq!(updated, parsed);
+        assert_eq!(tokens.unwrap().tokens(), expected);
+        assert!(bytes <= to.len());
+    }
+}
+
+#[test]
+fn one_shift_covers_typing_and_deletion_then_rebases_for_a_new_leaf() {
+    let source = r#"/*lead*/{"nested":[{"text":"start"}],"later":{"abc":1.0,"other":"tail","escaped":"\t"}}"#;
+    let mut doc = doc(source);
+    let mut index = crate::JsonSourceIndex::scan(source);
+    let initial = doc.arena.clone();
+    for (from, to, shared) in [
+        ("start", "雪😀abc", true),
+        ("雪😀abc", "a", true),
+        ("a\"", "aé\"", true),
+        ("tail", "tail++", false),
+        ("abc", "new", false),
+    ] {
+        let new: Arc<str> = doc.source().replacen(from, to, 1).into();
+        let (updated, Some(tokens), _) = doc
+            .reparse_revision(new.clone().into(), Some(&index))
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(Arc::ptr_eq(&updated.arena, &initial), shared);
+        let fresh = JsonDocument::parse(new.clone());
+        assert_eq!(tokens.tokens(), scan_tokens(&new));
+        assert_eq!(updated, fresh);
+        assert!(updated.root().unwrap().json_eq(fresh.root().unwrap()));
+        assert_eq!(updated.root_value(), fresh.root_value());
+        assert_eq!(updated.node_bytes(), fresh.node_bytes());
+        assert_eq!(updated.to_buffer(true), fresh.to_buffer(true));
+        assert_eq!(updated.to_js_json(), fresh.to_js_json());
+        assert_eq!(
+            updated.keys().collect::<Vec<_>>(),
+            fresh.keys().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            updated.pointer_range("/later/other"),
+            fresh.pointer_range("/later/other")
+        );
+        doc = updated;
+        index = tokens;
+    }
+}
+
+#[test]
+fn an_array_does_not_read_as_a_struct() {
+    #[derive(Debug, PartialEq, serde::Deserialize)]
+    struct Pack {
+        name: String,
+    }
+    #[derive(Debug, PartialEq, serde::Deserialize)]
+    struct Config {
+        pack: Pack,
+    }
+    let error = crate::from_str::<Config>(r#"{"pack": ["Example"]}"#).unwrap_err();
+    assert!(
+        error.to_string().contains(crate::ARRAY_FOR_OBJECT),
+        "{error}"
+    );
 }

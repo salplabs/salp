@@ -102,10 +102,10 @@ impl Analysis {
         occurrences: &[salp_bedrock::PathOccurrence],
         moves: &Moves,
     ) -> Edits {
-        let json = self.project_json(file);
+        let json = self.indexed_json(file);
         let Some(source) = json
             .as_ref()
-            .map(|json| std::sync::Arc::clone(json.source()))
+            .map(|json| json.source.clone())
             .or_else(|| self.project_source(file))
         else {
             return Edits::new();
@@ -116,8 +116,11 @@ impl Analysis {
         for occurrence in occurrences {
             let old = occurrence.path.as_str();
             let new = moves.get(old).map_or(old, String::as_str);
-            let found = if let Some(json) = &json {
+            let found: Vec<(Range<usize>, String)> = if let Some(json) = &json {
                 json_edits(&json.document, &occurrence.pointer, old, new)
+                    .into_iter()
+                    .filter_map(|(range, renamed)| Some((json.place(range)?, renamed)))
+                    .collect()
             } else if let Some(range) = occurrence.range.clone() {
                 let Some(written) = source.get(range.clone()) else {
                     continue;
@@ -222,10 +225,7 @@ impl Analysis {
         if edits.is_empty() {
             return None;
         }
-        let source = match self.project_json(file) {
-            Some(json) => std::sync::Arc::clone(json.source()),
-            None => self.project_source(file)?,
-        };
+        let source = self.project_source(file)?;
         let lines = salp_text::LineIndex::new(&source);
         Some(
             edits

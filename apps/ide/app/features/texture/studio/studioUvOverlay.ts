@@ -6,6 +6,7 @@ import {
 } from '@salplabs/editor-model'
 import type { PixelRect } from '@salplabs/editor-texture'
 import { loadGeometryParents } from '~/features/model/geometryParents'
+import { missingGeometries, type MissingAsset } from '~/shared/preview/missingAssets'
 import type { ImageEditContext } from '~/shared/preview/previewContext'
 import { geometryFaceTexels, type GeometryFace } from '../geometryFaces'
 
@@ -65,11 +66,20 @@ export function blockFaceFilter(
     )
 }
 
-/** Every geometry that draws the texture at `path`, from the entities, attachables and blocks using it. */
-export async function loadUvModels(context: ImageEditContext, path: string): Promise<UvModel[]> {
+/**
+ * Every geometry that draws the texture at `path`, from the entities, attachables and blocks using
+ * it. Once it is no longer current, it finds nothing. Geometries no file has go on the `absent` list.
+ */
+export async function loadUvModels(
+  context: ImageEditContext,
+  path: string,
+  isCurrent = () => true,
+  absent: MissingAsset[] = []
+): Promise<UvModel[]> {
   const { requestModelAssets, requestLightningFind, readText, parseJsonc } = context
   if (!requestModelAssets || !requestLightningFind || !readText || !parseJsonc) return []
   const assets = await requestModelAssets(path)
+  if (!isCurrent()) return []
   const query = { readText, requestLightningFind, parseJsonc }
   const documents = new Map<string, Promise<unknown>>()
   const read = (file: string) => {
@@ -88,7 +98,8 @@ export async function loadUvModels(context: ImageEditContext, path: string): Pro
     string,
     { identifier: string; path: string; owners: typeof assets.owners }
   >()
-  for (const owner of assets.owners)
+  for (const owner of assets.owners) {
+    absent.push(...missingGeometries(owner))
     for (const { identifier, path: file } of owner.geometries) {
       if (!file) continue
       const key = `${file}#${identifier}`
@@ -96,9 +107,12 @@ export async function loadUvModels(context: ImageEditContext, path: string): Pro
       if (entry) entry.owners.push(owner)
       else drawn.set(key, { identifier, path: file, owners: [owner] })
     }
+  }
   const models = await Promise.all(
     [...drawn].map(async ([id, entry]): Promise<UvModel | null> => {
-      const geometry = await readGeometry(query, await read(entry.path), entry.identifier)
+      const document = await read(entry.path)
+      if (!isCurrent()) return null
+      const geometry = await readGeometry(query, document, entry.identifier)
       if (!geometry) return null
       const filters = await Promise.all(
         entry.owners.map(async owner =>
@@ -170,6 +184,7 @@ export function createStudioUvOverlay(options: {
   size(): { width: number; height: number } | null
 }) {
   const [models, setModels] = createSignal<readonly UvModel[]>([])
+  const [missing, setMissing] = createSignal<readonly MissingAsset[]>([])
   const [picked, setPicked] = createSignal<string | null>(null)
   const [visible, setVisible] = createSignal(true)
   const model = createMemo(
@@ -184,6 +199,8 @@ export function createStudioUvOverlay(options: {
 
   return {
     models,
+    /** The geometries that would show where the texture goes, while none can be read. */
+    missing: () => (models().length ? [] : missing()),
     model,
     pick: (id: string) => {
       setPicked(id)
@@ -207,14 +224,22 @@ export function createStudioUvOverlay(options: {
       }
       return found?.label ?? null
     },
-    /** Find the models again, after the texture, the index or a definition changed. */
+    /**
+     * Find the models again, after the texture, the index or a definition changed. False when a
+     * newer call took over.
+     */
     async refresh() {
       const current = ++request
+      const isCurrent = () => current === request
       const context = untrack(options.context)
+      const absent: MissingAsset[] = []
       const found = context
-        ? await loadUvModels(context, untrack(options.path)).catch(() => [])
+        ? await loadUvModels(context, untrack(options.path), isCurrent, absent).catch(() => [])
         : []
-      if (current === request) setModels(found)
+      if (!isCurrent()) return false
+      setModels(found)
+      setMissing(absent)
+      return true
     },
     dispose() {
       request++

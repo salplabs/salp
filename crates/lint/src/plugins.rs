@@ -1,9 +1,8 @@
 //! Extension lint rules.
 //!
-//! Hooks are effects outside tracked Salsa queries; results are memoized by the plugin rule set
-//! (part of the memo key) and each file's content hash.
+//! The plugin rule set and the file's content hash identify a hook result.
 
-use std::sync::Arc;
+use salp_revision::Revision;
 
 use salp_project_config::{RuleSet, RuleSeverity};
 use salp_protocol::{
@@ -12,9 +11,9 @@ use salp_protocol::{
 use salp_std::PluginRegistry;
 use salp_syntax::{IgnorePass, UNUSED_IGNORE_RULE};
 
+use crate::lint_severity;
 use crate::memo::LintMemo;
 use crate::text::TextMap;
-use crate::{content_hash, lint_severity};
 
 /// Reports an extension rule that failed.
 const RULE_ERROR: &str = "std/plugin/error";
@@ -23,15 +22,19 @@ pub(crate) fn run(
     registry: &PluginRegistry,
     rules: &RuleSet,
     installed: Option<&[String]>,
-    files: Vec<(String, Arc<str>)>,
-    memo: &mut LintMemo,
+    files: Vec<(String, Revision)>,
+    mut memo: Option<&mut LintMemo>,
     profile: &mut LintProfile,
 ) -> Vec<LintDiagnostic> {
     let mut found = Vec::new();
     let mut misses = Vec::new();
     for (path, source) in files {
-        let hash = content_hash(&source);
-        match memo.plugin(&path, &hash) {
+        let hash = memo.as_ref().map(|_| salp_cache::hash_revision(&source));
+        match memo
+            .as_deref()
+            .zip(hash.as_deref())
+            .and_then(|(memo, hash)| memo.plugin(&path, hash))
+        {
             Some(cached) => {
                 profile.cache_hits += 1;
                 found.extend(cached.iter().cloned());
@@ -43,10 +46,12 @@ pub(crate) fn run(
         }
     }
     let check = |path: &str, source: &str| check(registry, rules, installed, path, source);
-    for (path, source, hash, result) in check_all(check, misses) {
+    for (path, hash, result) in check_all(check, misses) {
         match result {
             Ok(diagnostics) => {
-                memo.set_plugin(&path, hash, diagnostics.clone());
+                if let Some((memo, hash)) = memo.as_deref_mut().zip(hash) {
+                    memo.set_plugin(&path, hash, diagnostics.clone());
+                }
                 found.extend(diagnostics);
             }
             Err(message) => found.push(LintDiagnostic {
@@ -60,7 +65,6 @@ pub(crate) fn run(
                 fixes: Vec::new(),
             }),
         }
-        let _ = source;
     }
     found
 }
@@ -75,12 +79,7 @@ pub(crate) fn drop_reported_ignores(found: &mut Vec<LintDiagnostic>, reported: &
     found.retain(|finding| place(finding).is_none_or(|place| !reported.contains(&place)));
 }
 
-type Checked = (
-    String,
-    Arc<str>,
-    String,
-    Result<Vec<LintDiagnostic>, String>,
-);
+type Checked = (String, Option<String>, Result<Vec<LintDiagnostic>, String>);
 
 fn check(
     registry: &PluginRegistry,
@@ -163,7 +162,7 @@ fn check(
 #[cfg(not(target_arch = "wasm32"))]
 fn check_all(
     check: impl Fn(&str, &str) -> Result<Vec<LintDiagnostic>, String> + Sync,
-    files: Vec<(String, Arc<str>, String)>,
+    files: Vec<(String, Revision, Option<String>)>,
 ) -> Vec<Checked> {
     use std::sync::Mutex;
 
@@ -187,7 +186,7 @@ fn check_all(
                 results
                     .lock()
                     .expect("plugin lint results")
-                    .push((index, (path, source, hash, result)));
+                    .push((index, (path, hash, result)));
             });
         }
     });
@@ -199,13 +198,13 @@ fn check_all(
 #[cfg(target_arch = "wasm32")]
 fn check_all(
     check: impl Fn(&str, &str) -> Result<Vec<LintDiagnostic>, String>,
-    files: Vec<(String, Arc<str>, String)>,
+    files: Vec<(String, Revision, Option<String>)>,
 ) -> Vec<Checked> {
     files
         .into_iter()
         .map(|(path, source, hash)| {
             let result = check(&path, &source);
-            (path, source, hash, result)
+            (path, hash, result)
         })
         .collect()
 }

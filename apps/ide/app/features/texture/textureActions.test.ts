@@ -16,15 +16,15 @@ describe('Texture Studio actions', () => {
     )
     const tools = groups[0]!.actions
     expect(tools.map(action => [action.id, action.defaultKeybind?.key])).toEqual([
-      ['texture.tool.brush', 'b'],
+      ['texture.tool.pencil', 'b'],
       ['texture.tool.eraser', 'e'],
       ['texture.tool.bucket', 'g'],
       ['texture.tool.gradient', 'g'],
-      ['texture.tool.pipette', 'i'],
+      ['texture.tool.pick', 'i'],
       ['texture.tool.line', 'l'],
       ['texture.tool.rectangle', 'u'],
       ['texture.tool.ellipse', 'o'],
-      ['texture.tool.select', 'm'],
+      ['texture.tool.marquee', 'm'],
       ['texture.tool.lasso', 'q'],
       ['texture.tool.wand', 'w'],
       ['texture.tool.move', 'v']
@@ -111,7 +111,7 @@ describe('Texture Studio actions', () => {
     image.capabilities = { texture: { setTool, openAdjustmentDialog, openResizeCanvasDialog } }
 
     groups[0]!.actions.find(action => action.id === 'texture.tool.eraser')!.run?.()
-    groups[0]!.actions.find(action => action.id === 'texture.tool.brush')!.run?.()
+    groups[0]!.actions.find(action => action.id === 'texture.tool.pencil')!.run?.()
 
     expect(setTool.mock.calls).toEqual([['eraser'], ['pencil']])
     const filters = groups[1]!.actions.find(action => action.id === 'texture.colorFilters')!

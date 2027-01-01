@@ -142,3 +142,18 @@ export function bakeBezierChannel(
   }
   return baked
 }
+
+/** Value range covering samples and keys with a little headroom; never empty. */
+export function graphValueRange(values: Iterable<number | null>): { min: number; max: number } {
+  let min = Infinity
+  let max = -Infinity
+  for (const value of values) {
+    if (value === null || !Number.isFinite(value)) continue
+    min = Math.min(min, value)
+    max = Math.max(max, value)
+  }
+  if (!Number.isFinite(min)) return { min: -1, max: 1 }
+  const span = max - min
+  const pad = span < 1e-6 ? Math.max(1, Math.abs(max) * 0.1) : span * 0.12
+  return { min: min - pad, max: max + pad }
+}

@@ -89,9 +89,12 @@ describe('the Solid shell around canonical workbench owners', () => {
       restore: { phase: 'opening', project: { id: 'p', name: 'Pack' } },
       library: { ...initial.library, visible: true },
       navigation: { ...initial.navigation, regions: { left: 'explorer', right: null } },
+      output: { ...initial.output, open: true },
       editor: editorOf('restoring')
     })
     flush()
+    const output = root.querySelector('[aria-label="Output panel"]') as HTMLElement
+    expect(output.hidden).toBe(false)
     expect(document.documentElement.dataset.salpRestoring).toBe('')
     expect((root.querySelector('[aria-label="Project library"]') as HTMLElement).hidden).toBe(true)
     expect((root.querySelector('[aria-label="Editor workspace"]') as HTMLElement).hidden).toBe(

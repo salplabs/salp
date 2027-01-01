@@ -24,8 +24,7 @@ export function linkSource(
     gl.attachShader(program, shader)
     gl.deleteShader(shader)
   }
-  if (fields)
-    for (let i = 0; i < fields.length; i++) gl.bindAttribLocation(program, i, fields[i]![0])
+  fields?.forEach(([name], i) => gl.bindAttribLocation(program, i, name))
   gl.linkProgram(program)
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
     const message = gl.getProgramInfoLog(program)
@@ -138,6 +137,13 @@ export function tileAttributes(gl: WebGL2RenderingContext, model = false) {
   gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, stride, 20)
   if (model) gl.vertexAttribIPointer(3, 1, gl.UNSIGNED_INT, stride, 24)
   for (let i = 0; i < (model ? 4 : 3); i++) gl.enableVertexAttribArray(i)
+}
+
+/** Starts a frame on the whole canvas. */
+export function clearFrame(gl: WebGL2RenderingContext, canvas: HTMLCanvasElement) {
+  gl.viewport(0, 0, canvas.width, canvas.height)
+  gl.depthMask(true)
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
 }
 
 // A shared canvas can outlive an individual pass.

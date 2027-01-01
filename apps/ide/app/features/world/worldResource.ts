@@ -23,7 +23,7 @@ import type {
   WorldRegionOutcome,
   WorldRegionLoadOptions
 } from '@salplabs/ide-runtime/protocol'
-import { openWorldSession } from '@salplabs/ide-runtime/browser'
+import { openWorldSession } from '@salplabs/ide-runtime/browser/world'
 import type { EditorResourceBase } from '~/workbench/resources/editorResources'
 import { updateWorldChunkCache, type WorldLoadedChunk } from './model'
 import {

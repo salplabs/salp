@@ -67,7 +67,6 @@ pub(crate) struct Wanted {
     pub(crate) modules: Option<Vec<String>>,
     /// How many worlds are open here that have its packs, which tells the ones
     /// without scripts.
-    #[serde(default)]
     pub(crate) open_worlds: usize,
 }
 
@@ -91,13 +90,10 @@ struct Game {
     locked: bool,
     paused: bool,
     /// It loads its packs again once the user returns to it.
-    #[serde(default)]
     waits: bool,
     stale: Option<PackReload>,
     /// The reload that was asked for and still waits.
-    #[serde(default)]
     pending: Option<PackReload>,
-    #[serde(default)]
     can_leave: bool,
 }
 
@@ -134,13 +130,9 @@ impl Game {
 struct Snapshot {
     games: Vec<Game>,
     wrong_passcode: bool,
-    /// Kept under its original wire name so older debuggers also respect Performance.
-    #[serde(rename = "debugging")]
     busy: bool,
     /// Changes even when a replacement world has exactly the same packs.
-    #[serde(default)]
     world: Option<String>,
-    #[serde(default)]
     rejoining: bool,
 }
 
@@ -165,7 +157,6 @@ enum Ask {
     /// into their worlds again, so they connect to the other process.
     Yield {
         rejoin: bool,
-        #[serde(default)]
         world: Option<String>,
     },
 }
@@ -357,7 +348,6 @@ struct Obstacle {
     rejoin_offer: Option<String>,
     /// The Dedicated Server has it, but can't join its world again.
     needs_restart: bool,
-    needs_update: bool,
     multiple: bool,
 }
 
@@ -1385,9 +1375,6 @@ impl MinecraftLink {
             if obstacle.multiple {
                 return Err(invalid("Several worlds are connected to the other Salp process. Leave only the one you want to debug open."));
             }
-            if obstacle.needs_update {
-                return Err(invalid("Update the other Salp app or salp dev before moving a live Minecraft connection."));
-            }
             if obstacle.needs_restart {
                 return Err(invalid(
                     "The Dedicated Server debugs another of its packs. Restart the server, then start debugging again.",
@@ -1467,7 +1454,6 @@ impl Holder {
             || self.snapshot.world != snapshot.world
             || self.snapshot.games.len() != snapshot.games.len()
             || self.snapshot.rejoining != snapshot.rejoining
-            || (snapshot.world.is_none() && self.snapshot.games != snapshot.games)
         {
             self.requested = None;
             self.offer = None;
@@ -1504,12 +1490,6 @@ impl Holder {
                 ..Obstacle::default()
             };
         }
-        if open && self.snapshot.world.is_none() {
-            return Obstacle {
-                needs_update: true,
-                ..Obstacle::default()
-            };
-        }
         if self.requested.is_none() && !self.snapshot.rejoining {
             if open && (consent.is_none() || consent != self.offer.as_deref()) {
                 let offer = self
@@ -1543,9 +1523,6 @@ impl Holder {
         let obstacle = self.hand_over(None, remote, consent);
         if obstacle.multiple {
             return Some(MinecraftHandover::Multiple);
-        }
-        if obstacle.needs_update {
-            return Some(MinecraftHandover::UpdateRequired);
         }
         if let Some(offer) = obstacle.rejoin_offer {
             return Some(MinecraftHandover::Rejoin { offer });
@@ -1692,37 +1669,9 @@ mod tests {
     }
 
     #[test]
-    fn old_holders_cannot_accept_consent_for_a_live_world() {
-        let (ask, mut requests) = mpsc::unbounded_channel();
-        let snapshot = serde_json::from_value(serde_json::json!({
-            "games": [{"packs":["one"],"modules":["one"],"confirmed":[], "paused":false, "locked":false}],
-            "debugging": false, "wrong_passcode": false
-        })).unwrap();
-        let mut holder = Holder {
-            ask,
-            snapshot,
-            requested: None,
-            offer: None,
-        };
-        assert!(matches!(
-            holder.performance(false, None),
-            Some(MinecraftHandover::UpdateRequired)
-        ));
-        assert!(
-            holder
-                .hand_over(Some(&[]), false, Some("stale"))
-                .needs_update
-        );
-        assert!(requests.try_recv().is_err());
-    }
-
-    #[test]
     fn only_one_request_for_an_idle_holder_until_ownership_changes() {
         let (ask, mut requests) = mpsc::unbounded_channel();
-        let idle: Snapshot = serde_json::from_value(serde_json::json!({
-            "games": [], "debugging": false, "wrong_passcode": false
-        }))
-        .unwrap();
+        let idle = Snapshot::default();
         let mut holder = Holder {
             ask,
             snapshot: idle.clone(),

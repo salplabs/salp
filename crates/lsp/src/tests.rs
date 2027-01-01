@@ -56,7 +56,7 @@ fn exhausted_budget_still_delivers_completed_semantic_requests() {
         salp_analysis::SemanticResult {
             version: 1,
             tokens: Some(Box::new([0, 0, 1, 0, 0])),
-            cancelled: Default::default(),
+            stop: Default::default(),
         },
     );
     let responses = server.poll_diagnostics_with_budget(false, Some(Duration::ZERO));
@@ -85,27 +85,21 @@ fn workspace_revision_advances_project_generation_for_stale_publish_checks() {
 }
 
 #[test]
-fn queued_diagnostics_are_checked_against_project_generation_on_delivery() {
+fn diagnostics_that_a_write_outdates_before_delivery_are_not_published() {
     let mut server = Dispatcher::try_new().expect("language server init");
     let uri = "file:///workspace/ready.molang";
     server.handle(json!({
         "method": "textDocument/didOpen",
         "params": {"textDocument": {"uri": uri, "languageId": "molang", "version": 1, "text": "1"}}
     }));
-    let stale_revision = server.analysis.project_revision();
+    let job = server.analysis.prepare_document_diagnostics(uri).unwrap();
+    let outdated = salp_analysis::run_diagnostics(job);
+    assert!(outdated.findings.is_some());
     server
         .analysis
         .install_project(workspace_with(&[]))
         .unwrap();
-    server.diagnostics.inject(salp_analysis::DiagnosticResult {
-        uri: uri.into(),
-        version: 1,
-        revision: stale_revision,
-        findings: Some(Vec::new()),
-        source: std::sync::Arc::from(""),
-        cancelled: Default::default(),
-        lines: None,
-    });
+    server.diagnostics.inject(outdated);
     assert!(server
         .poll_diagnostics_with_budget(false, Some(Duration::ZERO))
         .is_empty());
@@ -122,10 +116,9 @@ fn pending_project_updates_retain_completed_diagnostics() {
     server.diagnostics.inject(salp_analysis::DiagnosticResult {
         uri: uri.into(),
         version: 1,
-        revision: server.analysis.project_revision(),
         findings: Some(Vec::new()),
-        source: std::sync::Arc::from(""),
-        cancelled: Default::default(),
+        source: "".into(),
+        stop: Default::default(),
         lines: None,
     });
     // While a project update is pending, finished results stay queued.
@@ -136,6 +129,7 @@ fn pending_project_updates_retain_completed_diagnostics() {
             false,
             false,
             None,
+            web_time::Instant::now(),
             crate::outbound::Encoding::Value
         )
         .is_empty());
@@ -160,7 +154,8 @@ fn agent_schema_scratch_documents_preserve_exact_filename_schemas() {
         }));
         let models = server
             .analysis()
-            .json_editor_models(&uri, &[String::new()], false, true);
+            .json_editor_models(&uri, &[String::new()], false, true, None)
+            .models;
         let model = models[0].as_ref().expect("scratch document model");
         assert_eq!(model.file_type.as_deref(), Some(expected), "path={path}");
         assert!(!model.properties.is_empty(), "path={path}");
@@ -204,38 +199,33 @@ fn json_editor_model_exposes_entity_component_catalog_at_components_pointer() {
         "params": { "textDocument": { "uri": uri, "languageId": "json", "version": 1, "text": source } }
     }));
 
-    let model = server
+    let pointer = "/minecraft:entity/components";
+    let single = server
         .analysis()
-        .json_editor_model(uri, "/minecraft:entity/components", true)
-        .unwrap();
-    let properties = model.get("properties").and_then(Value::as_array).unwrap();
+        .json_editor_models(uri, &[pointer.into()], true, false, None);
+    let model = single.models[0].as_ref().unwrap();
     assert!(
-        properties
+        model
+            .properties
             .iter()
-            .any(|property| property.get("name") == Some(&json!("minecraft:health"))),
-        "model={model}"
+            .any(|property| property.name == "minecraft:health"),
+        "model={model:?}"
     );
 
     // Batched models share a request-wide budget while preserving root names and order.
-    let models = server.analysis().json_editor_models(
-        uri,
-        &["".into(), "/minecraft:entity/components".into()],
-        true,
-        false,
-    );
+    let models = server
+        .analysis()
+        .json_editor_models(uri, &["".into(), pointer.into()], true, false, None)
+        .models;
     assert_eq!(models.len(), 2);
-    let batched = serde_json::to_value(models[1].as_ref().unwrap()).unwrap();
-    assert_eq!(batched["pointer"], model["pointer"]);
-    let names = |model: &Value| {
-        model["properties"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|property| property["name"].as_str().unwrap().to_owned())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(names(&batched), names(&model));
-    assert_eq!(batched["truncated"], true);
+    let batched = models[1].as_ref().unwrap();
+    assert_eq!(batched.pointer, model.pointer);
+    assert!(batched
+        .properties
+        .iter()
+        .map(|property| &property.name)
+        .eq(model.properties.iter().map(|property| &property.name)));
+    assert!(batched.truncated);
     assert!(models[0].is_some());
 }
 
@@ -365,8 +355,7 @@ fn workspace_update_queues_index_changes_without_blocking() {
     };
     let mut server = Dispatcher::with_workspace(snapshot).unwrap();
     server.apply_workspace_file_change(relative, Some(new_source), None);
-    // apply_workspace_file_change syncs salsa immediately in the new model;
-    // pending host changes are drained.
+    // The change is visible to the next index read.
     let project = server.analysis.project_index().unwrap();
     let values = project
         .schema_context()
@@ -504,7 +493,7 @@ fn drain_published_encoded(server: &mut Dispatcher) -> BTreeMap<String, Vec<Valu
     let deadline = std::time::Instant::now() + Duration::from_secs(120);
     while std::time::Instant::now() < deadline {
         for message in server.poll_encoded_diagnostics_with_budget(true, None) {
-            crate::write_encoded(&mut wire, &message.into_json()).unwrap();
+            crate::transport::write_encoded(&mut wire, &message.into_json()).unwrap();
         }
         if !server.has_deferred_work() {
             break;
@@ -521,6 +510,73 @@ fn drain_published_encoded(server: &mut Dispatcher) -> BTreeMap<String, Vec<Valu
         }
     }
     published
+}
+
+/// Joining a large text copies all of it, which no key may wait for.
+///
+/// `.molang` files are left out: each key parses the whole file, which needs
+/// the text in one piece.
+#[test]
+fn a_key_leaves_a_large_text_in_pieces() {
+    let lines = |line: &dyn Fn(usize) -> String| (0..1500).map(line).collect::<String>();
+    let entity = format!(
+        r#"{{"format_version": "1.21.0", "minecraft:entity": {{"description": {{"identifier": "demo:cow"}}, "component_groups": {{{}
+"last": {{}}}}}}}}"#,
+        lines(&|at| format!("\n\"group_{at}\": {{\"minecraft:variant\": {{\"value\": {at}}}}},")),
+    );
+    let animation = format!(
+        r#"{{"format_version": "1.10.0", "animations": {{{}
+"last": {{}}}}}}"#,
+        lines(&|at| {
+            format!(
+            "\n\"animation.cow.{at}\": {{\"loop\": \"query.health > 1\", \"timeline\": {{\"0.0\": \"/say hi\"}}}},"
+        )
+        }),
+    );
+    for (path, language, text) in [
+        ("BP/entities/cow.json", "json", entity),
+        ("BP/animations/cow.json", "json", animation),
+        (
+            "BP/functions/cow.mcfunction",
+            "mcfunction",
+            lines(&|at| format!("scoreboard players set @s demo:some_score_{at} 1\n")),
+        ),
+        (
+            "RP/texts/en_US.lang",
+            "lang",
+            lines(&|at| format!("item.demo:long_item_name_{at}.name=Long item name {at}\n")),
+        ),
+        (
+            "BP/scripts/main.ts",
+            "typescript",
+            lines(&|at| format!("export const someLongName{at}: number = {at};\n")),
+        ),
+    ] {
+        assert!(text.len() > 64 * 1024, "{path}: {} bytes", text.len());
+        let uri = format!("file:///salp/project/{path}");
+        let mut server = Dispatcher::with_workspace(workspace_with(&[(path, &text)])).unwrap();
+        initialize(&mut server, json!({"capabilities": {}}));
+        server.handle_deferred(
+            json!({"method": "textDocument/didOpen", "params": {"textDocument": {
+            "uri": uri, "languageId": language, "version": 1, "text": text}}}),
+        );
+        // Keys then work on what the first parse left behind.
+        drain_published(&mut server);
+        let line = text[..text.len() / 2].matches('\n').count();
+        let before_end = text.lines().nth(line).unwrap().len() - 2;
+        for version in 2..5 {
+            let caret = json!({"line": line, "character": before_end});
+            server.handle_deferred(json!({"method": "textDocument/didChange", "params": {
+                "textDocument": {"uri": uri, "version": version},
+                "contentChanges": [{"range": {"start": caret, "end": caret}, "text": "1"}]}}));
+            let document = server.analysis().document_info(&uri).unwrap();
+            assert_eq!(document.version, version);
+            assert!(
+                document.text.contiguous().is_none(),
+                "{path}, version {version}"
+            );
+        }
+    }
 }
 
 const BROKEN_ENTITY: &str = "{ \"format_version\": \"1.21.0\", \"minecraft:entity\": { ";
@@ -584,8 +640,7 @@ fn prepared_lint_never_blocks_an_edit_and_is_cancelled_by_it() {
     // Prepared jobs wait for a worker while the editor keeps typing.
     let stale = server.prepare_lint(&paths);
 
-    // A salsa write waits for every database handle; it must not wait for
-    // jobs that are only queued.
+    // Leave the jobs queued until the write completes.
     let (done, edited) = std::sync::mpsc::channel();
     let editor = std::thread::spawn(move || {
         server.apply_workspace_file_change(
@@ -962,7 +1017,7 @@ fn closed_file_analysis_yields_to_typing() {
     server.poll_diagnostics_with_budget(false, None);
     assert_eq!(server.workspace_diagnostics.queued_and_in_flight().1, 0);
 
-    // Once idle, jobs start; the next edit cancels them and requeues the files.
+    // Once idle, jobs start; the next edit stops them and their files wait again.
     // Fast workers could finish every job within the poll that starts them.
     server.workspace_diagnostics.hold_jobs();
     server.last_edit = None;
@@ -978,9 +1033,16 @@ fn closed_file_analysis_yields_to_typing() {
         "method": "textDocument/didChange",
         "params": {"textDocument": {"uri": open_uri, "version": 3}, "contentChanges": [{"text": "say b\n"}]}
     }));
-    let (queued, in_flight_after) = server.workspace_diagnostics.queued_and_in_flight();
-    assert_eq!(in_flight_after, 0);
-    assert!(queued >= in_flight);
+    let mut counts = (0, in_flight);
+    while counts.1 > 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+        // Typing goes on, so what stops now does not start again yet.
+        server.last_edit = Some(web_time::Instant::now());
+        server.poll_diagnostics_with_budget(false, None);
+        counts = server.workspace_diagnostics.queued_and_in_flight();
+    }
+    assert_eq!(counts.1, 0);
+    assert!(counts.0 >= in_flight);
     // Nothing is lost: once idle again, every file is analyzed.
     server.workspace_diagnostics.release_jobs();
     server.last_edit = None;
@@ -1951,39 +2013,31 @@ fn json_editor_model_exposes_event_references_for_wiring() {
         "jsonrpc": "2.0", "method": "textDocument/didOpen",
         "params": { "textDocument": { "uri": uri, "languageId": "json", "version": 1, "text": source } }
     }));
-    let model = server
-        .analysis()
-        .json_editor_model(
-            uri,
-            "/minecraft:entity/components/minecraft:damage_sensor/triggers/on_damage",
-            false,
-        )
-        .unwrap();
-    let properties = model.get("properties").and_then(Value::as_array).unwrap();
+    let models = server.analysis().json_editor_models(
+        uri,
+        &["/minecraft:entity/components/minecraft:damage_sensor/triggers/on_damage".into()],
+        false,
+        false,
+        None,
+    );
+    let model = models.models[0].as_ref().unwrap();
     let property = |name: &str| {
-        properties
+        model
+            .properties
             .iter()
-            .find(|property| property.get("name") == Some(&json!(name)))
-            .cloned()
+            .find(|property| property.name == name)
+            .unwrap_or_else(|| panic!("model={model:?}"))
     };
-    let event = property("event").unwrap_or_else(|| panic!("model={model}"));
-    assert_eq!(
-        event.get("reference"),
-        Some(&json!({ "kind": "entity", "key": "event", "scope": "document" }))
-    );
-    assert_eq!(
-        property("filters").and_then(|filters| filters.get("reference").cloned()),
-        Some(Value::Null)
-    );
+    let event = property("event").reference.as_ref().unwrap();
+    assert_eq!(event.kind, "entity");
+    assert_eq!(event.key, "event");
+    assert_eq!(event.scope, "document");
+    assert!(property("filters").reference.is_none());
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn closing_cancels_jobs_before_committing_the_disk_version() {
-    use std::sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    };
+fn closing_cancels_overlay_jobs_and_restores_the_disk_version() {
     let path = "BP/functions/close.mcfunction";
     let uri = "file:///salp/project/BP/functions/close.mcfunction";
     let mut server = Dispatcher::with_workspace(workspace_with(&[(path, "say disk\n")])).unwrap();
@@ -1992,36 +2046,19 @@ fn closing_cancels_jobs_before_committing_the_disk_version() {
             "uri":uri,"languageId":"mcfunction","version":1,"text":"say overlay\n"
         }}}),
     );
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let job = server
-        .analysis
-        .prepare_document_diagnostics(uri, Arc::clone(&cancelled))
-        .unwrap();
+    let job = server.analysis.prepare_document_diagnostics(uri).unwrap();
+    let stop = job.stop().clone();
     server.diagnostics.inject(salp_analysis::DiagnosticResult {
         uri: uri.into(),
         version: 1,
-        revision: server.analysis.project_revision(),
         findings: None,
-        source: std::sync::Arc::from(""),
-        cancelled: Arc::clone(&cancelled),
+        source: "".into(),
+        stop: stop.clone(),
         lines: None,
     });
-    // Simulate a queued job retaining a Salsa handle. A close must signal it
-    // before its input write, otherwise it waits until this bounded timeout.
-    let worker = std::thread::spawn(move || {
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while !cancelled.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        let signalled = cancelled.load(Ordering::Acquire);
-        drop(job);
-        signalled
-    });
     server.handle(json!({"method":"textDocument/didClose", "params":{"textDocument":{"uri":uri}}}));
-    assert!(
-        worker.join().unwrap(),
-        "close must cancel before writing project inputs"
-    );
+    assert!(stop.is_cancelled());
+    assert!(salp_analysis::run_diagnostics(job).findings.is_none());
     assert!(!server.analysis.is_open(uri));
     assert_eq!(
         server
@@ -2037,7 +2074,8 @@ fn closing_cancels_jobs_before_committing_the_disk_version() {
 
 #[test]
 fn cancelled_token_completion_does_not_consume_a_same_id_replacement() {
-    use std::sync::{atomic::AtomicBool, Arc};
+    let cancelled = salp_analysis::JobStop::default();
+    cancelled.cancel();
     let mut server = Dispatcher::try_new().unwrap();
     let uri = "file:///workspace/reopened.molang";
     server.handle_deferred(json!({"method":"textDocument/didOpen", "params":{
@@ -2056,7 +2094,7 @@ fn cancelled_token_completion_does_not_consume_a_same_id_replacement() {
         salp_analysis::SemanticResult {
             version: 1,
             tokens: Some(Box::new([0, 0, 1, 0, 0])),
-            cancelled: Arc::new(AtomicBool::new(true)),
+            stop: cancelled,
         },
     );
     let responses = server.poll_diagnostics_with_budget(false, Some(Duration::ZERO));
@@ -2069,7 +2107,7 @@ fn cancelled_token_completion_does_not_consume_a_same_id_replacement() {
         salp_analysis::SemanticResult {
             version: 1,
             tokens: Some(Box::new([0, 0, 1, 5, 0])),
-            cancelled: Default::default(),
+            stop: Default::default(),
         },
     );
     let responses = server.poll_diagnostics_with_budget(false, Some(Duration::ZERO));
@@ -2180,14 +2218,9 @@ fn diagnostic_results_reuse_the_analysis_line_index() {
             "uri": open_uri, "languageId": "json", "version": 1, "text": BROKEN_ENTITY
         }}
     }));
-    let cancelled = || std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let jobs = [
-        server
-            .analysis
-            .prepare_project_diagnostics(ENTITY_URI, cancelled()),
-        server
-            .analysis
-            .prepare_document_diagnostics(open_uri, cancelled()),
+        server.analysis.prepare_project_diagnostics(ENTITY_URI),
+        server.analysis.prepare_document_diagnostics(open_uri),
     ];
     for job in jobs {
         let result = salp_analysis::run_diagnostics(job.unwrap());

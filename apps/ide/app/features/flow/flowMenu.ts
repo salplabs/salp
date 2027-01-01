@@ -1,6 +1,7 @@
 import { COLLAPSED, FRAME, isRight, kindOf, NONE } from '@salplabs/catena/graph'
 import { ADDS, COMPONENT, DEFAULTS, EVENT, GROUP, REMOVES, STEPS } from '@salplabs/editor-flow'
 import type { MenuItem } from '@salplabs/ui'
+import { showMessage } from '~/utils/showMessage'
 import type { FlowPane } from './flowPane'
 
 export type FlowMenuItem = MenuItem
@@ -27,7 +28,7 @@ export function flowMenu(pane: FlowPane, target: FlowMenuTarget): FlowMenuItem[]
         onSelect: () => {
           // Rows and wires can be others by now.
           if (document.version === version) item.onSelect?.()
-          else pane.tell('The file has changed. Open the menu again.')
+          else showMessage('flow', 'The file has changed', 'info', 'Open the menu again.')
         }
       }))
     )
@@ -178,6 +179,16 @@ function cardMenu(pane: FlowPane, { node, pin, x, y }: FlowMenuTarget): FlowMenu
       iconName: 'sliders-horizontal',
       onSelect: () => pane.edit(row, true)
     })
+  // Groups and events have lists of their own for what is new.
+  if (kind === COMPONENT)
+    edit.push({
+      id: 'inside',
+      label: 'Add a setting…',
+      iconName: 'list-plus',
+      shortcuts: ['Mod', 'Enter'],
+      disabled,
+      onSelect: () => pane.addInside()
+    })
   const add: FlowMenuItem[] = []
   const block = actions.blockOf(row)
   if (block !== NONE)
@@ -201,6 +212,7 @@ function cardMenu(pane: FlowPane, { node, pin, x, y }: FlowMenuTarget): FlowMenu
       id: 'component',
       label: 'Add component…',
       iconName: 'plus',
+      shortcuts: ['Mod', 'Enter'],
       disabled,
       onSelect: () => pane.addToFrame(node, { x, y })
     })

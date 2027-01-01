@@ -26,6 +26,8 @@
 //! config.json lists them by, for names another add-on or a script defines.
 //! `*.key` stands for the key of every kind. The group reaches the runtime as
 //! the reference's `declare`.
+//!
+//! Compile-only, so its functions are `#[inline]`: see `salp_bedrock_bundle`.
 
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -52,6 +54,7 @@ enum Unknown {
 }
 
 impl Unknown {
+    #[inline]
     fn reason(&self) -> Option<&str> {
         match self {
             Self::Report => None,
@@ -63,6 +66,7 @@ impl Unknown {
     }
 
     /// The runtime's `check` ([`crate::ReferenceCheck`]).
+    #[inline]
     fn check(&self) -> Option<&'static str> {
         match self {
             Self::Report | Self::ReportWithoutVanilla(_) => Some("exists"),
@@ -72,6 +76,7 @@ impl Unknown {
     }
 
     /// How much it reports.
+    #[inline]
     fn strength(&self) -> u8 {
         match self.check() {
             Some("exists") => 2,
@@ -103,10 +108,12 @@ struct Named<'a> {
 }
 
 impl ReferenceKinds {
+    #[inline]
     pub(super) fn parse(text: &str) -> Result<Self, String> {
         serde_json::from_str(text).map_err(|error| format!("{REFERENCE_KINDS}: {error}"))
     }
 
+    #[inline]
     fn entries(&self) -> impl Iterator<Item = (Entry, &Unknown)> {
         let names = self.names.iter().flat_map(|(kind, keys)| {
             keys.iter()
@@ -120,6 +127,7 @@ impl ReferenceKinds {
     }
 
     /// The `salp.check.definedElsewhere` list that holds names of `entry`.
+    #[inline]
     fn declared_as(&self, (section, name): &Entry) -> Option<&str> {
         let any = name.split_once('.').map(|(_, key)| format!("*.{key}"));
         self.declare
@@ -133,6 +141,7 @@ impl ReferenceKinds {
     }
 
     /// An error for each entry of `declare` that is not in the table.
+    #[inline]
     fn unknown_in_lists(&self) -> impl Iterator<Item = String> + '_ {
         let listed = |entry: &str| {
             self.entries().any(|((section, name), _)| {
@@ -151,6 +160,7 @@ impl ReferenceKinds {
             })
     }
 
+    #[inline]
     fn named(&self, reference: &Map<String, Value>) -> Result<Named<'_>, String> {
         if let Some(path) = reference.get("path") {
             let directory = path["directory"].as_str().ok_or("path needs a directory")?;
@@ -203,6 +213,7 @@ pub(super) struct Resolver<'a> {
 }
 
 impl<'a> Resolver<'a> {
+    #[inline]
     pub(super) fn new(table: &'a ReferenceKinds) -> Self {
         let blank =
             table
@@ -220,12 +231,14 @@ impl<'a> Resolver<'a> {
     }
 
     /// Whether `source` may hold a reference.
+    #[inline]
     pub(super) fn mentions(source: &str) -> bool {
         // A Unicode escape may spell any letter of the keyword.
         source.contains("\"x-salp-reference\"") || source.contains(r"\u")
     }
 
     /// Resolve every reference of `document`, stored at `key`.
+    #[inline]
     pub(super) fn resolve(&mut self, document: &mut Value, key: &str) {
         let mut pointers = Vec::new();
         collect(
@@ -259,6 +272,7 @@ impl<'a> Resolver<'a> {
 
     /// What the reference at `pointer` does, and the `salp.check.definedElsewhere` list for
     /// its names; `None` for a provider's, which names no indexed value.
+    #[inline]
     fn outcome(
         &mut self,
         document: &Value,
@@ -332,6 +346,7 @@ impl<'a> Resolver<'a> {
         Ok(Some((policy, group)))
     }
 
+    #[inline]
     pub(super) fn finish(mut self) -> Result<(), String> {
         // A reference with a mistake didn't count as a use.
         if self.errors.is_empty() {
@@ -352,6 +367,7 @@ impl<'a> Resolver<'a> {
     }
 }
 
+#[inline]
 fn blank(policy: &Unknown) -> bool {
     policy
         .reason()
@@ -359,6 +375,7 @@ fn blank(policy: &Unknown) -> bool {
 }
 
 /// Whether the union holding the schema at `pointer` lists vanilla's names.
+#[inline]
 fn beside_vanilla(document: &Value, key: &str, pointer: &str) -> bool {
     let Some((union, _)) = pointer
         .rsplit_once('/')
@@ -379,11 +396,13 @@ fn beside_vanilla(document: &Value, key: &str, pointer: &str) -> bool {
 }
 
 /// Whether `source` may declare an `x-salp-index`.
+#[inline]
 pub(super) fn mentions_index(source: &[u8]) -> bool {
     memchr::memmem::find(source, b"\"x-salp-index\"").is_some()
 }
 
 /// Every `x-salp-index` of `document`, as its kind, when it names one, and key.
+#[inline]
 pub(super) fn index_declarations(document: &Value) -> Vec<(Option<String>, String)> {
     let mut pointers = Vec::new();
     collect(document, INDEX_KEYWORD, &mut String::new(), &mut pointers);
@@ -721,7 +740,7 @@ mod tests {
                         let owner = used.unwrap_or_else(|| identifier.clone());
                         // All geometries of a user have to be known.
                         let owned = project.owned_query(&query, &owner)?;
-                        let names = project.reference_values(&owned);
+                        let names = project.shared_reference_values(&owned);
                         Some((owned, names))
                     },
                 );
@@ -737,7 +756,7 @@ mod tests {
                     !project.admits_reference(&owner, &names, Some(MISSPELLED), &document),
                     "{schema}: {entry:?}"
                 );
-                for name in &names {
+                for name in names.iter() {
                     assert!(project.admits_reference(&owner, &names, Some(name), &document));
                 }
             } else if query.scope == crate::QueryScope::Document {
@@ -750,7 +769,12 @@ mod tests {
                     }),
                 );
                 assert!(
-                    !own.admits_reference(&query, &[], Some(MISSPELLED), &document),
+                    !own.admits_reference(
+                        &query,
+                        &crate::Names::default(),
+                        Some(MISSPELLED),
+                        &document
+                    ),
                     "{schema}: {entry:?}"
                 );
             } else {

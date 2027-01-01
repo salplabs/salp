@@ -444,25 +444,12 @@ mod tests {
 
     #[tokio::test]
     async fn batch_io_and_range_read_dir_match_single_file_semantics() {
-        use std::sync::Arc;
         let fs = MemFs::new();
-        let files: Vec<(&Utf8Path, Arc<[u8]>)> = vec![
-            (
-                Utf8Path::new("BP/entities/a.json"),
-                Arc::from(b"{\"a\":1}".as_slice()),
-            ),
-            (
-                Utf8Path::new("BP/entities/b.json"),
-                Arc::from(b"{\"b\":2}".as_slice()),
-            ),
-            (
-                Utf8Path::new("BP/entities-old/c.json"),
-                Arc::from(b"{\"c\":3}".as_slice()),
-            ),
-            (
-                Utf8Path::new("BP/items/sword.json"),
-                Arc::from(b"{}".as_slice()),
-            ),
+        let files: Vec<(&Utf8Path, crate::SharedSource)> = vec![
+            (Utf8Path::new("BP/entities/a.json"), "{\"a\":1}".into()),
+            (Utf8Path::new("BP/entities/b.json"), "{\"b\":2}".into()),
+            (Utf8Path::new("BP/entities-old/c.json"), "{\"c\":3}".into()),
+            (Utf8Path::new("BP/items/sword.json"), "{}".into()),
         ];
         let outcomes = fs.write_batch_shared(&files).await.unwrap();
         assert!(outcomes.iter().all(Result::is_ok));

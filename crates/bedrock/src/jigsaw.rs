@@ -146,7 +146,7 @@ pub struct JigsawFeature {
 
 /// Vanilla and hardcoded features live in Minecraft's built-in feature
 /// registry rather than in a behavior pack's `features/` directory.
-pub fn is_vanilla_feature_identifier(identifier: &str) -> bool {
+pub(crate) fn is_vanilla_feature_identifier(identifier: &str) -> bool {
     identifier.starts_with("minecraft:")
 }
 
@@ -293,6 +293,11 @@ pub struct JigsawPackIndex {
 /// The catalog file type of structure templates.
 const STRUCTURE_TEMPLATE_TYPE: &str = "mcstructure";
 
+/// Whether a [`JigsawPackIndex`] reads files of this type.
+pub(crate) fn reads_file_type(file_type: &str) -> bool {
+    file_type == STRUCTURE_TEMPLATE_TYPE || JigsawSourceKind::from_file_type(file_type).is_some()
+}
+
 /// What a catalog file type contributes to the jigsaw view. The catalog
 /// decides which files have these types; this only names the parser.
 #[derive(Debug, Clone, Copy)]
@@ -350,7 +355,7 @@ impl JigsawPackIndex {
         pack_roots: &PackRoots,
         source_path: &str,
     ) -> Result<Self, JigsawPackIndexError> {
-        let catalog = crate::index_queries::indexing_catalog();
+        let catalog = crate::index_facts::indexing_catalog();
         let files = files
             .iter()
             .map(|file| (normalize_path(&file.path), file))
@@ -363,7 +368,7 @@ impl JigsawPackIndex {
         });
         Self::from_typed_files(pack_roots, source_path, typed, |path| {
             let file = files.get(path).ok_or_else(String::new)?;
-            salp_json::JsonDocument::parse_tolerant(std::sync::Arc::clone(&file.source), Some(path))
+            salp_json::JsonDocument::parse_tolerant(file.source.clone(), Some(path))
                 .map(std::sync::Arc::new)
                 .map_err(|error| error.to_string())
         })
@@ -452,7 +457,7 @@ impl JigsawPackIndex {
     }
 
     /// Whether `source_path` belongs to this view's behavior pack.
-    pub fn check_source_path(&self, source_path: &str) -> Result<(), JigsawPackIndexError> {
+    pub(crate) fn check_source_path(&self, source_path: &str) -> Result<(), JigsawPackIndexError> {
         let path = normalize_path(source_path);
         if salp_project_config::pack_paths::is_under_pack(&path, &self.behavior_pack_root) {
             Ok(())
@@ -468,7 +473,7 @@ impl JigsawPackIndex {
         &self.behavior_pack_root
     }
 
-    pub fn structure_by_path(&self, path: &str) -> Option<&JigsawStructureDefinition> {
+    pub(crate) fn structure_by_path(&self, path: &str) -> Option<&JigsawStructureDefinition> {
         let path = normalize_path(path);
         self.structures_by_path
             .get(&path)
@@ -483,7 +488,7 @@ impl JigsawPackIndex {
         self.pools.get(identifier)
     }
 
-    pub fn processor(&self, identifier: &str) -> Option<&JigsawProcessorList> {
+    pub(crate) fn processor(&self, identifier: &str) -> Option<&JigsawProcessorList> {
         self.processors.get(identifier)
     }
 
@@ -491,7 +496,7 @@ impl JigsawPackIndex {
         self.structure_sets.get(identifier)
     }
 
-    pub fn structure_set_by_path(&self, path: &str) -> Option<&JigsawStructureSet> {
+    pub(crate) fn structure_set_by_path(&self, path: &str) -> Option<&JigsawStructureSet> {
         let path = normalize_path(path);
         self.structure_sets_by_path
             .get(&path)
@@ -502,7 +507,7 @@ impl JigsawPackIndex {
         self.features.get(identifier)
     }
 
-    pub fn block_has_tag(&self, identifier: &str, tag: &str) -> bool {
+    pub(crate) fn block_has_tag(&self, identifier: &str, tag: &str) -> bool {
         let identifier = normalize_block_identifier(identifier);
         self.block_tags
             .get(&identifier)
@@ -530,16 +535,16 @@ impl JigsawPackIndex {
     }
 
     /// Every structure template in this pack.
-    pub fn structure_files(&self) -> impl Iterator<Item = &str> {
+    pub(crate) fn structure_files(&self) -> impl Iterator<Item = &str> {
         self.structure_files.iter().map(String::as_str)
     }
 
     /// Whether `path` is a jigsaw resource or template of this pack.
-    pub fn is_resource_path(&self, path: &str) -> bool {
+    pub(crate) fn is_resource_path(&self, path: &str) -> bool {
         self.resource_paths.contains(&normalize_path(path))
     }
 
-    pub fn contains_structure_file(&self, path: &str) -> bool {
+    pub(crate) fn contains_structure_file(&self, path: &str) -> bool {
         let path = normalize_path(path);
         salp_project_config::pack_paths::is_under_pack(&path, &self.behavior_pack_root)
             && self.known_files.contains(&path)
@@ -1069,7 +1074,7 @@ impl JigsawPackIndex {
     /// cache rule of `file_type` so the preview and feature groups agree.
     fn structure_path(&self, file_type: &str, path: &str, location: &str) -> Option<String> {
         let instructions = crate::project_index::compiled_lightning(
-            crate::index_queries::indexing_catalog()?,
+            crate::index_facts::indexing_catalog()?,
             file_type,
         )?;
         let resolved = instructions.transform_value(
@@ -1655,7 +1660,6 @@ fn normalize_block_identifier(identifier: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
 
     use crate::{BedrockProjectFile, BedrockProjectSettings, PackRoots};
 
@@ -1664,7 +1668,7 @@ mod tests {
     fn file(path: &str, source: &str) -> BedrockProjectFile {
         BedrockProjectFile {
             path: path.into(),
-            source: Arc::from(source),
+            source: source.into(),
         }
     }
 

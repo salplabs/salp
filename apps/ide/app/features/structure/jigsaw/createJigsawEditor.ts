@@ -1,7 +1,7 @@
-import { Jsonc } from '@salplabs/json-source'
+import { valueOf } from '@salplabs/json-source/tape'
 import { createSignal, createMemo, createEffect, untrack } from '@solidjs/signals'
 import { trackResourceWork } from '~/workbench/resources/resourcePendingWork'
-import { documentPathSuffix } from '~/workbench/editor/documentIdentity'
+import { documentPathSuffix, sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import type {
   JigsawConnectorPatch,
   JigsawGraphConnector,
@@ -19,9 +19,13 @@ import {
 import {
   addPoolElement,
   addSetStructure,
+  editJigsawDocument,
+  type JigsawDraft,
   emptyPoolElement,
   isNamespacedIdentifier,
   newPoolSource,
+  placeOfPiece,
+  placeOfSetEntry,
   poolElement,
   poolPathFor,
   removePoolElement,
@@ -29,12 +33,14 @@ import {
   setElementField,
   setPoolFallback,
   setSetField,
-  setStructureField
+  setStructureField,
+  shownPiece
 } from './jigsawEdits'
 import {
-  defineStructure,
-  defineStructureSet,
+  defineStructureChanges,
+  defineStructureSetChanges,
   identifierName,
+  newStructureSetSource,
   setPathFor,
   toIdentifier,
   worldgenKind,
@@ -276,6 +282,19 @@ export function createJigsawEditor(options: {
   async function readJson(path: string): Promise<unknown> {
     try {
       const access = files()
+      const resolved = access.resolvePath?.(path) ?? path
+      const open = options
+        .files()
+        ?.opened()
+        .find(doc => doc.sourcePaths?.some(source => sameDocumentPath(source, resolved)))
+      if (open) {
+        await open.flush?.()
+        return open.document.text.length ? valueOf(open.document, open.document) : {}
+      }
+      if (access.readOpenJson) {
+        const parsed = await access.readOpenJson(resolved)
+        if (parsed !== undefined) return parsed
+      }
       const source = await access.readText(path)
       return source.trim() ? await access.parseJsonc(source) : {}
     } catch {
@@ -283,13 +302,10 @@ export function createJigsawEditor(options: {
     }
   }
 
-  function editText(label: string, target: string, update: (file: Jsonc) => Jsonc) {
+  function editText(label: string, target: string, write: (draft: JigsawDraft) => void) {
     return enqueue(async () => {
       const { linked, path } = editable(target)
-      return !!(await linked.edit(
-        [{ path, update: source => update(new Jsonc(source)).source }],
-        label
-      ))
+      return !!(await linked.edit([{ path, edit: doc => editJigsawDocument(doc, write) }], label))
     })
   }
 
@@ -320,9 +336,9 @@ export function createJigsawEditor(options: {
   ) {
     const target = structure()
     if (!target) return Promise.resolve(undefined)
-    return editText(label, target.path, source =>
-      fields.reduce((next, [field, value]) => setStructureField(next, field, value), source)
-    )
+    return editText(label, target.path, draft => {
+      for (const [field, value] of fields) setStructureField(draft, field, value)
+    })
   }
 
   function updateSet(
@@ -330,17 +346,35 @@ export function createJigsawEditor(options: {
     fields: readonly (readonly [readonly (string | number)[], unknown])[],
     label = 'placement setting'
   ) {
-    return editText(label, path, source =>
-      fields.reduce((next, [field, value]) => setSetField(next, field, value), source)
-    )
+    return editText(label, path, draft => {
+      for (const [field, value] of fields) setSetField(draft, field, value)
+    })
   }
 
   function addSetEntry(path: string, identifier: string) {
-    return editText('add structure to set', path, source => addSetStructure(source, identifier))
+    return editText('add structure to set', path, draft => addSetStructure(draft, identifier))
+  }
+
+  /** Changes the entry that the graph shows at `index`, wherever it is in the file by then. */
+  function editSetEntry(
+    label: string,
+    path: string,
+    index: number,
+    write: (draft: JigsawDraft, place: number) => void
+  ) {
+    const set = model()?.graph.structureSets.find(set => set.path === path)
+    const shown = (set?.structures ?? []).map(({ identifier: name, weight }) => ({ name, weight }))
+    return editText(label, path, draft => write(draft, placeOfSetEntry(draft, shown, shown[index])))
+  }
+
+  function setEntryWeight(path: string, index: number, weight: number) {
+    return editSetEntry('structure weight', path, index, (draft, place) =>
+      setSetField(draft, ['structures', place, 'weight'], weight)
+    )
   }
 
   function removeSetEntry(path: string, index: number) {
-    return editText('remove structure from set', path, source => removeSetStructure(source, index))
+    return editSetEntry('remove structure from set', path, index, removeSetStructure)
   }
 
   // --- Setup ---------------------------------------------------------------
@@ -355,9 +389,10 @@ export function createJigsawEditor(options: {
     return existing
       ? {
           path: existing.path,
-          update: (source: string) => addSetStructure(new Jsonc(source), identifier).source
+          edit: (doc: Parameters<typeof editJigsawDocument>[0]) =>
+            editJigsawDocument(doc, draft => addSetStructure(draft, identifier))
         }
-      : { path, content: defineStructureSet('', identifier, [identifier], rarity) }
+      : { path, content: newStructureSetSource(identifier, [identifier], rarity) }
   }
 
   /**
@@ -414,10 +449,10 @@ export function createJigsawEditor(options: {
         [
           {
             path,
-            update: source => defineStructure(source, identifier, pool, setup.location)
+            edit: doc => defineStructureChanges(doc, identifier, pool, setup.location)
           },
           ...blank,
-          ...(place?.update ? [{ path: place.path, update: place.update }] : [])
+          ...(place?.edit ? [{ path: place.path, edit: place.edit }] : [])
         ],
         'structure setup'
       )
@@ -437,7 +472,7 @@ export function createJigsawEditor(options: {
         [
           {
             path,
-            update: source => defineStructureSet(source, identifier, setup.structures, setup.rarity)
+            edit: doc => defineStructureSetChanges(doc, identifier, setup.structures, setup.rarity)
           }
         ],
         'structure set setup'
@@ -461,8 +496,7 @@ export function createJigsawEditor(options: {
         const label = `new structure set ${target.identifier}`
         if (missing.length) await linked.createAll(missing, label)
         else await linked.edit(blank, label)
-      } else
-        await linked.edit([{ path: place.path, update: place.update! }], 'add structure to set')
+      } else await linked.edit([{ path: place.path, edit: place.edit! }], 'add structure to set')
       selection[1]({ kind: 'set', path: place.path })
       return place.path
     })
@@ -474,6 +508,20 @@ export function createJigsawEditor(options: {
     return pool.path
   }
 
+  /** Changes the piece that the graph shows at `index`, wherever it is in the file by then. */
+  function editPiece(
+    label: string,
+    pool: string,
+    index: number,
+    write: (draft: JigsawDraft, place: number) => void
+  ) {
+    const elements = model()?.pools.get(pool)?.elements ?? []
+    const root = model()?.behaviorPackRoot ?? 'BP'
+    const shown = elements.map(element => shownPiece(element, root))
+    const meant = shown[elements.findIndex(element => element.index === index)]
+    return editText(label, poolPath(pool), draft => write(draft, placeOfPiece(draft, shown, meant)))
+  }
+
   function updateElement(
     pool: string,
     index: number,
@@ -481,20 +529,22 @@ export function createJigsawEditor(options: {
     value: unknown,
     label = 'piece setting'
   ) {
-    return editText(label, poolPath(pool), source => setElementField(source, index, field, value))
+    return editPiece(label, pool, index, (draft, place) =>
+      setElementField(draft, place, field, value)
+    )
   }
 
   function addTemplateToPool(pool: string, templatePath: string, weight = 1) {
     const root = model()?.behaviorPackRoot ?? 'BP'
-    return editText('add piece', poolPath(pool), source =>
-      addPoolElement(source, poolElement(structureLocation(templatePath, root), weight))
+    return editText('add piece', poolPath(pool), draft =>
+      addPoolElement(draft, poolElement(structureLocation(templatePath, root), weight))
     )
   }
 
   /** A piece that places nothing: drawing it ends the arm there. */
   function addEmptyToPool(pool: string) {
-    return editText('add empty piece', poolPath(pool), source =>
-      addPoolElement(source, emptyPoolElement())
+    return editText('add empty piece', poolPath(pool), draft =>
+      addPoolElement(draft, emptyPoolElement())
     )
   }
 
@@ -514,7 +564,7 @@ export function createJigsawEditor(options: {
         [
           {
             path: target,
-            update: source => addPoolElement(new Jsonc(source), poolElement(short)).source
+            edit: doc => editJigsawDocument(doc, draft => addPoolElement(draft, poolElement(short)))
           }
         ],
         'add piece'
@@ -529,11 +579,11 @@ export function createJigsawEditor(options: {
     if (selected?.kind === 'element' && selected.pool === pool && selected.index === index) {
       selection[1]({ kind: 'pool', identifier: pool })
     }
-    return editText('remove piece', poolPath(pool), source => removePoolElement(source, index))
+    return editPiece('remove piece', pool, index, removePoolElement)
   }
 
   function setFallback(pool: string, fallback: string | null) {
-    return editText('fallback pool', poolPath(pool), source => setPoolFallback(source, fallback))
+    return editText('fallback pool', poolPath(pool), draft => setPoolFallback(draft, fallback))
   }
 
   /** Create a pool file, optionally seeded with one piece. Returns its path. */
@@ -649,10 +699,13 @@ export function createJigsawEditor(options: {
     connectorMatches,
     findConnector,
     readJson,
+    /** Changes with every edit of a linked file, before the graph follows. */
+    fileRevision: () => options.files()?.linkedRevision() ?? 0,
     updateStructure,
     updateStructureFields,
     updateSet,
     addSetEntry,
+    setEntryWeight,
     removeSetEntry,
     setUpStructure,
     setUpSet,

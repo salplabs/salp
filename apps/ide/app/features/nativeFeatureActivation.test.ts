@@ -15,6 +15,7 @@ it('imports native feature declarations without an installed application and act
     import('./dialogue/dialogueFeatureContribution'),
     import('./serverPreview/serverPreviewFeatureContribution'),
     import('./spatial/spatialFeatureContribution'),
+    import('./world/worldFeatureContribution'),
     import('./nativeEditorAdapters'),
     import('./nativeEditorPresentations')
   ])

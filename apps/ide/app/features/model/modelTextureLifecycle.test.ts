@@ -164,7 +164,9 @@ function fixture(
     subscribeAssetChanges: listener => changes.subscribe(listener),
     sources: new WorkspaceSources(),
     readBytes,
-    readText: async () => geometrySource,
+    // Blocks come from the project, as the store reads the same files as the context.
+    readText: async path =>
+      (path.startsWith('BP/') && (await options.context?.readText?.(path))) || geometrySource,
     parseJsonc: async source => JSON.parse(source)
   })
   const preview = createPreviewResource<ViewerHandle>('preview:test', viewer => viewer.dispose())
@@ -346,6 +348,14 @@ describe('model texture lifecycle', () => {
     expect(instance.dispose).not.toHaveBeenCalled()
   })
 
+  it('hands out no effects once it is closed, as nobody would dispose them', async () => {
+    const f = fixture()
+    await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+    expect(f.api.exposed.getEffects()).not.toBeNull()
+    f.wrapper.unmount()
+    expect(f.api.exposed.getEffects()).toBeNull()
+  })
+
   it('frames a model that is found after its overlays, and keeps its camera from then on', async () => {
     const found = {
       geometries: [
@@ -371,6 +381,147 @@ describe('model texture lifecycle', () => {
     vi.mocked(resolveGroupedPreviewAssets).mockResolvedValueOnce(found)
     await next.api.exposed.reload()
     expect(viewers.at(-1)!.viewport).toBe('left here')
+  })
+
+  it.each([true, false])(
+    'keeps loading until the index can answer, then shows the model (overlays: %s)',
+    async allowEmptyModel => {
+      const [revision, setRevision] = createSignal(0)
+      const [indexReady, setIndexReady] = createSignal(false)
+      const f = fixture(true, { allowEmptyModel, context: { revision, indexReady } })
+      await vi.waitFor(() => expect(resolveGroupedPreviewAssets).toHaveBeenCalled())
+      await flushPromises()
+      expect(f.api.loading[0]()).toBe(true)
+      expect(f.api.error[0]()).toBeNull()
+
+      vi.mocked(resolveGroupedPreviewAssets).mockResolvedValueOnce({
+        geometries: [
+          { geometryId: 'geometry.test', geometryPath: 'RP/models/test.geo.json', texturePaths: [] }
+        ]
+      } as never)
+      setIndexReady(true)
+      setRevision(1)
+      await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
+      expect(viewers.at(-1)!.viewport).toBe('framed geometry.test')
+    }
+  )
+
+  it('says why a preview shows only its overlays', async () => {
+    const f = fixture(true, { allowEmptyModel: true })
+    await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
+    expect(f.api.undrawnReason[0]()).toBe('No geometry found for this file.')
+
+    vi.mocked(resolveGroupedPreviewAssets).mockRejectedValueOnce(new Error('Lookup failed'))
+    await f.api.exposed.reload()
+    expect(f.api.undrawnReason[0]()).toBe('Lookup failed')
+  })
+
+  it.each([true, false])(
+    'reports what is missing until a reload finds it (overlays: %s)',
+    async allowEmptyModel => {
+      vi.mocked(resolveGroupedPreviewAssets).mockResolvedValueOnce({
+        geometries: [],
+        missing: [{ kind: 'geometry', name: 'geometry.test' }]
+      } as never)
+      const [revision, setRevision] = createSignal(0)
+      const f = fixture(true, { allowEmptyModel, context: { revision } })
+      await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
+      expect(f.api.missingAssets()).toEqual([{ kind: 'geometry', name: 'geometry.test' }])
+      expect(f.api.undrawnReason[0]()).toBeNull()
+      expect(f.api.error[0]()).toBeNull()
+
+      // Installing a vanilla release advances the revision.
+      vi.mocked(resolveGroupedPreviewAssets).mockResolvedValueOnce({
+        geometries: [
+          { geometryId: 'geometry.test', geometryPath: 'RP/models/test.geo.json', texturePaths: [] }
+        ]
+      } as never)
+      setRevision(1)
+      await vi.waitFor(() => expect(f.api.missingAssets()).toEqual([]))
+      await vi.waitFor(() => expect(viewers.at(-1)?.viewport).toBe('framed geometry.test'))
+    }
+  )
+
+  it('names a texture that is missing, until a vanilla release brings it', async () => {
+    const [revision, setRevision] = createSignal(0)
+    const f = fixture(false, {
+      textureOverride: 'RP/textures/entity/pig.png',
+      context: { revision }
+    })
+    let image: Uint8Array | null = null
+    f.readBytes.mockImplementation(async () => {
+      if (!image) throw Object.assign(new Error('Missing'), { code: 'not-found' })
+      return image
+    })
+    await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
+    expect(f.api.missingAssets()).toEqual([{ kind: 'texture', name: 'textures/entity/pig' }])
+    // The model is drawn all the same.
+    expect(viewers).toHaveLength(1)
+
+    image = new Uint8Array([1])
+    setRevision(1)
+    await vi.waitFor(() => expect(f.api.missingAssets()).toEqual([]))
+    expect(viewers).toHaveLength(1)
+  })
+
+  it('reports nothing for a complete model, nor while the index is still read', async () => {
+    const complete = fixture(false, { textureOverride: 'RP/textures/entity/pig.png' })
+    complete.readBytes.mockResolvedValue(new Uint8Array([1]))
+    await vi.waitFor(() => expect(complete.api.loading[0]()).toBe(false))
+    expect(complete.api.missingAssets()).toEqual([])
+
+    const [indexReady, setIndexReady] = createSignal(false)
+    const [revision, setRevision] = createSignal(0)
+    const early = fixture(false, {
+      textureOverride: 'RP/textures/entity/pig.png',
+      context: { indexReady, revision }
+    })
+    early.readBytes.mockRejectedValue(new Error('Missing'))
+    await vi.waitFor(() => expect(viewers).toHaveLength(2))
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(early.api.missingAssets()).toEqual([])
+    setIndexReady(true)
+    setRevision(1)
+    await vi.waitFor(() =>
+      expect(early.api.missingAssets()).toEqual([{ kind: 'texture', name: 'textures/entity/pig' }])
+    )
+  })
+
+  it('keeps loading without a project and loads once it is there', async () => {
+    const f = fixture(true, { allowEmptyModel: true })
+    await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
+    const context = f.props.context
+    f.setProps(props => {
+      props.context = null as never
+    })
+    await vi.waitFor(() => expect(f.api.loading[0]()).toBe(true))
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(f.api.loading[0]()).toBe(true)
+    f.setProps(props => {
+      props.context = context
+    })
+    await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
+  })
+
+  it('says why an edited model cannot be drawn, also while the index is still read', async () => {
+    viewerReady = Promise.reject(new Error('No 3D graphics'))
+    const f = fixture(false, { context: { indexReady: () => false } })
+    await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
+    expect(f.api.error[0]()).toBe('No 3D graphics')
+  })
+
+  it('stops loading when the project cannot be indexed', async () => {
+    const [indexError, setIndexError] = createSignal<string | null>(null)
+    const f = fixture(true, {
+      allowEmptyModel: true,
+      context: { indexReady: () => false, indexError }
+    })
+    await vi.waitFor(() => expect(resolveGroupedPreviewAssets).toHaveBeenCalled())
+    await flushPromises()
+    expect(f.api.loading[0]()).toBe(true)
+    setIndexError('Project indexing failed: scan failed')
+    await vi.waitFor(() => expect(f.api.loading[0]()).toBe(false))
+    expect(viewers.at(-1)!.viewport).toBe('framed geometry.server-entity-overlay')
   })
 
   it('retires the stale viewer when a refresh no longer finds geometry', async () => {
@@ -1227,4 +1378,23 @@ it('retires a new viewer when reapplying changed pixels fails during startup', a
   await vi.waitFor(() => expect(f.api.error[0]()).toBe('Invalid model'))
   expect(f.api.exposed.isReady()).toBe(false)
   expect(viewer.dispose).toHaveBeenCalledOnce()
+})
+
+it('knows its entity once the load that runs has read it, not one it replaced', async () => {
+  const path = 'RP/entity/test.json'
+  const reads: Array<(source: string) => void> = []
+  const readText = () => new Promise<string>(resolve => reads.push(resolve))
+  const f = fixture(true, {
+    path,
+    allowEmptyModel: true,
+    context: { readText, requestModelAssets: async () => ({ owners: [] }) as never }
+  })
+  await vi.waitFor(() => expect(reads).toHaveLength(1))
+  void f.api.exposed.reload()
+  await vi.waitFor(() => expect(reads).toHaveLength(2))
+  reads[0]!('{}')
+  await flushPromises()
+  expect(f.api.exposed.entityResolved()).toBe(false)
+  reads[1]!('{}')
+  await vi.waitFor(() => expect(f.api.exposed.entityResolved()).toBe(true))
 })

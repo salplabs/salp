@@ -2,7 +2,8 @@
 use crate::analysis::IncrementalSnapshotState;
 use crate::{Analysis, Language, LineIndex};
 use lsp_types::Position;
-use std::borrow::Cow;
+use salp_revision::Revision;
+use salp_syntax::{TextChange, TextChanges};
 use std::sync::Arc;
 
 /// UTF-16 line/character position shared by editor hosts.
@@ -23,28 +24,74 @@ pub struct DocumentChange {
     uri: String,
     language_id: String,
     version: i32,
-    previous_version: i32,
-    previous_source: Arc<str>,
-    text: Arc<str>,
+    previous: crate::documents::DocumentStamp,
+    text: Revision,
     incremental: IncrementalSnapshotState,
 }
 
-/// Concatenate valid UTF-8 directly in its final shared allocation.
-fn join_revision(prefix: &str, inserted: &str, suffix: &str) -> Arc<str> {
-    let len = prefix
-        .len()
-        .checked_add(inserted.len())
-        .and_then(|n| n.checked_add(suffix.len()))
-        .expect("document length overflow");
-    let mut bytes = Arc::<[u8]>::new_uninit_slice(len);
-    let (left, rest) = Arc::get_mut(&mut bytes).unwrap().split_at_mut(prefix.len());
-    let (middle, right) = rest.split_at_mut(inserted.len());
-    left.write_copy_of_slice(prefix.as_bytes());
-    middle.write_copy_of_slice(inserted.as_bytes());
-    right.write_copy_of_slice(suffix.as_bytes());
-    // SAFETY: the three disjoint slices cover the allocation, each filled
-    // from a str. str and [u8] have identical layout and length metadata.
-    unsafe { Arc::from_raw(Arc::into_raw(bytes.assume_init()) as *const str) }
+/// Pegea sends separate replacements from right to left, so all their
+/// positions still refer to the original text. Read them in text order.
+/// A change that may depend on an earlier one needs the sequential path.
+fn replacement_parts<'a>(
+    text: &'a Revision,
+    lines: &LineIndex,
+    changes: &'a [DocumentContentChange],
+) -> Option<Vec<&'a str>> {
+    let offset = |(line, column)| lines.offset(text.len(), Position::new(line, column));
+    let mut parts = Vec::with_capacity(2 * changes.len() + 1);
+    let mut from = 0;
+    let mut previous_end = Position::new(0, 0);
+    for change in changes.iter().rev() {
+        let (start, end) = change.range?;
+        let start = offset(start);
+        // Touching ranges are independent unless the left range was clamped
+        // or the right edit can turn the preceding CR into part of a CRLF.
+        if start < from
+            || (start == from
+                && !parts.is_empty()
+                && (lines.position(text, start) != previous_end || text[..start].ends_with('\r')))
+        {
+            return None;
+        }
+        previous_end = Position::new(end.0, end.1);
+        let end = offset(end);
+        if start > end {
+            return None;
+        }
+        parts.push(&text[from..start]);
+        parts.push(&change.text);
+        from = end;
+    }
+    parts.push(&text[from..]);
+    Some(parts)
+}
+
+/// Later ranges can refer to inserted text. Keep their line positions
+/// current, but build no intermediate revisions or change lists.
+fn replace_in_order(
+    text: &Revision,
+    lines: &mut LineIndex,
+    changes: Vec<DocumentContentChange>,
+) -> Option<Revision> {
+    let mut source = String::with_capacity(text.len());
+    text.for_each_chunk(|chunk| source.push_str(chunk));
+    for change in changes {
+        let Some((start, end)) = change.range else {
+            source = change.text;
+            *lines = LineIndex::new(&source);
+            continue;
+        };
+        let offset = |(line, column)| lines.offset(source.len(), Position::new(line, column));
+        let (start, end) = (offset(start), offset(end));
+        if source.get(start..end)? == change.text {
+            continue;
+        }
+        source.replace_range(start..end, &change.text);
+        if !lines.edit_ascii_row(start, end, &change.text) {
+            lines.update_after_replace(&source, start, end, change.text.len());
+        }
+    }
+    Some(Revision::editable(source))
 }
 
 impl Analysis {
@@ -56,21 +103,25 @@ impl Analysis {
         text: String,
         defer: bool,
     ) {
-        // A second view can reopen the same bytes. Share only immutable
-        // indexes. A fresh source identity invalidates pending changes even
-        // when the client reuses the version.
-        let indexes = self
-            .documents
-            .get(&uri)
-            .filter(|old| old.text.as_ref() == text)
-            .map(|old| {
+        // A second view can reopen the same bytes. Keep the immutable text
+        // and indexes, but install a fresh document for outstanding requests.
+        let (text, indexes) = match self.documents.get(&uri) {
+            Some(old) if old.text.equals(&text) => {
+                drop(text);
                 let snapshot = &old.snapshot;
-                IncrementalSnapshotState {
-                    line_index: snapshot.line_index.clone(),
-                    json_index: snapshot.json_index().cloned(),
-                }
-            });
-        self.install_document(uri, language_id, version, text.into(), indexes, defer);
+                (
+                    old.text.clone(),
+                    Some(IncrementalSnapshotState {
+                        line_index: snapshot.line_index.clone(),
+                        json_index: snapshot.json_index().cloned(),
+                    }),
+                )
+            }
+            // All deferred parsers can borrow a window into the editor buffer.
+            _ if defer => (Revision::editable(text), None),
+            _ => (text.into(), None),
+        };
+        self.install_document(uri, language_id, version, text, indexes, defer);
     }
     /// Apply ordered edits. Stale versions and invalid byte boundaries leave the document intact.
     pub fn prepare_document_change(
@@ -83,43 +134,67 @@ impl Analysis {
         if version <= document.version {
             return None;
         }
-        // A single splice writes directly into the next immutable revision.
-        // For ordered batches keep one mutable buffer across intermediate edits.
         let editor = document.effective_snapshot();
-        let mut text = Cow::Borrowed(document.text.as_ref());
-        let single = changes.len() == 1;
-        let mut spliced = None;
+        let mut text = document.text.clone();
         let mut line_index = editor.line_index.clone();
         let mut json_index = editor.json_index().cloned();
+        let mut edits = Some(TextChanges::default());
+        // Small batches keep their incremental indexes. For Replace All, build
+        // each index once instead of shifting its suffix after every match.
+        let mut changes = changes;
+        if changes.len() > 16 {
+            let batch = std::mem::take(&mut changes);
+            let next = if let Some(parts) = replacement_parts(&text, &line_index, &batch) {
+                let next = Revision::editable_from_parts(&parts);
+                line_index = LineIndex::new(&next);
+                next
+            } else {
+                replace_in_order(&text, &mut line_index, batch)?
+            };
+            if next != text {
+                json_index = None;
+                text = next;
+                edits = None;
+            }
+        }
         for change in changes {
             if let Some(((start_line, start_character), (end_line, end_character))) = change.range {
                 let start =
                     line_index.offset(text.len(), Position::new(start_line, start_character));
                 let end = line_index.offset(text.len(), Position::new(end_line, end_character));
-                if start > end || !text.is_char_boundary(start) || !text.is_char_boundary(end) {
-                    return None;
-                }
                 let replacement = change.text;
-                if text[start..end] == replacement {
+                if end.checked_sub(start)? == replacement.len()
+                    && text.read(start..end, |old| old == replacement)?
+                {
                     continue;
                 }
-                let inserted_len = replacement.len();
-                let updated: &str = if single {
-                    spliced.insert(join_revision(&text[..start], &replacement, &text[end..]))
-                } else {
-                    text.to_mut().replace_range(start..end, &replacement);
-                    text.as_ref()
-                };
-                line_index.update_after_replace(updated, start, end, inserted_len);
+                let next = text.replace(start..end, &replacement)?;
+                let inserted = replacement.len();
+                if !line_index.edit_ascii_row(start, end, &replacement) {
+                    let rows = line_index.changed_lines(next.len(), start, end, inserted);
+                    next.read(rows, |segment| {
+                        line_index.update_lines(segment, next.len(), start, end, inserted)
+                    })?;
+                }
                 json_index = json_index
-                    .and_then(|index| index.try_apply_replace(updated, start..end, inserted_len));
-            } else if change.text != text {
-                // Hosts may resend an unchanged full document to advance the
-                // version; keep both indexes in that case.
-                text = Cow::Owned(change.text);
-                line_index = LineIndex::new(&text);
+                    .and_then(|index| index.edit_revision(&text, &next, start..end, &replacement));
+                if let Some(edits) = &mut edits {
+                    edits.push(TextChange {
+                        start: u32::try_from(start).ok()?,
+                        old_end: u32::try_from(end).ok()?,
+                        new_end: u32::try_from(start + inserted).ok()?,
+                    });
+                }
+                text = next;
+            } else if !text.equals(&change.text) {
+                line_index = LineIndex::new(&change.text);
+                text = change.text.into();
                 json_index = None;
+                edits = None;
             }
+        }
+        if let Some(edits) = edits {
+            text.set_edit(&document.text, edits);
         }
         let incremental = IncrementalSnapshotState {
             line_index,
@@ -130,23 +205,18 @@ impl Analysis {
             uri: uri.to_owned(),
             language_id,
             version,
-            previous_version: document.version,
-            previous_source: Arc::clone(&document.text),
-            text: spliced.unwrap_or_else(|| match text {
-                Cow::Borrowed(_) => Arc::clone(&document.text),
-                Cow::Owned(text) => Arc::from(text),
-            }),
+            previous: document.stamp(),
+            text,
             incremental,
         })
     }
     /// Apply only while the original document remains installed, even across version reuse.
     pub fn apply_document_change(&mut self, change: DocumentChange, defer: bool) -> bool {
-        if self.documents.get(&change.uri).is_none_or(|document| {
-            // A new open always owns a fresh allocation. A no-op change
-            // can reuse its source because its version strictly advances.
-            document.version != change.previous_version
-                || !Arc::ptr_eq(&document.text, &change.previous_source)
-        }) {
+        if !self
+            .documents
+            .get(&change.uri)
+            .is_some_and(|doc| change.previous.matches(doc))
+        {
             return false;
         }
         self.install_document(
@@ -164,7 +234,7 @@ impl Analysis {
         uri: String,
         language_id: String,
         version: i32,
-        text: Arc<str>,
+        text: Revision,
         incremental: Option<IncrementalSnapshotState>,
         defer: bool,
     ) {
@@ -191,7 +261,7 @@ impl Analysis {
         // The document and the input share this version's one allocation.
         let input = self.write_document_input(
             &uri,
-            Arc::clone(&text),
+            text.clone(),
             base,
             Self::overlay_due(defer),
             previous.is_none(),
@@ -205,9 +275,8 @@ impl Analysis {
                 .as_ref()
                 .is_none_or(|state| state.json_index.is_none())
         {
-            let tokens = salp_source::json_parse(&self.db, input.file)
-                .tokens()
-                .cloned();
+            let tokens = salp_source::json_parse(&self.db, input.file).tokens();
+            let tokens = Some(tokens.clone());
             match incremental.as_mut() {
                 Some(state) => state.json_index = tokens,
                 None => {
@@ -228,13 +297,14 @@ impl Analysis {
         }
         self.documents.insert(uri, document);
         if !defer {
-            self.commit_project(None);
+            self.commit_project();
         }
     }
     /// Remove an editor overlay and report whether committed project inputs changed.
     pub fn close_document(&mut self, uri: &str) -> Option<(Language, bool)> {
         let document = self.documents.remove(uri)?;
         let changed = self.remove_document_overlay(&document);
+        self.release_detached(uri);
         Some((document.language, changed))
     }
 }
@@ -248,6 +318,144 @@ mod tests {
             range: None,
             text: text.into(),
         }]
+    }
+
+    #[test]
+    fn replace_all_prepares_one_buffer_and_indexes_the_changed_lines() {
+        let mut analysis = Analysis::try_new().unwrap();
+        let uri = "file:///document.lang";
+        let line = format!("😀old={}\r\n", "x".repeat(140));
+        analysis.open_document(uri.into(), "lang".into(), 1, line.repeat(1000), true);
+        let edits = (0..1000)
+            .rev()
+            .map(|line| DocumentContentChange {
+                range: Some(((line, 2), (line, 5))),
+                text: "new\nmore".into(),
+            })
+            .collect();
+        let change = analysis.prepare_document_change(uri, 2, edits).unwrap();
+        let expected = line.replace("old", "new\nmore").repeat(1000);
+        assert!(change.text.equals(&expected));
+        assert!(change.text.contiguous().is_some());
+        assert_eq!(
+            change
+                .incremental
+                .line_index
+                .offset(expected.len(), Position::new(1999, 4)),
+            expected.rfind('=').unwrap()
+        );
+    }
+
+    #[test]
+    fn ten_thousand_touching_and_separate_edits_copy_the_text_once() {
+        let row = format!("x={}\n", "a".repeat(147));
+        let source = format!("x{}", row.repeat(9999));
+        let mut edits: Vec<_> = (0..9999)
+            .rev()
+            .map(|line| DocumentContentChange {
+                range: Some(((line, 0), (line, 1))),
+                text: "y".into(),
+            })
+            .collect();
+        edits.insert(
+            edits.len() - 1,
+            DocumentContentChange {
+                range: Some(((0, 1), (0, 2))),
+                text: "y".into(),
+            },
+        );
+        let lines = LineIndex::new(&source);
+        let expected = source.replace('x', "y");
+        let text = Revision::editable(source);
+        let parts = replacement_parts(&text, &lines, &edits).expect("one pass in text order");
+        assert!(parts.len() <= 2 * edits.len() + 1);
+        assert_eq!(
+            parts.iter().map(|part| part.len()).sum::<usize>(),
+            text.len()
+        );
+        assert!(Revision::editable_from_parts(&parts).equals(&expected));
+    }
+
+    #[test]
+    fn overlapping_replacements_match_single_edits_and_leave_one_piece() {
+        let mut analysis = Analysis::try_new().unwrap();
+        let uri = "file:///document.lang";
+        let source = format!("x={}\r\n", "a".repeat(140)).repeat(1000);
+        analysis.open_document(uri.into(), "lang".into(), 1, source, true);
+        let edits: Vec<_> = (0..20)
+            .rev()
+            .flat_map(|line| {
+                [
+                    DocumentContentChange {
+                        range: Some(((line, 0), (line, 1))),
+                        text: "😀a".into(),
+                    },
+                    DocumentContentChange {
+                        range: Some(((line, 2), (line, 3))),
+                        text: "\nβ".into(),
+                    },
+                ]
+            })
+            .collect();
+        let batch = analysis
+            .prepare_document_change(uri, 2, edits.clone())
+            .unwrap();
+        for (i, edit) in edits.into_iter().enumerate() {
+            let one = analysis
+                .prepare_document_change(uri, i as i32 + 2, vec![edit])
+                .unwrap();
+            assert!(analysis.apply_document_change(one, true));
+        }
+        let expected = analysis.document(uri).unwrap();
+        assert_eq!(batch.text.with_chunks(|pieces| pieces.count()), 1);
+        assert_eq!(batch.text, expected.text);
+        for line in 0..=40 {
+            let position = Position::new(line, 2);
+            assert_eq!(
+                batch
+                    .incremental
+                    .line_index
+                    .offset(batch.text.len(), position),
+                expected
+                    .snapshot
+                    .line_index
+                    .offset(expected.text.len(), position)
+            );
+        }
+    }
+
+    #[test]
+    fn touching_edits_that_can_form_crlf_use_intermediate_positions() {
+        let text = Revision::from("\rx");
+        let mut lines = LineIndex::new(&text);
+        let edits = vec![
+            DocumentContentChange {
+                range: Some(((0, 1), (0, 2))),
+                text: "\n".into(),
+            },
+            DocumentContentChange {
+                range: Some(((0, 0), (0, 1))),
+                text: "y".into(),
+            },
+        ];
+        assert!(replacement_parts(&text, &lines, &edits).is_none());
+        let next = replace_in_order(&text, &mut lines, edits).unwrap();
+        assert_eq!(&*next, "y\r\n");
+    }
+
+    #[test]
+    fn changes_in_inserted_text_use_intermediate_positions() {
+        let mut analysis = Analysis::try_new().unwrap();
+        let uri = "file:///document.lang";
+        analysis.open_document(uri.into(), "lang".into(), 1, "x".into(), true);
+        let edits = (0..100)
+            .map(|i| DocumentContentChange {
+                range: Some(((0, i), (0, i + 1))),
+                text: "ab".into(),
+            })
+            .collect();
+        let change = analysis.prepare_document_change(uri, 2, edits).unwrap();
+        assert_eq!(&*change.text, format!("{}b", "a".repeat(100)));
     }
 
     #[test]
@@ -265,6 +473,7 @@ mod tests {
             .unwrap();
         open(&mut analysis, source);
         let reopened = &analysis.document(uri).unwrap().snapshot;
+        assert!(before.source.same(&reopened.source));
         assert!(std::ptr::eq(
             before.json_tokens().unwrap(),
             reopened.json_tokens().unwrap()
@@ -347,7 +556,7 @@ mod tests {
             assert!(analysis.apply_document_change(change, true));
             let current = analysis.document_info(uri).unwrap();
             assert_eq!(current.version, version);
-            assert!(Arc::ptr_eq(&original, &current.text));
+            assert!(original.same(&current.text));
         }
         assert!(!analysis.apply_document_change(stale, true));
     }

@@ -10,6 +10,7 @@ import { jsonFormFileOpeners } from './json-form/jsonFormFileOpeners'
 
 vi.mock('~/utils/bedrockFileTypes', () => ({
   bedrockFileType: () => 'probe',
+  knownBedrockFileType: () => 'probe',
   resolveBedrockFileType: async () => 'probe'
 }))
 // Leave the choice to the contributed rule; the Settings default for plain

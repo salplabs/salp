@@ -5,7 +5,6 @@ use std::borrow::Cow;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Debug,
-    sync::Arc,
 };
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct BedrockProjectSettings {
@@ -145,33 +144,28 @@ pub struct SchemaDocumentReferences {
 /// data for the life of this value; callbacks into a mutable live index are invalid.
 /// The catalog never owns indexing, invalidation, source parsing or scheduling.
 pub trait SchemaReferenceSource: Debug + Send + Sync {
-    /// The `key` values of the files of `kind` that define `identifier`, or
-    /// `None` when no file does.
-    fn owned_values(&self, kind: &str, identifier: &str, key: &str) -> Option<Vec<String>> {
-        let _ = (kind, identifier, key);
-        None
+    /// What the project's `identifier` of `kind` inherits from.
+    fn parents(&self, kind: &str, identifier: &str) -> Vec<String> {
+        let _ = (kind, identifier);
+        Vec::new()
+    }
+    /// A number that changes with the parents of any definition of `kind`.
+    fn inheritance(&self, kind: &str) -> u64 {
+        let _ = kind;
+        0
     }
     fn reference_values(&self, kind: &str, path: Option<&str>, key: &str) -> Vec<String>;
-    /// Project-wide values for `kind` and `key`, sorted and deduplicated.
-    /// Every document context of a snapshot asks for these, so sources may
-    /// compute them once.
-    fn project_values(&self, kind: &str, key: &str) -> Arc<Vec<String>> {
-        let mut values = self.reference_values(kind, None, key);
-        values.sort();
-        values.dedup();
-        Arc::new(values)
+    /// Project-wide names for `kind` and `key`, each with the files that have
+    /// it: one is an identity, several are a membership (`family`, shared
+    /// tags). Sources without provenance list no files. Every document context
+    /// of a snapshot asks for these, so sources keep them.
+    fn names(&self, kind: &str, key: &str) -> crate::Names {
+        self.reference_values(kind, None, key).into_iter().collect()
     }
     /// Values of `kind`/`key` stored on files inside `directory`.
     fn reference_values_within(&self, kind: &str, directory: &str, key: &str) -> Vec<String> {
         let _ = (kind, directory, key);
         Vec::new()
-    }
-    /// Defining project paths for each raw cache value of `kind`/`key`, in
-    /// path order. One path means an identity; several means a membership
-    /// (`family`, shared tags). Sources without provenance return empty.
-    fn project_value_paths(&self, kind: &str, key: &str) -> Arc<BTreeMap<String, Vec<String>>> {
-        let _ = (kind, key);
-        Arc::new(BTreeMap::new())
     }
     fn block_state_domains(&self, block: &str) -> Option<BTreeMap<String, Vec<Value>>>;
 }

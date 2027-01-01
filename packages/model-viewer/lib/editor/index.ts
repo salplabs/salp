@@ -3,7 +3,6 @@ export { ModelEditorViewport } from '../main'
 export type {
   IOptions as ModelEditorViewportOptions,
   ModelPreviewOverlay,
-  ModelPreviewOverlayBounds,
   ModelViewerAnimationState,
   ModelViewerCameraState,
   ModelViewerCameraView,
@@ -17,7 +16,6 @@ export type {
   ModelViewerTransform,
   ModelViewerTransformSpace,
   ModelViewerViewport,
-  AnimationEventCallbacks,
   AnimationSoundPlayer
 } from '../main'
 export type { GeometryChange } from '../scene'

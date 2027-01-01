@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from
 import {
   TooltipArea,
   Badge,
-  EmptyState,
+  Empty,
   Icon,
   Input,
   InspectorSection,
@@ -100,13 +100,13 @@ export function createInspectorHeading(props: {
   ) => {
     const file = await exposed().controllerFile(id, kind)
     if (file) props.openFile(file, 'text')
-    else props.selection.setNotice(`No file in this project declares ${id}.`)
+    else props.selection.tell(`No file in this project declares ${id}.`)
   }
   const pickClip = createClipPicker({
     clips: () => props.api.animationClips,
     findFile: id => exposed().controllerFile(id, 'clientAnimation'),
     showMotion: () => props.api.studioFocus[1]('motion'),
-    notice: message => props.selection.setNotice(message)
+    notice: message => props.selection.tell(message)
   })
   const openClip = async (id: string) => {
     const file =
@@ -115,7 +115,7 @@ export function createInspectorHeading(props: {
         ? props.api.animationClips.activeAnimationPath
         : await exposed().controllerFile(id, 'clientAnimation')
     if (file) props.openFile(file, 'text')
-    else props.selection.setNotice(`No file in this project declares ${id}.`)
+    else props.selection.tell(`No file in this project declares ${id}.`)
   }
   const controllerName = (id: string) => {
     const animations = isObject(description()?.animations)
@@ -174,7 +174,7 @@ export function createInspectorHeading(props: {
         open: () => {
           const file = textureFile(reference)
           if (file) props.openFile(file, 'image')
-          else props.selection.setNotice(`No texture file found for ${look.name}.`)
+          else props.selection.tell(`No texture file found for ${look.name}.`)
         }
       }
     }
@@ -247,7 +247,7 @@ export function createInspectorHeading(props: {
     setRenaming(false)
     if (!target || !to || to === target.name) return
     const notice = await exposed().renameShortName(target.kind, target.name, to)
-    props.selection.setNotice(notice)
+    props.selection.tell(notice)
     if (notice) return
     // Stay on the renamed part: what Parts picked was its old name.
     const kind = target.kind
@@ -379,7 +379,7 @@ function BehaviourInspector(props: { preview: ModelPreviewController; controller
     <Show
       when={live().state}
       fallback={
-        <EmptyState
+        <Empty
           variant="sidebar"
           icon="play"
           title="Not running"
@@ -522,7 +522,7 @@ export function ModelStudioInspector(props: {
               <Show
                 when={props.api.currentBone()}
                 fallback={
-                  <EmptyState
+                  <Empty
                     variant="sidebar"
                     icon="mouse-pointer-click"
                     title="Nothing selected"
@@ -592,7 +592,7 @@ export function ModelStudioInspector(props: {
               <Show
                 when={props.preview.exposed.entity()?.definition}
                 fallback={
-                  <EmptyState
+                  <Empty
                     variant="sidebar"
                     icon="rabbit"
                     title="No entity"
@@ -607,7 +607,7 @@ export function ModelStudioInspector(props: {
               <Show
                 when={props.heading.info() && props.selection.effect()}
                 fallback={
-                  <EmptyState
+                  <Empty
                     variant="sidebar"
                     icon="sparkles"
                     title="No effect picked"
@@ -637,7 +637,7 @@ export function ModelStudioInspector(props: {
               <Show
                 when={props.preview.exposed.entity()?.definition}
                 fallback={
-                  <EmptyState
+                  <Empty
                     variant="sidebar"
                     icon="scroll-text"
                     title="No entity"
@@ -652,7 +652,7 @@ export function ModelStudioInspector(props: {
               <Show
                 when={props.selection.controller()}
                 fallback={
-                  <EmptyState
+                  <Empty
                     variant="sidebar"
                     icon="workflow"
                     title="No controller picked"

@@ -3,22 +3,22 @@
 use super::*;
 use crate::SchemaIndexValue;
 
-use super::index_graph::IndexSchemaGraph;
-use super::reference_graph::ReferenceSchemaGraph;
-
-/// An edge between two symbol-graph nodes.
-type SymbolEdge = ((String, String), (String, String));
+#[cfg(any(test, feature = "compile"))]
+mod compile;
 
 impl BedrockCatalog {
+    /// Load what [`Self::schema_index_values`] reads. It panics when that
+    /// can't be read, so an index calls this first.
+    pub fn load_index_graphs() -> Result<(), BedrockSchemaError> {
+        crate::compiled::index_graphs().map(|_| ())
+    }
+
     pub fn schema_index_values(
         &self,
         definition_id: &str,
         instance: salp_json::JsonNode<'_>,
     ) -> Vec<SchemaIndexValue> {
-        let Some(graph) = self.index_schema_graph(definition_id) else {
-            return Vec::new();
-        };
-        let mut output = graph.index_values(instance);
+        let mut output = self.read_index_graphs(|graphs| graphs.values(definition_id, instance));
         output.sort_by(|a, b| {
             (&a.cache_key, &a.path, &a.value).cmp(&(&b.cache_key, &b.path, &b.value))
         });
@@ -26,32 +26,24 @@ impl BedrockCatalog {
         output
     }
 
-    /// The compiled index schema graph of a definition, built on first use.
-    /// It depends on the projection context, so catalogs share it only while
-    /// they share a context.
-    fn index_schema_graph(&self, definition_id: &str) -> Option<&IndexSchemaGraph> {
-        let position = self
-            .definitions
-            .iter()
-            .position(|definition| definition.id == definition_id)?;
-        let slots = self.schemas.index_graphs.get_or_init(|| {
-            (0..self.definitions.len())
-                .map(|_| OnceLock::new())
-                .collect()
-        });
-        // The first caller loads the root and compiles; the others wait.
-        slots[position]
-            .get_or_init(|| {
-                let definition = &self.definitions[position];
-                let schema = self.schemas.raw(&definition.schema).ok()?;
-                Some(IndexSchemaGraph::compile(
-                    self,
-                    definition_id,
-                    schema,
-                    &definition.schema,
-                ))
-            })
-            .as_ref()
+    /// What an edit can change in [`Self::schema_index_values`], before and
+    /// after it; `values` are those of [`salp_json::DocumentChange::values`].
+    pub fn edited_schema_index_values(
+        &self,
+        definition_id: &str,
+        values: &[salp_json::ChangedValue<'_>],
+    ) -> (Vec<SchemaIndexValue>, Vec<SchemaIndexValue>) {
+        self.read_index_graphs(|graphs| graphs.edited_values(definition_id, values))
+    }
+
+    fn read_index_graphs<T>(&self, read: impl FnOnce(&super::IndexGraphs) -> T) -> T {
+        // Overrides have graphs of their own.
+        #[cfg(test)]
+        if !self.schemas.overrides.is_empty() {
+            let table = self.compile_index_graphs().unwrap();
+            return read(&super::IndexGraphs::decode(&table).unwrap());
+        }
+        read(crate::compiled::index_graphs().unwrap_or_else(|error| panic!("{error}")))
     }
 }
 
@@ -78,198 +70,10 @@ impl BedrockCatalog {
             &definition.schema,
             path,
             Some(instance),
-            &mut HashSet::new(),
+            &mut HashSet::default(),
             &mut schemas,
         );
         reference_queries_from(schemas)
-    }
-
-    /// The `(kind, key)` of `kinds` each lightning-cache path of `file_type`
-    /// names through a plain `x-salp-reference` (no provider or path),
-    /// searched in every branch of its schema; distinct per path, with the
-    /// alternatives at one location in schema order.
-    /// `*` is any member and `**` any depth. An object's cached values are
-    /// its keys, so its `propertyNames` references count, and an array's its
-    /// items'.
-    pub fn named_kinds_at_lightning_paths(
-        &self,
-        file_type: &str,
-        paths: &[&str],
-        kinds: &[&str],
-    ) -> Vec<Vec<(String, String)>> {
-        if paths.is_empty() || kinds.is_empty() {
-            return vec![Vec::new(); paths.len()];
-        }
-        let schema = self
-            .definitions
-            .iter()
-            .find(|definition| definition.id == file_type && !definition.schema.is_empty())
-            .and_then(|definition| {
-                Some((
-                    self.schemas.raw(&definition.schema).ok()?,
-                    &definition.schema,
-                ))
-            });
-        let Some((schema, schema_path)) = schema else {
-            return vec![Vec::new(); paths.len()];
-        };
-        ReferenceSchemaGraph::compile(self, schema, schema_path, kinds).named_at_paths(paths, kinds)
-    }
-
-    /// Edges that group a value with what it names. An `x-salp-index` key or
-    /// `symbolKey` on the same schema location connects to each
-    /// `x-salp-reference` target. Every target is also a node, so the defining
-    /// file's cache key joins the group.
-    pub fn symbol_reference_edges(&self) -> Vec<SymbolEdge> {
-        let mut edges = Vec::new();
-        let mut locations = Vec::new();
-        let mut seen = salp_syntax::FastSet::default();
-        let mut pending = Vec::new();
-        let mut visited = salp_syntax::FastSet::default();
-        let mut indexes = Vec::new();
-        let mut targets = Vec::new();
-        for definition in self.definitions.iter() {
-            if definition.schema.is_empty() {
-                continue;
-            }
-            let Ok(root) = self.schemas.raw(&definition.schema) else {
-                continue;
-            };
-            seen.clear();
-            locations.push((root, definition.schema.as_str()));
-            while let Some((node, doc)) = locations.pop() {
-                if !seen.insert((doc, node.id())) {
-                    continue;
-                }
-                // Independent locations own distinct groups. Follow references
-                // and allOf in the same group, including cycles, without
-                // constructing JSON pointers for each child.
-                indexes.clear();
-                targets.clear();
-                visited.clear();
-                pending.push((node, doc));
-                while let Some((schema, doc)) = pending.pop() {
-                    if !visited.insert((doc, schema.id())) {
-                        continue;
-                    }
-                    self.visit_symbol_node(
-                        &definition.id,
-                        schema,
-                        doc,
-                        &mut indexes,
-                        &mut targets,
-                        &mut locations,
-                        &mut pending,
-                    );
-                }
-                for source in &indexes {
-                    for target in &targets {
-                        edges.push(((definition.id.clone(), source.clone()), target.clone()));
-                    }
-                }
-                for target in targets.drain(..) {
-                    edges.push((target.clone(), target));
-                }
-            }
-        }
-        edges.sort_unstable();
-        edges.dedup();
-        edges
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn visit_symbol_node<'a>(
-        &'a self,
-        file_type: &str,
-        schema: Schema<'a>,
-        doc: &'a str,
-        indexes: &mut Vec<String>,
-        targets: &mut Vec<(String, String)>,
-        locations: &mut Vec<(Schema<'a>, &'a str)>,
-        pending: &mut Vec<(Schema<'a>, &'a str)>,
-    ) {
-        let Some(object) = schema.as_object() else {
-            return;
-        };
-        let mut condition = None;
-        let mut has_branch = false;
-
-        for (name, value) in object {
-            match (name, value.kind()) {
-                ("x-salp-index", _) => {
-                    if let Ok(declaration) =
-                        crate::schema_keywords::IndexDeclaration::deserialize(value)
-                    {
-                        if declaration
-                            .kind
-                            .as_deref()
-                            .is_none_or(|kind| kind == file_type)
-                            && !declaration.key.is_empty()
-                            && !indexes.iter().any(|known| *known == declaration.key)
-                        {
-                            indexes.push(declaration.key.into_owned());
-                        }
-                    }
-                }
-                ("x-salp-reference", _) => {
-                    if let Ok(query) = crate::IndexQuery::deserialize(value) {
-                        if let Some(symbol) = query.symbol_key.filter(|symbol| !symbol.is_empty()) {
-                            if !indexes.contains(&symbol) {
-                                indexes.push(symbol);
-                            }
-                        }
-                        if query.provider.is_none()
-                            && query.path.is_none()
-                            && !query.kind.is_empty()
-                            && !query.key.is_empty()
-                            && !targets
-                                .iter()
-                                .any(|(kind, key)| kind == &query.kind && key == &query.key)
-                        {
-                            targets.push((query.kind, query.key));
-                        }
-                    }
-                }
-                ("propertyNames" | "additionalProperties", _) => locations.push((value, doc)),
-                ("properties" | "patternProperties", Kind::Object(children)) => {
-                    for child in children.values() {
-                        locations.push((child, doc));
-                    }
-                }
-                ("items", Kind::Array(items)) => {
-                    for child in items {
-                        locations.push((child, doc));
-                    }
-                }
-                ("items", _) => locations.push((value, doc)),
-                ("if", _) => condition = Some(value),
-                ("then" | "else", _) => {
-                    has_branch = true;
-                    locations.push((value, doc));
-                }
-                ("$ref", Kind::String(reference)) => {
-                    if let Some((path, _, target)) = self.resolve_schema_ref(doc, reference) {
-                        pending.push((target, path));
-                    }
-                }
-                // allOf applies together; anyOf and oneOf are alternatives, so
-                // each branch keeps its own symbol group.
-                ("allOf", Kind::Array(branches)) => {
-                    pending.extend(branches.into_iter().map(|branch| (branch, doc)))
-                }
-                ("anyOf" | "oneOf", Kind::Array(branches)) => {
-                    for branch in branches {
-                        locations.push((branch, doc));
-                    }
-                }
-                _ => {}
-            }
-        }
-        if has_branch {
-            if let Some(condition) = condition {
-                locations.push((condition, doc));
-            }
-        }
     }
 
     /// References declared on `propertyNames` for the object key at `path`.
@@ -298,7 +102,7 @@ impl BedrockCatalog {
             &definition.schema,
             &path[..path.len() - 1],
             Some(instance),
-            &mut HashSet::new(),
+            &mut HashSet::default(),
             &mut parents,
         );
         let mut schemas = Vec::new();
@@ -309,7 +113,7 @@ impl BedrockCatalog {
                     schema_path,
                     &[],
                     None::<&Value>,
-                    &mut HashSet::new(),
+                    &mut HashSet::default(),
                     &mut schemas,
                 );
             }
@@ -340,6 +144,73 @@ fn reference_queries_from(schemas: Vec<(String, Schema<'_>)>) -> Vec<crate::Inde
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_edit_walks_its_path_and_finds_what_both_documents_differ_in() {
+        let mut catalog = BedrockCatalog::bundled().unwrap();
+        catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([("bedrock/schema/entity/main.json".into(), json!({
+            "properties": {"kind": {"type": "string"}, "groups": {
+                "propertyNames": {"x-salp-index": {"key": "group"}},
+                "additionalProperties": {"properties": {"event": {"x-salp-index": {"key": "event"}}, "size": {"type": "integer"}}}
+            }},
+            "if": {"properties": {"kind": {"const": "named"}}},
+            "then": {"properties": {"name": {"x-salp-index": {"key": "name"}}}}
+        }))]));
+        let mut walked = Vec::new();
+        for count in [4, 3000] {
+            let groups = (0..count).map(|at| {
+                (
+                    format!("g{at}"),
+                    json!({"event": format!("e{at}"), "size": at}),
+                )
+            });
+            let mut value =
+                json!({"kind": "plain", "name": "a", "groups": serde_json::Map::from_iter(groups)});
+            let mut old = salp_json::JsonDocument::parse(value.to_string());
+            let mut costs = Vec::new();
+            for (keys, to) in [
+                (&["groups", "g2", "size"][..], json!(77)),
+                (&["groups", "g3", "event"], json!("other")),
+                (&["groups", "g1"], json!({"event": 1})),
+                (&["groups", "g1"], json!({"event": "back", "size": 1})),
+                (&["name"], json!("b")),
+                // The name, which stays, counts from here on.
+                (&["kind"], json!("named")),
+                (&["name"], json!("c")),
+            ] {
+                value[keys[0]] = match keys {
+                    [_] => to,
+                    keys => {
+                        let mut inner = value[keys[0]].take();
+                        *inner
+                            .pointer_mut(&format!("/{}", keys[1..].join("/")))
+                            .unwrap() = to;
+                        inner
+                    }
+                };
+                let new = salp_json::JsonDocument::parse(value.to_string());
+                let [before, after] = [&old, &new].map(|document| {
+                    catalog.schema_index_values("entity", document.root().unwrap())
+                });
+                index_graph::WALKED.take();
+                let change = salp_json::DocumentChange::between(&old, &new);
+                let (gone, come) =
+                    catalog.edited_schema_index_values("entity", &change.values(4).unwrap());
+                costs.push(index_graph::WALKED.take());
+                let only = |a: &[SchemaIndexValue], b: &[SchemaIndexValue]| {
+                    let mut only: Vec<_> =
+                        a.iter().filter(|row| !b.contains(row)).cloned().collect();
+                    only.sort_by(|a, b| (&a.path, &a.value).cmp(&(&b.path, &b.value)));
+                    only
+                };
+                assert_eq!(only(&gone, &come), only(&before, &after), "{keys:?}");
+                assert_eq!(only(&come, &gone), only(&after, &before), "{keys:?}");
+                old = new;
+            }
+            walked.push(costs);
+        }
+        assert_eq!(walked[0], walked[1]);
+    }
 
     #[test]
     fn symbol_reference_edges_walk_ast_nodes_with_refs_combinators_and_cycles() {
@@ -447,39 +318,5 @@ mod tests {
             path: "/events/demo:tick".into(),
             value: "demo:tick".into()
         }));
-    }
-
-    #[test]
-    fn concurrent_first_uses_compile_a_definition_graph_once() {
-        let mut catalog = BedrockCatalog::bundled().unwrap();
-        // A fresh context starts with no compiled graphs.
-        catalog.schemas = catalog.schemas.with_overrides(BTreeMap::new());
-        // An earlier catalog may have lived at this address.
-        let address = std::ptr::from_ref(&catalog) as usize;
-        let compiled = || {
-            let log = super::super::index_graph::COMPILED.lock().unwrap();
-            log.iter()
-                .filter(|(catalog, kind)| *catalog == address && kind == "entity")
-                .count()
-        };
-        let before = compiled();
-        let threads = 8;
-        let start = std::sync::Barrier::new(threads);
-        let graphs = std::thread::scope(|scope| {
-            let handles = (0..threads)
-                .map(|_| {
-                    scope.spawn(|| {
-                        start.wait();
-                        catalog.index_schema_graph("entity").unwrap()
-                    })
-                })
-                .collect::<Vec<_>>();
-            handles
-                .into_iter()
-                .map(|handle| handle.join().unwrap())
-                .collect::<Vec<_>>()
-        });
-        assert!(graphs.iter().all(|graph| std::ptr::eq(*graph, graphs[0])));
-        assert_eq!(compiled() - before, 1);
     }
 }

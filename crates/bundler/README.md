@@ -82,16 +82,14 @@ without a JavaScript module scheduler inside Salp.
 The standalone API remains usable without a database. `bundle_with_compiler`
 accepts a host query adapter: the retained Salp session supplies its existing
 `SourceCapture`, while filesystem observations stay in the asynchronous prepare
-phase. `ModuleOptions::compile`, `emit_bundle_with_chunks`, `native_chunk_inputs` and
-`emit_chunk` operate on owned values. The database retains module/entry/chunk
-input identities and updates them through Salsa setters, so watch edits reuse
-unchanged compilation and native emission without accumulating a new interned
-chunk key for every source revision. Native emission requests use local route
+phase. `emit_bundle_with_queries` borrows the prepared input and takes an optional
+`ChunkQuery` for native chunks. The build session updates the import graph for each affected entry. Watch
+edits can reuse unchanged modules and native chunks. Native emission requests use local route
 numbering and stable per-module helper names; adding a peer does not invalidate
 unrelated static chunks. `LinkQueries` provides retained normalization, interface
 analysis and linked-body stages for both flat linking and native validation.
-Interface results omit bodies and maps, allowing their values to backdate across
-body-only edits. Linked bodies depend on the module's own source and relevant
+Interface results omit bodies and maps, so they stay equal across body-only
+edits. Linked bodies depend on the module's own source and relevant
 binding surfaces. Export-group resolution and final flat emission remain
 entry-scoped. Typed artifacts feed the project's existing output transaction.
 

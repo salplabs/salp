@@ -1,7 +1,9 @@
 use super::*;
 use crate::build::encode;
 use salp_export::PackLabel;
-use salp_fs::{any_within_sorted, project_child, FileId, PathKey, PathStr, PathSubtreeExt};
+use salp_fs::{
+    any_within_sorted, project_child, FileId, PathKey, PathStr, PathSubtreeExt, SharedSource,
+};
 use salp_project_config::target::BrandedPack;
 
 pub(crate) struct OutputChanges<'a> {
@@ -67,6 +69,7 @@ impl BuildHost {
             .prepare_output_batch(
                 inputs,
                 output_removals,
+                Default::default(),
                 input_revision,
                 pipeline,
                 &mut stats,
@@ -211,7 +214,7 @@ impl BuildHost {
     fn apply_brand(
         &self,
         outputs: &mut [encode::PreparedOutput],
-        built: &BTreeMap<PathKey, Arc<[u8]>>,
+        built: &BTreeMap<PathKey, SharedSource>,
     ) {
         let Some(label) = self.targets.label() else {
             return;
@@ -224,7 +227,7 @@ impl BuildHost {
                 .get(&path)
                 .or_else(|| self.pending_output.as_ref()?.built.get(&path))
                 .or_else(|| self.built.files.get(&path))?;
-            Some(bytes.as_ref())
+            Some(bytes.bytes())
         };
         for pack in self.targets.branded_packs(&self.config) {
             let found = outputs
@@ -255,13 +258,13 @@ impl BuildHost {
                 let input = &outputs[index].input;
                 let Some((bytes, record)) = labeled.entry(input.source).or_insert_with(|| {
                     let inside = pack.inside(input.target_path.as_str())?;
-                    let bytes = names.file(inside, &outputs[index].bytes)?;
+                    let bytes = names.file(inside, outputs[index].bytes.bytes())?;
                     let record = crate::cache::CachedOutput::from_bytes(&bytes);
-                    Some((Arc::<[u8]>::from(bytes), record))
+                    Some((SharedSource::Binary(bytes.into()), record))
                 }) else {
                     continue;
                 };
-                self.replace_bytes(&mut outputs[index], bytes.clone(), record.clone());
+                self.replace_bytes(&mut outputs[index], bytes.clone(), *record);
             }
         }
     }
@@ -271,7 +274,7 @@ impl BuildHost {
     fn replace_bytes(
         &self,
         output: &mut encode::PreparedOutput,
-        bytes: Arc<[u8]>,
+        bytes: SharedSource,
         record: crate::cache::CachedOutput,
     ) {
         let input = encode::EncodeInput {
@@ -336,7 +339,8 @@ impl BuildHost {
         )?;
         for (index, bytes) in rewritten {
             let record = crate::cache::CachedOutput::from_bytes(&bytes);
-            self.replace_bytes(&mut outputs[index], Arc::from(bytes), record);
+            let bytes = SharedSource::Binary(bytes.into());
+            self.replace_bytes(&mut outputs[index], bytes, record);
         }
         Ok(())
     }
@@ -375,7 +379,8 @@ impl BuildHost {
             .modified_ns
             .is_some_and(|modified| modified.saturating_add(encode::CLONE_SETTLED_NS) < now);
         // A destination's own label or identity makes its bytes differ.
-        let same = state.length == record.length && state.fingerprint == record.fingerprint;
+        let same = state.length == record.length
+            && salp_cache::parse_hash(&state.fingerprint) == Some(record.fingerprint);
         (settled && same).then(|| encode::CloneSource {
             from: node.source_path.clone(),
             length: state.length,
@@ -386,7 +391,7 @@ impl BuildHost {
     fn prepared_output(
         &self,
         input: encode::EncodeInput,
-        bytes: Arc<[u8]>,
+        bytes: SharedSource,
         record: crate::cache::CachedOutput,
     ) -> encode::PreparedOutput {
         let memory_changed = self
@@ -413,6 +418,7 @@ impl BuildHost {
         &mut self,
         inputs: Vec<encode::EncodeInput>,
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))] mut prunable: BTreeSet<PathKey>,
+        mut early: encode::EarlyOutputs,
         input_revision: u64,
         pipeline: &dyn BuildPipeline,
         stats: &mut BuildStats,
@@ -426,7 +432,7 @@ impl BuildHost {
         let graph = &self.graph;
 
         enum Encoding {
-            Done(Arc<[u8]>, Option<crate::cache::CachedOutput>),
+            Done(SharedSource, Option<crate::cache::CachedOutput>),
             /// By the standard encoder, which runs on any thread.
             Builtin,
             /// By the loader's own encoder, one after the other.
@@ -444,14 +450,16 @@ impl BuildHost {
                 && node.passthrough
                 && match &node.content {
                     ModuleContent::Bytes(_) => registry.copies_passthrough(&node.loader),
-                    ModuleContent::Document { passthrough, .. } => *passthrough && builtin,
+                    ModuleContent::Source { passthrough, .. }
+                    | ModuleContent::Document { passthrough, .. } => *passthrough && builtin,
                     _ => false,
                 };
             let encoding = if self.options.evaluate_only && builtin {
                 // Outputs still take their place, to find two in one.
-                Encoding::Done(Arc::from([]), None)
+                Encoding::Done("".into(), None)
             } else if copied {
                 registry.check_cancelled()?;
+                // The output is the source itself.
                 let bytes = salp_pipeline::encode_content_shared(&node.content, mode);
                 // What a builtin loader passes through is the source, which
                 // the capture hashed already, less a byte order mark.
@@ -462,12 +470,20 @@ impl BuildHost {
                 let record = authored
                     .then(|| self.capture.file_states().get(&node.source_path))
                     .flatten()
-                    .filter(|state| state.length == bytes.len() as u64)
-                    .map(|state| crate::cache::CachedOutput {
-                        length: state.length,
-                        fingerprint: state.fingerprint.clone(),
+                    .filter(|state| state.length == bytes.bytes().len() as u64)
+                    .and_then(|state| {
+                        Some(crate::cache::CachedOutput {
+                            length: state.length,
+                            fingerprint: salp_cache::parse_hash(&state.fingerprint)?,
+                        })
                     });
                 Encoding::Done(bytes, record)
+            } else if let Some(early) = early.remove(&input.source).filter(|early| {
+                node.finalized_by.is_none()
+                    && node.transformers.is_empty()
+                    && early.content.shares_content_with(&node.content)
+            }) {
+                Encoding::Done(early.bytes, Some(early.record))
             } else if node.finalized_by.is_some() || builtin {
                 // No loader owns a finalizer's file: the standard encoder
                 // formats its JSON for the compile mode.
@@ -507,6 +523,7 @@ impl BuildHost {
         #[cfg(not(feature = "native"))]
         plans.iter_mut().try_for_each(encode_builtin)?;
 
+        drop(early);
         let mut encoded = Vec::with_capacity(plans.len());
         for (input, encoding) in plans {
             let (bytes, record) = match encoding {
@@ -532,12 +549,15 @@ impl BuildHost {
             };
             encoded.push((input, bytes, record));
         }
+        self.graph
+            .close_documents(encoded.iter().map(|(input, ..)| input.source));
         let fingerprint = |(input, bytes, record): (
             encode::EncodeInput,
-            Arc<[u8]>,
+            SharedSource,
             Option<crate::cache::CachedOutput>,
         )| {
-            let record = record.unwrap_or_else(|| crate::cache::CachedOutput::from_bytes(&bytes));
+            let record =
+                record.unwrap_or_else(|| crate::cache::CachedOutput::from_bytes(bytes.bytes()));
             (input, bytes, record)
         };
         #[cfg(feature = "native")]
@@ -545,7 +565,7 @@ impl BuildHost {
             encoded
                 .iter()
                 .filter(|(_, _, record)| record.is_none())
-                .map(|(_, bytes, _)| bytes.len()),
+                .map(|(_, bytes, _)| bytes.bytes().len()),
         ) {
             use rayon::prelude::*;
             encoded.into_par_iter().map(fingerprint).collect()
@@ -563,7 +583,7 @@ impl BuildHost {
                     target_path: target_path.clone(),
                     also: Box::default(),
                 };
-                outputs.push(self.prepared_output(input, bytes.clone(), record.clone()));
+                outputs.push(self.prepared_output(input, bytes.clone(), record));
             }
             outputs.push(self.prepared_output(input, bytes, record));
         }
@@ -725,7 +745,7 @@ impl BuildHost {
     /// Identity and cancel checks run **before** the pending commit is taken so
     /// a stale/cancelled permit leaves `pending_output` retryable. On write or
     /// rollback failure the pending commit is restored for a fresh permit.
-    pub async fn commit_pending_output(
+    pub(crate) async fn commit_pending_output(
         &mut self,
         permit: &OutputCommitPermit<'_>,
     ) -> Result<BuildStats, BuildError> {
@@ -754,7 +774,7 @@ impl BuildHost {
                 .note_publishing(
                     self.source_fs.as_ref(),
                     self.output_fs.as_ref(),
-                    writes.map(|(path, bytes)| (path.as_path(), &bytes[..])),
+                    writes.map(|(path, bytes)| (path.as_path(), bytes.bytes())),
                 )
                 .await;
         }
@@ -782,9 +802,10 @@ impl BuildHost {
                     pending.writes.iter().map(|(path, _)| path.as_path()),
                     pending.removals.iter().map(|path| path.as_path()),
                 );
+                let cache_started = stats.profile.as_ref().map(|_| Instant::now());
                 if let Some(state) = &self.options.memory_outputs {
                     for (path, record) in &pending.records {
-                        state.record_encoded(path, record.clone());
+                        state.record_encoded(path, *record);
                     }
                     for path in &pending.removals {
                         state.remove(path);
@@ -795,6 +816,9 @@ impl BuildHost {
                 }
                 self.cache
                     .record_published(&pending.records, &pending.removals);
+                if let (Some(profile), Some(started)) = (&mut stats.profile, cache_started) {
+                    profile.cache_ms = started.elapsed().as_millis();
+                }
                 // Inherited outputs may belong to sources removed since, and a
                 // module can stop emitting without removing anything.
                 let detached = self.output_registry.take_detached();
@@ -887,7 +911,7 @@ impl BuildHost {
         .await
     }
 
-    pub fn take_pending_output_identity(&self) -> Option<salp_protocol::CommitPermit> {
+    pub(crate) fn take_pending_output_identity(&self) -> Option<salp_protocol::CommitPermit> {
         self.pending_output
             .as_ref()
             .map(|pending| salp_protocol::CommitPermit {
@@ -900,7 +924,7 @@ impl BuildHost {
         self.pending_output = None;
     }
 
-    pub fn ensure_pending_output(&mut self, stats: &mut BuildStats) {
+    pub(crate) fn ensure_pending_output(&mut self, stats: &mut BuildStats) {
         if let Some(pending) = self.pending_output.as_mut() {
             // A no-op source change can advance the revision without emitting.
             stats.files_written = pending.writes.len();

@@ -17,6 +17,9 @@ export const STUDIO_CONTRIBUTIONS = {
   spatial: {
     source: 'app/features/spatial/spatialFeatureContribution.ts'
   },
+  world: {
+    source: 'app/features/world/worldFeatureContribution.ts'
+  },
   texture: {
     source: 'app/features/texture/textureFeatureContribution.ts'
   },
@@ -171,7 +174,9 @@ function checkWebBuild(ide, site) {
     'site build must not own world-preview textures'
   )
   assert.equal(
-    files(site).some(path => /(?:salp_wasm_[\w.-]+\.wasm|salp-bedrock-[\w.-]+\.bin)$/.test(path)),
+    files(site).some(path =>
+      /(?:salp_wasm_[\w.-]+\.wasm(?:\.gz)?|salp-bedrock-[\w.-]+\.bin)$/.test(path)
+    ),
     false,
     'site must not ship IDE engines or Bedrock bundles'
   )

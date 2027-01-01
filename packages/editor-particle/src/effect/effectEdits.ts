@@ -1,19 +1,10 @@
+import { isJsonObject, type Jsonc } from '@salplabs/json-source'
+import type { Edits, Lines } from '@salplabs/json-source/tape'
+import { EffectDraft } from './effectDraft'
 import {
-  type Jsonc,
-  appendJsoncObjectProperty,
-  childPointer,
-  hasJsoncValue,
-  jsoncNodeValue,
-  jsoncObjectKeys,
-  removeJsoncNode,
-  renameJsoncProperty,
-  replaceJsoncValue
-} from '@salplabs/json-source'
-import { setJsoncPath } from './jsonc'
-import {
-  applyParticleSprite,
   applyParticleTemplate,
-  applyParticleUvMode,
+  setParticleSprite,
+  setParticleUvMode,
   type ParticleSpriteLayout,
   type ParticleTemplateRecipe,
   type ParticleUvMode
@@ -28,9 +19,8 @@ import {
 import { writeParticleValue, type ParticleValue } from './values'
 
 /**
- * Every change the studio makes to an effect. Each edit maps authored JSONC
- * text to new text, or `null` when it cannot be represented; comments,
- * unknown components and versioned Molang survive.
+ * Every change the studio makes to an effect. Comments, unknown components and
+ * versioned Molang survive.
  */
 export type ParticleEffectEdit =
   | { kind: 'set'; pointer: string; value: unknown }
@@ -58,156 +48,129 @@ export type ParticleEffectEdit =
     }
   | { kind: 'batch'; edits: readonly ParticleEffectEdit[] }
 
-const COMPONENTS = '/particle_effect/components'
 const EVENTS = '/particle_effect/events'
 
+/** Adds the changes for a particle edit to `edits`. Returns false if it does not fit the file. */
+export function collectParticleEffectEdits<T extends Lines>(
+  edits: Edits<T>,
+  edit: ParticleEffectEdit
+): boolean {
+  const { tape } = edits
+  if (tape.isBroken || !tape.count) return false
+  const draft = new EffectDraft(tape)
+  if (!change(draft, edit)) return false
+  edits.writeDifference(0, draft.before, draft.after)
+  return true
+}
+
+/** Applies a particle edit to a closed `Jsonc` file. */
 export function applyParticleEffectEdit(source: Jsonc, edit: ParticleEffectEdit): Jsonc | null {
+  return source.change((_, edits) => collectParticleEffectEdits(edits, edit))
+}
+
+function change(draft: EffectDraft, edit: ParticleEffectEdit): boolean {
   switch (edit.kind) {
     case 'set':
-      return setJsoncPath(source, edit.pointer, edit.value)
+      return draft.set(edit.pointer, edit.value)
     case 'unset':
-      return hasJsoncValue(source, edit.pointer) ? removeJsoncNode(source, edit.pointer) : source
+      return draft.unset(edit.pointer)
     case 'value':
-      return setJsoncPath(source, edit.pointer, writeParticleValue(edit.value))
+      return draft.set(edit.pointer, writeParticleValue(edit.value))
     case 'choice':
-      return switchChoice(source, edit.choice, edit.option)
+      return switchChoice(draft, edit.choice, edit.option)
     case 'addSetting':
-      return addSetting(source, edit.setting)
+      return addSetting(draft, edit.setting)
     case 'removeSetting':
-      return removeSetting(source, edit.setting)
+      return removeSetting(draft, edit.setting)
     case 'removeComponent':
-      return applyParticleEffectEdit(source, {
-        kind: 'unset',
-        pointer: particleComponentPointer(edit.component)
-      })
+      return draft.unset(particleComponentPointer(edit.component))
     case 'renameEvent':
-      return renameEvent(source, edit.from, edit.to)
+      return renameEvent(draft, edit.from, edit.to)
     case 'uvMode':
-      return applyParticleUvMode(source, edit.mode)
+      return setParticleUvMode(draft, edit.mode)
     case 'sprite':
-      return applyParticleSprite(source, edit.texture, edit.mode, edit.layout)
+      return setParticleSprite(draft, edit.texture, edit.mode, edit.layout)
     case 'template':
-      return applyParticleTemplate(source, edit.template, edit.texture, edit.mode, edit.layout)
-    case 'batch': {
-      let result: Jsonc | null = source
-      for (const entry of edit.edits) {
-        result = applyParticleEffectEdit(result, entry)
-        if (result === null) return null
-      }
-      return result
-    }
+      return applyParticleTemplate(draft, edit.template, edit.texture, edit.mode, edit.layout)
+    case 'batch':
+      return edit.edits.every(entry => change(draft, entry))
   }
 }
 
-function addSetting(source: Jsonc, id: string): Jsonc | null {
+function addSetting(draft: EffectDraft, id: string): boolean {
   const setting = particleSetting(id)
-  if (!setting) return null
+  if (!setting) return false
+  const needed = setting.needs && particleComponentPointer(setting.needs)
+  if (needed && !draft.has(needed) && !draft.set(needed, {})) return false
   const pointer = particleSettingPointer(setting)
-  let result: Jsonc | null = source
-  if (setting.needs && !hasJsoncValue(result, particleComponentPointer(setting.needs)))
-    result = setJsoncPath(result, particleComponentPointer(setting.needs), {})
-  if (!result || hasJsoncValue(result, pointer)) return result
-  return setJsoncPath(result, pointer, structuredClone(setting.seed))
+  return draft.has(pointer) || draft.set(pointer, setting.seed)
 }
 
-function removeSetting(source: Jsonc, id: string): Jsonc | null {
+function removeSetting(draft: EffectDraft, id: string): boolean {
   const setting = particleSetting(id)
-  if (!setting) return null
+  if (!setting) return false
   const pointer = particleSettingPointer(setting)
-  if (!hasJsoncValue(source, pointer)) return source
-  const result = removeJsoncNode(source, pointer)
-  if (!result || !setting.key) return result
-  // An empty component does nothing, except physics: without it, start speed is ignored.
+  if (!draft.has(pointer)) return true
+  // A component goes with its last setting, except for the one that start speed needs.
   const component = particleComponentPointer(setting.component)
-  if (setting.component === 'particle_motion_dynamic' || jsoncObjectKeys(result, component).length)
-    return result
-  return removeJsoncNode(result, component)
+  const settings = draft.read(component)
+  const isLast = isJsonObject(settings) && Object.keys(settings).length === 1
+  return draft.unset(
+    isLast && setting.component !== 'particle_motion_dynamic' ? component : pointer
+  )
 }
 
-function switchChoice(source: Jsonc, id: ParticleChoiceId, option: string): Jsonc | null {
+function switchChoice(draft: EffectDraft, id: ParticleChoiceId, option: string): boolean {
   const options = PARTICLE_CHOICES[id]
   const target = options.find(entry => entry.id === option)
-  if (!target) return null
-  const authored = options.filter(entry =>
-    hasJsoncValue(source, particleComponentPointer(entry.component))
-  )
-  if (authored.length === 1 && authored[0] === target) return source
-  let result: Jsonc | null = source
-  // Keep the first authored option's position and comments by renaming it.
-  const [current, ...stale] = authored.filter(entry => entry !== target)
-  for (const entry of stale) {
-    result = removeJsoncNode(result, particleComponentPointer(entry.component))
-    if (!result) return null
-  }
+  if (!target) return false
   const pointer = particleComponentPointer(target.component)
-  if (authored.includes(target)) {
-    return current ? removeJsoncNode(result, particleComponentPointer(current.component)) : result
-  }
-  if (!current) return setJsoncPath(result, pointer, structuredClone(target.seed))
-  const body = jsoncNodeValue(result, particleComponentPointer(current.component))
-  result = renameJsoncProperty(
-    result,
-    particleComponentPointer(current.component),
-    `minecraft:${target.component}`
-  )
-  if (!result) return null
-  if (!body || typeof body !== 'object' || Array.isArray(body))
-    return replaceJsoncValue(result, pointer, structuredClone(target.seed))
-  for (const key of jsoncObjectKeys(result, pointer)) {
-    // Neither has a center to face, so the direction is always a vector.
-    const facesCenter =
-      (target.id === 'point' || target.id === 'custom') &&
-      key === 'direction' &&
-      typeof (body as Record<string, unknown>)[key] === 'string'
-    if (target.keys.includes(key) && !facesCenter) continue
-    result = removeJsoncNode(result, childPointer(pointer, key))
-    if (!result) return null
-  }
-  for (const [key, value] of Object.entries(target.seed)) {
-    if (hasJsoncValue(result, childPointer(pointer, key))) continue
-    result = appendJsoncObjectProperty(result, pointer, key, structuredClone(value))
-    if (!result) return null
-  }
-  return result
+  const isAuthored = draft.has(pointer)
+  const others = options
+    .filter(entry => entry !== target)
+    .map(entry => particleComponentPointer(entry.component))
+    .filter(other => draft.has(other))
+  const previous = others.length ? draft.read(others[0]!) : undefined
+  for (const other of others) draft.unset(other)
+  if (isAuthored) return true
+  const next: Record<string, unknown> = { ...target.seed }
+  if (isJsonObject(previous))
+    for (const key of target.keys) {
+      if (!Object.hasOwn(previous, key)) continue
+      // Neither has a center to face, so the direction is always a vector.
+      const facesCenter =
+        (target.id === 'point' || target.id === 'custom') &&
+        key === 'direction' &&
+        typeof previous[key] === 'string'
+      if (!facesCenter) next[key] = previous[key]
+    }
+  return draft.set(pointer, next)
 }
 
-function renameEvent(source: Jsonc, from: string, to: string): Jsonc | null {
+function renameEvent(draft: EffectDraft, from: string, to: string): boolean {
   const name = to.trim()
-  if (!name || name === from) return source
-  let result: Jsonc | null = source
-  if (hasJsoncValue(result, childPointer(EVENTS, from))) {
-    result = renameJsoncProperty(result, childPointer(EVENTS, from), name)
-    if (!result) return null
+  if (!name || name === from) return true
+  const events = draft.read(EVENTS)
+  if (isJsonObject(events) && Object.hasOwn(events, from)) {
+    if (Object.hasOwn(events, name)) return false
+    events[name] = events[from]
+    Reflect.deleteProperty(events, from)
   }
-  const rewrite = (pointer: string) => {
-    if (!result) return
-    const value = jsoncNodeValue(result, pointer)
-    if (value === from) result = replaceJsoncValue(result, pointer, name)
-    else if (Array.isArray(value) && value.includes(from))
-      result = replaceJsoncValue(
-        result,
-        pointer,
-        value.map(entry => (entry === from ? name : entry))
-      )
+  const renamed = (value: unknown) => (value === from ? name : value)
+  const rename = (owner: unknown, key: string) => {
+    if (!isJsonObject(owner) || !Object.hasOwn(owner, key)) return
+    const value = owner[key]
+    owner[key] = Array.isArray(value) ? value.map(renamed) : renamed(value)
   }
-  for (const owner of ['emitter', 'particle']) {
-    const lifetime = childPointer(COMPONENTS, `minecraft:${owner}_lifetime_events`)
-    rewrite(childPointer(lifetime, 'creation_event'))
-    rewrite(childPointer(lifetime, 'expiration_event'))
-    for (const map of ['timeline', 'travel_distance_events']) {
-      const pointer = childPointer(lifetime, map)
-      for (const key of result ? jsoncObjectKeys(result, pointer) : [])
-        rewrite(childPointer(pointer, key))
-    }
-    const looping = childPointer(lifetime, 'looping_travel_distance_events')
-    const loops = result ? jsoncNodeValue(result, looping) : undefined
-    if (Array.isArray(loops))
-      loops.forEach((_, index) => rewrite(childPointer(childPointer(looping, index), 'effects')))
+  for (const component of ['emitter_lifetime_events', 'particle_lifetime_events']) {
+    const read = (key?: string) => draft.read(particleComponentPointer(component, key))
+    rename(read(), 'creation_event')
+    rename(read(), 'expiration_event')
+    for (const map of [read('timeline'), read('travel_distance_events')])
+      if (isJsonObject(map)) for (const key of Object.keys(map)) rename(map, key)
+    for (const entry of [read('looping_travel_distance_events')].flat()) rename(entry, 'effects')
   }
-  const collision = particleComponentPointer('particle_motion_collision', 'events')
-  const events = result ? jsoncNodeValue(result, collision) : undefined
-  if (Array.isArray(events))
-    events.forEach((_, index) => rewrite(childPointer(childPointer(collision, index), 'event')))
-  else if (events) rewrite(childPointer(collision, 'event'))
-  return result
+  const collisions = draft.read(particleComponentPointer('particle_motion_collision', 'events'))
+  for (const entry of [collisions].flat()) rename(entry, 'event')
+  return true
 }

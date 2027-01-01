@@ -149,7 +149,7 @@ export const STRUCTURE_INPUT_SCHEMAS = {
           type: 'string',
           enum: ['summary', 'detail'],
           description:
-            'Prefer summary for region palette counts, detail for lossless palette-keyed cell runs ordered Y, Z, X. Omitting mode/offset/limit preserves legacy slices; offset/limit without mode selects summary (detail with layers).'
+            'Defaults to summary for region palette counts and to detail with layers. Detail returns palette-keyed cell runs ordered Y, Z, X.'
         },
         expected_revision: revision,
         layers: {

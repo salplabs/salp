@@ -3,7 +3,7 @@
 //! Call sites are extracted during the single Oxc scan inside `ModuleOptions::compile`,
 //! so modules without `import.meta.glob*` never parse again.
 use super::{chunks, maps, BundleContext, BundleError};
-use camino::{Utf8Path, Utf8PathBuf};
+use camino::Utf8Path;
 use oxc::ast::ast::*;
 use salp_fs::ProjectFs;
 use std::collections::BTreeSet;
@@ -116,7 +116,7 @@ pub(super) fn parse_call(node: &CallExpression<'_>) -> Option<Result<GlobCall, S
 pub(super) struct ExpandedGlobs {
     pub code: String,
     pub edit_map: Option<oxc_sourcemap::SourceMap<'static>>,
-    pub observed_roots: Vec<Utf8PathBuf>,
+    pub observed_roots: Vec<chunks::Listing>,
 }
 
 /// Expand pre-scanned `import.meta.glob*` calls against `fs` and `ctx` sources.
@@ -171,8 +171,7 @@ pub(super) async fn expand_calls(
             } else {
                 chunks::dynamic_root(path, directory)?
             };
-            observed_roots.push(root.clone());
-            candidates.extend(chunks::candidates(fs, &root).await?);
+            candidates.extend(chunks::candidates(fs, &root, &mut observed_roots).await?);
             if let Some(compiler) = ctx.compiler {
                 candidates.extend(compiler.source_paths_under(&root));
             } else if let Some(sources) = ctx.sources {

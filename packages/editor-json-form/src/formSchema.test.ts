@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vite-plus/test'
 import type { JsonEditorProperty } from '@salplabs/protocol'
 import { formSchemaFromEditorModel, formSchemaFromEditorProperty, propertyOf } from './formSchema'
+import { starterValue } from './formValues'
 
 function property(name: string, overrides: Partial<JsonEditorProperty> = {}): JsonEditorProperty {
   return {
     name,
-    values: [],
-    value_descriptions: {},
     value_options: [],
     types: [],
     default_snippets: [],
@@ -42,6 +41,16 @@ describe('language-server schemas', () => {
     ])
     expect(schema.properties[0]!.schema.constraints).toEqual({ minimum: 1, maximum: 1024 })
     expect(schema.properties[0]!.schema.examples).toEqual([20])
+  })
+
+  it('starts a list of names empty and keeps a list of numbers', () => {
+    const start = (value: unknown) =>
+      starterValue(
+        formSchemaFromEditorProperty(property('list', { types: ['array'], default: value }))
+      )
+    expect(start(['campfire', 'fire'])).toEqual([])
+    expect(start([{ test: 'is_family' }])).toEqual([])
+    expect(start([255, 255, 255, 255])).toEqual([255, 255, 255, 255])
   })
 
   it('keeps the shallow item schema the server sends for lists', () => {
@@ -96,7 +105,7 @@ describe('language-server schemas', () => {
         property_name_patterns: [{ pattern: ':', message: 'Add a namespace.' }],
         property_name_values: ['minecraft:entity_spawned'],
         value_types: ['object'],
-        values: [],
+        value_literals: [],
         default_snippets: []
       },
       valid: true,
@@ -127,7 +136,7 @@ describe('language-server schemas', () => {
       property_name_patterns: [],
       property_name_values: [],
       value_types: ['string'],
-      values: [],
+      value_literals: [],
       default_snippets: []
     }
     const open = { ...model, allowsDynamicProperties: true, dynamicProperties }

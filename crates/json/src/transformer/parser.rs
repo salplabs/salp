@@ -542,6 +542,28 @@ pub fn parse_top_level_comment(source: &str) -> Result<Vec<TransformerStatement>
     let Some(comment) = TransformerComment::discover(source) else {
         return Ok(Vec::new());
     };
+    parse_header(source, comment)
+}
+
+/// As [`parse_top_level_comment`], borrowing only the leading comments
+/// when an editor revision still consists of separate pieces.
+pub fn parse_revision_comment(
+    source: &salp_revision::Revision,
+) -> Result<Vec<TransformerStatement>, ParseError> {
+    source
+        .read_from(0, |prefix, eof| {
+            Some(match TransformerComment::discover_prefix(prefix, eof)? {
+                Some(comment) => parse_header(prefix, comment),
+                None => Ok(Vec::new()),
+            })
+        })
+        .expect("complete header at EOF")
+}
+
+fn parse_header(
+    source: &str,
+    comment: TransformerComment,
+) -> Result<Vec<TransformerStatement>, ParseError> {
     let base_offset = comment.body.start;
     let mut statements = parse_transformer_statements(&source[comment.body])
         .map_err(|error| offset_transformer_error(error, base_offset))?;
@@ -607,7 +629,7 @@ fn starts_statement(source: &str, offset: usize, line_start_only: bool) -> bool 
 
 /// Where a file's leading transformer comment can start: after whitespace and
 /// ignore comments, which may stand above it.
-fn transformer_comment_start(source: &str) -> usize {
+fn transformer_comment_start(source: &str, eof: bool) -> Option<usize> {
     let skip_space = |from: usize| {
         from + source.as_bytes()[from..]
             .iter()
@@ -618,17 +640,20 @@ fn transformer_comment_start(source: &str) -> usize {
     let mut start = first;
     loop {
         let rest = &source[start..];
+        if !eof && (rest.is_empty() || rest == "/") {
+            return None;
+        }
         let block = rest.starts_with("/*");
         let end = if rest.starts_with("//") {
-            rest.find('\n').unwrap_or(rest.len())
+            rest.find('\n').or_else(|| eof.then_some(rest.len()))?
         } else if block {
             match rest.find("*/") {
                 Some(end) => end + 2,
-                None => return start,
+                None => return eof.then_some(start),
             }
         } else {
             // No other block comment: the first comment stays the one to edit.
-            return first;
+            return Some(first);
         };
         let comment = rest[..end].trim_end_matches("*/");
         let mut ignored = false;
@@ -638,7 +663,7 @@ fn transformer_comment_start(source: &str) -> usize {
                 ignored || line.trim_matches([' ', '\t', '/', '*']).is_empty()
             });
         if !only_ignores {
-            return if block { start } else { first };
+            return Some(if block { start } else { first });
         }
         start = skip_space(start + end);
     }
@@ -655,15 +680,25 @@ pub struct TransformerComment {
 
 impl TransformerComment {
     pub fn discover(source: &str) -> Option<Self> {
-        let start = transformer_comment_start(source);
-        source.get(start..)?.starts_with("/*").then_some(())?;
+        Self::discover_prefix(source, true).flatten()
+    }
+
+    // Outer None requests a longer prefix, inner None means no header.
+    fn discover_prefix(source: &str, eof: bool) -> Option<Option<Self>> {
+        let start = transformer_comment_start(source, eof)?;
+        if !source[start..].starts_with("/*") {
+            return Some(None);
+        }
         let body_start = start + 2;
         let close = source[body_start..].find("*/").map(|i| body_start + i);
-        Some(Self {
+        if close.is_none() && !eof {
+            return None;
+        }
+        Some(Some(Self {
             range: start..close.map_or(source.len(), |end| end + 2),
             body: body_start..close.unwrap_or(source.len()),
             line_start_only: false,
-        })
+        }))
     }
 
     pub fn masked_header(len: usize) -> Self {

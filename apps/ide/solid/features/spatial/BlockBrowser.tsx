@@ -119,7 +119,7 @@ const CATEGORIES = [
     test: (_name: string, namespace: string) => namespace !== 'minecraft'
   }
 ]
-export function BlockBrowser(props: {
+type BlockBrowserProps = {
   library: WorldBlockLibrary | null
   used: StudioBlock[]
   recent: StudioBlock[]
@@ -128,7 +128,80 @@ export function BlockBrowser(props: {
   iconRevision?: number
   usedLabel: string
   onChoose(block: StudioBlock): void
+}
+
+/** The blocks with the objects they had in `before`, so that a card stays as long as its block does. */
+function keepKnown(blocks: readonly StudioBlock[], before: readonly StudioBlock[] = []) {
+  const known = new Map(before.map(block => [blockKey(block), block]))
+  return blocks.map(block => known.get(blockKey(block)) ?? block)
+}
+
+/** A grid of blocks with one tab stop; arrows move between them. A shelf is short and small. */
+function BlockGrid(props: {
+  label: string
+  blocks: readonly StudioBlock[]
+  browser: BlockBrowserProps
+  shelf?: boolean
 }) {
+  const items = createMemo<StudioBlock[]>(before => keepKnown(props.blocks, before))
+  const media = (block: StudioBlock, size: number, frame = 'size-full') => (
+    <span
+      class={classes('grid place-items-center rounded-md bg-[var(--salp-surface-muted)]', frame)}
+      aria-hidden="true"
+    >
+      <BlockIcon
+        block={block}
+        icons={props.browser.icons}
+        revision={props.browser.iconRevision}
+        size={size}
+      />
+    </span>
+  )
+  return (
+    <CardGrid
+      items={items()}
+      itemKey={blockKey}
+      itemDescription={block => block.name}
+      itemHint={block => block.name}
+      currentKey={props.browser.active && blockKey(props.browser.active)}
+      ariaLabel={props.label}
+      virtual={!props.shelf}
+      minCardWidth={props.shelf ? 52 : 84}
+      cardTextHeight={props.shelf ? 38 : 62}
+      onActivate={block => props.browser.onChoose(block)}
+    >
+      {block =>
+        props.shelf ? (
+          <>
+            {media(block, 32, 'aspect-square w-full')}
+            <span class="truncate text-center text-3xs leading-tight text-[var(--salp-text-muted)]">
+              {readableName(block.name)}
+            </span>
+          </>
+        ) : (
+          <MediaCard media={media(block, 40)} title={readableName(block.name)} />
+        )
+      }
+    </CardGrid>
+  )
+}
+
+function BlockShelf(props: {
+  label: string
+  blocks: readonly StudioBlock[]
+  browser: BlockBrowserProps
+}) {
+  return (
+    <Show when={props.blocks.length}>
+      <section>
+        <h4 class="mb-1 text-2xs text-[var(--salp-text-muted)]">{props.label}</h4>
+        <BlockGrid label={props.label} blocks={props.blocks} browser={props.browser} shelf />
+      </section>
+    </Show>
+  )
+}
+
+export function BlockBrowser(props: BlockBrowserProps) {
   const id = createUniqueId()
   const [query, setQuery] = createSignal(''),
     [category, setCategory] = createSignal('all')
@@ -174,45 +247,8 @@ export function BlockBrowser(props: {
       })
       .sort((a, b) => rank(a.name) - rank(b.name))
   })
-  const current = () => (props.active ? blockKey(props.active) : null)
-  const media = (block: StudioBlock, size: number, frame = 'size-full') => (
-    <span
-      class={classes('grid place-items-center rounded-md bg-[var(--salp-surface-muted)]', frame)}
-      aria-hidden="true"
-    >
-      <BlockIcon block={block} icons={props.icons} revision={props.iconRevision} size={size} />
-    </span>
-  )
-  /** A grid of blocks with one tab stop; arrows move between them. */
-  const blocks = (input: { label: string; items: readonly StudioBlock[]; shelf?: boolean }) => (
-    <CardGrid
-      items={input.items}
-      itemKey={blockKey}
-      itemDescription={block => block.name}
-      itemHint={block => block.name}
-      currentKey={current()}
-      ariaLabel={input.label}
-      virtual={!input.shelf}
-      minCardWidth={input.shelf ? 52 : 84}
-      cardTextHeight={input.shelf ? 38 : 62}
-      onActivate={block => props.onChoose(block)}
-    >
-      {block =>
-        input.shelf ? (
-          <>
-            {media(block, 32, 'aspect-square w-full')}
-            <span class="truncate text-center text-3xs leading-tight text-[var(--salp-text-muted)]">
-              {readableName(block.name)}
-            </span>
-          </>
-        ) : (
-          <MediaCard media={media(block, 40)} title={readableName(block.name)} />
-        )
-      }
-    </CardGrid>
-  )
   return (
-    <TabsRoot value={category()} onValueChange={setCategory} class="flex min-h-0 flex-col">
+    <TabsRoot value={category()} onValueChange={setCategory} class="flex min-h-0 flex-1 flex-col">
       <div class="space-y-2 border-b border-[var(--salp-divider-color)] p-2">
         <Input
           value={query()}
@@ -240,33 +276,21 @@ export function BlockBrowser(props: {
         role="tabpanel"
         id={`inventory-${id}-blocks`}
         aria-labelledby={`inventory-${id}-${category()}`}
-        class="space-y-3 p-2"
+        class="min-h-0 flex-1 space-y-3 overflow-y-auto p-2"
       >
         <Show when={!query().trim() && category() === 'all'}>
-          <For
-            each={[
-              { label: 'Recent', blocks: props.recent },
-              { label: props.usedLabel, blocks: props.used.slice(0, 48) }
-            ]}
-          >
-            {section => (
-              <Show when={section.blocks.length}>
-                <section>
-                  <h4 class="mb-1 text-2xs text-[var(--salp-text-muted)]">{section.label}</h4>
-                  {blocks({ label: section.label, items: section.blocks, shelf: true })}
-                </section>
-              </Show>
-            )}
-          </For>
+          <BlockShelf label="Recent" blocks={props.recent} browser={props} />
+          <BlockShelf label={props.usedLabel} blocks={props.used.slice(0, 48)} browser={props} />
         </Show>
         <Show
           when={filtered().length}
           fallback={<Empty title={props.library ? 'No blocks match' : 'Loading blocks'} />}
         >
-          {blocks({
-            label: CATEGORIES.find(entry => entry.id === category())!.label + ' blocks',
-            items: filtered()
-          })}
+          <BlockGrid
+            browser={props}
+            label={CATEGORIES.find(entry => entry.id === category())!.label + ' blocks'}
+            blocks={filtered()}
+          />
         </Show>
       </div>
     </TabsRoot>

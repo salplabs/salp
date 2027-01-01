@@ -10,6 +10,7 @@ use salp_molang::{EmbeddedMolang, MolangArgumentCompletion, ParsedEmbeddedMolang
 use crate::analysis::Analysis;
 use crate::documents::{byte_range_with_index, Document};
 use crate::features::Symbol;
+use crate::LineIndex;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct DeclarationId {
@@ -98,11 +99,13 @@ impl DeclarationView<'_> {
 }
 
 /// The asset whose consumers own a Molang string or a JSON reference: the
-/// member `name` of the top-level `container` holding it.
+/// member `name` of the top-level `container` holding it. A geometry's own
+/// references need no consumer.
 #[derive(Clone, Copy)]
 enum Asset<'a> {
     Embedded(&'a EmbeddedMolang),
     Member { container: &'a str, name: &'a str },
+    Geometry(&'a str),
 }
 
 struct Resolver<'a> {
@@ -118,6 +121,43 @@ fn segment(value: &str) -> String {
 fn content_range(node: JsonNode<'_>) -> Range<usize> {
     let span = node.span();
     span.start as usize + 1..(span.end as usize).saturating_sub(1)
+}
+
+/// The name, pointer and value of each `wanted` model in a geometry file.
+fn models<'d>(
+    root: JsonNode<'d>,
+    wanted: impl Fn(&str) -> bool,
+) -> Vec<(&'d str, String, JsonNode<'d>)> {
+    let Some(geometry) = root.get("minecraft:geometry") else {
+        // Older files have a member for each model, `name` or `name:parent`.
+        let members = root.as_object().into_iter().flat_map(|root| root.members());
+        return members
+            .filter_map(|member| {
+                let key = member.key.as_str();
+                let name = key.split(':').next().filter(|name| wanted(name))?;
+                Some((name, format!("/{}", segment(key)), member.value))
+            })
+            .collect();
+    };
+    let identifier = |model: JsonNode<'d>| {
+        let identifier = model.pointer("/description/identifier")?.as_str();
+        identifier.filter(|name| wanted(name))
+    };
+    if let Some(models) = geometry.as_array() {
+        return models
+            .iter()
+            .enumerate()
+            .filter_map(|(i, model)| {
+                Some((
+                    identifier(model)?,
+                    format!("/minecraft:geometry/{i}"),
+                    model,
+                ))
+            })
+            .collect();
+    }
+    let model = identifier(geometry).map(|name| (name, "/minecraft:geometry".into(), geometry));
+    model.into_iter().collect()
 }
 
 /// Match only direct bone fields in a supported geometry representation.
@@ -198,6 +238,7 @@ impl<'a> Resolver<'a> {
         }
         let pointer;
         let (container, name) = match asset {
+            Asset::Geometry(_) => return Vec::new(),
             Asset::Member { container, name } => (container, name.to_owned()),
             Asset::Embedded(embedded) => {
                 // The entry was found in this snapshot's parse.
@@ -260,7 +301,23 @@ impl<'a> Resolver<'a> {
         paths.into_iter().collect()
     }
 
+    /// The geometries `asset` is for, with those they inherit from.
     fn geometries(&self, asset: Asset<'_>) -> BTreeSet<String> {
+        let identifiers = match asset {
+            Asset::Geometry(name) => BTreeSet::from([name.to_owned()]),
+            _ => self.consumer_geometries(asset),
+        };
+        let Some(index) = self.analysis.project_index_handle(&self.document.uri) else {
+            return identifiers;
+        };
+        let context = index.schema_context();
+        identifiers
+            .iter()
+            .flat_map(|name| context.lineage("geometry", name))
+            .collect()
+    }
+
+    fn consumer_geometries(&self, asset: Asset<'_>) -> BTreeSet<String> {
         let mut clients = BTreeSet::new();
         for owner in self.owners(asset) {
             let Some(json) = self.json(&owner) else {
@@ -421,54 +478,8 @@ impl<'a> Resolver<'a> {
             let Some(root) = json.root() else {
                 continue;
             };
-            if let Some(geometries) = root.get("minecraft:geometry").and_then(JsonNode::as_array) {
-                for (i, geometry) in geometries.iter().enumerate() {
-                    if geometry
-                        .pointer("/description/identifier")
-                        .and_then(JsonNode::as_str)
-                        .is_some_and(|id| identifiers.contains(id))
-                    {
-                        Self::visit_geometry(
-                            &path,
-                            &format!("/minecraft:geometry/{i}"),
-                            geometry,
-                            bone_argument,
-                            selected,
-                            visit,
-                        );
-                    }
-                }
-            } else if let Some(geometry) = root
-                .get("minecraft:geometry")
-                .filter(|node| node.as_object().is_some())
-            {
-                if geometry
-                    .pointer("/description/identifier")
-                    .and_then(JsonNode::as_str)
-                    .is_some_and(|id| identifiers.contains(id))
-                {
-                    Self::visit_geometry(
-                        &path,
-                        "/minecraft:geometry",
-                        geometry,
-                        bone_argument,
-                        selected,
-                        visit,
-                    );
-                }
-            } else if let Some(geometries) = root.as_object() {
-                for member in geometries.members() {
-                    if identifiers.contains(member.key.as_str()) {
-                        Self::visit_geometry(
-                            &path,
-                            &format!("/{}", segment(member.key.as_str())),
-                            member.value,
-                            bone_argument,
-                            selected,
-                            visit,
-                        );
-                    }
-                }
+            for (_, pointer, geometry) in models(root, |name| identifiers.contains(name)) {
+                Self::visit_geometry(&path, &pointer, geometry, bone_argument, selected, visit);
             }
         }
     }
@@ -582,6 +593,25 @@ impl<'a> Resolver<'a> {
                                     stack.extend(array.iter());
                                 }
                             }
+                        }
+                    }
+                }
+            }
+            Some("geometry") if role == "bone" => {
+                for (geometry, _, model) in models(root, |_| true) {
+                    let Some(bones) = model.get("bones").and_then(JsonNode::as_array) else {
+                        continue;
+                    };
+                    let is = |bone: JsonNode<'_>, field| {
+                        bone.get(field).and_then(JsonNode::as_str) == Some(name)
+                    };
+                    // `typed_occurrences` has the uses of a model's own bones.
+                    if bones.iter().any(|bone| is(bone, "name")) {
+                        continue;
+                    }
+                    for bone in bones.iter().filter(|bone| is(*bone, "parent")) {
+                        if let Some(parent) = bone.get("parent") {
+                            visit(Asset::Geometry(geometry), content_range(parent));
                         }
                     }
                 }
@@ -1060,6 +1090,8 @@ impl Analysis {
     }
 
     pub(crate) fn molang_argument_definitions(&self, symbol: &ArgumentSymbol) -> Vec<Location> {
+        // Declarations of one file follow each other.
+        let mut closed: Option<(&str, LineIndex)> = None;
         symbol
             .declarations
             .iter()
@@ -1091,13 +1123,13 @@ impl Analysis {
                         })
                         .unwrap_or_else(|| content_range(node))
                 };
-                let retained;
                 let lines = if let Some(document) = self.document(&uri) {
                     &document.effective_snapshot().line_index
                 } else {
-                    retained =
-                        crate::queries::json_navigation(&self.db, self.project_source_file(&uri)?);
-                    retained.positions()
+                    if closed.as_ref().is_none_or(|(path, _)| *path != id.path) {
+                        closed = Some((&id.path, LineIndex::new(json.source())));
+                    }
+                    &closed.as_ref()?.1
                 };
                 Some(Location {
                     uri: uri.parse().ok()?,
@@ -1205,14 +1237,17 @@ impl Analysis {
                                 declarations.push(view.owned("bone", false).id);
                             },
                         );
-                        return Some(Symbol::MolangArgument {
-                            symbol: ArgumentSymbol {
-                                role: "bone".into(),
-                                name: name.into(),
-                                declarations,
-                            },
-                            range: content_range(node),
-                        });
+                        // Otherwise it's a bone the geometry inherits.
+                        if !declarations.is_empty() {
+                            return Some(Symbol::MolangArgument {
+                                symbol: ArgumentSymbol {
+                                    role: "bone".into(),
+                                    name: name.into(),
+                                    declarations,
+                                },
+                                range: content_range(node),
+                            });
+                        }
                     }
                 }
                 candidate = Some(name);
@@ -1266,13 +1301,12 @@ impl Analysis {
                             .and_then(|path| self.project_json(&path))
                             .map(|parsed| parsed.document)
                     })?;
-                let retained;
+                let closed;
                 let lines = if let Some(document) = document {
                     &document.effective_snapshot().line_index
                 } else {
-                    retained =
-                        crate::queries::json_navigation(&self.db, self.project_source_file(uri)?);
-                    retained.positions()
+                    closed = LineIndex::new(json.source());
+                    &closed
                 };
                 let render = symbol.role == "bone"
                     && self.relative_path(uri).is_some_and(|path| {

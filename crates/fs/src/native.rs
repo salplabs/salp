@@ -4,11 +4,11 @@ use camino::{Utf8Path, Utf8PathBuf};
 use tokio::fs;
 
 use crate::path_util::{project_child, project_path};
-use crate::{DirEntry, FsError, FsFuture, FsMetadata, ProjectFs, WalkFile};
+use crate::{DirEntry, FsError, FsFuture, FsMetadata, ProjectFs, Walk, WalkFile};
 
 /// Native filesystem rooted at `root`. Relative paths are resolved under it.
 ///
-/// Absolute paths are rejected by default. Call [`NativeFs::with_emit_roots`]
+/// Absolute paths are rejected by default. Call [`NativeFs::for_outputs`]
 /// to allow absolute emit targets (for example Minecraft `com.mojang` folders)
 /// that must stay outside the project tree for development builds.
 #[derive(Debug, Clone)]
@@ -34,7 +34,7 @@ impl NativeFs {
     }
 
     /// A filesystem for build outputs under `roots`, relative to the project or
-    /// absolute. Absolute roots are allowed like [`Self::with_emit_roots`], and
+    /// absolute. Absolute paths are allowed below absolute roots, and
     /// writes and removals under any root refuse symlinks and junctions below
     /// it, so outputs never land in sources or outside their target.
     pub fn for_outputs(mut self, roots: impl IntoIterator<Item = PathBuf>) -> Self {
@@ -52,18 +52,6 @@ impl NativeFs {
             .collect::<Vec<_>>();
         self.emit_roots = roots.clone();
         self.guarded = roots;
-        self
-    }
-
-    /// Allow absolute paths that resolve under one of the given emit roots.
-    ///
-    /// Roots should come from `salp.modes.*.target` / CLI `--target`. Relative
-    /// emit roots do not need to be listed; they resolve under [`Self::root`].
-    pub fn with_emit_roots(mut self, roots: impl IntoIterator<Item = PathBuf>) -> Self {
-        self.emit_roots = roots
-            .into_iter()
-            .filter(|root| root.is_absolute())
-            .collect();
         self
     }
 
@@ -249,7 +237,7 @@ impl NativeFs {
     async fn write_files<B: AsRef<[u8]> + Sync>(
         &self,
         files: &[(&Utf8Path, B)],
-        share: impl Fn(&B) -> std::sync::Arc<[u8]> + Send + Sync,
+        share: impl Fn(&B) -> crate::SharedSource + Send + Sync,
     ) -> Result<Vec<Result<(), FsError>>, FsError> {
         use std::collections::HashSet;
         use std::sync::{atomic::Ordering, Arc};
@@ -345,7 +333,7 @@ impl NativeFs {
                         let result = if full_disk.load(Ordering::Relaxed) {
                             Err(std::io::ErrorKind::StorageFull.into())
                         } else {
-                            write_file(&full, &bytes)
+                            write_file(&full, bytes.bytes())
                         };
                         if let Err(error) = &result {
                             if error.kind() == std::io::ErrorKind::StorageFull {
@@ -412,11 +400,13 @@ impl NativeFs {
         root: &Utf8Path,
         ignored: &[&str],
         identities: bool,
-    ) -> Result<Vec<WalkFile>, FsError> {
+    ) -> Result<Walk, FsError> {
         let full = self.resolve(root)?;
         let metadata = match std::fs::metadata(&full) {
             Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Walk::default())
+            }
             Err(error) => return Err(FsError::from_io(root.to_owned(), "read", error)),
         };
         // Scoped to this walk: do not cache roots across directory replacement
@@ -432,7 +422,7 @@ impl NativeFs {
                 .map(project_path)
         };
         if !metadata.is_dir() {
-            return Ok(vec![WalkFile {
+            let file = WalkFile {
                 path: root.to_owned(),
                 physical: identities
                     .then(|| {
@@ -441,9 +431,16 @@ impl NativeFs {
                             .and_then(|physical| identity(&physical))
                     })
                     .flatten(),
-            }]);
+            };
+            return Ok(Walk {
+                files: vec![file],
+                folders: None,
+                links: Vec::new(),
+            });
         }
         let mut files = Vec::new();
+        let mut folders = identities.then(Vec::new);
+        let mut links = Vec::new();
         let mut level = vec![WalkDirectory {
             path: root.to_owned(),
             physical: None,
@@ -461,15 +458,26 @@ impl NativeFs {
                 parallel_map(&level, visit)
             };
             let mut next = Vec::new();
-            for found in visits {
-                let (found, directories) = found?;
-                files.extend(found);
-                next.extend(directories);
+            for (directory, visit) in level.iter().zip(visits) {
+                let visit = visit?;
+                match (&mut folders, visit.modified_ns) {
+                    (Some(folders), Some(modified)) => {
+                        folders.push((directory.path.clone(), modified));
+                    }
+                    _ => folders = None,
+                }
+                files.extend(visit.files);
+                links.extend(visit.links);
+                next.extend(visit.directories);
             }
             level = next;
         }
         files.sort_by(|a, b| a.path.cmp(&b.path));
-        Ok(files)
+        Ok(Walk {
+            files,
+            folders,
+            links,
+        })
     }
 
     /// The files and directories directly in one directory of a walk.
@@ -479,16 +487,13 @@ impl NativeFs {
         ignored: &[&str],
         identities: bool,
         identity: &impl Fn(&Path) -> Option<Utf8PathBuf>,
-    ) -> Result<(Vec<WalkFile>, Vec<WalkDirectory>), FsError> {
-        let mut files = Vec::new();
-        let mut directories = Vec::new();
+    ) -> Result<Visit, FsError> {
+        let mut visit = Visit::default();
         let physical = match &directory.physical {
             Some(path) => path.clone(),
             None => match std::fs::canonicalize(self.resolve(&directory.path)?) {
                 Ok(path) => path,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    return Ok((files, directories))
-                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(visit),
                 Err(error) => {
                     return Err(FsError::from_io(
                         directory.path.clone(),
@@ -501,20 +506,24 @@ impl NativeFs {
         // Linked packages may live outside the project. Keep aliases, but
         // suppress cycles only along this traversal branch.
         if directory.ancestors.contains(&physical) {
-            return Ok((files, directories));
+            return Ok(visit);
         }
         let mut ancestors = directory.ancestors.clone();
         ancestors.push(physical.clone());
         let directory_identity = identity(&physical);
         let read_error = |error| FsError::from_io(directory.path.clone(), "read directory", error);
+        if identities {
+            // Before listing, so a change meanwhile gives the folder another time.
+            visit.modified_ns = std::fs::metadata(&physical)
+                .ok()
+                .and_then(|metadata| fs_metadata(&metadata).modified_ns);
+        }
         // Sorting names first keeps each directory's output ordered, so the
         // final path sort merges runs instead of comparing full paths for
         // every unordered entry.
         let entries = match std::fs::read_dir(&physical) {
             // Deleted since it was found, as above.
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok((files, directories))
-            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(visit),
             entries => entries.map_err(read_error)?,
         };
         let mut entries = entries
@@ -533,6 +542,10 @@ impl NativeFs {
                 .file_type()
                 .map_err(|error| FsError::from_io(path.clone(), "read directory", error))?;
             let is_symlink = kind.is_symlink();
+            if is_symlink {
+                visit.modified_ns = None;
+                visit.links.push(path.clone());
+            }
             let is_dir = if is_symlink {
                 match std::fs::metadata(entry.path()) {
                     Ok(metadata) => metadata.is_dir(),
@@ -548,7 +561,7 @@ impl NativeFs {
                     directory.path.as_str().is_empty() || directory.path == ".",
                     ignored,
                 ) {
-                    directories.push(WalkDirectory {
+                    visit.directories.push(WalkDirectory {
                         path,
                         physical: (!is_symlink).then(|| physical.join(name)),
                         ancestors: ancestors.clone(),
@@ -568,10 +581,10 @@ impl NativeFs {
                         .as_ref()
                         .map(|directory| project_child(directory, name))
                 };
-                files.push(WalkFile { path, physical });
+                visit.files.push(WalkFile { path, physical });
             }
         }
-        Ok((files, directories))
+        Ok(visit)
     }
 
     fn walk<'a>(
@@ -579,7 +592,7 @@ impl NativeFs {
         root: &'a Utf8Path,
         ignored: &'a [&'a str],
         identities: bool,
-    ) -> FsFuture<'a, Vec<WalkFile>> {
+    ) -> FsFuture<'a, Walk> {
         Box::pin(async move {
             let fs = self.clone();
             let root = root.to_owned();
@@ -613,6 +626,16 @@ struct WalkDirectory {
     physical: Option<PathBuf>,
     /// The physical directories this one was reached through.
     ancestors: Vec<PathBuf>,
+}
+
+/// What one directory of a walk holds.
+#[derive(Default)]
+struct Visit {
+    files: Vec<WalkFile>,
+    directories: Vec<WalkDirectory>,
+    links: Vec<Utf8PathBuf>,
+    /// `None` if the time doesn't tell whether a walk would find the same here.
+    modified_ns: Option<u128>,
 }
 
 /// Map items on a few threads, keeping their order.
@@ -895,6 +918,21 @@ impl ProjectFs for NativeFs {
         })
     }
 
+    fn append<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
+        Box::pin(async move {
+            let full = self.resolve_mut(path)?;
+            let bytes = bytes.to_vec();
+            tokio::task::spawn_blocking(move || {
+                use std::io::Write;
+                let mut file = std::fs::OpenOptions::new().append(true).open(full)?;
+                file.write_all(&bytes)
+            })
+            .await
+            .map_err(|error| FsError::Other(format!("filesystem task failed: {error}")))?
+            .map_err(|e| FsError::from_io(path.to_owned(), "append", e))
+        })
+    }
+
     fn write_extended<'a>(
         &'a self,
         path: &'a Utf8Path,
@@ -947,14 +985,16 @@ impl ProjectFs for NativeFs {
         &'a self,
         files: &'a [(&'a Utf8Path, &'a [u8])],
     ) -> FsFuture<'a, Vec<Result<(), FsError>>> {
-        Box::pin(self.write_files(files, |bytes| std::sync::Arc::from(*bytes)))
+        Box::pin(self.write_files(files, |bytes| {
+            crate::SharedSource::Binary(std::sync::Arc::from(*bytes))
+        }))
     }
 
     fn write_batch_shared<'a>(
         &'a self,
-        files: &'a [(&'a Utf8Path, std::sync::Arc<[u8]>)],
+        files: &'a [(&'a Utf8Path, crate::SharedSource)],
     ) -> FsFuture<'a, Vec<Result<(), FsError>>> {
-        Box::pin(self.write_files(files, std::sync::Arc::clone))
+        Box::pin(self.write_files(files, crate::SharedSource::clone))
     }
 
     fn native_root(&self) -> Option<&std::path::Path> {
@@ -1176,6 +1216,7 @@ impl ProjectFs for NativeFs {
             Ok(self
                 .walk(root, ignored_directory_names, false)
                 .await?
+                .files
                 .into_iter()
                 .map(|file| file.path)
                 .collect())
@@ -1186,17 +1227,25 @@ impl ProjectFs for NativeFs {
         &'a self,
         root: &'a Utf8Path,
         ignored_directory_names: &'a [&'a str],
-    ) -> FsFuture<'a, Vec<WalkFile>> {
+    ) -> FsFuture<'a, Walk> {
         self.walk(root, ignored_directory_names, true)
     }
 
     fn read_dir<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<DirEntry>> {
+        Box::pin(async move { Ok(self.read_dir_with_links(path).await?.0) })
+    }
+
+    fn read_dir_with_links<'a>(
+        &'a self,
+        path: &'a Utf8Path,
+    ) -> FsFuture<'a, (Vec<DirEntry>, bool)> {
         Box::pin(async move {
             let full = self.resolve(path)?;
             let rel = path.to_owned();
             // Keep directory iteration on one blocking task rather than
             // spawning two blocking tasks per entry (`next_entry` + `file_type`).
             tokio::task::spawn_blocking(move || {
+                let mut links = false;
                 let mut entries = Vec::new();
                 for entry in std::fs::read_dir(&full)
                     .map_err(|e| FsError::from_io(rel.clone(), "read directory", e))?
@@ -1209,6 +1258,7 @@ impl ProjectFs for NativeFs {
                         .file_type()
                         .map_err(|e| FsError::from_io(rel.clone(), "read directory", e))?;
                     let is_dir = if file_type.is_symlink() {
+                        links = true;
                         match std::fs::metadata(entry.path()) {
                             Ok(metadata) => metadata.is_dir(),
                             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
@@ -1232,7 +1282,7 @@ impl ProjectFs for NativeFs {
                     });
                 }
                 entries.sort_by(|a, b| a.name.cmp(&b.name));
-                Ok(entries)
+                Ok((entries, links))
             })
             .await
             .map_err(|error| FsError::Other(format!("read directory task failed: {error}")))?
@@ -1676,8 +1726,8 @@ mod tests {
             ancestors: Vec::new(),
         };
         let visited = NativeFs::new(&root).visit_directory(&gone, &[], false, &|_| None);
-        let (files, directories) = visited.unwrap();
-        assert!(files.is_empty() && directories.is_empty());
+        let visit = visited.unwrap();
+        assert!(visit.files.is_empty() && visit.directories.is_empty());
     }
 
     #[tokio::test]
@@ -1897,10 +1947,13 @@ mod tests {
             ]
             .map(Utf8PathBuf::from)
         );
-        let files = fs
+        let walk = fs
             .walk_files_with_identity(Utf8Path::new(""), &[".pnpm"])
             .await
             .unwrap();
+        // Nothing tells when a folder behind a link changes.
+        assert_eq!(walk.folders, None);
+        let files = walk.files;
         assert_eq!(
             files.iter().map(|file| &file.path).collect::<Vec<_>>(),
             paths.iter().collect::<Vec<_>>()
@@ -1929,8 +1982,8 @@ mod tests {
         let fs = NativeFs::new(&root);
         let path = Utf8Path::new("source.json");
         assert_eq!(
-            fs.walk_files_with_identity(path, &[]).await.unwrap(),
-            vec![WalkFile {
+            fs.walk_files_with_identity(path, &[]).await.unwrap().files,
+            [WalkFile {
                 path: path.to_owned(),
                 physical: Some(path.to_owned()),
             }]
@@ -1939,6 +1992,7 @@ mod tests {
             .walk_files_with_identity(Utf8Path::new("missing"), &[])
             .await
             .unwrap()
+            .files
             .is_empty());
         assert!(fs
             .walk_files_with_identity(Utf8Path::new("../outside"), &[])
@@ -2007,8 +2061,7 @@ mod tests {
     fn allows_absolute_paths_under_emit_roots() {
         let root = Utf8PathBuf::from_path_buf(std::env::temp_dir()).unwrap();
         let emit = root.join("com.mojang/development_behavior_packs");
-        let fs =
-            NativeFs::new(root.join("salp-test")).with_emit_roots([emit.as_std_path().to_owned()]);
+        let fs = NativeFs::new(root.join("salp-test")).for_outputs([emit.as_std_path().to_owned()]);
         let absolute = emit.join("BP/a.json");
         assert_eq!(fs.resolve(&absolute).unwrap(), absolute.as_std_path());
         assert!(fs.resolve(&root.join("other/escape.json")).is_err());
@@ -2025,7 +2078,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(external.parent().unwrap().parent().unwrap());
         std::fs::create_dir_all(&project).unwrap();
         let emit_root = external.parent().unwrap().to_path_buf();
-        let fs = NativeFs::new(&project).with_emit_roots([emit_root]);
+        let fs = NativeFs::new(&project).for_outputs([emit_root]);
         let target =
             Utf8PathBuf::from_path_buf(external.join("animation_controllers/demo.json")).unwrap();
         fs.write(&target, b"{\"ok\":true}\n").await.unwrap();
@@ -2198,7 +2251,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(external.parent().unwrap().parent().unwrap());
         std::fs::create_dir_all(&project).unwrap();
         let emit_root = external.parent().unwrap().to_path_buf();
-        let fs = NativeFs::new(&project).with_emit_roots([emit_root]);
+        let fs = NativeFs::new(&project).for_outputs([emit_root]);
 
         let mut owned: Vec<(Utf8PathBuf, Vec<u8>)> = (0..96)
             .map(|i| {
@@ -2244,29 +2297,23 @@ mod tests {
         std::os::unix::fs::symlink(&outside, dir.join("out/BP/linked")).unwrap();
 
         let fs = NativeFs::new(&dir).for_outputs([PathBuf::from("out")]);
-        let mut owned: Vec<(Utf8PathBuf, std::sync::Arc<[u8]>)> = vec![
+        let mut owned: Vec<(Utf8PathBuf, crate::SharedSource)> = vec![
             (
                 Utf8PathBuf::from("out/BP/entities/a.json"),
-                std::sync::Arc::from(b"{\"a\":1}".as_slice()),
+                "{\"a\":1}".into(),
             ),
             (
                 Utf8PathBuf::from("out/BP/entities/b.json"),
-                std::sync::Arc::from(b"{\"b\":2}".as_slice()),
+                "{\"b\":2}".into(),
             ),
-            (
-                Utf8PathBuf::from("out/RP/textures/new/t.png"),
-                std::sync::Arc::from(b"png".as_slice()),
-            ),
+            (Utf8PathBuf::from("out/RP/textures/new/t.png"), "png".into()),
         ];
         #[cfg(unix)]
-        owned.push((
-            Utf8PathBuf::from("out/BP/linked/escape.json"),
-            std::sync::Arc::from(b"bad".as_slice()),
-        ));
+        owned.push((Utf8PathBuf::from("out/BP/linked/escape.json"), "bad".into()));
 
-        let refs: Vec<(&Utf8Path, std::sync::Arc<[u8]>)> = owned
+        let refs: Vec<(&Utf8Path, crate::SharedSource)> = owned
             .iter()
-            .map(|(p, b)| (p.as_path(), std::sync::Arc::clone(b)))
+            .map(|(p, b)| (p.as_path(), b.clone()))
             .collect();
         let outcomes = fs.write_batch_shared(&refs).await.unwrap();
         assert!(outcomes[0].is_ok());
@@ -2312,7 +2359,7 @@ mod tests {
             assert_eq!(files, [manifest]);
         }
         let files = fs.walk_files_with_identity(Utf8Path::new(""), &[]).await;
-        let physical = files.unwrap()[0].physical.clone().unwrap();
+        let physical = files.unwrap().files[0].physical.clone().unwrap();
         assert_eq!(physical.as_str(), manifest);
         let paths = [Utf8PathBuf::from(manifest)];
         let canonical = fs.canonicalize(&paths[0]).await.unwrap();

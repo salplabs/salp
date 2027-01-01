@@ -7,22 +7,31 @@ import {
 } from '@solidjs/signals'
 import { createLifetime as createOwnerScope } from '~/runtime/owner'
 import { whenSettled as settledTick } from '~/runtime/settled'
+import type { Text } from '@salplabs/pegea/document'
+import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import {
+  boneToValue,
   cloneAnimationDocument,
   parseAnimationDocument,
+  parseAnimationValue,
   parseGeometryDocument,
   type AnimationDocument,
   type GeometryDocument
 } from '@salplabs/editor-model'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
-import { createDocumentResource } from '~/workbench/resources/editorResources'
-import { acquireModelResource, createModelResourceState } from './modelEditorResource'
+import { readOptionalJsonDocument } from '~/workbench/editor/editorSessionFactories'
+import {
+  createDocumentResource,
+  type DocumentResource
+} from '~/workbench/resources/editorResources'
+import { acquireModelResource, snapshotModelResourceState } from './modelEditorResource'
 import { useModelEditSession, type ModelEditSessionProps } from './runtime/useModelEditSession'
 import { useModelAnimationBinding } from './runtime/useModelAnimationBinding'
 import { resolvePreviewAssetsFromCache } from './previewAssets'
 import type { ModelAnimationBindingOptions } from './modelAnimationBindingTypes'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 
+vi.mock('@salplabs/editor-model', { spy: true })
 vi.mock('~/utils/bedrockFileTypes', () => ({
   resolveBedrockFileType: async () => 'geometry',
   bedrockFileType: (path: string) => (path.includes('/entity/') ? 'clientEntity' : 'geometry')
@@ -58,6 +67,8 @@ afterEach(() => {
 async function setup(
   options: {
     overlay?: (path: string, source: string, dirty: boolean) => Promise<void>
+    /** Read files in place, as the app does. Otherwise tests get each text as one string. */
+    inPlace?: boolean
     save?: (source: string) => Promise<void>
     animationSource?: string
     texts?: Record<string, string>
@@ -71,6 +82,8 @@ async function setup(
     ...options.texts
   }
   const overlay = vi.fn(options.overlay ?? (async () => {}))
+  const publish = (path: string, source: DraftSource, dirty: boolean) =>
+    options.inPlace ? undefined : overlay(path, source.toString(), dirty)
   const acquireDocument = (path: string) =>
     store.acquire(`document:${path}`, () =>
       createDocumentResource({
@@ -78,8 +91,10 @@ async function setup(
         sourcePath: path,
         initialSource: texts[path] ?? '',
         readonly: options.readonly,
-        parse: async source => source,
-        onOverlay: ({ source, dirty }) => overlay(path, source, dirty),
+        ...(options.inPlace
+          ? { readValue: readOptionalJsonDocument }
+          : { parse: async (source: string) => source }),
+        onOverlay: ({ source, dirty }) => publish(path, source, dirty),
         save: async () => {
           await options.save?.(
             store.forPath(path).find(resource => resource.kind === 'document')!.value
@@ -88,9 +103,9 @@ async function setup(
         }
       })
     )
-  const handle = acquireModelResource(geometryPath, null, store, acquireDocument, overlay)
+  const handle = acquireModelResource(geometryPath, null, store, acquireDocument, publish)
   await handle.resource.load(
-    createModelResourceState({
+    snapshotModelResourceState({
       geometry: parseGeometryDocument(geometryJson)!,
       geometrySourceSnapshot: authored,
       geometryPath,
@@ -880,126 +895,96 @@ it('preserves animation JSONC when a key moves or changes', async () => {
   expect(child.snapshot().source).toBe(source)
 })
 
-it('budgets model source edits', async () => {
-  // Median, p95 and maximum in milliseconds after four warm-ups.
-  const report = (label: string, times: number[], limit: number) => {
-    times.sort((a, b) => a - b)
-    console.log(label, ...[times[9]!, times[18]!, times[19]!].map(n => n.toFixed(3)))
-    // The slowest runs show how busy the machine is, not how fast the code is.
-    expect.soft(times[9], label).toBeLessThan(limit / 4)
+/** What an action does with a model and its file. Unlike its time, this is the same on a busy computer. */
+async function workOf(file: DocumentResource<unknown>, action: () => unknown) {
+  const slice = vi.spyOn(Object.getPrototypeOf(file.document.text) as Text, 'slice')
+  const written = vi.mocked(boneToValue)
+  const parsed = [vi.mocked(parseGeometryDocument), vi.mocked(parseAnimationValue)]
+  for (const spy of [written, ...parsed]) spy.mockClear()
+  await action()
+  const work = {
+    charactersRead: slice.mock.results.reduce((sum, { value }) => sum + value.length, 0),
+    bonesWritten: written.mock.calls.length,
+    parsed: parsed.reduce((sum, spy) => sum + spy.mock.calls.length, 0)
   }
-  const measure = async (label: string, run: (i: number) => Promise<void>, limit: number) => {
-    const times: number[] = []
-    for (let i = 0; i < 24; i++) {
-      const start = performance.now()
-      await run(i)
-      if (i >= 4) times.push(performance.now() - start)
-    }
-    report(label, times, limit)
+  slice.mockRestore()
+  return work
+}
+const noWork = { charactersRead: 0, bonesWritten: 0, parsed: 0 }
+
+it.each([100, 2000])('edits one of %i bones without work for the others', async count => {
+  const [geometry] = geometryJson['minecraft:geometry']
+  const cubes = Array(4).fill(geometry!.bones[0]!.cubes[0])
+  const bones = Array.from({ length: count }, (_, i) => ({ name: 'b' + i, cubes }))
+  const data = { ...geometryJson, 'minecraft:geometry': [{ ...geometry, bones }] }
+  const source = JSON.stringify(data, null, 2)
+  const h = await setup({ texts: { [geometryPath]: source }, inPlace: true })
+  await h.resource.load({
+    ...h.resource.snapshot().value!,
+    geometry: parseGeometryDocument(data),
+    geometrySourceSnapshot: source
+  })
+  await settledTick()
+  const file = h.resource.sourceDocument(geometryPath)!
+  const others = () => h.resource.snapshot().value!.geometry!.geometries[0]!.bones.slice(1)
+  const before = others()
+  const expectOneBone = (work: typeof noWork) => {
+    // The old size and the brackets around it.
+    expect(work.charactersRead).toBeLessThan(20)
+    // The bone as it was and as it is now.
+    expect(work.bonesWritten).toBeLessThanOrEqual(2)
+    expect(work.parsed).toBe(0)
+    expect(others().every((bone, i) => bone === before[i])).toBe(true)
   }
-  for (const count of [100, 500, 2000]) {
-    const cube = geometryJson['minecraft:geometry'][0]!.bones[0]!.cubes[0]
-    const data = {
-      ...geometryJson,
-      'minecraft:geometry': [
-        {
-          ...geometryJson['minecraft:geometry'][0],
-          bones: Array.from({ length: count }, (_, i) => ({
-            name: 'b' + i,
-            cubes: Array(4).fill(cube)
-          }))
-        }
-      ]
-    }
-    const source = JSON.stringify(data, null, 2)
-    const h = await setup({ texts: { [geometryPath]: source } })
-    await h.resource.load({
-      ...h.resource.snapshot().value!,
-      geometry: parseGeometryDocument(data),
-      geometrySourceSnapshot: source
-    })
-    await settledTick()
-    await measure(
-      count + ' edit',
-      async i => {
-        h.setSize(i + 2)
-        await h.session.flush()
-      },
-      8
-    )
-    expect(h.resource.history.undoSize).toBe(24)
-    await measure(count + ' undo', async () => h.session.undo(), 8)
-    expect(h.size()).toBe(1)
-    await measure(
-      count + ' empty',
-      async () => {
-        h.session.beginGesture()
-        h.session.endGesture()
-      },
-      1
-    )
-    const start: number[] = [],
-      move: number[] = [],
-      release: number[] = []
-    await measure(
-      count + ' drag',
-      async i => {
-        const t = performance.now()
-        h.session.beginGesture()
-        const held = performance.now()
-        h.setSize(i + 2)
-        const end = performance.now()
-        h.session.endGesture()
-        await h.session.flush()
-        if (i >= 4) {
-          start.push(held - t)
-          move.push(end - held)
-          release.push(performance.now() - end)
-        }
-      },
-      8
-    )
-    report(count + ' start', start, 1)
-    report(count + ' move', move, 1)
-    report(count + ' release', release, 8)
-    expect(h.resource.history.undoSize).toBe(24)
-    h.store.clear()
+  const edit = async () => {
+    h.setSize(h.size()! + 1)
+    await h.session.flush()
   }
+  // The first edit reads the structure of the file.
+  await edit()
+  expectOneBone(await workOf(file, edit))
+  expect(h.resource.history.undoSize).toBe(2)
+  expectOneBone(await workOf(file, () => h.session.undo()))
+  expect(h.size()).toBe(2)
+
+  // Dragging only touches the file once it ends.
+  expect(await workOf(file, () => h.session.beginGesture())).toEqual(noWork)
+  expect(await workOf(file, () => h.setSize(5))).toEqual(noWork)
+  const release = async () => {
+    h.session.endGesture()
+    await h.session.flush()
+  }
+  expectOneBone(await workOf(file, release))
+  expect(h.resource.history.undoSize).toBe(2)
+  h.session.beginGesture()
+  expect(await workOf(file, release)).toEqual(noWork)
+  h.store.clear()
+})
+
+it('edits one key of a large animation without work for the others', async () => {
   const { setBoneKeyframeChannelValue } = await import('@salplabs/editor-model')
-  const source = JSON.stringify(
-    {
-      animations: {
-        walk: {
-          bones: Object.fromEntries(
-            Array.from({ length: 300 }, (_, i) => [
-              'b' + i,
-              { rotation: Object.fromEntries(Array.from({ length: 60 }, (_, t) => [t, [1, 2, 3]])) }
-            ])
-          )
-        }
-      }
-    },
-    null,
-    2
-  )
-  const h = await setup({ animationSource: source })
+  const rotation = Object.fromEntries(Array.from({ length: 60 }, (_, time) => [time, [1, 2, 3]]))
+  const bones = Object.fromEntries(Array.from({ length: 300 }, (_, i) => ['b' + i, { rotation }]))
+  const source = JSON.stringify({ animations: { walk: { bones } } }, null, 2)
+  const h = await setup({ animationSource: source, inPlace: true })
   await h.session.bindAnimationSource(await parseAnimationDocument(source), animationPath, source)
-  await measure(
-    'key',
-    async i => {
-      const doc = h.animationDocument[0]()!
-      h.session.applyAnimationEdit({
-        ...doc,
-        animations: {
-          walk: setBoneKeyframeChannelValue(doc.animations.walk!, 'b123', 12, 'rotation', [i, 2, 3])
-        }
-      })
-      await h.session.flush()
-    },
-    8
-  )
-  expect(h.resource.history.undoSize).toBe(24)
-}, 60000)
+  const walk = () => h.resource.snapshot().value!.animation!.animations.walk!
+  const edit = async (value: number) => {
+    const edited = setBoneKeyframeChannelValue(walk(), 'b123', 12, 'rotation', [value, 2, 3])
+    h.session.applyAnimationEdit({ ...h.animationDocument[0]()!, animations: { walk: edited } })
+    await h.session.flush()
+  }
+  // The first edit reads the structure of the file.
+  await edit(8)
+  const before = walk().bones
+  const work = await workOf(h.resource.sourceDocument(animationPath)!, () => edit(9))
+  expect(h.resource.history.undoSize).toBe(2)
+  // The old number and what is around it.
+  expect(work.charactersRead).toBeLessThan(20)
+  expect(work.parsed).toBe(0)
+  const changed = Object.keys(before).filter(name => walk().bones[name] !== before[name])
+  expect(changed).toEqual(['b123'])
+})
 
 it('stages baked keys and authored curves together without touching neighboring bones', async () => {
   const {

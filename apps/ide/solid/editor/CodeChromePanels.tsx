@@ -1,5 +1,5 @@
-import { createEffect, createMemo, For, Show, untrack } from 'solid-js'
-import { Alert, Surface } from '@salplabs/ui'
+import { createEffect, createMemo, Show, untrack } from 'solid-js'
+import { Surface } from '@salplabs/ui'
 import type { EditorCode } from '../runtime/editor/group'
 import { CodeSearch } from './CodeSearch'
 import { CodeDialogs } from './CodeDialogs'
@@ -55,23 +55,6 @@ export function CodeChromePanels(props: {
                 }}
               </Show>
               <CodeDialogs panels={panels()} mode="stack" />
-              <For each={panels().messages} keyed={message => message.id}>
-                {message => (
-                  <Alert
-                    class="shadow-[var(--salp-floating-shadow)]"
-                    tone={
-                      message().severity === 'error'
-                        ? 'danger'
-                        : message().severity === 'warning'
-                          ? 'warning'
-                          : 'info'
-                    }
-                    description={<span class="whitespace-pre-wrap">{message().message}</span>}
-                    closeLabel="Dismiss message"
-                    onClose={() => panels().panels.dismissMessage(message().id)}
-                  />
-                )}
-              </For>
             </>
           )}
         </Show>

@@ -2,7 +2,7 @@ import { createEffect, createSignal, Show } from 'solid-js'
 import {
   TooltipArea,
   Button,
-  EmptyState,
+  Empty,
   Icon,
   InspectorSection,
   PropertyRow,
@@ -99,7 +99,7 @@ export function ModelEffect(props: {
                     .editEntity(text =>
                       setDescriptionValue(text, [track(), props.effect.name], value.trim())
                     )
-                    .then(props.selection.setNotice)
+                    .then(props.selection.tell)
                 }
               />
             </div>
@@ -115,7 +115,7 @@ export function ModelEffect(props: {
                     onClick={() =>
                       playing()
                         ? exposed().stopSound()
-                        : void playSound(props.preview, id(), props.selection.setNotice)
+                        : void playSound(props.preview, id(), props.selection.tell)
                     }
                   />
                 )
@@ -166,7 +166,7 @@ export function ModelEffect(props: {
         <Show
           when={firings().length}
           fallback={
-            <EmptyState
+            <Empty
               variant="inline"
               icon="film"
               title="Nothing fires it"

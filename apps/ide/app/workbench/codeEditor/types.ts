@@ -105,7 +105,7 @@ export interface CodeEditorHandle {
   pasteClipboard(): Promise<boolean>
   focusEditor(): void
   flush(): Promise<void>
-  /** Shows a place in the middle and puts the caret there. Both count from 1. */
+  /** Shows a place in the middle and puts the caret there, without the focus. Both count from 1. */
   revealPosition(line?: number, column?: number): void
 }
 

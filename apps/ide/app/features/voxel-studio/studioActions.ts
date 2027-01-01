@@ -7,7 +7,7 @@ import { STUDIO_TOOLS } from './ui/studioToolList'
 import type { CameraView, StudioToolId } from './engine/studioTypes'
 
 export type VoxelStudioActionState = {
-  panels: EditorPanelActionState
+  panels?: EditorPanelActionState
   tool: StudioToolId
   editable: boolean
   /** Structures only. */

@@ -1,23 +1,22 @@
 //! Cold-start warmup for per-file project index facts.
 //!
-//! `index_snapshot` folds per-file facts and contributions serially. Each
-//! depends only on its own source, the pack roots and the file inventory, so large projects
-//! compute them on cloned read-only database handles first, on threads the
-//! installing caller does not wait for. The serial fold then reuses those
-//! memos, and a fold that starts first computes the files they have not
-//! reached. A write cancels the threads through Salsa, so it waits for the
-//! file each thread is analyzing. A process's first files also load the
-//! catalog's per-type data, so a write that early waits for that too, as an
-//! install that warmed in place used to make every request wait. Once the
-//! edits settle, the next commit restarts an interrupted warmup.
+//! The first index build reads every file and then relates them. Each file's
+//! part depends only on its own source, the pack roots and the file list, so
+//! large projects read files ahead on threads the installing caller does not
+//! wait for. The build then takes what they read, and one that starts first
+//! reads the files they have not reached. The threads read a snapshot: an edit
+//! never waits for them, and they go on for all other files.
 //!
-//! Threadless hosts (WASM) warm the same memos cooperatively instead: the
-//! host's idle poll advances an [`IndexWarmup`] a few milliseconds at a time,
-//! so foreground requests run between steps and only compute what is left.
+//! An [`IndexWarmup`] builds the index in small steps that can stop between
+//! any two files. A background job stops once an edit outdates it, and what it
+//! read stays for the next one. Threadless hosts (WASM) advance one from their
+//! idle poll, a few milliseconds at a time, so requests run in between.
 
-use salp_bedrock::index_queries::{warm_file, warm_index_stage};
-use web_time::Instant;
+use std::sync::Arc;
 
+use salp_bedrock::{index_queries::warm_index_stage, BedrockProjectIndex};
+
+use crate::live_database::JobStop;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::queries::SourceFile;
 use crate::queries::{ProjectWorkspaceInput, SalpDatabase};
@@ -47,8 +46,8 @@ pub(crate) struct BackgroundWarmup {
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Threads that warmed every file of their share.
     done: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    /// A write cancelled a thread before it warmed its share.
-    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    files: Vec<SourceFile>,
+    roots: salp_bedrock_catalog::PackRoots,
     threads: Vec<std::thread::JoinHandle<()>>,
 }
 
@@ -59,14 +58,9 @@ impl BackgroundWarmup {
         self.done.load(std::sync::atomic::Ordering::Acquire) == self.threads.len()
     }
 
-    /// Every thread has stopped, and a write cancelled one before it warmed
-    /// its share. A thread that panicked otherwise is not restarted.
-    pub(crate) fn interrupted(&self) -> bool {
-        self.cancelled.load(std::sync::atomic::Ordering::Acquire)
-            && self
-                .threads
-                .iter()
-                .all(std::thread::JoinHandle::is_finished)
+    /// Whether what the threads read is of use to the project as it is now.
+    pub(crate) fn covers(&self, db: &SalpDatabase, input: ProjectWorkspaceInput) -> bool {
+        self.files == *input.files(db) && self.roots == *input.pack_roots(db)
     }
 
     /// Wait until every file is warm.
@@ -99,37 +93,30 @@ fn warm_with(
     if files.len() < min_files || threads < 2 {
         return None;
     }
-    let files: Arc<[_]> = interleave_directories(db, files).into();
+    let order: Arc<[_]> = interleave_directories(db, files).into();
     let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let stop = Arc::new(AtomicBool::new(false));
     let done = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let cancelled = Arc::new(AtomicBool::new(false));
     let mut handles = Vec::with_capacity(threads);
     // Threads take the next file in turn, so a slow file never leaves the
     // rest of one thread's share waiting while the others idle.
     for _ in 0..threads {
-        let (db, files, next, stop, done, cancelled) = (
+        let (db, order, next, stop, done) = (
             db.clone(),
-            Arc::clone(&files),
+            Arc::clone(&order),
             Arc::clone(&next),
             Arc::clone(&stop),
             Arc::clone(&done),
-            Arc::clone(&cancelled),
         );
         let warm = move || {
-            // A write cancels the warmup; its memos stay for whoever asks.
-            let warmed = salsa::Cancelled::catch(std::panic::AssertUnwindSafe(|| {
-                while let Some(file) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    if stop.load(Ordering::Acquire) {
-                        return;
-                    }
-                    warm_file(&db, input, *file);
+            while let Some(file) = order.get(next.fetch_add(1, Ordering::Relaxed)) {
+                if stop.load(Ordering::Acquire) {
+                    return;
                 }
-                done.fetch_add(1, Ordering::Release);
-            }));
-            if warmed.is_err() {
-                cancelled.store(true, Ordering::Release);
+                input.read_ahead(&db, *file);
             }
+            drop(db);
+            done.fetch_add(1, Ordering::Release);
         };
         match std::thread::Builder::new()
             .name("salp-index-warmup".into())
@@ -143,7 +130,8 @@ fn warm_with(
     Some(BackgroundWarmup {
         stop,
         done,
-        cancelled,
+        files: files.clone(),
+        roots: input.pack_roots(db).clone(),
         threads: handles,
     })
 }
@@ -180,7 +168,7 @@ fn interleave_directories(db: &SalpDatabase, files: &[SourceFile]) -> Vec<Source
     order
 }
 
-/// Cursor of a cooperative warmup over one installed project.
+/// How far the index of one installed project is built.
 #[derive(Debug, Default)]
 pub(crate) struct IndexWarmup {
     /// Next file whose facts are not yet warmed.
@@ -190,23 +178,17 @@ pub(crate) struct IndexWarmup {
 }
 
 impl IndexWarmup {
-    /// Warm files, then the project-wide folds, until `deadline`. Returns
-    /// `true` when work remains. Every step warms at least one file or fold
-    /// and overruns the deadline by at most one.
+    /// Warm files, then the project-wide folds, until `is_enough`. Returns
+    /// `true` when work remains. Every step warms at least one file or fold.
     pub(crate) fn step(
         &mut self,
         db: &SalpDatabase,
         input: ProjectWorkspaceInput,
-        deadline: Option<Instant>,
+        is_enough: &dyn Fn() -> bool,
     ) -> bool {
-        let files = input.files(db);
-        let expired = || deadline.is_some_and(|deadline| Instant::now() >= deadline);
-        while let Some(file) = files.get(self.next) {
-            warm_file(db, input, *file);
-            self.next += 1;
-            if expired() {
-                return true;
-            }
+        if let Some(next) = input.read_ahead_from(db, self.next, is_enough) {
+            self.next = next;
+            return true;
         }
         loop {
             let more = warm_index_stage(db, input, self.stage);
@@ -214,20 +196,33 @@ impl IndexWarmup {
             if !more {
                 return false;
             }
-            if expired() {
+            if is_enough() {
                 return true;
             }
         }
     }
 }
 
+/// The project index for a job, `None` when the job has to `stop` first. What
+/// was read by then stays for the next one.
+pub(crate) fn build_index(
+    db: &SalpDatabase,
+    input: ProjectWorkspaceInput,
+    stop: &JobStop,
+) -> Option<Arc<BedrockProjectIndex>> {
+    if stop.is_set() || IndexWarmup::default().step(db, input, &|| stop.is_set()) {
+        return None;
+    }
+    Some(Arc::clone(crate::queries::project_index(db, input)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::queries::{project_index, SourceFile};
-    use salsa::Setter;
+    use crate::queries::{project_index, test_workspace, IndexInputs, SourceFile};
+    use web_time::Instant;
 
-    fn workspace(db: &SalpDatabase) -> ProjectWorkspaceInput {
+    fn workspace(db: &mut IndexInputs) -> ProjectWorkspaceInput {
         let files = (0..64)
             .map(|index| {
                 let (path, source) = match index % 4 {
@@ -250,25 +245,12 @@ mod tests {
                 SourceFile::new(db, path, source.into(), false)
             })
             .collect();
-        ProjectWorkspaceInput::new(
-            db,
-            "file:///project".into(),
-            Some("demo".into()),
-            Some("1.21.0".into()),
-            Vec::new(),
-            None,
-            Default::default(),
-            Some("BP".into()),
-            Some("RP".into()),
-            None,
-            None,
-            files,
-        )
+        test_workspace(db, files)
     }
 
     #[test]
     fn warm_order_takes_each_directory_in_turn() {
-        let db = SalpDatabase::default();
+        let mut db = SalpDatabase::default();
         let paths = [
             "BP/entities/a.json",
             "BP/entities/b.json",
@@ -280,7 +262,7 @@ mod tests {
         ];
         let files = paths
             .iter()
-            .map(|path| SourceFile::new(&db, (*path).into(), "".into(), false))
+            .map(|path| SourceFile::new(db.write(), (*path).into(), "".into(), false))
             .collect::<Vec<_>>();
         let order = interleave_directories(&db, &files)
             .into_iter()
@@ -303,33 +285,32 @@ mod tests {
     #[test]
     fn warmed_index_matches_serial_index() {
         let mut serial_db = SalpDatabase::default();
-        let serial_input = workspace(&serial_db);
-        let serial = project_index(&serial_db, serial_input).index.clone();
+        let serial_input = workspace(serial_db.write());
+        let serial = project_index(&serial_db, serial_input).clone();
 
         let mut warmed_db = SalpDatabase::default();
-        let input = workspace(&warmed_db);
+        let input = workspace(warmed_db.write());
         warm_with(&warmed_db, input, 0, 4).unwrap().join();
-        let warmed = project_index(&warmed_db, input).index.clone();
+        let warmed = project_index(&warmed_db, input).clone();
 
         assert_eq!(serial.paths().count(), 64);
         assert_eq!(*serial, *warmed);
 
-        // Warmup handles must be dropped before writes, and warmed memos must
-        // invalidate just like the serial path after an edit.
+        // An edit after a warmup changes the index like one without it.
         let serial_file = serial_input.files(&serial_db)[0];
         let warmed_file = input.files(&warmed_db)[0];
         let edited = r#"{"minecraft:entity":{"description":{"identifier":"demo:changed"}}}"#;
-        serial_file.set_content(&mut serial_db).to(edited.into());
-        warmed_file.set_content(&mut warmed_db).to(edited.into());
-        let serial_after = project_index(&serial_db, serial_input).index.clone();
-        let warmed_after = project_index(&warmed_db, input).index.clone();
+        serial_file.set_revision(serial_db.write(), edited.into());
+        warmed_file.set_revision(warmed_db.write(), edited.into());
+        let serial_after = project_index(&serial_db, serial_input).clone();
+        let warmed_after = project_index(&warmed_db, input).clone();
         assert_ne!(*serial, *serial_after);
         assert_eq!(*serial_after, *warmed_after);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn interrupted_background_warmup_resumes_once_edits_settle() {
+    fn background_warmup_goes_on_through_edits() {
         let entity = |index: usize, name: &str| {
             format!(
                 r#"{{"format_version":"1.21.0","minecraft:entity":{{"description":{{"identifier":"demo:{name}"}},"components":{{"minecraft:health":{{"value":{index}}}}}}}}}"#
@@ -358,7 +339,7 @@ mod tests {
             analysis.background_warmup.is_some(),
             "install does not wait"
         );
-        // An edit right away cancels whatever the threads have not warmed.
+        // An edit right away does not stop the threads or wait for them.
         analysis.apply_workspace_file_change(
             "BP/entities/e000.json",
             Some(&entity(0, "edited")),
@@ -366,7 +347,7 @@ mod tests {
         );
         let deadline = Instant::now() + std::time::Duration::from_secs(60);
         while analysis.background_warmup.is_some() && Instant::now() < deadline {
-            analysis.commit_project(None);
+            analysis.commit_project();
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         assert!(analysis.background_warmup.is_none(), "the warmup finished");
@@ -377,24 +358,43 @@ mod tests {
     }
 
     #[test]
-    fn cooperative_warmup_resumes_and_matches_serial_index() {
-        let serial_db = SalpDatabase::default();
-        let serial = project_index(&serial_db, workspace(&serial_db))
-            .index
-            .clone();
-
-        let db = SalpDatabase::default();
-        let input = workspace(&db);
+    fn an_outdated_first_build_stops_at_the_next_file() {
+        let mut db = SalpDatabase::default();
+        let input = workspace(db.write());
         let mut warmup = IndexWarmup::default();
-        // An expired deadline still warms one file per step, then one fold.
+        let read = std::cell::Cell::new(0);
+        let is_outdated = || {
+            read.set(read.get() + 1);
+            read.get() == 10
+        };
+        assert!(warmup.step(&db, input, &is_outdated));
+        assert_eq!((warmup.next, warmup.stage), (10, 0));
+        // Once there is an index, no build goes through the files again.
+        project_index(&db, input);
+        let mut later = IndexWarmup::default();
+        read.set(0);
+        assert!(!later.step(&db, input, &is_outdated));
+        assert!(read.get() < 3);
+    }
+
+    #[test]
+    fn cooperative_warmup_resumes_and_matches_serial_index() {
+        let mut serial_db = SalpDatabase::default();
+        let serial_input = workspace(serial_db.write());
+        let serial = project_index(&serial_db, serial_input).clone();
+
+        let mut db = SalpDatabase::default();
+        let input = workspace(db.write());
+        let mut warmup = IndexWarmup::default();
+        // A step that has to stop at once still warms one file, then one fold.
         let mut steps = 0;
-        while warmup.step(&db, input, Some(Instant::now())) {
+        while warmup.step(&db, input, &|| true) {
             steps += 1;
         }
         assert_eq!(warmup.next, 64);
-        assert_eq!(steps, 64 + 6);
-        assert_eq!(*serial, *project_index(&db, input).index);
+        assert_eq!(steps, 64 + 2);
+        assert_eq!(&serial, project_index(&db, input));
         // A finished warmup stays finished.
-        assert!(!warmup.step(&db, input, None));
+        assert!(!warmup.step(&db, input, &|| false));
     }
 }

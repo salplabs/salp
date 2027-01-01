@@ -170,23 +170,17 @@ function sourceReference(pkg) {
   return pkg.source
 }
 
-export function prepareWasmNotices({ root = ROOT } = {}) {
-  const metadata = JSON.parse(
+function cargoMetadata(root, platform) {
+  return JSON.parse(
     execFileSync(
       'cargo',
-      [
-        'metadata',
-        '--locked',
-        '--format-version',
-        '1',
-        '--filter-platform',
-        'wasm32-unknown-unknown'
-      ],
+      ['metadata', '--locked', '--format-version', '1', '--filter-platform', platform],
       { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
     )
   )
-  const wasm = collectCargoNotices(metadata, { root, roots: ['salp_wasm'] })
-  const rustc = execFileSync('rustc', ['-vV'], { cwd: root, encoding: 'utf8' }).split('\n')[0]
+}
+
+function standardLibrary(root, rustc) {
   const rustVersion = rustc.match(/^rustc ([0-9.]+)/)?.[1]
   if (!rustVersion) throw new Error('Pinned Rust compiler version is unavailable')
   const std = rustLibraryNotice(
@@ -199,6 +193,44 @@ export function prepareWasmNotices({ root = ROOT } = {}) {
     source: `https://github.com/rust-lang/rust/tree/${rustVersion}/library`,
     notices: [std.id]
   }
+  return { std, stdPackage }
+}
+
+// Both installers and salp upgrade already carry LICENSE beside the executable.
+export function cliLicense(metadata, std) {
+  const { packages, notices } = collectCargoNotices(metadata, { roots: ['salp_cli'] })
+  if (!notices.length) throw new Error('Missing CLI dependency notices')
+  const files = new Set([
+    'LICENSE',
+    ...packages.filter(pkg => pkg.source === 'Salp workspace').flatMap(pkg => pkg.notices),
+    'crates/typescript/licenses/LICENSE.tsrs',
+    'crates/typescript/licenses/NOTICE.tsrs'
+  ])
+  return [
+    ...Array.from(files, id => ({ id, text: readFileSync(join(ROOT, id), 'utf8') })),
+    ...notices,
+    std
+  ]
+    .map(({ id, text }) => {
+      if (!text.trim() && files.has(id)) throw new Error('Empty CLI notice: ' + id)
+      return id === 'LICENSE' ? text : id + '\n\n' + text
+    })
+    .join('\n\n')
+}
+
+export function prepareCliNotices() {
+  const rustc = execFileSync('rustc', ['-vV'], { cwd: ROOT, encoding: 'utf8' })
+  const target = rustc.match(/^host: (.+)$/m)?.[1]
+  if (!target) throw new Error('Rust host is unavailable')
+  const metadata = cargoMetadata(ROOT, target)
+  return { metadata, license: cliLicense(metadata, standardLibrary(ROOT, rustc).std) }
+}
+
+export function prepareWasmNotices({ root = ROOT } = {}) {
+  const metadata = cargoMetadata(root, 'wasm32-unknown-unknown')
+  const wasm = collectCargoNotices(metadata, { root, roots: ['salp_wasm'] })
+  const rustc = execFileSync('rustc', ['-vV'], { cwd: root, encoding: 'utf8' }).split('\n')[0]
+  const { std, stdPackage } = standardLibrary(root, rustc)
   const packages = wasm.packages.concat(stdPackage)
   const text =
     'Source references for the bundled open-source WebAssembly dependencies:\n\n' +
@@ -232,16 +264,8 @@ export function prepareNativeNotices({
   target ??= process.env.TAURI_ENV_TARGET_TRIPLE || rustc.match(/^host: (.+)$/m)?.[1]
   if (!/^[a-z0-9_-]+$/.test(target ?? ''))
     throw new Error('A valid native notice target is required')
-  const metadata = platform =>
-    JSON.parse(
-      execFileSync(
-        'cargo',
-        ['metadata', '--locked', '--format-version', '1', '--filter-platform', platform],
-        { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
-      )
-    )
-  const native = collectCargoNotices(metadata(target), { root })
-  const wasm = collectCargoNotices(metadata('wasm32-unknown-unknown'), {
+  const native = collectCargoNotices(cargoMetadata(root, target), { root })
+  const wasm = collectCargoNotices(cargoMetadata(root, 'wasm32-unknown-unknown'), {
     root,
     roots: ['salp_wasm']
   })
@@ -256,18 +280,7 @@ export function prepareNativeNotices({
     !Array.isArray(sidecars.binaries)
   )
     throw new Error('Agent host notices are incomplete')
-  const rustVersion = rustc.match(/^rustc ([0-9.]+)/)?.[1]
-  if (!rustVersion) throw new Error('Pinned Rust compiler version is unavailable')
-  const std = rustLibraryNotice(
-    execFileSync('rustc', ['--print', 'sysroot'], { cwd: root, encoding: 'utf8' }).trim(),
-    { root, version: rustVersion }
-  )
-  const stdPackage = {
-    id: `rust-standard-library@${rustVersion}`,
-    license: 'MIT OR Apache-2.0 and embedded third-party terms',
-    source: `https://github.com/rust-lang/rust/tree/${rustVersion}/library`,
-    notices: [std.id]
-  }
+  const { std, stdPackage } = standardLibrary(root, rustc)
   const packages = [
     ...new Map(
       [...native.packages, ...wasm.packages, stdPackage, ...(sidecars.packages ?? [])].map(item => [

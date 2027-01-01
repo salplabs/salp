@@ -14,7 +14,13 @@ import {
 
 import type { FeatureViewResolver } from '@salplabs/ide-runtime/browser/shell'
 import type { FeatureGroup } from '@salplabs/ide-runtime/protocol'
-import { buildFeatureGroups, type FeatureGroupView } from '~/shared/featureGroups'
+import {
+  buildFeatureGroups,
+  featuresAt,
+  indexFeatures,
+  type FeatureGroupView,
+  type FeaturesByPath
+} from '~/shared/featureGroups'
 import type { FeatureTabEditorChoice } from './featureTabMenuTypes'
 import type { IdeTab } from './ideTabs'
 
@@ -60,6 +66,9 @@ type FeatureTabProjectOptions = {
   refreshFiles?(): Promise<void>
   isDirty(path: string): boolean
 }
+
+/** The same list each time, so that a new revision reaches nobody before someone asks for features. */
+const NO_GROUPS: FeatureGroupView[] = []
 
 /** Lazy native async graph shared by all editor groups in one project activation. */
 export function useFeatureTabProject(options: FeatureTabProjectOptions) {
@@ -177,8 +186,15 @@ export function useFeatureTabProject(options: FeatureTabProjectOptions) {
     const readGroups = createMemo(() => {
       const owner = context()
       latest(reply)
-      return successful && matches(owner, successful.capture) ? successful.groups : []
+      return successful && matches(owner, successful.capture) ? successful.groups : NO_GROUPS
     })
+    // Built when someone asks, and once for each list: a lazy memo would forget it with each menu.
+    let index: { groups: readonly FeatureGroupView[]; byPath: FeaturesByPath } | undefined
+    const featuresByPath = () => {
+      const groups = readGroups()
+      if (index?.groups !== groups) index = { groups, byPath: indexFeatures(groups) }
+      return index.byPath
+    }
     const readLoading = createMemo(() => {
       const owner = latest(context),
         input = latest(requested)
@@ -249,6 +265,8 @@ export function useFeatureTabProject(options: FeatureTabProjectOptions) {
     return {
       ...options,
       groups: [() => (disposed ? [] : readGroups())] as const,
+      /** The features that a file belongs to, by its normalized path. */
+      featuresAt: (path: string) => (disposed ? [] : featuresAt(featuresByPath(), path)),
       loading: [() => !disposed && readLoading()] as const,
       error: () => (disposed ? null : readError()),
       snapshot: () => ({

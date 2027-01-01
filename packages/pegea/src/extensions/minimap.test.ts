@@ -1,4 +1,4 @@
-import { expect, it } from 'vite-plus/test'
+import { expect, it, vi } from 'vite-plus/test'
 import { LineLayout } from '../layout/lineLayout'
 import { json } from '../language/json'
 import { EditorDocument } from '../model/document'
@@ -44,6 +44,7 @@ it('bounds tokenization, storage and uploads by the window and the changed rows'
     })
   } as unknown as HTMLCanvasElement
   const map = minimap(view, canvas, [])
+  model.document.subscribe(map.update)
   let top = 200
   map.render(top, true)
   expect(reads).toBe(400)
@@ -88,6 +89,47 @@ it('bounds tokenization, storage and uploads by the window and the changed rows'
   check(0)
   insert(10, 'true\n')
   check(1)
-  map.stop()
+  // Most of the window is below the last line. A key there looks up only the row it is in.
+  top = model.text.lines - 5
+  map.render(top, false)
+  insert(model.text.lines - 1, 'x')
+  const lookups = vi.spyOn(layout, 'lineAt')
+  map.render(top, false)
+  expect(lookups).toHaveBeenCalledTimes(1)
+  check(0)
+  insert(model.text.lines - 1, 'true\n')
+  check(2)
+  model.undo()
+  check(2)
+  // Below a document that ends in the window, only its own rows are looked up, and those of lines
+  // that go away are cleared.
+  top = 0
+  const { length } = model.text
+  const from = model.text.lineStart(30)
+  model.edit({ changes: [{ from, to: length, insert: model.text.create('') }] })
+  lookups.mockClear()
+  map.render(top, true)
+  expect(lookups).toHaveBeenCalledTimes(31)
+  expect(painted.subarray(0, 30 * width).some(Boolean)).toBe(true)
+  model.edit({
+    changes: [{ from: model.text.lineStart(12), to: from, insert: model.text.create('') }]
+  })
+  map.render(top, false)
+  expect(painted.subarray(0, 12 * width).some(Boolean)).toBe(true)
+  expect(painted.subarray(12 * width).some(Boolean)).toBe(false)
+  check(0)
+  model.undo()
+  model.undo()
+  check(400)
+  // The next document of the view is drawn in full, and then follows its own edits.
+  const next = new EditorModel(new EditorDocument('1\n'.repeat(2000), model.language))
+  next.subscribe(update => layout.apply(update))
+  next.document.subscribe(map.update)
+  layout.open(next.text.lines)
+  Object.assign(view, { model: next })
+  top = 200
+  check(400)
+  next.edit({ changes: [{ from: 600, to: 600, insert: next.text.create('2') }] })
+  check(1)
   model.dispose()
 })

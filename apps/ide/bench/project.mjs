@@ -1,5 +1,8 @@
-/** A made-up add-on as large as a big real one. Runs in the page, so it can't use anything outside. */
-export async function createProject(name, count) {
+/**
+ * A made-up add-on as large as a big real one, with `more` files as `[path, content]`, binary ones as
+ * `[path, base64, true]`. Runs in the page, so it can't use anything outside.
+ */
+export async function createProject(name, count, more = []) {
   const root = await navigator.storage.getDirectory()
   const projects = await root.getDirectoryHandle('projects', { create: true })
   const project = await projects.getDirectoryHandle(name, { create: true })
@@ -94,16 +97,21 @@ export async function createProject(name, count) {
     const file = `thing_${String(index).padStart(4, '0')}`
     files.push([`${path}/${file}${ending}`, content(`bench:${file}`)])
   }
+  files.push(...more)
   let next = 0
   await Promise.all(
     Array.from({ length: 12 }, async () => {
       while (next < files.length) {
-        const [path, content] = files[next++]
+        const [path, content, isBinary] = files[next++]
         const slash = path.lastIndexOf('/')
         const parent = await folder(slash < 0 ? '' : path.slice(0, slash))
         const handle = await parent.getFileHandle(path.slice(slash + 1), { create: true })
         const writer = await handle.createWritable()
-        await writer.write(JSON.stringify(content, null, 2))
+        await writer.write(
+          isBinary
+            ? Uint8Array.from(atob(content), char => char.charCodeAt(0))
+            : JSON.stringify(content, null, 2)
+        )
         await writer.close()
       }
     })

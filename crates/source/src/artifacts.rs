@@ -1,18 +1,9 @@
-//! Parses shared by every database of one workspace root.
+//! What the engines of one workspace root tell each other.
 //!
 //! The build and language engines of one root run on separate database
-//! instances, but read the same text allocations (the workspace source owner
-//! hands both the same `Arc<str>`). The store maps a source allocation to
-//! the live parse of it, so whichever engine parses a revision first, the
-//! other reuses that document instead of parsing again. Entries are weak:
-//! the store keeps nothing alive; a parse lives as long as a memo or a
-//! module holds it. Keys are allocation addresses validated against the
-//! document's own source, so equal text in another allocation is a miss,
-//! never a wrong hit.
-//!
-//! The same in-process store carries development build outputs into analysis.
-//! Start tickets order competing producers. The editor checks the captured
-//! configuration and its overlay lane before adopting a result.
+//! instances. The in-process store carries development build outputs into
+//! analysis. Start tickets order competing producers. The editor checks the
+//! captured configuration and its overlay lane before adopting a result.
 //!
 //! Source changes take numbers from the same sequence. A build that took its
 //! ticket after a change has read it, so outputs miss the changes newer than
@@ -21,15 +12,10 @@
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, Weak};
-
-use salp_json::JsonDocument;
+use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
 pub struct ArtifactStore {
-    json: Mutex<BTreeMap<(usize, usize), Weak<JsonDocument>>>,
-    inserted: AtomicUsize,
-    hits: AtomicUsize,
     next_output_ticket: AtomicU64,
     expected: AtomicUsize,
     outputs: Mutex<OutputPublication>,
@@ -59,16 +45,53 @@ pub struct EffectiveOutput {
     pub path: String,
     /// The output as JSON text: its own source when it is an unwritten
     /// document, else written once from the edited value.
-    pub text: Arc<str>,
+    pub text: salp_revision::Revision,
     /// The authored text the output was built from, so a consumer can tell
     /// whether it is fresh for the text it holds.
-    pub authored: Option<Arc<str>>,
+    pub authored: Option<salp_revision::Revision>,
     /// Every other source it read (dependencies, its generator), with the
     /// text read: the output is stale once any of them changes or goes.
-    pub inputs: Vec<(String, Arc<str>)>,
+    pub inputs: Vec<(String, salp_revision::Revision)>,
     /// It read more than its recorded inputs (a directory listing, a
     /// project-global plugin): coarse provenance, stale after any edit.
     pub global: bool,
+}
+
+/// Every output of a build. Each keeps its place from one build to the next,
+/// and one a rebuild did not touch stays the same allocation.
+#[derive(Debug, Clone, Default)]
+pub struct OutputList(Vec<Option<Arc<EffectiveOutput>>>);
+
+impl OutputList {
+    /// Put `output` at `place`, or leave that empty.
+    pub fn set(&mut self, place: usize, output: Option<EffectiveOutput>) {
+        if self.0.len() <= place {
+            self.0.resize(place + 1, None);
+        }
+        self.0[place] = output.map(Arc::new);
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &EffectiveOutput> {
+        self.0.iter().flatten().map(|output| &**output)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.iter().next().is_none()
+    }
+
+    /// The outputs `keep` accepts, without copying them.
+    pub fn filtered(&self, keep: impl Fn(&EffectiveOutput) -> bool) -> Self {
+        let outputs = self.0.iter().flatten();
+        let kept = outputs.filter(|output| keep(output)).cloned();
+        Self(kept.map(Some).collect())
+    }
+}
+
+impl From<Vec<EffectiveOutput>> for OutputList {
+    fn from(outputs: Vec<EffectiveOutput>) -> Self {
+        let outputs = outputs.into_iter();
+        Self(outputs.map(|output| Some(Arc::new(output))).collect())
+    }
 }
 
 /// The configuration and editor lane that produced an output set.
@@ -88,7 +111,7 @@ pub enum OutputProvenance {
 pub struct EffectiveOutputs {
     pub generation: u64,
     pub provenance: Option<OutputProvenance>,
-    pub outputs: Vec<EffectiveOutput>,
+    pub outputs: OutputList,
 }
 
 /// When sources last changed, for changes reported by project path.
@@ -138,9 +161,7 @@ impl Drop for ExpectedOutputs {
 
 impl std::fmt::Debug for ArtifactStore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ArtifactStore")
-            .field("hits", &self.hits())
-            .finish_non_exhaustive()
+        f.debug_struct("ArtifactStore").finish_non_exhaustive()
     }
 }
 
@@ -152,34 +173,9 @@ impl PartialEq for ArtifactStore {
 }
 impl Eq for ArtifactStore {}
 
-fn key(source: &Arc<str>) -> (usize, usize) {
-    (Arc::as_ptr(source).cast::<u8>() as usize, source.len())
-}
-
 impl ArtifactStore {
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
-    }
-
-    /// The live parse of exactly this allocation.
-    pub fn json(&self, source: &Arc<str>) -> Option<Arc<JsonDocument>> {
-        let document = self.json.lock().ok()?.get(&key(source))?.upgrade()?;
-        if !Arc::ptr_eq(document.shared_source(), source) {
-            return None;
-        }
-        self.hits.fetch_add(1, Ordering::Relaxed);
-        Some(document)
-    }
-
-    pub fn insert_json(&self, document: &Arc<JsonDocument>) {
-        let Ok(mut json) = self.json.lock() else {
-            return;
-        };
-        json.insert(key(document.shared_source()), Arc::downgrade(document));
-        // Drop dead entries now and then, so the map tracks live parses.
-        if self.inserted.fetch_add(1, Ordering::Relaxed) % 256 == 255 {
-            json.retain(|_, document| document.strong_count() > 0);
-        }
     }
 
     /// Note changed sources, or with `everything` that any may have changed.
@@ -270,14 +266,8 @@ impl ArtifactStore {
         &self,
         ticket: u64,
         provenance: OutputProvenance,
-        outputs: Vec<EffectiveOutput>,
-        documents: &[Arc<JsonDocument>],
+        outputs: impl Into<OutputList>,
     ) {
-        // Parse entries are weak and keyed by their exact text allocation.
-        // Sharing them does not publish facts or take the output lock.
-        for document in documents {
-            self.insert_json(document);
-        }
         let Ok(mut current) = self.outputs.lock() else {
             return;
         };
@@ -338,7 +328,7 @@ impl ArtifactStore {
         current.latest = Arc::new(EffectiveOutputs {
             generation: current.latest.generation + 1,
             provenance: Some(provenance),
-            outputs,
+            outputs: outputs.into(),
         });
     }
 
@@ -349,20 +339,6 @@ impl ArtifactStore {
             .map(|outputs| Arc::clone(&outputs.latest))
             .unwrap_or_default()
     }
-
-    /// Parses served from another engine's work, for probes checking that a
-    /// root parses each text once.
-    #[doc(hidden)]
-    pub fn hits(&self) -> usize {
-        self.hits.load(Ordering::Relaxed)
-    }
-}
-
-/// The store a database shares with the other engines of its root.
-#[salsa::input(singleton)]
-pub struct SharedArtifacts {
-    #[returns(ref)]
-    pub store: Arc<ArtifactStore>,
 }
 
 #[cfg(test)]
@@ -378,8 +354,8 @@ mod tests {
             config: "first".into(),
             editor: None,
         };
-        store.publish_outputs(speculative, development(), Vec::new(), &[]);
-        store.publish_outputs(regular, development(), Vec::new(), &[]);
+        store.publish_outputs(speculative, development(), Vec::new());
+        store.publish_outputs(regular, development(), Vec::new());
         assert_eq!(store.outputs().generation, 1);
         let _failed_preparation = store.begin_outputs();
         assert_eq!(store.outputs().generation, 1);
@@ -390,9 +366,8 @@ mod tests {
             retire,
             OutputProvenance::RetiredConfig("first".into()),
             Vec::new(),
-            &[],
         );
-        store.publish_outputs(pending, development(), Vec::new(), &[]);
+        store.publish_outputs(pending, development(), Vec::new());
         assert_eq!(store.outputs().generation, 2);
         assert!(matches!(
             store.outputs().provenance,
@@ -418,7 +393,6 @@ mod tests {
                 editor: None,
             },
             Vec::new(),
-            &[],
         );
         assert_eq!(missed(), ["b"]);
 
@@ -447,7 +421,6 @@ mod tests {
                     editor: Some(editor.to_owned()),
                 },
                 Vec::new(),
-                &[],
             );
             Arc::downgrade(&store.outputs())
         };
@@ -474,7 +447,7 @@ mod tests {
                 config: "config".into(),
                 editor: editor.map(str::to_owned),
             };
-            store.publish_outputs(ticket, provenance, Vec::new(), &[]);
+            store.publish_outputs(ticket, provenance, Vec::new());
             ticket
         };
         let read = |editor| {
@@ -508,13 +481,11 @@ mod tests {
                 editor: None,
             },
             Vec::new(),
-            &[],
         );
         store.publish_outputs(
             store.begin_outputs(),
             OutputProvenance::RetiredConfig("old".into()),
             Vec::new(),
-            &[],
         );
         assert_eq!(store.outputs().generation, 1);
     }
@@ -530,7 +501,6 @@ mod tests {
                     editor: None,
                 },
                 Vec::new(),
-                &[],
             );
         };
         publish(store.begin_outputs(), "old");
@@ -540,7 +510,6 @@ mod tests {
             store.begin_outputs(),
             OutputProvenance::RetiredConfig("old".into()),
             Vec::new(),
-            &[],
         );
         let retirement = store.outputs();
         publish(replacement, "new");

@@ -25,7 +25,7 @@ use futures_util::lock::Mutex;
 use salp_fs::layout::{is_internal, DRAFTS_DIR};
 use salp_fs::{
     is_within, project_child, DirEntry, FsError, FsFuture, FsMetadata, PathKey, PathMapExt,
-    PathSubtreeExt, ProjectFs, WalkFile,
+    PathSubtreeExt, ProjectFs, Walk, WalkFile,
 };
 use serde::{Deserialize, Serialize};
 
@@ -213,13 +213,11 @@ impl StoredFile {
 struct StoredCheckpoint {
     id: String,
     // A replacement can have the same name and files but different folders.
-    #[serde(default)]
     revision: u64,
     // Empty directories live only for this open draft.
     #[serde(skip)]
     created_dirs: BTreeSet<PathKey>,
     files: Vec<StoredFile>,
-    #[serde(default)]
     removed_dirs: Vec<String>,
 }
 
@@ -234,9 +232,7 @@ struct Manifest {
     created_ms: u64,
     updated_ms: u64,
     files: Vec<StoredFile>,
-    #[serde(default)]
     removed_dirs: Vec<String>,
-    #[serde(default)]
     checkpoints: Vec<StoredCheckpoint>,
 }
 
@@ -1554,6 +1550,9 @@ impl ProjectFs for DraftFs {
 
     fn read_with_metadata<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, (Vec<u8>, FsMetadata)> {
         Box::pin(async move {
+            if describes_project(path) {
+                return Err(missing(path));
+            }
             if is_internal(path.as_str()) {
                 return self.base.read_with_metadata(path).await;
             }
@@ -2016,13 +2015,14 @@ impl ProjectFs for DraftFs {
         &'a self,
         root: &'a Utf8Path,
         ignored: &'a [&'a str],
-    ) -> FsFuture<'a, Vec<WalkFile>> {
+    ) -> FsFuture<'a, Walk> {
         Box::pin(async move {
             if is_internal(root.as_str()) {
                 return self.base.walk_files_with_identity(root, ignored).await;
             }
             self.ready().await?;
-            let mut files = self.base.walk_files_with_identity(root, ignored).await?;
+            let walk = self.base.walk_files_with_identity(root, ignored).await?;
+            let mut files = walk.files;
             let fresh = self.overlay_walk(root, ignored, &mut files, |file| &file.path);
             if !fresh.is_empty() {
                 // A draft's new files can live under a link to generated output.
@@ -2043,7 +2043,12 @@ impl ProjectFs for DraftFs {
                 }
                 files.sort_by(|a, b| a.path.cmp(&b.path));
             }
-            Ok(files)
+            // The draft's own files don't change the times of the project's folders.
+            Ok(Walk {
+                files,
+                folders: None,
+                links: walk.links,
+            })
         })
     }
 }

@@ -328,7 +328,6 @@ pub struct ExportedItem {
     /// One archive, or one per pack for `mcpack`.
     pub archives: Vec<ExportedArchive>,
     /// What went into the archives.
-    #[serde(default)]
     pub report: ExportReport,
     pub format: ExportFormat,
     /// The label the packs carry, such as `dev`, which archive names include.
@@ -342,7 +341,6 @@ pub struct ExportedItem {
     pub version: Option<[u32; 3]>,
     /// The packs keep their manifests' version, and differ from the last export
     /// that had it. Minecraft doesn't update an installed pack to them.
-    #[serde(default)]
     pub version_reused: bool,
     /// Unset when the packs keep the UUIDs and versions of their manifests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -612,14 +610,11 @@ pub struct LiveReloadStatus {
     pub minecraft: u32,
     /// Minecraft was asked to load its packs again and is still in its world.
     /// Paused in the background, it does that once its window is in front.
-    #[serde(default)]
     pub reload_waits: bool,
     /// Builds changed what only opening the world again loads, and wait for the
     /// user to agree.
-    #[serde(default)]
     pub needs_reload: bool,
     /// Salp can take Minecraft out of its world.
-    #[serde(default)]
     pub can_leave: bool,
 }
 

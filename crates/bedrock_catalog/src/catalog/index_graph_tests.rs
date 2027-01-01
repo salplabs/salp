@@ -36,7 +36,7 @@ impl Legacy<'_> {
             definition_id,
             instance,
             "",
-            &mut HashSet::new(),
+            &mut HashSet::default(),
             &mut budget,
             &mut output,
         );
@@ -404,6 +404,84 @@ fn compiled_index_walk_matches_the_original_walker_on_override_schemas() {
 }
 
 #[test]
+fn properties_with_equal_name_hashes_keep_their_own_children() {
+    // Equal lengths and last eight bytes, which is all the hash reads.
+    let same = ["on:first_targets", "on:other_targets", "my:third_targets"];
+    let unknown = "no:known_targets";
+    let hash = index_graph::name_hash(unknown);
+    assert!(same.iter().all(|name| index_graph::name_hash(name) == hash));
+    let index = |key: &str| json!({"x-salp-index": {"key": key}});
+    let mut properties = serde_json::Map::new();
+    for (at, name) in same.iter().enumerate() {
+        properties.insert((*name).into(), index(&format!("same{at}")));
+    }
+    // Neighbors on both sides of the group, short and empty names included.
+    for at in 0..200 {
+        properties.insert(format!("demo:name_{at}"), index(&format!("n{at}")));
+    }
+    for name in ["", "a", "b", "ab", "ba", "é"] {
+        properties.insert(name.into(), index("short"));
+    }
+    // Known but not indexed, so it must not count as additional.
+    properties.insert("is:plain_targets".into(), json!({}));
+    let mut document: serde_json::Map<_, _> = properties
+        .keys()
+        .map(|name| (name.clone(), format!("value of {name}").into()))
+        .collect();
+    document.insert(unknown.into(), "additional".into());
+    document.insert("demo:name_200".into(), "additional".into());
+    for additional in [json!({}), index("extra")] {
+        let mut catalog = BedrockCatalog::bundled().unwrap();
+        catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
+            "bedrock/schema/entity/main.json".into(),
+            json!({"properties": properties, "additionalProperties": additional}),
+        )]));
+        // Whatever order the document has them in.
+        let mut members: Vec<_> = document.iter().collect();
+        for _ in 0..2 {
+            members.reverse();
+            let text: Vec<_> = members
+                .iter()
+                .map(|(name, value)| format!("{}:{value}", json!(name)))
+                .collect();
+            let parsed = salp_json::JsonDocument::parse(format!("{{{}}}", text.join(",")));
+            let expected = Legacy::values(&catalog, "entity", &document.clone().into());
+            let extra = if additional == json!({}) { 0 } else { 2 };
+            assert_eq!(expected.len(), 209 + extra);
+            assert_eq!(
+                catalog.schema_index_values("entity", parsed.root().unwrap()),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
+fn pruning_unreachable_properties_preserves_patterns_and_additional_exclusions() {
+    for additional in [json!({}), json!({"x-salp-index": {"key": "other"}})] {
+        let mut catalog = BedrockCatalog::bundled().unwrap();
+        catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
+            "bedrock/schema/entity/main.json".into(),
+            json!({
+                "properties": {
+                    "a": {}, "b": {"x-salp-index": {"key": "first"}},
+                    "c": {}, "d": {"x-salp-index": {"key": "last"}}
+                },
+                "patternProperties": {"^c": {"x-salp-index": {"key": "pattern"}}},
+                "additionalProperties": additional
+            }),
+        )]));
+        let document = json!({"a":"ignored", "b":"B","c":"C","d":"D","e":"extra"});
+        let expected = Legacy::values(&catalog, "entity", &document);
+        let parsed = salp_json::JsonDocument::parse(document.to_string());
+        assert_eq!(
+            catalog.schema_index_values("entity", parsed.root().unwrap()),
+            expected
+        );
+    }
+}
+
+#[test]
 fn single_indexed_property_uses_the_visible_value_and_escapes_its_path() {
     let mut catalog = BedrockCatalog::bundled().unwrap();
     catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
@@ -495,4 +573,58 @@ fn reachability_matches_the_original_search_on_bundled_schemas() {
         reaching += usize::from(reaches);
     }
     assert!(reaching > 0);
+}
+
+/// Reads all a damaged table names, which must not panic.
+#[test]
+fn damaged_index_graphs_fail_to_load_or_stay_in_bounds() {
+    let mut catalog = BedrockCatalog::bundled().unwrap();
+    catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
+        "bedrock/schema/entity/main.json".into(),
+        json!({
+            "x-salp-index": {"key": "root"},
+            "definitions": {"tree": {"properties": {
+                "name": {"x-salp-index": {"key": "name"}},
+                "of": {"items": {"$ref": "#/definitions/tree"}}
+            }}},
+            "properties": {
+                "tree": {"$ref": "#/definitions/tree"},
+                "pair": {"items": [{}, {"x-salp-index": {"key": "second"}}]},
+                "keys": {"propertyNames": {"x-salp-index": {"key": "key"}}}
+            },
+            "patternProperties": {"^t": {"x-salp-index": {"key": "pattern"}}},
+            "additionalProperties": {"anyOf": [{"x-salp-index": {"key": "extra"}}]},
+            "if": {"properties": {"other": {"const": "g"}}},
+            "then": {"properties": {"other": {"x-salp-index": {"key": "then"}}}}
+        }),
+    )]));
+    let table = index_graph::compile(
+        &catalog,
+        [("entity", "bedrock/schema/entity/main.json")].into_iter(),
+    );
+    let table = table.unwrap();
+    let document = json!({
+        "tree": {"name": "a", "of": [{"name": "b"}]}, "pair": ["c", "d"],
+        "keys": {"e": 1}, "tag": "f", "other": "g"
+    });
+    let document = salp_json::JsonDocument::parse(document.to_string());
+    let values = |table: &IndexGraphs| table.values("entity", document.root().unwrap());
+    let whole = values(&IndexGraphs::decode(&table).unwrap());
+    let keys: BTreeSet<_> = whole.iter().map(|value| &*value.cache_key).collect();
+    assert_eq!(keys.len(), 6, "{keys:?}");
+    for end in 0..table.len() {
+        assert!(IndexGraphs::decode(&table[..end]).is_err(), "{end}");
+    }
+    let mut rejected = 0;
+    for at in 0..table.len() {
+        for flip in [1, 2, 0x80, 0xff] {
+            let mut damaged = table.clone();
+            damaged[at] ^= flip;
+            match IndexGraphs::decode(&damaged) {
+                Ok(table) => drop(values(&table)),
+                Err(_) => rejected += 1,
+            }
+        }
+    }
+    assert!(rejected > table.len(), "{rejected} of {}", 4 * table.len());
 }

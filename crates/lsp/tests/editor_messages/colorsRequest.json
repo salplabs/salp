@@ -1,0 +1,67 @@
+[
+  {
+    "name": "a viewport",
+    "id": 257,
+    "range": [
+      10,
+      0,
+      60,
+      5
+    ],
+    "uri": {
+      "text": "file:///p/BP/entities/pig.json"
+    },
+    "bytes": [
+      {
+        "hex": "ff02010100000a000000000000003c000000050000001e000000"
+      },
+      {
+        "text": "file:///p/BP/entities/pig.json"
+      }
+    ]
+  },
+  {
+    "name": "an empty file and an address that is not ASCII",
+    "id": 4294967295,
+    "range": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "uri": {
+      "text": "file:///p/BP/雪😀.json"
+    },
+    "bytes": [
+      {
+        "hex": "ff02ffffffff0000000000000000000000000000000019000000"
+      },
+      {
+        "text": "file:///p/BP/雪😀.json"
+      }
+    ]
+  },
+  {
+    "name": "a very long address",
+    "id": 1,
+    "range": [
+      0,
+      0,
+      70000,
+      0
+    ],
+    "uri": {
+      "text": "file:/p/雪",
+      "times": 5000
+    },
+    "bytes": [
+      {
+        "hex": "ff020100000000000000000000007011010000000000d8d60000"
+      },
+      {
+        "text": "file:/p/雪",
+        "times": 5000
+      }
+    ]
+  }
+]

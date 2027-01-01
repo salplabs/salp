@@ -15,7 +15,7 @@ function setup() {
   workspaces.push(workspace)
   const first = workspace.open({ path: 'BP/entities/cow.json', content: '{}', preview: false }).tab
   const open = (path: string) => workspace.open({ path, content: '{}', preview: false }).tab.id
-  return { workspace, first, open, slots: workspace.featureTabs }
+  return { workspace, first, open, slots: workspace.tabGroups }
 }
 
 describe('feature tab slots', () => {
@@ -291,12 +291,23 @@ describe('feature tab slots', () => {
         { id: 'right', tabIds: ['foreign'], activeTabId: 'foreign' }
       ],
       [first, child, foreign],
-      'left'
+      'left',
+      [
+        {
+          id: 'slot',
+          paneId: 'left',
+          label: 'Cow',
+          featureKey: 'cow',
+          tabIds: ['first', 'child', 'foreign'],
+          recentTabIds: [],
+          expanded: false
+        }
+      ]
     )
-    expect(store.featureTabs.visibleTabs('left').map(tab => tab.id)).toEqual(['child'])
+    expect(store.tabGroups.visibleTabs('left').map(tab => tab.id)).toEqual(['child'])
     expect(store.getTab('first')?.featureSlot?.selected).toBe(false)
     expect(store.getTab('foreign')?.featureSlot).toBeUndefined()
-    expect(store.featureTabs.visibleTabs('right').map(tab => tab.id)).toEqual(['foreign'])
+    expect(store.tabGroups.visibleTabs('right').map(tab => tab.id)).toEqual(['foreign'])
   })
 
   it('accepts only bounded serializable slot records from recovery', () => {

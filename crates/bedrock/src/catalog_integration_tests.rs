@@ -669,7 +669,8 @@ fn block_state_domains_are_cached_scoped_and_typed() {
         BedrockProjectFile {
             path: "BP/blocks/legacy.json".into(),
             source: json!({"minecraft:block":{"description":{
-                "identifier":"demo:legacy", "properties":{"demo:old":[0,1]}
+                "identifier":"demo:legacy", "states":{"demo:both":[true]},
+                "properties":{"demo:old":[0,1], "demo:both":[false]}
             }}}).to_string().into(),
         },
         BedrockProjectFile {
@@ -685,10 +686,9 @@ fn block_state_domains_are_cached_scoped_and_typed() {
     assert_eq!(states["demo:level"], vec![json!(1), json!(2), json!(3)]);
     assert_eq!(states["demo:facing"], vec![json!("north"), json!("east")]);
     assert!(!states.contains_key("demo:old"));
-    assert_eq!(
-        catalog.block_state_values("demo:legacy", &index.schema_context())["demo:old"],
-        vec![json!(0), json!(1)]
-    );
+    let legacy = catalog.block_state_values("demo:legacy", &index.schema_context());
+    assert_eq!(legacy["demo:old"], vec![json!(0), json!(1)]);
+    assert_eq!(legacy["demo:both"], vec![json!(true)]);
     assert!(catalog
         .block_state_values("demo:empty", &index.schema_context())
         .is_empty());
@@ -786,7 +786,7 @@ fn retained_catalog_projections_do_not_follow_replaced_index_owners() {
             Some(&old_validation),
         )
         .unwrap();
-    owner.rebuild_from_files(
+    owner = ProjectIndexSession::from_files(
         settings("new"),
         vec![
             file(
@@ -799,11 +799,11 @@ fn retained_catalog_projections_do_not_follow_replaced_index_owners() {
             ),
             file("new/resources/textures/new.png", ""),
         ],
+        PackRoots {
+            resource_pack: Some("new/resources".into()),
+            ..Default::default()
+        },
     );
-    owner.set_pack_roots(PackRoots {
-        resource_pack: Some("new/resources".into()),
-        ..Default::default()
-    });
     let new = owner.schema_context();
     let new_validation = catalog.validation_context(Arc::clone(&new));
     let retained_values = retained_textures
@@ -965,11 +965,10 @@ fn reference_completions_include_feature_label_and_defining_path() {
     assert_eq!(
         index
             .lightning
-            .project_value_paths("entity", "identifier")
-            .get("demo:cow")
-            .cloned()
-            .unwrap_or_default(),
-        vec!["BP/entities/cow.json".to_owned()]
+            .names("entity", "identifier")
+            .paths("demo:cow")
+            .collect::<Vec<_>>(),
+        ["BP/entities/cow.json"]
     );
     assert_eq!(
         catalog.reference_source_label("entity", "BP/entities/cow.json"),
@@ -1014,14 +1013,10 @@ fn family_reference_completions_use_membership_counts() {
     assert_eq!(
         index
             .lightning
-            .project_value_paths("entity", "family")
-            .get("mob")
-            .cloned()
-            .unwrap_or_default(),
-        vec![
-            "BP/entities/cow.json".to_owned(),
-            "BP/entities/pig.json".to_owned()
-        ]
+            .names("entity", "family")
+            .paths("mob")
+            .collect::<Vec<_>>(),
+        ["BP/entities/cow.json", "BP/entities/pig.json"]
     );
 }
 
@@ -1834,7 +1829,8 @@ fn a_value_offers_the_names_that_fit_its_place() {
         let found = schema.value_metadata(&path, Some(&instance)).unwrap();
         let mut values: Vec<_> = found
             .into_iter()
-            .flat_map(|property| property.values)
+            .flat_map(|property| property.value_options)
+            .filter_map(|option| option.value.as_str().map(str::to_owned))
             .collect();
         values.sort();
         values.dedup();

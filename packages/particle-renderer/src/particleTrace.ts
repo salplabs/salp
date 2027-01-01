@@ -1,3 +1,4 @@
+import type { ParticleArena, ParticleState } from './arena'
 import type { ParticleEffectInstance } from './emitter'
 import { ParticleRuntime } from './runtime'
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from './units'
@@ -5,7 +6,6 @@ import type {
   ParticleDocument,
   ParticleEffectEvent,
   ParticleEffectInstanceOptions,
-  ParticleInspection,
   ParticleRuntimeOptions
 } from './types'
 
@@ -42,6 +42,9 @@ export type ParticleEffectTrace = {
   firings: ParticleFiring[]
 }
 
+/** `paths` are those of the followed particles, by id. */
+type FollowedTrace = ParticleEffectTrace & { paths: ParticlePath[] }
+
 export type ParticlePathPoint = {
   age: number
   /** World position in model units. */
@@ -64,6 +67,8 @@ export type ParticleTraceInput = {
   duration: number
   /** A `particle` event starts an effect as one particle; the velocity is its own. */
   emitOne?: ParticleEffectInstanceOptions['emitOne']
+  /** Which particles to keep the path of, by id. None by default. */
+  follows?(id: number): boolean
   /** Asked between slices of work. A trace that nobody waits for any more stops where it is. */
   isCurrent?(): boolean
 }
@@ -75,7 +80,7 @@ const SLICE_MS = 3
 async function run(
   input: ParticleTraceInput,
   visit: (effect: ParticleEffectInstance, elapsed: number) => boolean | void,
-  removed: (particle: ParticleInspection, elapsed: number) => void,
+  removed: (particle: ParticleState, elapsed: number, arena: ParticleArena) => void,
   onEffectEvent?: (event: ParticleEffectEvent) => void
 ) {
   const runtime = new ParticleRuntime({
@@ -95,7 +100,9 @@ async function run(
     const steps = Math.round(input.duration / step)
     if (visit(effect, 0) === false) return step
     let index = 1
-    effect.onParticleRemoved = particle => removed(particle, index * step)
+    // What the arena releases is its own state, which `ParticleInspection` only narrows.
+    effect.onParticleRemoved = particle =>
+      removed(particle as ParticleState, index * step, effect.arena)
     let sliceStart = performance.now()
     for (; index <= steps; index++) {
       if (performance.now() - sliceStart > SLICE_MS) {
@@ -116,34 +123,66 @@ async function run(
  * How many particles are alive over time, and when each one lives. The run is
  * seeded like the stage, so the ids match the particles shown there.
  */
-export async function traceParticleEffect(input: ParticleTraceInput): Promise<ParticleEffectTrace> {
+export function traceParticleEffect(input: ParticleTraceInput): Promise<FollowedTrace> {
+  return trace(input)
+}
+
+/** Follow one particle from birth to death. Null when it is never born within `duration`. */
+export async function traceParticlePath(
+  input: ParticleTraceInput,
+  id: number
+): Promise<ParticlePath | null> {
+  const { paths } = await trace({ ...input, follows: other => other === id }, id)
+  return paths[id] ?? null
+}
+
+/** `last` ends the trace with the death of that particle. */
+async function trace(input: ParticleTraceInput, last?: number): Promise<FollowedTrace> {
   const alive: number[] = []
   const lives: ParticleLife[] = []
+  const paths: ParticlePath[] = []
   const firings: ParticleFiring[] = []
   let peak = 0
   const min: Point = [Infinity, Infinity, Infinity]
   const max: Point = [-Infinity, -Infinity, -Infinity]
-  const record = (particle: ParticleInspection, diedAt: number | null) => {
-    const { id, bornAt, lifetime, worldPosition: at, size } = particle
-    const life = (lives[id] ??= { id, bornAt, lifetime, diedAt })
-    life.diedAt = diedAt
-    const reach = Math.max(size.x, size.y)
-    if (at.x - reach < min[0]) min[0] = at.x - reach
-    if (at.y - reach < min[1]) min[1] = at.y - reach
-    if (at.z - reach < min[2]) min[2] = at.z - reach
-    if (at.x + reach > max[0]) max[0] = at.x + reach
-    if (at.y + reach > max[1]) max[1] = at.y + reach
-    if (at.z + reach > max[2]) max[2] = at.z + reach
+  // This runs for every particle of every step, so it reads the columns of the arena instead of
+  // the views a particle has on them.
+  const record = ({ id, slot, bornAt }: ParticleState, columns: ParticleArena['columns']) => {
+    if (!lives[id]) {
+      const life = { id, bornAt, diedAt: null, lifetime: columns.lifetime[slot]! }
+      lives[id] = life
+      if (input.follows?.(id)) paths[id] = { ...life, points: [] }
+    }
+    const { worldPosition: at, size } = columns
+    const reach = Math.max(size[slot * 2]!, size[slot * 2 + 1]!)
+    for (let axis = 0; axis < 3; axis++) {
+      const center = at[slot * 3 + axis]!
+      if (center - reach < min[axis]!) min[axis] = center - reach
+      if (center + reach > max[axis]!) max[axis] = center + reach
+    }
   }
   const step = await run(
     input,
     effect => {
-      const particles = effect.arena.activeParticles
-      alive.push(particles.length)
-      peak = Math.max(peak, particles.length)
-      for (const particle of particles) record(particle, null)
+      const { activeParticles, columns } = effect.arena
+      alive.push(activeParticles.length)
+      peak = Math.max(peak, activeParticles.length)
+      for (const particle of activeParticles) {
+        record(particle, columns)
+        paths[particle.id]?.points.push(pathPoint(columns, particle.slot))
+      }
+      if (last !== undefined && lives[last] && lives[last].diedAt !== null) return false
     },
-    record,
+    (particle, elapsed, { columns }) => {
+      const { id, slot } = particle
+      record(particle, columns)
+      lives[id]!.diedAt = elapsed
+      const path = paths[id]
+      if (!path) return
+      path.diedAt = elapsed
+      // Born and gone within one step.
+      if (!path.points.length) path.points.push(pathPoint(columns, slot))
+    },
     event => {
       const { effect, type, position, velocity, seed, preEffectExpression } = event
       firings.push({
@@ -153,44 +192,24 @@ export async function traceParticleEffect(input: ParticleTraceInput): Promise<Pa
       })
     }
   )
-  return { step, alive, peak, bounds: lives.length ? { min, max } : null, lives, firings }
+  return { step, alive, peak, bounds: lives.length ? { min, max } : null, lives, firings, paths }
 }
 
-/** Follow one particle from birth to death. Null when it is never born within `duration`. */
-export async function traceParticlePath(
-  input: ParticleTraceInput,
-  id: number
-): Promise<ParticlePath | null> {
-  let path: ParticlePath | null = null
-  const record = (particle: ParticleInspection) => {
-    path ??= {
-      id,
-      bornAt: particle.bornAt,
-      diedAt: null,
-      lifetime: particle.lifetime,
-      points: []
-    }
-    const { worldPosition: at, worldVelocity: velocity, size, color } = particle
-    path.points.push({
-      age: particle.age,
-      position: [at.x, at.y, at.z],
-      size: [size.x / BEDROCK_MODEL_UNITS_PER_BLOCK, size.y / BEDROCK_MODEL_UNITS_PER_BLOCK],
-      color: [color.x, color.y, color.z, color.w],
-      speed: Math.hypot(velocity.x, velocity.y, velocity.z) / BEDROCK_MODEL_UNITS_PER_BLOCK
-    })
+function pathPoint(columns: ParticleArena['columns'], slot: number): ParticlePathPoint {
+  const { age, worldPosition: at, worldVelocity: velocity, size, color } = columns
+  const two = slot * 2
+  const three = slot * 3
+  const four = slot * 4
+  return {
+    age: age[slot]!,
+    position: [at[three]!, at[three + 1]!, at[three + 2]!],
+    size: [
+      size[two]! / BEDROCK_MODEL_UNITS_PER_BLOCK,
+      size[two + 1]! / BEDROCK_MODEL_UNITS_PER_BLOCK
+    ],
+    color: [color[four]!, color[four + 1]!, color[four + 2]!, color[four + 3]!],
+    speed:
+      Math.hypot(velocity[three]!, velocity[three + 1]!, velocity[three + 2]!) /
+      BEDROCK_MODEL_UNITS_PER_BLOCK
   }
-  await run(
-    input,
-    effect => {
-      const particle = effect.inspectParticle(id)
-      if (particle) record(particle)
-      else if (path) return false
-    },
-    (particle, elapsed) => {
-      if (particle.id !== id) return
-      if (!path) record(particle)
-      path!.diedAt = elapsed
-    }
-  )
-  return path
 }

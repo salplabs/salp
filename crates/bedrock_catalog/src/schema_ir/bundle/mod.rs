@@ -4,8 +4,9 @@
 //! Chunk 0 holds every node that documents of more than one chunk share.
 //! Chunk 1 holds the documents no file definition reaches through `$ref`
 //! (shared fragments that projections and `resolve_schema` name directly).
+//! The next ones hold the shared documents that only list vanilla's names.
 //! Every other chunk is one file definition's schema entry: the documents
-//! only that definition reaches, linking to chunk 0 for the rest. A
+//! only that definition reaches. All link to chunk 0 for the rest. A
 //! document's key maps to its chunk and root in the index.
 
 use super::{index, link, Bytes, Chunk, SchemaArc, Tag, Word};
@@ -18,6 +19,10 @@ const INDEX_MAGIC: &[u8; 4] = b"SIX2";
 pub(crate) const COMMON: &str = "common";
 #[cfg(any(test, feature = "compile"))]
 pub(crate) const STANDALONE: &str = "standalone";
+
+/// Where the documents are that list the names vanilla has. The large ones
+/// only load for a request that reads the names.
+pub(crate) const VANILLA_NAMES: &str = "bedrock/schema/general/vanilla/";
 
 /// The bundle path of chunk `name`, under `compiled/`.
 pub(crate) fn chunk_path(name: &str) -> String {
@@ -33,8 +38,8 @@ struct Document {
     validation: Word,
 }
 
-/// A chunk, decoded and validated once.
-type Loaded = OnceLock<Result<Arc<Chunk>, String>>;
+/// A chunk, once it is decoded and validated.
+type Loaded = OnceLock<Arc<Chunk>>;
 
 /// Chunk names and the documents, by key.
 type Index = (Box<[Box<str>]>, Box<[Document]>);
@@ -49,12 +54,25 @@ pub(crate) struct SchemaBundle {
     documents: Box<[Document]>,
     /// Each chunk's bytes, fetched when the chunk first loads: reading them
     /// decompresses their bundle section.
-    sources: Box<[OnceLock<Result<Bytes, String>>]>,
+    sources: Box<[OnceLock<Bytes>]>,
     fetch: Box<Fetch>,
     chunks: Box<[Loaded]>,
     /// The process's own bundle, kept until the process ends: only its
     /// chunks may back nodes shared across validators.
     process: bool,
+}
+
+/// The value of `slot`, which `load` makes. A failure is not kept, so the next
+/// call tries again.
+fn load_once<T: Clone>(
+    slot: &OnceLock<T>,
+    load: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    if let Some(value) = slot.get() {
+        return Ok(value.clone());
+    }
+    let value = load()?;
+    Ok(slot.get_or_init(|| value).clone())
 }
 
 impl std::fmt::Debug for SchemaBundle {
@@ -89,9 +107,9 @@ impl SchemaBundle {
 
     /// Chunk `at`'s bytes, fetched once.
     fn source(&self, at: usize) -> Result<Bytes, String> {
-        self.sources[at]
-            .get_or_init(|| (self.fetch)(&chunk_path(&self.names[at])))
-            .clone()
+        load_once(&self.sources[at], || {
+            (self.fetch)(&chunk_path(&self.names[at]))
+        })
     }
 
     /// This bundle as the process's own, which is never dropped.
@@ -100,8 +118,22 @@ impl SchemaBundle {
         self
     }
 
+    /// Chunk `at`, if a document loaded it.
+    #[cfg(any(test, feature = "compile"))]
+    #[inline]
+    pub(crate) fn bundled(&self, at: usize) -> Option<&Chunk> {
+        self.chunks[at].get().map(|chunk| &**chunk)
+    }
+
+    #[cfg(any(test, feature = "compile"))]
+    #[inline]
+    pub(crate) fn name(&self, at: usize) -> &str {
+        &self.names[at]
+    }
+
     /// Every document key, sorted.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "compile"))]
+    #[inline]
     pub(crate) fn keys(&self) -> impl Iterator<Item = &str> + '_ {
         self.documents.iter().map(|document| &*document.key)
     }
@@ -112,10 +144,19 @@ impl SchemaBundle {
     }
 
     fn find(&self, key: &str) -> Option<&Document> {
+        self.position(key).map(|position| &self.documents[position])
+    }
+
+    /// The number of document `key`, which chunks' menus name it by.
+    pub(crate) fn position(&self, key: &str) -> Option<usize> {
         self.documents
             .binary_search_by(|document| (*document.key).cmp(key))
             .ok()
-            .map(|position| &self.documents[position])
+    }
+
+    /// The key of the document [`Self::position`] numbers so.
+    pub(crate) fn key_at(&self, position: u32) -> &str {
+        &self.documents[position as usize].key
     }
 
     /// Document `key` as authored: dynamic objects unprojected.
@@ -166,23 +207,25 @@ impl SchemaBundle {
     /// bundle compiler) decoded in full, so loading checks only what keeps
     /// reads memory-safe.
     fn chunk(&self, at: usize) -> Result<Arc<Chunk>, String> {
-        self.chunks[at]
-            .get_or_init(|| {
-                let links = if at == 0 {
-                    Vec::new()
-                } else {
-                    vec![self.chunk(0)?]
-                };
-                Chunk::load(self.source(at)?, links)
-                    .map(|mut chunk| {
-                        if self.process {
-                            chunk.mark_bundled();
-                        }
-                        Arc::new(chunk)
-                    })
-                    .map_err(|error| format!("{}: {error}", chunk_path(&self.names[at])))
-            })
-            .clone()
+        load_once(&self.chunks[at], || {
+            let links = if at == 0 {
+                Vec::new()
+            } else {
+                vec![self.chunk(0)?]
+            };
+            let mut chunk = Chunk::load(self.source(at)?, links)
+                .map_err(|error| format!("{}: {error}", chunk_path(&self.names[at])))?;
+            if self.process {
+                chunk.mark_bundled(at as u32);
+            }
+            Ok(Arc::new(chunk))
+        })
+    }
+
+    /// The chunk of this bundle that `chunk` is.
+    pub(crate) fn same_chunk(&self, chunk: &Chunk) -> Option<&Chunk> {
+        let found = &**self.chunks[chunk.bundle_place()? as usize].get()?;
+        std::ptr::eq(found, chunk).then_some(found)
     }
 
     /// Decode every chunk in full and check every document root: what
@@ -198,6 +241,11 @@ impl SchemaBundle {
         let mut chunks = vec![Arc::clone(&common)];
         for at in 1..self.names.len() {
             chunks.push(Arc::new(decode(at, vec![Arc::clone(&common)])?));
+        }
+        for (chunk, name) in chunks.iter().zip(&self.names) {
+            chunk
+                .check_menus(self.documents.len())
+                .map_err(|error| format!("{}: {error}", chunk_path(name)))?;
         }
         for document in self.documents.iter() {
             let chunk = chunks
@@ -298,7 +346,7 @@ impl<'b> Reader<'b> {
 
 impl Chunk {
     /// Whether `root` names a node of this chunk or its links.
-    fn check_root(&self, root: Word) -> Result<(), String> {
+    pub(crate) fn check_root(&self, root: Word) -> Result<(), String> {
         let tag = Tag::of(root).ok_or("unknown root tag")?;
         match tag {
             // Inline roots have the same constraints as inline children.

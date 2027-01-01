@@ -58,6 +58,8 @@ export const MODEL_PANEL_DESCRIPTORS: readonly EditorPanelDescriptor[] = [
     collapsible: true,
     // Empty until something is picked; Parts opens it on selection.
     defaultOpen: false,
+    // It also points the brush at the texture of the picked face.
+    worksClosed: true,
     // Once closed, a toggle on the studio's edge brings it back; the tab bar stays clear.
     location: 'activity-rail',
     action: false,

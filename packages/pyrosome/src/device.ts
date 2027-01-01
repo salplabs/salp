@@ -1,6 +1,7 @@
 import type { Pixels } from './material'
 import type { EntityImage, PixelRect } from './entity'
 import { connectGpu } from '@salplabs/gpu'
+import { kept } from './pipeline'
 
 // Catena, Pegea and Pyrosome share the adapter and device. Fan out loss once
 // per device so disposed previews don't stay attached to its pending promise.
@@ -28,17 +29,14 @@ function observe(device: GPUDevice) {
 export function perDevice<T, V>(
   compile: (device: GPUDevice, format: GPUTextureFormat, variant: V) => Promise<T>
 ) {
-  const devices = new WeakMap<GPUDevice, Map<V, Promise<T>>>()
+  const programs = kept<Promise<T>, V>()
   return async (variant: V) => {
     const connection = await connectGpu()
     if (!connection) return null
     const { device, format } = connection
     observe(device)
-    let programs = devices.get(device)
-    if (!programs) devices.set(device, (programs = new Map()))
-    let pending = programs.get(variant)
-    if (!pending) programs.set(variant, (pending = compile(device, format, variant)))
-    return { device, format, programs: await pending }
+    const compiled = await programs(device, variant, () => compile(device, format, variant))
+    return { device, format, programs: compiled }
   }
 }
 

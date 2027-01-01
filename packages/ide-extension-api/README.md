@@ -22,9 +22,9 @@ unavailable/corrupt browser storage falls back without blocking startup.
 
 `createUiExtensionHost` is the host-side composition seam. `bind` installs the
 current canonical sidebar port; the Solid workbench adapter forwards those
-ports and observes contribution revisions. New optional host services are guarded
-so a retained development session from before the API can continue after HMR.
-A full reload activates new bundled definitions.
+ports and observes contribution revisions. When bound, the file service
+supplies icons and text edits and the resource service supports bulk imports,
+pack status and the install prompt.
 
 See `@salplabs/example-ui-extension` for a complete, separate example importing
 only this package, Solid and the public UI library. Its Notes sidebar and window

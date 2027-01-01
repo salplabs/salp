@@ -78,12 +78,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "\n/** Image formats Bedrock reads for a texture, in resolution order (`salp_editor_types::IMAGE_EXTENSIONS`). */\nexport const IMAGE_EXTENSIONS = {} as const\n",
         serde_json::to_string(&IMAGE_EXTENSIONS)?
     ));
+    source.push_str(
+        "\n// Layout of the binary editor messages, as `salp_protocol::editor_wire` describes it.\n",
+    );
+    for (name, value) in editor_wire::EDITOR_WIRE {
+        source.push_str(&format!("export const {name} = {value} as const\n"));
+    }
     source.push_str(&storage_areas()?);
     source.push_str(&service_routes());
     let source = format!("{}\n", source.trim_end());
     if std::env::args().any(|arg| arg == "--check") {
         if std::fs::read_to_string(&output)? != source {
-            return Err("generated protocol declarations are stale; run export_protocol".into());
+            return Err("packages/protocol/src/generated/protocol.ts does not match crates/protocol. Run `cargo protocol` and commit the result.".into());
         }
     } else {
         std::fs::create_dir_all(output.parent().unwrap())?;

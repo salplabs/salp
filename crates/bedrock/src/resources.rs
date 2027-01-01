@@ -84,7 +84,7 @@ pub(crate) fn bundled_lightning_resources(
 }
 
 /// Validate release bytes and decode every lightning rule before installation.
-pub fn validate_bedrock_bundle(bytes: Arc<[u8]>, version: &str) -> Result<(), BedrockSchemaError> {
+pub fn validate_bedrock_bundle(bytes: Box<[u8]>, version: &str) -> Result<(), BedrockSchemaError> {
     let data = BedrockData::from_versioned_bundle(bytes, version)?;
     LightningResources::new(Arc::new(data)).validate_lightning_caches()
 }
@@ -97,7 +97,7 @@ mod tests {
         LightningResources::new(Arc::new(salp_bedrock_data::checkout::bundle().unwrap()))
     }
     /// The checkout's bundle, with `extra` added or replaced, encoded.
-    fn bundle(extra: Option<(&str, &[u8])>) -> Arc<[u8]> {
+    fn bundle(extra: Option<(&str, &[u8])>) -> Box<[u8]> {
         let mut files: BTreeMap<String, Vec<u8>> = source()
             .data
             .files("")
@@ -120,17 +120,16 @@ mod tests {
     #[test]
     fn bundles_with_undecodable_rules_fail_validation_and_every_load() {
         let valid = bundle(None);
-        validate_bedrock_bundle(Arc::clone(&valid), env!("CARGO_PKG_VERSION")).unwrap();
+        validate_bedrock_bundle(valid, env!("CARGO_PKG_VERSION")).unwrap();
         let path = salp_bedrock_data::compiled_path(crate::compiled::LIGHTNING);
         let compiled = source().data.bytes(&path).unwrap().to_vec();
         let mut truncated = compiled.clone();
         truncated.truncate(compiled.len() - 4);
         for corrupt in [b"SLC1\x09\0\0\0{}".to_vec(), b"nope".to_vec(), truncated] {
             let encoded = bundle(Some((&path, &corrupt)));
-            let packaging =
-                validate_bedrock_bundle(Arc::clone(&encoded), env!("CARGO_PKG_VERSION"))
-                    .unwrap_err()
-                    .to_string();
+            let packaging = validate_bedrock_bundle(encoded.clone(), env!("CARGO_PKG_VERSION"))
+                .unwrap_err()
+                .to_string();
             assert!(packaging.contains("lightning"), "{packaging}");
             let data =
                 LightningResources::new(Arc::new(BedrockData::from_bundle(encoded).unwrap()));

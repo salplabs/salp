@@ -9,4 +9,3 @@ export const workspaceWasmUrl = new URL(
 ).href
 export const worldWasmUrl = new URL('./generated/world/salp_wasm_world_bg.wasm', import.meta.url)
   .href
-export { deferredWasmUrl } from './generated/workspace/deferred-url.js'
