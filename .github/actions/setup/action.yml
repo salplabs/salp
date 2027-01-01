@@ -27,6 +27,19 @@ runs:
       name: Install the pinned Rust toolchain and targets
       shell: bash
       run: rustup show
+    # Every run compiles our crates from scratch, which takes longer than their tests. Crates of
+    # others come from the cache. On macOS, a test counts instructions and needs optimized code.
+    - if: ${{ inputs.rust-cache }}
+      name: Compile for a single run
+      shell: bash
+      run: |
+        cat >> "${CARGO_HOME:-$HOME/.cargo}/config.toml" <<'EOF'
+        [profile.dev]
+        opt-level = ${{ runner.os == 'macOS' && 1 || 0 }}
+        debug = 0
+        [profile.dev.package."*"]
+        opt-level = 1
+        EOF
     # Pull requests read the caches of `main`. GitHub keeps 10 GB, so they don't write their own,
     # and neither do macOS and Windows, which only run on `main`.
     - if: ${{ inputs.rust-cache }}
