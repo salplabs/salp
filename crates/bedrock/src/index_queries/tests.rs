@@ -172,7 +172,7 @@ const COMPARISONS: ForEachFact<Compare> = ForEachFact {
                     .structure_files()
                     .map(|path| {
                         let file = workspace.state(db).file(db, path);
-                        file.map(|file| jigsaw_template(db, file).template.clone())
+                        file.map(|file| Arc::clone(jigsaw_template(db, file)))
                     })
                     .collect::<Vec<_>>();
                 Ok((format!("{pack:?}"), views))

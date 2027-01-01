@@ -31,7 +31,6 @@ pub use compile::LightningInstruction;
 pub(crate) use compile::{
     check_hosts, compile_lightning_file, encode_lightning, load_lightning_instructions,
 };
-pub(crate) use edit::Rules;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub enum LightningSource {
@@ -693,18 +692,15 @@ pub(crate) fn extract_compiled_lightning_data_with_provenance(
         catalog.embedded_languages(&file_type).ok()
     });
     let mut entry = EntryBuilder::default();
-    let schemas = extract_document_data(
+    let schemas = Rules {
         instructions,
-        document.root(),
-        embedded.as_ref(),
-        None,
+        embedded: embedded.as_ref(),
         file_path,
-        "",
-        &|_, source| Arc::new(salp_language_analysis::CommandDocument::new(source)),
-        pack_roots,
+        commands: &|_, source| Arc::new(salp_language_analysis::CommandDocument::new(source)),
+        roots: pack_roots,
         known_files,
-        &mut entry,
-    );
+    }
+    .extract(document.root(), None, "", &mut entry);
     let entry = entry.finish("", BTreeMap::new());
     (
         entry.data_map(),
@@ -713,38 +709,27 @@ pub(crate) fn extract_compiled_lightning_data_with_provenance(
     )
 }
 
-/// Evaluate compiled declarations against shared JSON/translation/command/script analysis.
-/// Bundled command name catalogs filter on `isDefinition`; semantic references
-/// remain available to instructions that need uses instead of declarations.
-///
-/// Emit `instructions`' rows for one document into `entry`; returns the
-/// declared value schemas.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn extract_document_data<'doc>(
-    instructions: &CompiledLightningInstructions,
-    json: Option<JsonNode<'doc>>,
-    embedded: Option<&salp_bedrock_catalog::EmbeddedLanguages>,
-    lang: Option<&crate::LangDocument>,
-    file_path: &str,
-    source: &str,
-    commands: &dyn Fn(Option<NodeId>, &str) -> Arc<salp_language_analysis::CommandDocument>,
-    pack_roots: &PackRoots,
-    known_files: &BTreeSet<String>,
-    entry: &mut EntryBuilder,
-) -> BTreeMap<String, BTreeMap<String, Value>> {
-    let whole = json.map(Place::root);
-    extract_place(
-        instructions,
-        whole,
-        embedded,
-        lang,
-        file_path,
-        source,
-        commands,
-        pack_roots,
-        known_files,
-        entry,
-    )
+/// What the rows of a file depend on.
+pub(crate) struct Rules<'a> {
+    pub instructions: &'a CompiledLightningInstructions,
+    pub embedded: Option<&'a salp_bedrock_catalog::EmbeddedLanguages>,
+    pub file_path: &'a str,
+    pub commands: &'a dyn Fn(Option<NodeId>, &str) -> Arc<salp_language_analysis::CommandDocument>,
+    pub roots: &'a PackRoots,
+    pub known_files: &'a BTreeSet<String>,
+}
+
+impl Rules<'_> {
+    /// Emit the rows of one document and return its declared value schemas.
+    pub(crate) fn extract(
+        &self,
+        json: Option<JsonNode<'_>>,
+        lang: Option<&crate::LangDocument>,
+        source: &str,
+        entry: &mut EntryBuilder,
+    ) -> BTreeMap<String, BTreeMap<String, Value>> {
+        extract_place(self, json.map(Place::root), lang, source, entry)
+    }
 }
 
 /// A value and how the walk of its document gets there.
@@ -784,20 +769,21 @@ impl<'doc> Place<'doc> {
     }
 }
 
-/// [`extract_document_data`] for the rows of one value.
-#[allow(clippy::too_many_arguments)]
+/// Read a document from its root or resume at a changed value.
 fn extract_place<'doc>(
-    instructions: &CompiledLightningInstructions,
+    rules: &Rules<'_>,
     place: Option<Place<'doc>>,
-    embedded: Option<&salp_bedrock_catalog::EmbeddedLanguages>,
     lang: Option<&crate::LangDocument>,
-    file_path: &str,
     source: &str,
-    commands: &dyn Fn(Option<NodeId>, &str) -> Arc<salp_language_analysis::CommandDocument>,
-    pack_roots: &PackRoots,
-    known_files: &BTreeSet<String>,
     entry: &mut EntryBuilder,
 ) -> BTreeMap<String, BTreeMap<String, Value>> {
+    let Rules {
+        instructions,
+        embedded,
+        file_path,
+        commands,
+        ..
+    } = *rules;
     let (json, state, above) = match place {
         Some(place) => (Some(place.node), place.state, place.segments),
         None => (None, None, Vec::new()),
@@ -820,15 +806,12 @@ fn extract_place<'doc>(
                        range: Option<std::ops::Range<usize>>,
                        record: Record<'_>| {
         emit_rule(
-            instructions,
+            rules,
             index,
             pointer_str,
             range,
             record,
             &mut transformed,
-            pack_roots,
-            known_files,
-            file_path,
             entry,
         );
     };
@@ -1194,7 +1177,7 @@ fn extract_place<'doc>(
         command.visit_identifiers(|kind, value, range| {
             // With a configured root the resolved functionPath already carries
             // this range. Standalone language tooling can have no pack roots.
-            if kind != "function" || pack_roots.behavior_pack.is_none() {
+            if kind != "function" || rules.roots.behavior_pack.is_none() {
                 entry.push(&format!("use:{kind}"), "", value, Some(range));
             }
         });
@@ -1249,19 +1232,16 @@ fn extract_place<'doc>(
 }
 
 /// Select, transform and store one record of rule `index`.
-#[allow(clippy::too_many_arguments)]
 fn emit_rule(
-    instructions: &CompiledLightningInstructions,
+    rules: &Rules<'_>,
     index: usize,
     pointer_str: &str,
     range: Option<std::ops::Range<usize>>,
     record: Record<'_>,
     transformed: &mut [String; 2],
-    pack_roots: &PackRoots,
-    known_files: &BTreeSet<String>,
-    file_path: &str,
     entry: &mut EntryBuilder,
 ) {
+    let instructions = rules.instructions;
     let rule = &instructions.rules[index];
     let Some(selected) = rule.selects(&record) else {
         return;
@@ -1273,8 +1253,15 @@ fn emit_rule(
         value.clear();
         value.push_str(selected);
         for transform in &rule.transform {
-            if apply_transform(transform, value, spare, pack_roots, known_files, file_path)
-                .is_none()
+            if apply_transform(
+                transform,
+                value,
+                spare,
+                rules.roots,
+                rules.known_files,
+                rules.file_path,
+            )
+            .is_none()
             {
                 return;
             }
@@ -1336,14 +1323,12 @@ impl CompiledLightningInstructions {
 /// and a list's elements indexes, so `*` reads either. Packed number arrays
 /// (a structure's block indices) are leaves the walk never enters.
 pub(crate) fn extract_nbt_data(
-    instructions: &CompiledLightningInstructions,
+    rules: &Rules<'_>,
     root: salp_bedrock_formats::NbtNode<'_, '_>,
     at: &[&'static str],
-    file_path: &str,
-    pack_roots: &PackRoots,
-    known_files: &BTreeSet<String>,
     entry: &mut EntryBuilder,
 ) {
+    let instructions = rules.instructions;
     let Ok(automaton) = PointerAutomaton::new(&instructions.paths) else {
         return;
     };
@@ -1375,15 +1360,12 @@ pub(crate) fn extract_nbt_data(
                 },
             };
             emit_rule(
-                instructions,
+                rules,
                 index,
                 path.as_pointer(),
                 None,
                 Record::value(value),
                 &mut transformed,
-                pack_roots,
-                known_files,
-                file_path,
                 entry,
             );
         };
@@ -2194,7 +2176,7 @@ mod tests {
     use super::*;
     use salp_json::pointer_automaton::PointerRule;
 
-    /// [`extract_document_data`] as the cache data, rows and value schemas.
+    /// [`Rules::extract`] as the cache data, rows and value schemas.
     #[allow(clippy::too_many_arguments)]
     fn extract_rows(
         instructions: &CompiledLightningInstructions,
@@ -2214,18 +2196,15 @@ mod tests {
             let file_type = catalog.classify(file_path, source)?.to_owned();
             catalog.embedded_languages(&file_type).ok()
         });
-        let schemas = extract_document_data(
+        let schemas = Rules {
             instructions,
-            json,
-            embedded.as_ref(),
-            lang,
+            embedded: embedded.as_ref(),
             file_path,
-            source,
             commands,
-            pack_roots,
+            roots: pack_roots,
             known_files,
-            &mut entry,
-        );
+        }
+        .extract(json, lang, source, &mut entry);
         let entry = entry.finish("", BTreeMap::new());
         (
             entry.data_map(),
@@ -2880,18 +2859,15 @@ mod tests {
         let catalog = crate::BedrockCatalog::bundled().unwrap();
         let embedded = catalog.embedded_languages("entity").unwrap();
         let mut entry = EntryBuilder::default();
-        extract_document_data(
-            &compiled,
-            document.root(),
-            Some(&embedded),
-            None,
-            "BP/entities/a.json",
-            "",
-            &commands,
-            &PackRoots::default(),
-            &BTreeSet::new(),
-            &mut entry,
-        );
+        Rules {
+            instructions: &compiled,
+            embedded: Some(&embedded),
+            file_path: "BP/entities/a.json",
+            commands: &commands,
+            roots: &PackRoots::default(),
+            known_files: &BTreeSet::new(),
+        }
+        .extract(document.root(), None, "", &mut entry);
         let entry = entry.finish("", BTreeMap::new());
         let rows: Vec<_> = entry.rows().map(|row| row.to_index_value()).collect();
         let (_, fresh, _) = extract_lightning_data_at(
@@ -3262,18 +3238,15 @@ mod tests {
             CompiledLightningInstructions::new(load_lightning_instructions("entity.json").unwrap())
                 .unwrap();
         let mut entry = EntryBuilder::default();
-        extract_document_data(
-            &compiled,
-            document.root(),
-            Some(&embedded),
-            None,
-            "BP/entities/demo.json",
-            "",
-            &|_, source| Arc::new(salp_language_analysis::CommandDocument::new(source)),
-            &roots,
-            &BTreeSet::new(),
-            &mut entry,
-        );
+        Rules {
+            instructions: &compiled,
+            embedded: Some(&embedded),
+            file_path: "BP/entities/demo.json",
+            commands: &|_, source| Arc::new(salp_language_analysis::CommandDocument::new(source)),
+            roots: &roots,
+            known_files: &BTreeSet::new(),
+        }
+        .extract(document.root(), None, "", &mut entry);
         let entry = entry.finish("", BTreeMap::new());
         assert_eq!(
             entry.data("functionPath").unwrap().to_vec(),

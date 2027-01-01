@@ -8,16 +8,6 @@
 use super::*;
 use salp_json::{ChangedValue, DocumentChange, JsonPathPart, Within};
 
-/// What the rows of a file depend on.
-pub(crate) struct Rules<'a> {
-    pub instructions: &'a CompiledLightningInstructions,
-    pub embedded: Option<&'a salp_bedrock_catalog::EmbeddedLanguages>,
-    pub file_path: &'a str,
-    pub commands: &'a dyn Fn(Option<NodeId>, &str) -> Arc<salp_language_analysis::CommandDocument>,
-    pub roots: &'a PackRoots,
-    pub known_files: &'a BTreeSet<String>,
-}
-
 impl Rules<'_> {
     /// The rows of a document after `change`; those before are `held`, and
     /// `values` hold the changes. `None` when they are the same. Only the
@@ -123,10 +113,10 @@ impl Rules<'_> {
         if values[at].within == Within::Spaces {
             return if whole(state) { Err(()) } else { Ok(None) };
         }
-        if let Some((depth, old, new, ..)) = listed {
+        if let Some((depth, old, new, list_state, list_language, list_named)) = listed {
             place.segments.truncate(depth);
             (before, place.node) = (old, new);
-            (state, language, named) = listed.map(|at| (at.3, at.4, at.5)).unwrap();
+            (state, language, named) = (list_state, list_language, list_named);
         }
         if !language.is_dead() {
             return Err(());
@@ -168,18 +158,12 @@ impl Rules<'_> {
         }
         let extract = |place: Place<'_>, commands: &dyn Fn(Option<NodeId>, &str) -> _| {
             let mut entry = EntryBuilder::default();
-            let schemas = extract_place(
-                instructions,
-                Some(place),
-                None,
-                None,
-                self.file_path,
-                "",
+            let rules = Rules {
+                embedded: None,
                 commands,
-                self.roots,
-                self.known_files,
-                &mut entry,
-            );
+                ..*self
+            };
+            let schemas = extract_place(&rules, Some(place), None, "", &mut entry);
             let rows = entry.finish(held.file_type.clone(), BTreeMap::new());
             schemas.is_empty().then_some(rows).ok_or(())
         };

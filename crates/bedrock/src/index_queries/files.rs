@@ -7,7 +7,7 @@
 //! texts, results of replaced ones go as soon as anything is read, and what
 //! one branch derives never reaches another.
 
-use super::{ActiveContext, EmbeddedCommands, JigsawTemplateView, ParsedDocument};
+use super::{ActiveContext, EmbeddedCommands, JigsawTemplate, ParsedDocument};
 use crate::name_words::NameWords;
 use salp_language_analysis::CommandDocument;
 use salp_source::{Database, SourceFile};
@@ -39,7 +39,7 @@ enum TextAnalysis {
     Json(Box<ParsedDocument>),
     Commands(Arc<CommandDocument>),
     Lang(Arc<crate::LangDocument>),
-    Template(JigsawTemplateView),
+    Template(Arc<JigsawTemplate>),
 }
 
 macro_rules! frontends {
@@ -64,7 +64,7 @@ impl Node {
         parsed: Json(Box<ParsedDocument>);
         commands: Commands(Arc<CommandDocument>);
         lang: Lang(Arc<crate::LangDocument>);
-        template: Template(JigsawTemplateView);
+        template: Template(Arc<JigsawTemplate>);
     }
 
     pub(crate) fn is_parsed(&self) -> bool {

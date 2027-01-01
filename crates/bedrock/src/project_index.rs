@@ -1166,39 +1166,30 @@ pub(crate) fn lightning_entry_for_file(
     let mut schemas = BTreeMap::new();
     if let Some(instructions) = compiled_lightning(catalog, file_type) {
         let embedded = parsed.and_then(|_| catalog.embedded_languages(file_type).ok());
-        schemas = crate::lightning_cache::extract_document_data(
-            &instructions,
-            parsed,
-            embedded.as_ref(),
-            lang,
-            path,
-            source,
+        let rules = crate::lightning_cache::Rules {
+            instructions: &instructions,
+            embedded: embedded.as_ref(),
+            file_path: path,
             commands,
-            pack_roots,
+            roots: pack_roots,
             known_files,
-            &mut entry,
-        );
+        };
+        schemas = rules.extract(parsed, lang, source, &mut entry);
         // A binary file's NBT, read only by file types with nbt.values rules.
         if let Some(bytes) = bytes.filter(|_| instructions.reads_nbt()) {
             if let Ok(document) = salp_bedrock_formats::NbtDocument::parse(bytes) {
                 let root = document.root();
-                let extract = |node, at: &[&'static str], entry: &mut _| {
-                    crate::lightning_cache::extract_nbt_data(
-                        &instructions,
-                        node,
-                        at,
-                        path,
-                        pack_roots,
-                        known_files,
-                        entry,
-                    )
-                };
-                extract(root, &[], &mut entry);
+                crate::lightning_cache::extract_nbt_data(&rules, root, &[], &mut entry);
                 // A compressed structure keeps its `structure` compound
                 // deflated; its rows read the same paths once inflated.
                 if let Ok(Some(inflated)) = salp_bedrock_formats::inflate_structure_payload(root) {
                     if let Ok(inner) = salp_bedrock_formats::NbtDocument::parse(&inflated) {
-                        extract(inner.root(), &["structure"], &mut entry);
+                        crate::lightning_cache::extract_nbt_data(
+                            &rules,
+                            inner.root(),
+                            &["structure"],
+                            &mut entry,
+                        );
                     }
                 }
             }

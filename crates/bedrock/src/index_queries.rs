@@ -493,20 +493,9 @@ pub(crate) fn jigsaw_pack(db: &IndexDatabase, workspace: IndexWorkspace) -> &Jig
 }
 
 /// One structure template, decoded once per revision of its bytes.
-#[derive(Debug, Clone)]
-pub struct JigsawTemplateView {
-    pub template: Arc<JigsawTemplate>,
-}
-impl PartialEq for JigsawTemplateView {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.template, &other.template) || self.template == other.template
-    }
-}
-impl Eq for JigsawTemplateView {}
-pub fn jigsaw_template(db: &IndexDatabase, file: SourceFile) -> &JigsawTemplateView {
-    db.node(file).template(|| JigsawTemplateView {
-        template: Arc::new(JigsawTemplate::new(file.path(db), file.bytes(db).clone())),
-    })
+pub fn jigsaw_template(db: &IndexDatabase, file: SourceFile) -> &Arc<JigsawTemplate> {
+    db.node(file)
+        .template(|| Arc::new(JigsawTemplate::new(file.path(db), file.bytes(db).clone())))
 }
 
 /// What a jigsaw preview reads from the index, detached from the database
@@ -579,7 +568,7 @@ pub fn jigsaw_preview_sources(
     let templates = pack
         .structure_files()
         .map(|path| match state.file(db, path) {
-            Some(file) => Arc::clone(&jigsaw_template(db, file).template),
+            Some(file) => Arc::clone(jigsaw_template(db, file)),
             None => Arc::new(JigsawTemplate::new(path, None)),
         })
         .collect();

@@ -74,6 +74,8 @@ impl PartialEq for JigsawTemplate {
     }
 }
 
+impl Eq for JigsawTemplate {}
+
 impl JigsawTemplate {
     pub fn new(path: &str, bytes: Option<Arc<[u8]>>) -> Self {
         Self {
