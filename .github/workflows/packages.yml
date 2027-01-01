@@ -33,8 +33,7 @@ env:
   GITHUB_TOKEN: ${{ github.token }}
 
 jobs:
-  # The same for every platform: the Bedrock data, the agent host, the WASM engines and the
-  # frontend of the app.
+  # The same for every platform: the Bedrock data, the agent host and the frontend of the app.
   parts:
     name: Build the shared parts
     runs-on: ubuntu-latest
@@ -68,7 +67,31 @@ jobs:
             target/desktop-frontends
           if-no-files-found: error
           retention-days: 7
-      # For the websites. An archive keeps the link to the data, and its path outside the checkout.
+
+  # The WASM engines for the websites. The app has native ones, so its packages don't wait for them.
+  engines:
+    name: Build the WASM engines
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+      - name: Install the pinned Rust toolchain
+        run: rustup show
+      # Waits for GitHub if it is away.
+      - run: node .github/scripts/fetch-crates.mjs
+      - name: Set the prerelease version
+        if: ${{ inputs.version != '' }}
+        run: node .github/scripts/release.mjs set-version --tag v${{ inputs.version }}
+      - name: Use the data of this release
+        if: ${{ inputs.data != '' }}
+        run: node .github/scripts/data.mjs set --commit ${{ inputs.data }}
+      - run: pnpm -C packages/salp-wasm build --release
+      # An archive keeps the link to the data, and its path outside the checkout.
       - run: >-
           tar -czPf engines.tar.gz packages/salp-wasm/generated packages/molang/src/generated
           packages/image-codec/src/generated packages/data/source ~/.local/share/salp/cache/data

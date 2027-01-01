@@ -44,7 +44,7 @@ node .github/scripts/cli-order.mjs
 
 This builds the CLI, then runs `salp lsp` and relinks until all loaded code pages are covered. A release without a usable order uses the regular build.
 
-[`packages.yml`](../.github/workflows/packages.yml) builds everything for a release. The data and the frontend of the app are built once on Linux, and the extension is packaged there from the finished CLI archives. Only the native programs need a machine of their platform.
+[`packages.yml`](../.github/workflows/packages.yml) builds everything for a release. The data, the frontend of the app and the WASM engines of the websites are built once on Linux, and the extension is packaged there from the finished CLI archives. Only the native programs need a machine of their platform.
 
 To build and test an archive on your computer:
 

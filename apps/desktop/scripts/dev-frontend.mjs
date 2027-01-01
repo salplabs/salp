@@ -6,13 +6,14 @@ import { prepareResources } from './prepare-resources.mjs'
 const { values } = parseArgs({ options: { port: { type: 'string', default: '3000' } } })
 prepareResources()
 
-// WASM is prepared by desktop's dev entry before Tauri's readiness wait begins.
+// The small WASM modules are prepared by desktop's dev entry before Tauri's readiness wait begins.
 const frontend = spawn(
   'pnpm',
   ['exec', 'vp', 'dev', '--host', '127.0.0.1', '--port', values.port],
   {
     cwd: fileURLToPath(new URL('../../ide/', import.meta.url)),
     detached: process.platform !== 'win32',
+    env: { ...process.env, SALP_DESKTOP_BUILD: '1' },
     stdio: 'inherit'
   }
 )
