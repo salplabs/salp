@@ -1,5 +1,5 @@
 //! A fresh session reuses a stamped build without reading sources when every
-//! input's size and modification time still match, and builds otherwise.
+//! input's size and change time still match, and builds otherwise.
 #![cfg(not(target_arch = "wasm32"))]
 
 mod support;
@@ -208,6 +208,75 @@ async fn a_replaced_file_that_kept_its_size_and_time_is_built() {
     assert_eq!(
         (stats.files_written, read),
         (0, vec!["BP/manifest.json".to_owned()])
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn files_with_new_permissions_are_read_once() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = project(OLD);
+    build(dir.path()).await;
+    for path in ["BP/entities/a.json", "BP/entities/b.json"] {
+        let private = std::fs::Permissions::from_mode(0o600);
+        std::fs::set_permissions(dir.path().join(path), private).unwrap();
+    }
+    let (stats, read) = build(dir.path()).await;
+    assert_eq!((stats.files_written, read.len()), (0, 3));
+    let (stats, read) = build(dir.path()).await;
+    assert_eq!(
+        (stats.files_written, read),
+        (0, vec!["BP/manifest.json".to_owned()])
+    );
+}
+
+/// A project with files of the same size and time in a folder outside its packs.
+fn project_with_a_spare_folder() -> tempfile::TempDir {
+    let dir = project(OLD);
+    write(dir.path(), "spare/a.json", r#"{"id":"x"}"#, OLD);
+    write(dir.path(), "spare/b.json", r#"{"id":"y"}"#, OLD);
+    for name in ["a.json", "b.json"] {
+        let used = std::fs::metadata(dir.path().join("BP/entities").join(name)).unwrap();
+        let spare = dir.path().join("spare").join(name);
+        let spare = std::fs::File::options().write(true).open(spare).unwrap();
+        spare.set_modified(used.modified().unwrap()).unwrap();
+    }
+    dir
+}
+
+/// A rename changes the folders, but nothing about the files in them.
+fn swap_folders(root: &Path) {
+    let [used, spare, away] = ["BP/entities", "spare", "away"].map(|path| root.join(path));
+    std::fs::rename(&used, &away).unwrap();
+    std::fs::rename(&spare, &used).unwrap();
+    std::fs::rename(&away, &spare).unwrap();
+}
+
+#[tokio::test]
+async fn swapped_folders_are_built() {
+    let dir = project_with_a_spare_folder();
+    build(dir.path()).await;
+    swap_folders(dir.path());
+    assert_eq!(build(dir.path()).await.0.files_written, 2);
+    let output = std::fs::read_to_string(dir.path().join("out/BP/entities/a.json")).unwrap();
+    assert!(output.contains("\"x\""), "{output}");
+}
+
+#[tokio::test]
+async fn a_session_notices_swapped_folders() {
+    let dir = project_with_a_spare_folder();
+    let fs = Arc::new(NativeFs::new(dir.path()));
+    let config = parse_project_config(r#"{"name":"test","packs":{"behaviorPack":"BP"}}"#).unwrap();
+    let mut session = ProjectBuildHost::open(fs.clone(), fs, &config, support::options())
+        .await
+        .unwrap();
+    session.build(&BuiltinPipeline::new()).await.unwrap();
+    swap_folders(dir.path());
+    let changes = [salp_project::BuildChange::Directory("BP/entities".into())];
+    let changed = session.apply_changes(&changes).await.unwrap();
+    assert_eq!(
+        changed.changed,
+        ["BP/entities/a.json", "BP/entities/b.json"]
     );
 }
 

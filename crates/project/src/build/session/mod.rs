@@ -617,18 +617,11 @@ impl BuildHost {
             .map(|path| async move {
                 let meta = self.source_fs.metadata(&path).await?;
                 let previous = state.file_states().get(&path);
-                if trust_metadata
-                    && previous
-                        .is_some_and(|old| metadata_unchanged(old, meta.len, meta.modified_ns))
-                {
+                if trust_metadata && previous.is_some_and(|old| metadata_unchanged(old, &meta)) {
                     return Ok(None);
                 }
                 let bytes = self.source_fs.read(&path).await?;
-                // A forced saved refresh must bypass both the read shortcut and
-                // fingerprint reuse: distinct bytes can share size and timestamp.
-                let fingerprint_state = if trust_metadata { previous } else { None };
-                let new_state =
-                    source_state_from_bytes(&bytes, meta.modified_ns, fingerprint_state);
+                let new_state = source_state_from_bytes(&bytes, Some(&meta));
                 Ok::<_, BuildError>((previous != Some(&new_state)).then_some(path))
             })
             .buffer_unordered(SCAN_CONCURRENCY);
@@ -752,7 +745,7 @@ impl BuildHost {
                         path: path.clone().into_path_buf(),
                         source,
                     });
-                    inventory_updates.insert(path.clone(), Some(meta.modified_ns));
+                    inventory_updates.insert(path.clone(), Some(Some(meta)));
                 }
                 Err(salp_fs::FsError::NotFound { .. }) => {
                     if self.capture.disk_source(path).is_some() {
@@ -770,7 +763,7 @@ impl BuildHost {
         }
         for (path, metadata) in inventory_updates {
             match metadata {
-                Some(modified_ns) => {
+                Some(metadata) => {
                     // The source owner has already hashed the effective bytes.
                     // Reusing an older hash based on size/mtime here can mask
                     // changed contents on filesystems with coarse timestamps.
@@ -780,7 +773,7 @@ impl BuildHost {
                         .get(&path)
                         .expect("hydrated sources must have inventory entries")
                         .clone();
-                    file_state.modified_ns = modified_ns;
+                    file_state.set_times(metadata.as_ref());
                     txn.set_file_state(&mut self.capture, path.into_path_buf(), Some(file_state));
                 }
                 None => txn.set_file_state(&mut self.capture, path.into_path_buf(), None),

@@ -232,13 +232,14 @@ impl SourcePages {
     }
 }
 
-/// File metadata without the padding an aligned `u128` needs: 26 bytes per
-/// file instead of 48, with every timestamp bit. The spare bits of the last
-/// byte tell whether there is any, and whether searches look at the file.
+/// File metadata with [`FsMetadata::change_time`] as its only time, and without
+/// the padding an aligned `u128` needs: 26 bytes per file instead of 48, with
+/// every timestamp bit. The spare bits of the last byte tell whether there is
+/// any, and whether searches look at the file.
 #[derive(Clone, Copy, Debug, Default)]
 struct Stamp {
     len: [u8; 8],
-    modified_ns: Option<[u8; 16]>,
+    changed_ns: Option<[u8; 16]>,
     flags: u8,
 }
 
@@ -250,7 +251,7 @@ impl Stamp {
     fn new(metadata: Option<FsMetadata>) -> Self {
         metadata.map_or_else(Self::default, |metadata| Self {
             len: metadata.len.to_ne_bytes(),
-            modified_ns: metadata.modified_ns.map(u128::to_ne_bytes),
+            changed_ns: metadata.change_time().map(u128::to_ne_bytes),
             flags: Self::KNOWN | if metadata.is_dir { Self::IS_DIR } else { 0 },
         })
     }
@@ -258,9 +259,9 @@ impl Stamp {
     fn metadata(&self) -> Option<FsMetadata> {
         (self.flags & Self::KNOWN != 0).then(|| FsMetadata {
             len: u64::from_ne_bytes(self.len),
-            modified_ns: self.modified_ns.map(u128::from_ne_bytes),
+            modified_ns: None,
+            changed_ns: self.changed_ns.map(u128::from_ne_bytes),
             is_dir: self.flags & Self::IS_DIR != 0,
-            changed_ns: None,
         })
     }
 
@@ -729,12 +730,12 @@ mod tests {
 
     #[test]
     fn stamps_keep_every_bit_without_padding() {
-        for modified_ns in [None, Some(0), Some(u128::MAX)] {
+        for changed_ns in [None, Some(0), Some(u128::MAX)] {
             let metadata = FsMetadata {
                 is_dir: true,
                 len: u64::MAX,
-                modified_ns,
-                changed_ns: None,
+                modified_ns: None,
+                changed_ns,
             };
             let mut stamp = Stamp::new(Some(metadata.clone()));
             stamp.flags |= Stamp::SEARCHED;

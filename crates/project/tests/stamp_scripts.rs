@@ -673,6 +673,56 @@ async fn a_new_link_to_an_ignored_manifest_is_noticed() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn a_link_in_place_of_an_empty_folder_is_noticed() {
+    for path in ["BP/scripts/manifest.json", "BP/scripts/dep.js"] {
+        let dir = project();
+        let root = dir.path();
+        write(root, ".gitignore", "BP/scripts/other.*\n");
+        write(root, "BP/scripts/other.json", "{}");
+        write(root, "BP/scripts/other.js", "export const dep = 'linked';");
+        write(root, "BP/scripts/dep.ts", "export const dep = 'written';");
+        write(
+            root,
+            "BP/scripts/main.ts",
+            "import { dep } from './dep.js'; console.log(dep);",
+        );
+        std::fs::create_dir(root.join(path)).unwrap();
+        build(root).await;
+        assert!(outputs(root)["BP/scripts/main.js"].contains("written"));
+        assert_reused(root, "the first build").await;
+        std::fs::remove_dir(root.join(path)).unwrap();
+        let other = Path::new("other").with_extension(Path::new(path).extension().unwrap());
+        std::os::unix::fs::symlink(other, root.join(path)).unwrap();
+        build_like_fresh(root, path).await;
+        let main = outputs(root).remove("BP/scripts/main.js");
+        assert!(!main.is_some_and(|main| main.contains("written")), "{path}");
+    }
+}
+
+/// Times that changed without the contents are recorded again.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_package_with_new_permissions_is_read_once() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = project();
+    let root = dir.path();
+    let record = || {
+        let path = root.join("salp/.local/cache/build/production_inputs.json");
+        std::fs::read_to_string(path).unwrap()
+    };
+    build(root).await;
+    let first = record();
+    let package = root.join("node_modules/pkg/index.js");
+    std::fs::set_permissions(package, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_reused(root, "new permissions").await;
+    let second = record();
+    assert_ne!(first, second);
+    assert_reused(root, "nothing").await;
+    assert_eq!(second, record());
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn a_glob_sees_a_repaired_link_without_a_folder_edit() {
     let dir = project();
     let root = dir.path();

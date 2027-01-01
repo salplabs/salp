@@ -75,7 +75,7 @@ impl Sources {
         let (source, stamp) = self.saved.get(key)?;
         // An unknown timestamp can never validate a read. Skip the
         // preliminary stat and get the next stamp with the file itself.
-        let stamp = stamp.filter(|stamp| stamp.modified_ns.is_some());
+        let stamp = stamp.filter(|stamp| stamp.change_time().is_some());
         Some((source.clone(), stamp))
     }
 

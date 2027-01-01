@@ -6,7 +6,7 @@
 //! inputs. A later build with the same key only verifies that the stamped
 //! outputs are still on disk and owned, then skips load, transform and encode.
 //!
-//! Native builds also save each input's size, modification time and content
+//! Native builds also save each input's size, change time and content
 //! fingerprint ([`StampInputs`]). A fresh session whose inputs all still match
 //! rebuilds the key from those fingerprints without reading a source
 //! ([`reuse_unread`]). An input is only trusted when it was last modified well
@@ -30,12 +30,12 @@ use super::session::{validate_pack_ownership, BuildHost};
 use super::types::{BuildError, BuildOptions, BuildPipeline, BuildStats};
 use crate::cache::{BuildCache, CachedOutput};
 
-pub(crate) const STAMP_VERSION: u8 = 10;
+pub(crate) const STAMP_VERSION: u8 = 11;
 /// How much older than the read an input's modification time must be to trust it.
 /// Covers coarse filesystem timestamps (FAT keeps two seconds).
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const RACY_MARGIN_NS: u128 = 2_000_000_000;
-/// The modification time recorded for an input that can't be trusted yet. No
+/// The time recorded for an input that can't be trusted yet. No
 /// file has it, even in trees normalized to the epoch, so the next build
 /// always compares the input's content.
 #[cfg(not(target_arch = "wasm32"))]
@@ -114,30 +114,38 @@ pub struct TrustedSources {
     pub files: Vec<TrustedInput>,
     /// What script bundles found outside the packs.
     pub outside: Vec<OutsideInput>,
-    /// When they were all known to be as recorded. The contents of a file whose
-    /// metadata changed since are compared, even if it has its old time again.
-    pub checked_ns: u128,
 }
 
-/// A source whose size and modification time identify its content, because it
-/// was last modified well before it was read.
+/// A source whose size and change time identify its content, because it was
+/// last modified well before it was read.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrustedInput {
     pub path: String,
     pub length: u64,
-    pub modified_ns: u128,
+    pub changed_ns: u128,
     pub fingerprint: String,
 }
 
-/// Whether metadata proves that a file still has the contents it had, with this
-/// length and time, at `checked_ns`.
+/// The change time to recognize a file by that was read after `read_started_ns`.
+/// One edited just before could share its time with the next edit, so it has
+/// none and the next build compares its content.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn proven(found: &FsMetadata, length: u64, modified_ns: u128, checked_ns: u128) -> bool {
-    !found.is_dir
-        && found.len == length
-        && found.modified_ns == Some(modified_ns)
-        && found.changed_ns.is_none_or(|changed| changed < checked_ns)
+pub(crate) fn trusted_time(
+    modified_ns: Option<u128>,
+    changed_ns: Option<u128>,
+    read_started_ns: u128,
+) -> Option<u128> {
+    let settled = modified_ns
+        .is_some_and(|modified| modified.saturating_add(RACY_MARGIN_NS) < read_started_ns);
+    changed_ns.filter(|changed| settled && *changed < read_started_ns)
+}
+
+/// Whether metadata proves that a file still has the contents it had with this
+/// length and [`trusted_time`].
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn proven(found: &FsMetadata, length: u64, changed_ns: u128) -> bool {
+    !found.is_dir && found.len == length && found.change_time() == Some(changed_ns)
 }
 
 /// The pack sources `host` read, when every one of them can be trusted by metadata.
@@ -146,9 +154,6 @@ pub(crate) fn trusted_inputs(host: &BuildHost, read_started_ns: u128) -> Option<
     if !host.capture.overlays().is_empty() {
         return None;
     }
-    // An input edited just before the build could share a timestamp with its
-    // next edit, so it is recorded as unverified and the next build always
-    // compares its content.
     Some(
         host.capture
             .file_states()
@@ -158,9 +163,7 @@ pub(crate) fn trusted_inputs(host: &BuildHost, read_started_ns: u128) -> Option<
             .map(|(path, state)| TrustedInput {
                 path: path.as_str().to_owned(),
                 length: state.length,
-                modified_ns: state
-                    .modified_ns
-                    .filter(|modified| modified.saturating_add(RACY_MARGIN_NS) < read_started_ns)
+                changed_ns: trusted_time(state.modified_ns, state.changed_ns, read_started_ns)
                     .unwrap_or(UNVERIFIED),
                 fingerprint: state.fingerprint.clone(),
             })
@@ -185,7 +188,6 @@ pub(crate) async fn trusted_sources(
         rules: host.exclusions.ignore().rules_key().to_owned(),
         files: trusted_inputs(host, read_started_ns)?,
         outside: outside::observed(host, &discovered, read_started_ns).await?,
-        checked_ns: read_started_ns,
     })
 }
 
@@ -205,20 +207,36 @@ pub async fn inputs_unchanged(
     }
     let files =
         salp_workspace::discover_pack_files_with_exclusions(source_fs, config, &exclusions).await?;
-    Ok(changed_inputs(source_fs, files, sources)
+    let now = now_ns();
+    Ok(compare_inputs(source_fs, files, sources, now)
         .await?
-        .is_some_and(|changed| changed.is_empty())
-        && outside::unchanged(source_fs, &sources.outside, sources.checked_ns).await)
+        .is_some_and(|compared| compared.changed.is_empty())
+        && outside::unchanged(source_fs, &sources.outside, now)
+            .await
+            .is_some())
 }
 
-/// None if the inventory changed. Otherwise, when any bytes differ, rebuild
-/// all inputs whose metadata could not vouch for them, as partial builds do.
 #[cfg(not(target_arch = "wasm32"))]
-async fn changed_inputs(
+struct Compared {
+    /// When any bytes differ, all inputs whose metadata could not vouch for
+    /// them, as partial builds rebuild those.
+    changed: Vec<String>,
+    renewed: Renewed,
+}
+
+/// Inputs that were read and had equal contents, by index, with the time that
+/// vouches for them from now on.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type Renewed = Vec<(usize, u128)>;
+
+/// None if the inventory changed.
+#[cfg(not(target_arch = "wasm32"))]
+async fn compare_inputs(
     source_fs: &dyn ProjectFs,
     files: Vec<Utf8PathBuf>,
     sources: &TrustedSources,
-) -> Result<Option<Vec<String>>, BuildError> {
+    read_started_ns: u128,
+) -> Result<Option<Compared>, BuildError> {
     let inputs = &sources.files;
     if files.len() != inputs.len()
         || files
@@ -234,47 +252,73 @@ async fn changed_inputs(
     }
     let mut unproven = Vec::new();
     let mut differs = false;
-    for ((path, found), input) in files.into_iter().zip(metadata).zip(inputs) {
+    for (index, (path, found)) in files.into_iter().zip(metadata).enumerate() {
+        let input = &inputs[index];
         let same_size = found
             .as_ref()
             .is_some_and(|meta| !meta.is_dir && meta.len == input.length);
         differs |= !same_size;
-        let proven =
-            |found: FsMetadata| proven(&found, input.length, input.modified_ns, sources.checked_ns);
-        if !found.is_some_and(proven) {
-            unproven.push((path, input));
+        if !found.is_some_and(|found| proven(&found, input.length, input.changed_ns)) {
+            unproven.push((index, path));
         }
     }
     // Bound peak memory and stop at the first difference.
     const READ_CHUNK: usize = 256;
+    let mut renewed = Vec::new();
     for chunk in unproven.chunks(READ_CHUNK) {
         if differs {
             break;
         }
         let paths = chunk
             .iter()
-            .map(|(path, _)| path.clone())
+            .map(|(_, path)| path.clone())
             .collect::<Vec<_>>();
         let reads = source_fs.read_batch_with_metadata(&paths).await?;
-        differs = reads.len() != chunk.len()
-            || !reads.iter().zip(chunk).all(|(read, (_, input))| {
-                read.as_ref()
-                    .is_ok_and(|(bytes, _)| salp_cache::hash(bytes) == input.fingerprint)
-            });
+        differs = reads.len() != chunk.len();
+        for (read, &(index, _)) in reads.into_iter().zip(chunk) {
+            match read {
+                Ok((bytes, found)) if salp_cache::hash(&bytes) == inputs[index].fingerprint => {
+                    let time =
+                        trusted_time(found.modified_ns, found.change_time(), read_started_ns);
+                    renewed.extend(time.map(|time| (index, time)));
+                }
+                _ => differs = true,
+            }
+        }
     }
-    Ok(Some(if differs {
+    let changed = if differs {
         unproven
             .into_iter()
-            .map(|(path, _)| path.into_string())
+            .map(|(_, path)| path.into_string())
             .collect()
     } else {
         Vec::new()
-    }))
+    };
+    Ok(Some(Compared { changed, renewed }))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn inputs_name(options: &BuildOptions) -> String {
     format!("{}_inputs.json", options.mode.as_str())
+}
+
+/// Save `sources` for [`reuse_unread`].
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) async fn save_inputs(
+    fs: &dyn ProjectFs,
+    options: &BuildOptions,
+    sources: TrustedSources,
+) {
+    let _ = CacheCatalog::project()
+        .build()
+        .save_versioned(
+            fs,
+            &inputs_name(options),
+            STAMP_VERSION,
+            "inputs",
+            &StampInputs { sources },
+        )
+        .await;
 }
 
 /// Wall-clock nanoseconds, compared with file modification times.
@@ -309,8 +353,8 @@ pub(crate) async fn reuse_unread(
     if !applies(options, pipeline) {
         return Ok(StampCheck::Full);
     }
-    let checked_ns = now_ns();
-    let Some(mut recorded) = CacheCatalog::project()
+    let read_started_ns = now_ns();
+    let Some(StampInputs { mut sources }) = CacheCatalog::project()
         .build()
         .load_versioned::<StampInputs>(source_fs, &inputs_name(options), STAMP_VERSION, "inputs")
         .await
@@ -318,28 +362,24 @@ pub(crate) async fn reuse_unread(
         return Ok(StampCheck::Full);
     };
     let exclusions = super::load::build_exclusions(source_fs, config, options).await?;
-    if recorded.sources.rules != exclusions.ignore().rules_key() {
+    if sources.rules != exclusions.ignore().rules_key() {
         return Ok(StampCheck::Full);
     }
     let files =
         salp_workspace::discover_pack_files_with_exclusions(source_fs, config, &exclusions).await?;
-    let Some(changed) = changed_inputs(source_fs, files, &recorded.sources).await? else {
+    let Some(Compared { changed, renewed }) =
+        compare_inputs(source_fs, files, &sources, read_started_ns).await?
+    else {
         return Ok(StampCheck::Full);
     };
-    if !outside::unchanged(
-        source_fs,
-        &recorded.sources.outside,
-        recorded.sources.checked_ns,
-    )
-    .await
-    {
+    let Some(renewed_outside) =
+        outside::unchanged(source_fs, &sources.outside, read_started_ns).await
+    else {
         return Ok(StampCheck::Full);
-    }
+    };
     if !changed.is_empty() {
-        // A partial build records the others as they were found just now.
-        recorded.sources.checked_ns = checked_ns;
         return Ok(StampCheck::Changed {
-            recorded: recorded.sources,
+            recorded: sources,
             changed,
         });
     }
@@ -349,32 +389,32 @@ pub(crate) async fn reuse_unread(
         &targets,
         options,
         pipeline,
-        recorded
-            .sources
+        sources
             .files
             .iter()
             .map(|input| (input.path.as_str(), input.fingerprint.as_str())),
-        &recorded.sources.rules,
-        outside::identities(&recorded.sources.outside),
+        &sources.rules,
+        outside::identities(&sources.outside),
     ) else {
         return Ok(StampCheck::Full);
     };
-    reuse(
-        source_fs,
-        output_fs,
-        config,
-        &targets,
-        options,
-        &key,
-        recorded.sources.files.len(),
-        0,
+    let discovered = sources.files.len();
+    let reused = reuse(
+        source_fs, output_fs, config, &targets, options, &key, discovered, 0,
     )
-    .await
-    .map(|stats| {
-        stats.map_or(StampCheck::Full, |stats| {
-            StampCheck::Reused(Box::new(stats))
-        })
-    })
+    .await?;
+    let Some(stats) = reused else {
+        return Ok(StampCheck::Full);
+    };
+    // Files that only look changed are read once, not by every build from now on.
+    if !renewed.is_empty() || !renewed_outside.is_empty() {
+        for (index, time) in renewed {
+            sources.files[index].changed_ns = time;
+        }
+        outside::renew(&mut sources.outside, renewed_outside);
+        save_inputs(source_fs, options, sources).await;
+    }
+    Ok(StampCheck::Reused(Box::new(stats)))
 }
 
 /// The pack roots, relative to the project; empty for a pack at its root.
@@ -670,15 +710,12 @@ pub(crate) async fn record_session(
     record(host, pipeline, stats, key.as_deref()).await;
     let store = CacheCatalog::project().build();
     let fs = host.source_fs.as_ref();
-    let name = inputs_name(&host.options);
     match sources.filter(|_| key.is_some()) {
-        Some(sources) => {
-            let _ = store
-                .save_versioned(fs, &name, STAMP_VERSION, "inputs", &StampInputs { sources })
-                .await;
-        }
+        Some(sources) => save_inputs(fs, &host.options, sources).await,
         None => {
-            let _ = fs.remove_file(&store.path(&name)).await;
+            let _ = fs
+                .remove_file(&store.path(&inputs_name(&host.options)))
+                .await;
         }
     }
     super::partial::record_full(host, pipeline, key.as_deref()).await;

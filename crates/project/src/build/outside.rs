@@ -11,7 +11,7 @@ use salp_fs::ProjectFs;
 use serde::{Deserialize, Serialize};
 
 use super::session::BuildHost;
-use super::stamp::{proven, RACY_MARGIN_NS, UNVERIFIED};
+use super::stamp::{proven, trusted_time, Renewed, RACY_MARGIN_NS, UNVERIFIED};
 
 const MISSING: Found<'static> = Found {
     kind: FoundKind::Missing,
@@ -37,9 +37,9 @@ enum State {
     Listed(String),
     /// A file whose contents the bundle doesn't depend on.
     File,
-    /// `modified_ns` is only a shortcut for comparing the contents.
+    /// `changed_ns` is only a shortcut for comparing the contents.
     Read {
-        modified_ns: u128,
+        changed_ns: u128,
         length: u64,
         fingerprint: String,
     },
@@ -80,6 +80,7 @@ pub(crate) async fn observed(
     let fs = host.source_fs.as_ref();
     let mut found = BTreeMap::<&Utf8Path, Found<'_>>::new();
     let mut listed = BTreeSet::new();
+    let mut folders = BTreeSet::new();
     for (entry, observed) in host.capture.script_observations() {
         let graph = host.capture.script_graph(entry);
         if let Some(graph) = graph {
@@ -96,16 +97,16 @@ pub(crate) async fn observed(
             if in_packs(host, path) {
                 here = match here {
                     // Loaders look for a manifest and its entries on their own.
-                    // To them, a folder is the same as nothing.
                     None if !discovered(path) => {
                         if fs.metadata(path).await.is_ok_and(|found| found.is_dir) {
+                            folders.insert(path);
                             continue;
                         }
                         Some(MISSING)
                     }
                     // A file that appears in a pack is discovered, except when it is a
-                    // link to an ignored one. So look at a missing place here as well.
-                    Some(here) if here.kind == FoundKind::Missing => Some(here),
+                    // link to an ignored one. So look here as well where none was.
+                    Some(here) if here.kind != FoundKind::File => Some(here),
                     _ => continue,
                 };
             }
@@ -143,6 +144,16 @@ pub(crate) async fn observed(
     }
     if !inputs.is_empty() && !salp_workspace::folder_times_follow_entries(fs).await {
         return None;
+    }
+    for path in folders {
+        if !found.contains_key(path.as_path()) {
+            let leads_to = fs.canonicalize(path).await.ok()?;
+            inputs.push(OutsideInput {
+                path: path.to_string(),
+                link: (leads_to != *path).then(|| leads_to.into_string()),
+                state: State::Dir,
+            });
+        }
     }
     for (path, found) in found {
         inputs.push(record(fs, path, found, read_started_ns).await?);
@@ -190,10 +201,13 @@ async fn record(
             if bytes != used {
                 return None;
             }
-            let settled =
-                |modified: &u128| modified.saturating_add(RACY_MARGIN_NS) < read_started_ns;
             State::Read {
-                modified_ns: metadata.modified_ns.filter(settled).unwrap_or(UNVERIFIED),
+                changed_ns: trusted_time(
+                    metadata.modified_ns,
+                    metadata.change_time(),
+                    read_started_ns,
+                )
+                .unwrap_or(UNVERIFIED),
                 length: bytes.len() as u64,
                 fingerprint: salp_cache::hash(&bytes),
             }
@@ -212,28 +226,29 @@ async fn record(
         .then_some(input)
 }
 
-/// Whether bundles would find the same at every one of `inputs`.
+/// What had to be read of `inputs`, or `None` unless bundles would find the same
+/// at every one of them.
 pub(crate) async fn unchanged(
     fs: &dyn ProjectFs,
     inputs: &[OutsideInput],
-    checked_ns: u128,
-) -> bool {
+    read_started_ns: u128,
+) -> Option<Renewed> {
     let paths = inputs
         .iter()
         .map(|input| Utf8PathBuf::from(&input.path))
         .collect::<Vec<_>>();
-    let Ok(metadata) = fs.metadata_batch(&paths).await else {
-        return false;
-    };
+    let metadata = fs.metadata_batch(&paths).await.ok()?;
     if metadata.len() != inputs.len() {
-        return false;
+        return None;
     }
-    for ((path, input), metadata) in paths.iter().zip(inputs).zip(&metadata) {
+    let mut renewed = Vec::new();
+    for (index, (path, metadata)) in paths.iter().zip(&metadata).enumerate() {
+        let input = &inputs[index];
         if !same_place(fs, input, metadata.as_ref()).await {
-            return false;
+            return None;
         }
         let State::Read {
-            modified_ns,
+            changed_ns,
             length,
             fingerprint,
         } = &input.state
@@ -242,16 +257,27 @@ pub(crate) async fn unchanged(
         };
         let proven = metadata
             .as_ref()
-            .is_some_and(|found| proven(found, *length, *modified_ns, checked_ns));
-        let same = || async {
-            let bytes = fs.read(path).await;
-            bytes.is_ok_and(|bytes| salp_cache::hash(&bytes) == *fingerprint)
-        };
-        if !proven && !same().await {
-            return false;
+            .is_some_and(|found| proven(found, *length, *changed_ns));
+        if proven {
+            continue;
+        }
+        let (bytes, found) = fs.read_with_metadata(path).await.ok()?;
+        if salp_cache::hash(&bytes) != *fingerprint {
+            return None;
+        }
+        let time = trusted_time(found.modified_ns, found.change_time(), read_started_ns);
+        renewed.extend(time.map(|time| (index, time)));
+    }
+    Some(renewed)
+}
+
+/// Take over the times of inputs [`unchanged`] had to read.
+pub(crate) fn renew(inputs: &mut [OutsideInput], renewed: Renewed) {
+    for (index, time) in renewed {
+        if let State::Read { changed_ns, .. } = &mut inputs[index].state {
+            *changed_ns = time;
         }
     }
-    true
 }
 
 /// Whether `input` is still the same kind of entry and leads to the same place.
