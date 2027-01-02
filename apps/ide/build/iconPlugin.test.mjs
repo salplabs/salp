@@ -157,7 +157,7 @@ test('refreshes newly discovered dev glyphs through accepted HMR, including new 
 })
 
 test('discovers semantic icon props and descriptors without treating labels or resource names as glyphs', async () => {
-  const { semanticIconNames } = await import('./semanticIcons.mjs')
+  const { semanticIconNames } = await import('../../../packages/extension-sdk/src/icons.mjs')
   const names = semanticIconNames(
     'Actions.tsx',
     `
@@ -415,7 +415,7 @@ test('runtime assets cover protocol metadata owners rather than a copied glyph i
 })
 
 test('rewrites semantic JSX literals and finite computed maps without changing labels', async () => {
-  const { semanticIconReferences } = await import('./semanticIcons.mjs')
+  const { semanticIconReferences } = await import('../../../packages/extension-sdk/src/icons.mjs')
   const source = `const iconFor = tone => ({success: 'circle-check', default: 'info'})[tone]; const view = <Icon name="move-horizontal" label="Move" />;`
   assert.deepEqual(
     semanticIconReferences('Actions.tsx', source).map(item => item.name),

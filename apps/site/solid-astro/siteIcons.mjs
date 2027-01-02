@@ -4,7 +4,7 @@
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { semanticIconNames } from '../../ide/build/semanticIcons.mjs'
+import { semanticIconNames } from '../../../packages/extension-sdk/src/icons.mjs'
 import { selectedIconCollections } from '../../ide/build/iconPlugin.mjs'
 
 const PUBLIC_ID = 'virtual:site-icons'
