@@ -53,6 +53,7 @@ pub async fn discover_build_extensions(fs: &dyn ProjectFs) -> Result<BuildExtens
             .iter()
             .filter_map(|entry| entry.path.as_ref())
             .chain(contributions.transformers.iter().map(|entry| &entry.path))
+            .chain(contributions.finalizers.iter().map(|entry| &entry.path))
             .chain(contributions.rules.iter().map(|entry| &entry.path))
         {
             ensure_file(files, &package.path(hook)).await?;

@@ -5217,6 +5217,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "salp_extension_store"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "camino",
+ "futures-util",
+ "salp_fs",
+ "salp_host",
+ "salp_json",
+ "salp_npm_archive",
+ "salp_project_config",
+ "salp_protocol",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "salp_fs"
 version = "0.1.0-alpha.1"
 dependencies = [
@@ -5554,6 +5571,7 @@ dependencies = [
  "salp_dash",
  "salp_export",
  "salp_extension",
+ "salp_extension_store",
  "salp_fs",
  "salp_host",
  "salp_image_codec",
@@ -5561,7 +5579,6 @@ dependencies = [
  "salp_knowledge",
  "salp_lint",
  "salp_lsp",
- "salp_npm_archive",
  "salp_pipeline",
  "salp_project",
  "salp_project_config",

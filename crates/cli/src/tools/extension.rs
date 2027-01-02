@@ -8,15 +8,18 @@ use camino::Utf8Path;
 use miette::{IntoDiagnostic, Result};
 use salp_fs::{NativeFs, ProjectFs, ProjectFsExt};
 use salp_project_config::extension::{
-    installed::valid_listing, project_extensions, theme_contribution_errors, theme_errors,
-    valid_extension_id, ExtensionManifest, ExtensionOrigin, EXTENSION_ROOT,
+    installed::valid_listing, theme_contribution_errors, theme_errors, valid_extension_id,
+    ExtensionManifest, EXTENSION_ROOT,
 };
-use salp_protocol::{ExtensionRequest, ExtensionResponse, ExtensionSource};
+use salp_protocol::{ExtensionList, ExtensionRequest, ExtensionResponse, ExtensionSource};
 
 use super::diagnostics::host_error_report;
 use super::{project_root, ui, ProjectRoot};
 use crate::cli::ExtensionAction;
 use crate::native_host::CliHost;
+
+/// Lists the extensions, also of builds with another config.
+const CONFIG: &str = "config.json";
 
 pub async fn run(action: ExtensionAction, config: &str) -> Result<()> {
     match action {
@@ -42,15 +45,20 @@ async fn request(request: ExtensionRequest) -> Result<ExtensionResponse> {
         .map_err(host_error_report)
 }
 
-async fn list(config: &str) -> Result<()> {
-    let project = project_root(config)?;
+async fn installed(project: &ProjectRoot) -> Result<ExtensionList> {
     let ExtensionResponse::List(list) = request(ExtensionRequest::List {
-        root_path: Some(project.path.to_string()),
+        root_path: Some(project.request_root()),
     })
     .await?
     else {
         unreachable!("the service checks its answers");
     };
+    Ok(list)
+}
+
+async fn list(config: &str) -> Result<()> {
+    let project = project_root(config)?;
+    let list = installed(&project).await?;
     println!("{}", ui::heading("Extensions of this project"));
     if list.extensions.is_empty() && list.missing.is_empty() {
         println!("  None. Add one with `salp extension add <id>`.");
@@ -96,6 +104,8 @@ async fn add(name: &str, global: bool, config: &str) -> Result<()> {
         if project.fs.exists(&own).await.into_diagnostic()? {
             miette::bail!("the project has its own copy of `{id}` in {own}, which replaces the one in the registry");
         }
+        // Nothing is installed if the config can't list it.
+        listing::add(&read_config(project).await?, id, "0.0.0")?;
     }
     let ExtensionResponse::Installed { version } = request(ExtensionRequest::Install {
         id: id.to_owned(),
@@ -110,7 +120,7 @@ async fn add(name: &str, global: bool, config: &str) -> Result<()> {
     let place = match project {
         Some(project) => {
             edit_config(&project, |config| listing::add(config, id, &version)).await?;
-            format!("to {}", project.config_file)
+            format!("to {CONFIG}")
         }
         None => "for all projects on this computer".to_owned(),
     };
@@ -132,24 +142,23 @@ async fn remove(id: &str, global: bool, config: &str) -> Result<()> {
     }
     let project = project_root(config)?;
     edit_config(&project, |config| listing::remove(config, id)).await?;
-    println!(
-        "{} extension `{id}` from {}",
-        ui::success("Removed"),
-        project.config_file
-    );
+    println!("{} extension `{id}` from {CONFIG}", ui::success("Removed"));
     Ok(())
+}
+
+async fn read_config(project: &ProjectRoot) -> Result<String> {
+    let path = Utf8Path::new(CONFIG);
+    project.fs.read_to_string(path).await.into_diagnostic()
 }
 
 async fn edit_config(
     project: &ProjectRoot,
     edit: impl FnOnce(&str) -> Result<String>,
 ) -> Result<()> {
-    let path = &project.config_file;
-    let source = project.fs.read_to_string(path).await.into_diagnostic()?;
-    let edited = edit(&source)?;
+    let edited = edit(&read_config(project).await?)?;
     project
         .fs
-        .save(path, edited.as_bytes())
+        .save(Utf8Path::new(CONFIG), edited.as_bytes())
         .await
         .into_diagnostic()
 }
@@ -157,10 +166,8 @@ async fn edit_config(
 /// Download the extensions that `project` lists and this computer doesn't
 /// have. Returns whether there were any.
 pub(crate) async fn install_missing(project: &ProjectRoot) -> Result<bool> {
-    let found = project_extensions(project.fs.as_ref())
-        .await
-        .into_diagnostic()?;
-    for missing in &found.missing {
+    let missing = installed(project).await?.missing;
+    for missing in &missing {
         eprintln!(
             "{} extension `{}` {}",
             ui::label("Installing"),
@@ -176,13 +183,13 @@ pub(crate) async fn install_missing(project: &ProjectRoot) -> Result<bool> {
         .await;
         if let Err(error) = installed {
             // The project doesn't say that it needs a global one.
-            if missing.origin == ExtensionOrigin::Listed {
+            if missing.source == ExtensionSource::Listed {
                 return Err(error);
             }
             eprintln!("{} {error}", ui::warning("warning:"));
         }
     }
-    Ok(!found.missing.is_empty())
+    Ok(!missing.is_empty())
 }
 
 /// Check a built extension the way Salp reads it.

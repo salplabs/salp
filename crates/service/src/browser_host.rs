@@ -38,6 +38,16 @@ impl BrowserHost {
             .unwrap_or_else(|error| error.into_inner()) = Some(extensions);
     }
 
+    /// What projects get. Without a store, as in some private windows, it is
+    /// empty and the scripts of projects still need consent.
+    pub fn project_extensions(&self) -> InstalledExtensions {
+        self.installed_extensions()
+            .unwrap_or_else(|| InstalledExtensions {
+                fs: Arc::new(salp_fs::MemFs::new()),
+                scripts_need_trust: true,
+            })
+    }
+
     pub fn register_root(&self, root_path: impl Into<String>, fs: Arc<dyn ProjectFs>) {
         self.roots
             .lock()

@@ -1,0 +1,20 @@
+[package]
+name = "salp_extension_store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Installs extensions from the registry and lists those of a project"
+
+[dependencies]
+salp_fs = { workspace = true }
+salp_host = { workspace = true }
+salp_json = { workspace = true }
+salp_npm_archive = { workspace = true }
+salp_project_config = { workspace = true }
+salp_protocol = { workspace = true }
+camino = { workspace = true }
+futures-util = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }

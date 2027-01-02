@@ -164,7 +164,7 @@ pub(crate) struct LspSessionState {
     languages_ticket: u64,
     reload: ReloadPhase,
     snapshot_epoch: u64,
-    extension_files: Option<salp_workspace::ExtensionFiles>,
+    pub(super) extension_files: Option<salp_workspace::ExtensionFiles>,
     /// Notifications produced outside a client request, sent with the next batch.
     outbox: Vec<Value>,
     /// Pre-encoded JSON-RPC payloads (e.g., cached startup diagnostics) queued
@@ -623,15 +623,26 @@ impl LspSessionState {
     }
 
     /// Whether `change` calls for a reload: it may repair a failed one, or
-    /// it changes which files the project's own loaders read, so that the
-    /// project must be captured again.
+    /// the project must be captured again, because it gets other extensions or
+    /// its own loaders read other files.
     pub(super) fn needs_reload(&mut self, change: &WorkspaceFileChangeDto) -> bool {
+        let path = salp_fs::normalize_slashes(change.path.trim_start_matches('/'));
+        // The manifests of installed extensions come with a capture. One of the
+        // project replaces that of an installed extension.
+        let known = || self.server.analysis().saved_project_source(&path).is_some();
+        if salp_fs::is_below(&path, salp_fs::layout::INSTALLED_DIR)
+            || (salp_project_config::extension::is_manifest_path(&path)
+                && known() != change.source.is_some())
+        {
+            self.extension_files = None;
+            return true;
+        }
         let extensions = self.extension_files.clone().unwrap_or_default();
         let loaders = |source: &str| {
             let config = salp_project_config::parse_project_config(source).ok()?;
             Some(salp_workspace::ProjectLoaders::new(&config, &extensions))
         };
-        if change.path.trim_start_matches('/') == "config.json" {
+        if path == "config.json" {
             use salp_project_config::extension::installed::listed_extensions;
             let old = self.server.analysis().project_config_source();
             let old = old.as_deref().map(listed_extensions).unwrap_or_default();
@@ -640,6 +651,7 @@ impl LspSessionState {
                 .as_deref()
                 .is_some_and(|new| listed_extensions(new) != old)
             {
+                self.extension_files = None;
                 return true;
             }
             if let Some(new) = change.source.as_deref().and_then(loaders) {

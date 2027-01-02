@@ -33,12 +33,12 @@ pub async fn run(
 ) -> Result<()> {
     let json = flags.json_command.is_some();
     let mut project = project_root(&flags.config)?;
-    super::extension::install_missing(&project).await?;
     let service = CliHost::service();
     if let Some(name) = &flags.draft {
         super::draft::enter(&service, &mut project, name).await?;
         super::draft::take_folder_changes(&service, &project).await?;
     }
+    super::extension::install_missing(&project).await?;
     let mut entries = target_entries(&project, &flags).await?;
     // Only the built-in target: a profile that also builds elsewhere, or a
     // `--target`, already says where to test.

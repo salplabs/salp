@@ -12,6 +12,7 @@ export const limits = {
   text: 34_300_000,
   salp_cli: 2_200_000,
   salp_service: 1_050_000,
+  salp_extension_store: 132_000,
   salp_bedrock: 1_330_000,
   salp_bedrock_catalog: 1_260_000,
   salp_bedrock_bundle: 685_000,

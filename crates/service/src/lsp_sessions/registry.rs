@@ -1164,10 +1164,11 @@ impl LanguageSessions {
         let (mut batch, retry) = self
             .call_session(&session_id, "workspace batch update", move |state| {
                 Box::pin(async move {
-                    let retry = changes
-                        .iter()
-                        .filter_map(WorkspaceChange::text)
-                        .any(|change| state.needs_reload(change));
+                    let mut retry = false;
+                    for change in changes.iter().filter_map(WorkspaceChange::text) {
+                        // Each change can also call for a new capture.
+                        retry |= state.needs_reload(change);
+                    }
                     let batch = state.apply_workspace_changes(changes)?;
                     Ok::<_, HostError>((batch, retry))
                 })

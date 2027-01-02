@@ -164,12 +164,12 @@ fn discover_config(start: &Path) -> Result<Option<PathBuf>> {
 /// One-shot project build through the shared in-process [`salp_service::Service`].
 pub(crate) async fn run_build(flags: &BuildFlags) -> Result<(SessionTarget, BuildStats, Duration)> {
     let mut project = project_root(&flags.config)?;
-    extension::install_missing(&project).await?;
     let service = CliHost::service();
     if let Some(name) = &flags.draft {
         draft::enter(&service, &mut project, name).await?;
         draft::take_folder_changes(&service, &project).await?;
     }
+    extension::install_missing(&project).await?;
     let (session, stats, elapsed) = session::open_and_build(&service, &project, flags).await?;
     Ok((session.dispose().await, stats, elapsed))
 }

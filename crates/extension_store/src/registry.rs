@@ -8,8 +8,7 @@ use salp_project_config::extension::installed::{valid_registry_id, InstalledBuil
 use salp_protocol::{ErrorCode, ExtensionDetails, ExtensionVersion, HostError, RegistryExtension};
 use serde::{Deserialize, Serialize};
 
-use crate::error;
-use crate::host::Host;
+use crate::{internal, invalid, Effects};
 
 pub(super) const REGISTRY: &str = "https://extensions.salp.app";
 const CATALOG_COPY: &str = "catalog.json";
@@ -48,32 +47,31 @@ struct Version {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Build {
-    #[serde(flatten)]
-    pub(super) installed: InstalledBuild,
+    build: u32,
+    ui_api: Option<u32>,
+    wasm_abi: Option<u32>,
     pub(super) tarball: String,
     pub(super) integrity: String,
     pub(super) size: u64,
 }
 
-pub(super) async fn fetch<H: Host + ?Sized>(
-    host: &H,
+pub(super) async fn fetch(
+    host: &dyn Effects,
     url: &str,
     max_bytes: usize,
 ) -> Result<Vec<u8>, HostError> {
-    let http = host
-        .http()
-        .ok_or_else(|| HostError::unsupported("this host has no network access"))?;
     let mut request = salp_host::HttpRequest::get(url);
     request.max_bytes = max_bytes;
     request.timeout = Duration::from_secs(60);
-    http.fetch(request).await
+    host.fetch(request).await
 }
 
 /// The catalog and whether it is an older copy because the registry can't be
 /// reached.
-pub(super) async fn catalog<H: Host + ?Sized>(
-    host: &H,
+pub(super) async fn catalog(
+    host: &dyn Effects,
     store: &dyn ProjectFs,
     refresh: bool,
 ) -> Result<(Vec<RegistryExtension>, bool), HostError> {
@@ -91,9 +89,8 @@ pub(super) async fn catalog<H: Host + ?Sized>(
     };
     let fetched = async {
         let bytes = fetch(host, &format!("{REGISTRY}/catalog.json"), MAX_JSON).await?;
-        let mut catalog: Catalog = serde_json::from_slice(&bytes).map_err(|error| {
-            error::internal(format!("the extension catalog is invalid: {error}"))
-        })?;
+        let mut catalog: Catalog = serde_json::from_slice(&bytes)
+            .map_err(|error| internal(format!("the extension catalog is invalid: {error}")))?;
         catalog
             .extensions
             .retain(|extension| valid_registry_id(&extension.id));
@@ -117,9 +114,9 @@ pub(super) async fn catalog<H: Host + ?Sized>(
     }
 }
 
-pub(super) async fn details<H: Host + ?Sized>(host: &H, id: &str) -> Result<Details, HostError> {
+pub(super) async fn details(host: &dyn Effects, id: &str) -> Result<Details, HostError> {
     if !valid_registry_id(id) {
-        return Err(error::invalid(format!("`{id}` is not an extension id")));
+        return Err(invalid(format!("`{id}` is not an extension id")));
     }
     let bytes = fetch(host, &format!("{REGISTRY}/{id}.json"), MAX_JSON)
         .await
@@ -130,20 +127,19 @@ pub(super) async fn details<H: Host + ?Sized>(host: &H, id: &str) -> Result<Deta
             ),
             _ => error,
         })?;
-    serde_json::from_slice(&bytes).map_err(|error| {
-        error::internal(format!("the registry entry of `{id}` is invalid: {error}"))
-    })
+    serde_json::from_slice(&bytes)
+        .map_err(|error| internal(format!("the registry entry of `{id}` is invalid: {error}")))
 }
 
-pub(super) async fn icon<H: Host + ?Sized>(host: &H, url: &str) -> Result<String, HostError> {
+pub(super) async fn icon(host: &dyn Effects, url: &str) -> Result<String, HostError> {
     let inside = url
         .strip_prefix(REGISTRY)
         .is_some_and(|path| path.starts_with('/') && !path.contains(".."));
     if !inside {
-        return Err(error::invalid("icons must come from the registry"));
+        return Err(invalid("icons must come from the registry"));
     }
     String::from_utf8(fetch(host, url, MAX_ICON).await?)
-        .map_err(|_| error::invalid("the icon is not an SVG file"))
+        .map_err(|_| invalid("the icon is not an SVG file"))
 }
 
 impl Details {
@@ -198,6 +194,16 @@ impl Details {
     }
 }
 
+impl Build {
+    pub(super) fn installed(&self) -> InstalledBuild {
+        InstalledBuild {
+            build: self.build,
+            ui_api: self.ui_api,
+            wasm_abi: self.wasm_abi,
+        }
+    }
+}
+
 impl Version {
     /// The newest build for the APIs of this Salp.
     fn usable_build(self) -> Option<Build> {
@@ -206,8 +212,8 @@ impl Version {
         }
         self.builds
             .into_iter()
-            .filter(|build| build.installed.compatible())
-            .max_by_key(|build| build.installed.build)
+            .filter(|build| build.installed().compatible())
+            .max_by_key(|build| build.build)
     }
 }
 

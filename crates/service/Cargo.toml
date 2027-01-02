@@ -30,7 +30,7 @@ wasm = [
 ]
 # Request domains. A disabled domain answers with an unsupported error so
 # split WASM artifacts only link the engines they serve.
-build = ["dep:salp_npm_archive", "dep:serde", "salp_project/build", "dep:salp_dash", "dep:salp_std", "dep:salp_source", "salp_lint?/plugins"]
+build = ["dep:salp_extension_store", "dep:serde", "salp_project/build", "dep:salp_dash", "dep:salp_std", "dep:salp_source", "salp_lint?/plugins"]
 language = ["dep:salp_analysis", "dep:salp_bedrock", "dep:salp_bedrock_formats", "dep:salp_lsp", "dep:salp_source", "dep:salp_typescript", "salp_lint?/language"]
 world = ["dep:salp_world", "dep:salp_bedrock_formats"]
 # Project lint. Language and plugin rules follow the `language` and `build`
@@ -69,7 +69,7 @@ salp_bedrock_formats = { workspace = true, optional = true }
 salp_workspace = { workspace = true, default-features = false }
 salp_bedrock = { workspace = true, optional = true }
 salp_knowledge = { workspace = true }
-salp_npm_archive = { workspace = true, optional = true }
+salp_extension_store = { workspace = true, optional = true }
 salp_json = { workspace = true }
 zip = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }

@@ -131,7 +131,7 @@ impl TestHost {
 
     async fn send(&self, request: serde_json::Value) -> Result<ExtensionResponse, HostError> {
         let request: ExtensionRequest = serde_json::from_value(request).unwrap();
-        super::handle(self, request).await
+        crate::extensions::handle(self, request).await
     }
 
     async fn list(&self, root: Option<&str>) -> ExtensionList {
@@ -297,6 +297,44 @@ async fn adding_it_to_a_project_is_consent_and_needs_no_second_download() {
 }
 
 #[tokio::test]
+async fn a_project_cannot_bring_an_answer_along() {
+    let id = ("salp/.local/project-id", "planted");
+    let host = host(&[("config.json", "{}"), id]);
+    let trust = json!({ "type": "trust", "rootPath": "/project", "scripts": true });
+    host.send(trust).await.unwrap();
+    assert_eq!(
+        host.list(Some("/project")).await.scripts_trusted,
+        Some(true)
+    );
+    let other = MemFs::with_files([id]).with_extensions(host.installed_extensions().unwrap());
+    host.browser.register_root("/other", Arc::new(other));
+    assert_eq!(host.list(Some("/other")).await.scripts_trusted, None);
+}
+
+#[tokio::test]
+async fn answers_at_the_same_time_are_all_kept() {
+    let host = host(&[("config.json", "{}")]);
+    let trust =
+        |id: &str| json!({ "type": "trust", "rootPath": "/project", "local": { id: true } });
+    let (a, b) = tokio::join!(host.send(trust("a")), host.send(trust("b")));
+    a.and(b).unwrap();
+    let index = host.store.read("index.json".into()).await.unwrap();
+    let index: serde_json::Value = serde_json::from_slice(&index).unwrap();
+    let projects = index["projects"].as_object().unwrap();
+    assert_eq!(projects.len(), 1);
+    let answers = &projects.values().next().unwrap()["local"];
+    assert_eq!(answers, &json!({ "a": true, "b": true }));
+}
+
+#[tokio::test]
+async fn without_a_store_browsers_still_ask_about_scripts() {
+    let browser = BrowserHost::new(|| 0);
+    let project = MemFs::new().with_extensions(browser.project_extensions());
+    let found = salp_project_config::extension::project_extensions(&project);
+    assert!(!found.await.unwrap().may_run_generators());
+}
+
+#[tokio::test]
 async fn the_catalog_is_read_once_a_day_and_kept_for_offline_use() {
     let host = host(&[]);
     let catalog = |refresh: bool| host.send(json!({ "type": "catalog", "refresh": refresh }));
@@ -334,7 +372,7 @@ async fn icons_come_from_the_registry_only() {
 #[test]
 fn apis_match_the_guest_library_and_the_extension_sdk() {
     assert_eq!(WASM_ABI, salp_extension::wire::ABI_VERSION);
-    let shared = include_str!("../../../../packages/extension-sdk/shared-modules.json");
+    let shared = include_str!("../../../packages/extension-sdk/shared-modules.json");
     let shared: serde_json::Value = serde_json::from_str(shared).unwrap();
     assert_eq!(shared["apiVersion"], UI_API);
 }
@@ -353,13 +391,13 @@ async fn a_build_reports_the_global_extensions_it_ran() {
         "idle": { "global": "1.0.0", "versions": { "1.0.0": { "build": 1 } } },
     }});
     let load = "export function load(path, source) { return { content: source } }";
-    let store = MemFs::with_files([
+    let store = Arc::new(MemFs::with_files([
         ("index.json", packages.to_string()),
         ("gem/1.0.0-1/manifest.json", loader("gem")),
         ("gem/1.0.0-1/load.js", load.to_owned()),
         ("idle/1.0.0-1/manifest.json", loader("idle")),
         ("idle/1.0.0-1/load.js", load.to_owned()),
-    ]);
+    ]));
     let config = json!({
         "name": "Demo", "packs": { "behaviorPack": "BP" },
         "salp": { "build": { "loaders": [{ "name": "gem", "include": ["BP/*.gem"] }] } }
@@ -370,7 +408,7 @@ async fn a_build_reports_the_global_extensions_it_ran() {
     ]);
     let browser = BrowserHost::new(|| 0);
     let files = files.with_extensions(InstalledExtensions {
-        fs: Arc::new(store),
+        fs: store.clone(),
         scripts_need_trust: false,
     });
     browser.register_root("/project", Arc::new(files));
@@ -382,4 +420,20 @@ async fn a_build_reports_the_global_extensions_it_ran() {
         .unwrap();
     let stats = sessions.build_session(&id).await.unwrap();
     assert_eq!(stats.unlisted_extensions, ["gem"]);
+
+    // Another process uninstalled it, and the session and its exports follow.
+    let sessions = &sessions;
+    let index = json!({ "packages": {} }).to_string();
+    store
+        .write("index.json".into(), index.as_bytes())
+        .await
+        .unwrap();
+    let run = salp_protocol::BuildRunRequest {
+        session_id: id,
+        tracked: Some(true),
+        full: None,
+    };
+    let built = sessions.handle(&browser, salp_protocol::BuildRequest::BuildSession(run));
+    let error = built.await.unwrap_err().message;
+    assert!(error.contains("gem"), "{error}");
 }

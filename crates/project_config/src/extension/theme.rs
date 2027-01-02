@@ -214,6 +214,22 @@ fn valid_shade(shade: &str) -> bool {
     )
 }
 
+/// Whether the parenthesis before `arguments` closes at their end.
+fn closes_at_end(arguments: &str) -> bool {
+    let mut open = 1;
+    for (index, byte) in arguments.bytes().enumerate() {
+        match byte {
+            b'(' => open += 1,
+            b')' => open -= 1,
+            _ => {}
+        }
+        if open == 0 {
+            return index + 1 == arguments.len();
+        }
+    }
+    false
+}
+
 /// A hex color, name or color function. Themes end up in a style sheet, so
 /// nothing that could end the declaration passes.
 fn valid_color(color: &str) -> bool {
@@ -226,7 +242,7 @@ fn valid_color(color: &str) -> bool {
             .iter()
             .any(|function| function.eq_ignore_ascii_case(name))
             && arguments.len() > 1
-            && arguments.ends_with(')')
+            && closes_at_end(arguments)
             && !arguments.contains(['{', '}', ';']);
     }
     !color.is_empty() && color.bytes().all(|byte| byte.is_ascii_alphabetic())
@@ -259,6 +275,11 @@ mod tests {
             ("/ui/background", json!("red; }"), "ui.background"),
             ("/ui/background", json!("url(x)"), "ui.background"),
             ("/ui/primary/500", json!("rgb(1;2)"), "ui.primary.500"),
+            (
+                "/ui/primary/500",
+                json!("rgb(1 2 3) url(https://example.com)"),
+                "ui.primary.500",
+            ),
             ("/ui/primary", json!({ "1": "red" }), "ui.primary.1"),
             ("/editor/cursor", json!(null), "editor.cursor"),
             (

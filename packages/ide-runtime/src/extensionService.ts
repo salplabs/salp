@@ -66,6 +66,8 @@ type Answer<T extends Kind> = Extract<
   ExtensionResponse,
   { type: (typeof SERVICE_ROUTES)['extension'][T][number] }
 >
+/** What changes the store. Not all browsers let its engine lock a file for other tabs. */
+const STORE_CHANGES: readonly Kind[] = ['install', 'remove', 'trust', 'acceptNotice']
 type ExtensionProject = Pick<OpenedProject, 'id' | 'origin' | 'locationKey'>
 
 /** Ask about extensions, those of `project` included if it is given. */
@@ -74,13 +76,22 @@ export async function extensionRequest<T extends Kind>(
   project?: ExtensionProject | null
 ): Promise<Answer<T>> {
   const body = request as unknown as ProjectRequest
-  if (!project) return (await statelessRequest({ domain: 'extension', request: body })) as Answer<T>
+  const locks = detectRuntimeKind() === 'tauri' ? undefined : globalThis.navigator?.locks
+  const response =
+    locks && STORE_CHANGES.includes(request.type)
+      ? await locks.request('salp-extension-store', () => send(body, project))
+      : await send(body, project)
+  return response as Answer<T>
+}
+
+async function send(request: ProjectRequest, project?: ExtensionProject | null) {
+  if (!project) return statelessRequest({ domain: 'extension', request })
   const { projectServices } = await import('./projectServices')
   const services = await projectServices(project, { reuseSession: true })
-  return (await services.request({
+  return services.request({
     domain: 'extension',
-    request: { ...body, rootPath: services.root }
-  })) as Answer<T>
+    request: { ...request, rootPath: services.root }
+  })
 }
 
 const NOTHING_INSTALLED: InstalledExtensions = {

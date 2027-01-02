@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use salp_fs::{project_child, FsError, ProjectFs};
+use salp_fs::{project_child, FsError, FsFuture, InstalledExtensions, ProjectFs};
 use serde::{Deserialize, Serialize};
 
 use super::EXTENSION_ROOT;
@@ -21,7 +21,8 @@ use super::EXTENSION_ROOT;
 /// The [`StoreIndex`] in the store.
 pub const STORE_INDEX: &str = "index.json";
 /// Holds a random id of the project folder. The store records the user's
-/// answers under it, so a project can't bring an answer along.
+/// answers under it. Only ids that the store made count, so a project can't
+/// bring an answer along.
 pub const PROJECT_ID: &str = "salp/.local/project-id";
 
 /// The largest manifest or theme that Salp reads.
@@ -89,13 +90,15 @@ pub struct ProjectTrust {
 }
 
 impl StoreIndex {
-    pub async fn read(store: &dyn ProjectFs) -> Result<Self, FsError> {
-        match store.read(Utf8Path::new(STORE_INDEX)).await {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|error| FsError::Other(format!("invalid extension index: {error}"))),
-            Err(FsError::NotFound { .. }) => Ok(Self::default()),
-            Err(error) => Err(error),
-        }
+    pub fn read(store: &dyn ProjectFs) -> FsFuture<'_, Self> {
+        Box::pin(async move {
+            match store.read(Utf8Path::new(STORE_INDEX)).await {
+                Ok(bytes) => serde_json::from_slice(&bytes)
+                    .map_err(|error| FsError::Other(format!("invalid extension index: {error}"))),
+                Err(FsError::NotFound { .. }) => Ok(Self::default()),
+                Err(error) => Err(error),
+            }
+        })
     }
 
     /// The folder of an installed version that this Salp can use, relative to
@@ -144,6 +147,14 @@ pub struct ExtensionPackage {
     /// The package's folder in [`ExtensionPackage::fs`].
     pub root: Utf8PathBuf,
     store: Option<Arc<dyn ProjectFs>>,
+}
+
+/// The same extension from the same folder with the same answer.
+impl PartialEq for ExtensionPackage {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.id, self.origin, self.trusted, &self.root)
+            == (&other.id, other.origin, other.trusted, &other.root)
+    }
 }
 
 impl std::fmt::Debug for ExtensionPackage {
@@ -196,7 +207,7 @@ pub struct MissingExtension {
 }
 
 /// The extensions of one project.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProjectExtensions {
     /// Global, listed, then the project's own, each by id. Later ones replace
     /// the hooks of earlier ones with the same name.
@@ -240,18 +251,31 @@ pub fn listed_extensions(config: &str) -> BTreeMap<String, String> {
 }
 
 /// The id that [`StoreIndex::projects`] uses for the project.
-pub async fn project_id(project: &(impl ProjectFs + ?Sized)) -> Option<String> {
+pub async fn project_id(project: &dyn ProjectFs) -> Option<String> {
     let bytes = project.read(Utf8Path::new(PROJECT_ID)).await.ok()?;
     let id = String::from_utf8(bytes).ok()?.trim().to_owned();
     (!id.is_empty()).then_some(id)
 }
 
 /// Resolve the extensions of `project`. Nothing is installed or evaluated.
-pub async fn project_extensions(
-    project: &(impl ProjectFs + ?Sized),
+pub fn project_extensions(project: &dyn ProjectFs) -> FsFuture<'_, ProjectExtensions> {
+    Box::pin(resolve(Some(project), project.installed_extensions()))
+}
+
+/// The extensions installed for all projects.
+pub fn global_extensions(installed: &InstalledExtensions) -> FsFuture<'_, ProjectExtensions> {
+    Box::pin(resolve(None, Some(installed)))
+}
+
+async fn resolve(
+    project: Option<&dyn ProjectFs>,
+    installed: Option<&InstalledExtensions>,
 ) -> Result<ProjectExtensions, FsError> {
-    let own = own_extensions(project).await?;
-    let Some(installed) = project.installed_extensions() else {
+    let own = match project {
+        Some(project) => own_extensions(project).await?,
+        None => BTreeSet::new(),
+    };
+    let Some(installed) = installed else {
         return Ok(ProjectExtensions {
             packages: own.into_iter().map(|id| local(id, None)).collect(),
             ..Default::default()
@@ -259,16 +283,18 @@ pub async fn project_extensions(
     };
     let store = installed.fs.as_ref();
     let index = StoreIndex::read(store).await?;
-    let listed = match project.read(Utf8Path::new("config.json")).await {
-        Ok(config) => listed_extensions(&String::from_utf8_lossy(&config)),
-        Err(_) => BTreeMap::new(),
-    };
-    let trust = match index.projects.is_empty() {
-        true => None,
-        false => project_id(project)
-            .await
-            .and_then(|id| index.projects.get(&id)),
-    };
+    let mut listed = BTreeMap::new();
+    let mut trust = None;
+    if let Some(project) = project {
+        if let Ok(config) = project.read(Utf8Path::new("config.json")).await {
+            listed = listed_extensions(&String::from_utf8_lossy(&config));
+        }
+        if !index.projects.is_empty() {
+            trust = project_id(project)
+                .await
+                .and_then(|id| index.projects.get(&id));
+        }
+    }
 
     let mut found = ProjectExtensions {
         scripts_need_trust: installed.scripts_need_trust,
@@ -332,7 +358,7 @@ fn local(id: String, trusted: Option<bool>) -> ExtensionPackage {
 }
 
 /// The ids of the folders in `salp/extensions` with a manifest.
-async fn own_extensions(project: &(impl ProjectFs + ?Sized)) -> Result<BTreeSet<String>, FsError> {
+async fn own_extensions(project: &dyn ProjectFs) -> Result<BTreeSet<String>, FsError> {
     let root = Utf8Path::new(EXTENSION_ROOT);
     let mut ids = BTreeSet::new();
     if !project.exists(root).await? {
@@ -367,7 +393,7 @@ pub fn valid_listing(id: &str, version: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use salp_fs::{InstalledExtensions, MemFs};
+    use salp_fs::MemFs;
 
     fn store(index: serde_json::Value) -> InstalledExtensions {
         InstalledExtensions {
@@ -386,7 +412,7 @@ mod tests {
         })
     }
 
-    async fn resolve(files: &[(&str, &str)]) -> ProjectExtensions {
+    async fn found_in(files: &[(&str, &str)]) -> ProjectExtensions {
         let project = MemFs::with_files(files.iter().copied()).with_extensions(store(index()));
         project_extensions(&project).await.unwrap()
     }
@@ -403,11 +429,11 @@ mod tests {
     async fn listed_versions_win_over_global_ones_and_the_project_over_both() {
         use ExtensionOrigin::*;
         assert_eq!(
-            summary(&resolve(&[]).await),
+            summary(&found_in(&[]).await),
             [("yaml", Global, "yaml/1.0.0-1", Some(true))]
         );
         let config = r#"{"salp":{"extensions":{"yaml":"2.0.0","loop":"1.0.0","gone":"1.2.3"}}}"#;
-        let found = resolve(&[("config.json", config)]).await;
+        let found = found_in(&[("config.json", config)]).await;
         assert_eq!(
             summary(&found),
             [
@@ -425,10 +451,10 @@ mod tests {
         // A build for another UI API has to be replaced.
         let other = r#"{"salp":{"extensions":{"loop":"2.0.0"}}}"#;
         assert_eq!(
-            missing(&resolve(&[("config.json", other)]).await),
+            missing(&found_in(&[("config.json", other)]).await),
             ["loop 2.0.0"]
         );
-        let found = resolve(&[
+        let found = found_in(&[
             ("config.json", config),
             ("salp/extensions/yaml/manifest.json", "{}"),
         ])
@@ -446,7 +472,7 @@ mod tests {
     async fn answers_belong_to_the_project_folder_and_the_origin() {
         let own = ("salp/extensions/own/manifest.json", "{}");
         let config = ("config.json", r#"{"salp":{"extensions":{"loop":"1.0.0"}}}"#);
-        let known = resolve(&[own, config, (PROJECT_ID, "known\n")]).await;
+        let known = found_in(&[own, config, (PROJECT_ID, "known\n")]).await;
         let trusted = |found: &ProjectExtensions, id: &str| {
             found
                 .packages
@@ -459,7 +485,7 @@ mod tests {
         assert_eq!(trusted(&known, "loop"), Some(false));
         assert!(known.may_run_generators());
 
-        let copy = resolve(&[
+        let copy = found_in(&[
             own,
             config,
             ("salp/extensions/loop/manifest.json", "{}"),
@@ -469,7 +495,7 @@ mod tests {
         assert_eq!(trusted(&copy, "own"), None);
         assert!(!copy.may_run_generators());
         // A local copy of a listed extension has its own answer.
-        let local = resolve(&[
+        let local = found_in(&[
             ("salp/extensions/loop/manifest.json", "{}"),
             (PROJECT_ID, "known"),
         ])

@@ -74,8 +74,8 @@ impl<R: Read> Read for Limited<R> {
 pub fn unpack(
     bytes: &[u8],
     integrity: &str,
-    root: impl Fn(&str) -> bool,
-    keep: impl Fn(&str) -> bool,
+    root: &dyn Fn(&str) -> bool,
+    keep: &dyn Fn(&str) -> bool,
 ) -> Result<BTreeMap<String, Vec<u8>>, String> {
     if bytes.len() > MAX_ARCHIVE {
         return Err("npm archive exceeds compressed byte limit".into());
@@ -101,8 +101,10 @@ pub fn unpack(
         let raw = entry.path_bytes();
         let path = std::str::from_utf8(&raw).map_err(|_| "npm archive path is not UTF-8")?;
         if path.contains(['\\', ':', '\0'])
-            || path.starts_with('/')
-            || path.split('/').any(|part| part == ".." || part == ".")
+            || path
+                .trim_end_matches('/')
+                .split('/')
+                .any(|part| matches!(part, "" | "." | ".."))
         {
             return Err("npm archive contains an unsafe path".into());
         }
@@ -177,8 +179,8 @@ mod tests {
         let found = unpack(
             bytes,
             &integrity(bytes),
-            |root| root == "package",
-            |path| path.ends_with(".json"),
+            &|root| root == "package",
+            &|path| path.ends_with(".json"),
         )?;
         Ok(found.into_keys().collect())
     }
@@ -188,7 +190,7 @@ mod tests {
         let bytes = archive(&[("package/a.json", b"{}"), ("package/b/c.js", b"")]);
         assert_eq!(files(&bytes).unwrap(), ["a.json"]);
         let other = integrity(b"other");
-        let keep = |_: &str| true;
+        let keep = &|_: &str| true;
         assert!(unpack(&bytes, &other, keep, keep)
             .unwrap_err()
             .contains("integrity"));
@@ -203,6 +205,8 @@ mod tests {
             "package/a\\b.json",
             "other/a.json",
             "package/C:/a.json",
+            "package//a.json",
+            "package/b//a.json",
         ] {
             assert!(files(&archive(&[(path, b"{}")])).is_err(), "{path}");
         }

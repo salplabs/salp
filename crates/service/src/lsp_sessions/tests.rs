@@ -3720,6 +3720,30 @@ fn listing_another_extension_reloads_the_project() {
 }
 
 #[test]
+fn changed_manifests_capture_the_project_again() {
+    let mut state = test_state();
+    let own = "salp/extensions/own/manifest.json";
+    state
+        .set_snapshot(test_snapshot("file:///salp/test", &[(own, "{}")]))
+        .unwrap();
+    let mut captures = |path: &str, source: Option<&str>| {
+        state.extension_files = Some(Default::default());
+        let reload = state.needs_reload(&salp_protocol::WorkspaceFileChange {
+            path: path.into(),
+            source: source.map(str::to_owned),
+            revision: None,
+        });
+        reload && state.extension_files.is_none()
+    };
+    // The app reports installs like this.
+    assert!(captures("salp/.local/extensions/a/manifest.json", None));
+    // A copy in the project replaces an installed one, and the reverse.
+    assert!(captures("salp/extensions/new/manifest.json", Some("{}")));
+    assert!(captures(own, None));
+    assert!(!captures(own, Some("{ }")));
+}
+
+#[test]
 fn installs_count_as_changes_of_extensions() {
     use crate::lsp_sessions::is_extension_path;
     for path in [

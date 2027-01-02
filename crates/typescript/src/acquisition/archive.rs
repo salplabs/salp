@@ -55,8 +55,8 @@ pub(super) fn decode(package: &PackageVersion, bytes: &[u8]) -> Result<Declarati
     let files = salp_npm_archive::unpack(
         bytes,
         &package.dist.integrity,
-        |root| root == "package" || types_root(root),
-        |path| super::plan::declaration(path) || path.ends_with(".json"),
+        &|root| root == "package" || types_root(root),
+        &|path| super::plan::declaration(path) || path.ends_with(".json"),
     )?
     .into_iter()
     .map(|(path, bytes)| {

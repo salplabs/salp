@@ -29,6 +29,8 @@ mod debugger;
 mod device;
 mod drafts;
 mod error;
+#[cfg(all(test, feature = "build"))]
+mod extension_tests;
 #[cfg(feature = "build")]
 mod extensions;
 #[cfg(all(
