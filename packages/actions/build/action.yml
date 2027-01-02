@@ -7,7 +7,7 @@ branding:
 
 inputs:
   version:
-    description: Salp version, such as 0.15.0. Pin one for repeatable checks.
+    description: Salp version, such as 0.15.0. Pin one for repeatable checks. The default is the latest stable version, or the newest prerelease until there is one.
     default: latest
   working-directory:
     description: Folder that contains the project's config.json.

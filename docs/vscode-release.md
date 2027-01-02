@@ -27,8 +27,8 @@ set `salp.dataPath` to the file it prints. The language server restarts after ea
 | Apple Silicon Mac    | `darwin-arm64` |
 
 1. Set the [release version](cli-release.md#release) from the repository root.
-   Review the changelog, license, publisher and screenshots. Confirm both
-   screenshot URLs in the packaged README are accessible while signed out
+   Review the changelog, license, publisher and screenshots. Confirm that the
+   image URLs in the packaged README are accessible while signed out
    before public distribution.
 2. Run `pnpm package:platform` on each host. This installs the locked tools,
    builds the CLI archive, puts it in a VSIX and verifies that. With

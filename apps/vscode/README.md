@@ -27,13 +27,15 @@ You don't need to install anything else. The extension runs on Windows and Linux
 
 All of them are in the Command Palette. The most common ones are also in the menu when you right-click a project under **Salp Projects** in the Explorer.
 
-| Command                  | What it does                                            | Shortcut       |
-| ------------------------ | ------------------------------------------------------- | -------------- |
-| **Salp: Check Project**  | Looks for mistakes in all saved files                   | Ctrl+K Shift+C |
-| **Salp: Start Dev Mode** | Asks once where you want to play, then rebuilds on save | Ctrl+K Shift+D |
-| **Salp: Stop Dev Mode**  | Stops rebuilding                                        | Ctrl+K Shift+X |
-| **Salp: Build Project**  | Makes a release build                                   | Ctrl+K Shift+B |
-| **Salp: Export Add-on**  | Makes an `.mcaddon` file to share                       |                |
+| Command                  | What it does                             | Shortcut       |
+| ------------------------ | ---------------------------------------- | -------------- |
+| **Salp: Check Project**  | Looks for mistakes in all saved files    | Ctrl+K Shift+C |
+| **Salp: Start Dev Mode** | Builds into Minecraft each time you save | Ctrl+K Shift+D |
+| **Salp: Stop Dev Mode**  | Stops rebuilding                         | Ctrl+K Shift+X |
+| **Salp: Build Project**  | Makes a release build                    | Ctrl+K Shift+B |
+| **Salp: Export Add-on**  | Makes an `.mcaddon` file to share        |                |
+
+If Minecraft isn't on your computer, dev mode asks where you want to play instead, for example on your phone.
 
 On a Mac, press Cmd+K instead of Ctrl+K. The shortcuts work while a file of your project is open.
 

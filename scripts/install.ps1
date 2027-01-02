@@ -17,7 +17,9 @@ try {
     $latest = if ($response.ResponseUri) { $response.ResponseUri } else { $response.RequestMessage.RequestUri }
     if ("$latest" -match '/tag/([^/]+)$') { $tag = $Matches[1] } else {
       Invoke-WebRequest "$releases/download/channel-beta/latest.json" -OutFile (Join-Path $tmp 'latest.json')
-      $tag = 'v' + (Get-Content (Join-Path $tmp 'latest.json') -Raw | ConvertFrom-Json).version
+      $version = (Get-Content (Join-Path $tmp 'latest.json') -Raw | ConvertFrom-Json).version
+      if (!$version) { throw 'No published release was found.' }
+      $tag = "v$version"
     }
     $base = "$releases/download/$tag"
   }

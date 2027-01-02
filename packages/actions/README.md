@@ -153,7 +153,7 @@ Use one with `salplabs/actions/build@main`.
 
 ## Contributing
 
-This repository is a copy that every stable Salp release updates. Found a bug or want to improve something? [Open an issue](https://github.com/salplabs/salp/issues) or a pull request in [`salplabs/salp`](https://github.com/salplabs/salp), where the actions live in `packages/actions`.
+This repository is a copy that Salp's releases update. Found a bug or want to improve something? [Open an issue](https://github.com/salplabs/salp/issues) or a pull request in [`salplabs/salp`](https://github.com/salplabs/salp), where the actions live in `packages/actions`.
 
 ## License
 

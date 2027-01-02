@@ -4,12 +4,12 @@ Use the [Void CLI](https://void.cloud/guide/deployment) from the workspace with 
 
 The newest stable [release](cli-release.md#what-a-release-updates) deploys all but the nightly app. Until the first stable release, the newest alpha, beta or release candidate does too. Use the steps below for the first deployment, for previews and for changes between releases.
 
-| Worker | Intended host | Build locally | Output |
-| --- | --- | --- | --- |
-| salp-site | salp.app | `pnpm -C apps/site build:cloudflare` | `apps/site/dist` |
-| salp-ide | edit.salp.app | `pnpm build:ide` | `apps/ide/dist` |
-| salp-ide-nightly | nightly.salp.app | `pnpm build:ide`, then deploy with `SALP_WEB_CHANNEL=nightly` | `apps/ide/dist` |
-| salp-preview | preview.salp.app | `pnpm -C packages/actions build:phone` | `packages/actions/phone/dist` |
+| Worker           | Intended host    | Build locally                                                 | Output                        |
+| ---------------- | ---------------- | ------------------------------------------------------------- | ----------------------------- |
+| salp-site        | salp.app         | `pnpm -C apps/site build:cloudflare`                          | `apps/site/dist`              |
+| salp-ide         | edit.salp.app    | `pnpm build:ide`                                              | `apps/ide/dist`               |
+| salp-ide-nightly | nightly.salp.app | `pnpm build:ide`, then deploy with `SALP_WEB_CHANNEL=nightly` | `apps/ide/dist`               |
+| salp-preview     | preview.salp.app | `pnpm -C packages/actions build:phone`                        | `packages/actions/phone/dist` |
 
 The site includes the docs, guides, blog and Overbite demo. The phone host serves only the QR page and its assets. Asset comparisons for individual pull requests stay in GitHub artifacts.
 
@@ -49,6 +49,8 @@ Check the URLs Void prints.
 Remove each test deployment from its package directory when finished. For example, run `pnpm -C apps/site exec void project preview delete web-check --platform cloudflare` for the site.
 
 ## Production
+
+Deploy the site from a commit whose version is the newest published stable release, or the newest prerelease until there is a stable one. Its download links contain the version of the checkout. Other versions offer the wrong release or lead to files that don't exist yet.
 
 Confirm the account and Worker names. Omitting `--preview` updates production immediately for any hosts already connected to those Workers.
 
