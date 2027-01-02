@@ -109,7 +109,9 @@ export function ExtensionsPanel(props: { extensions: Extensions }) {
                 {error => <SidebarNotice tone="danger">{error()}</SidebarNotice>}
               </Show>
               <Show when={section.id === 'available' && props.extensions.stale()}>
-                <SidebarNotice>You are offline, so this list may be outdated.</SidebarNotice>
+                <SidebarNotice>
+                  The registry can’t be reached, so this list may be outdated.
+                </SidebarNotice>
               </Show>
               <Show
                 when={props.extensions.rows()[section.id].length}

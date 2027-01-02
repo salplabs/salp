@@ -23,7 +23,7 @@ export type ExtensionRow = {
   iconUrl: string | null
   version: string
   action: ExtensionAction | null
-  /** The version that `action` installs, or the newest one. */
+  /** The version that `action` installs, or else the newest one that this Salp can use. */
   target: string | undefined
   /** It doesn't work: it is missing or its code isn't allowed. */
   off: boolean
@@ -124,7 +124,7 @@ export function createExtensions(
       iconUrl: offer?.icon ?? null,
       version,
       action,
-      target: missing?.version,
+      target: missing?.version ?? (newer ? offer.version : undefined),
       off: !!missing || blocked,
       errors: found
         ? [...found.errors, ...[options.uiErrors()[id]].filter(error => error !== undefined)]
@@ -146,7 +146,6 @@ export function createExtensions(
     ]
     const all = Object.entries(global).map(([id, version]) =>
       row('global', id, {
-        // The project can have its own version, which says what the extension is, too.
         installed: extensions.find(item => item.id === id && item.source === 'global'),
         missing: missing.find(item => item.id === id && item.source === 'global'),
         offer: offers().get(id),
@@ -356,8 +355,9 @@ export function createExtensions(
   async function showDetails(id: string) {
     if (!untrack(offers).has(id)) return
     selectVersion(null)
-    shown.set({ id, details: null, error: null })
-    const isCurrent = () => shown.now?.id === id && !shown.now.details
+    const opened: DetailsState = { id, details: null, error: null }
+    shown.set(opened)
+    const isCurrent = () => shown.now === opened
     try {
       const details = await installed.details(id)
       if (isCurrent()) shown.set({ id, details, error: null })
@@ -379,6 +379,7 @@ export function createExtensions(
     busy: () => busy.value,
     rows: matching,
     refresh() {
+      for (const [url, icon] of icons) if (!icon.now) icons.delete(url)
       void installed.refresh()
       void loadCatalog(true)
     },
@@ -396,10 +397,10 @@ export function createExtensions(
       if (!icon) {
         const loading = new Cell<string | null>(null)
         icons.set(url, (icon = loading))
-        // Without it, the row keeps its default icon.
+        // Without it, the row keeps its default icon until the user refreshes.
         installed.icon(url).then(
           image => loading.set(image),
-          () => icons.delete(url)
+          () => undefined
         )
       }
       return icon.value ?? undefined
@@ -416,6 +417,8 @@ export function createExtensions(
         ),
       forAllProjects: () => rows().global.some(item => item.id === shown.value?.id && has(item)),
       version: shownVersion,
+      /** This Salp can't use any version. */
+      unusable: () => !!shown.value?.details && !shownVersion(),
       selectVersion,
       retry: () => shown.now && void showDetails(shown.now.id),
       close: () => shown.set(null)

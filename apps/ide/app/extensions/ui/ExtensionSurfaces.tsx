@@ -26,7 +26,7 @@ export function ExtensionSurfaces(props: {
   const failure = (id: string) => (
     <Empty
       title="Extension view failed"
-      description="Disable the extension to remove its views until the project opens again."
+      description="Disable the extension to remove its views until it is loaded again."
       actions={<Button onClick={() => props.runtime.disable(id)}>Disable extension</Button>}
     />
   )

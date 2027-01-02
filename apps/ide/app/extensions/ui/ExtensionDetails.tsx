@@ -50,7 +50,7 @@ export function ExtensionDetails(props: { extensions: Extensions }) {
           </Show>
           <Button
             variant="ghost"
-            disabled={busy() || details().forAllProjects()}
+            disabled={busy() || details().unusable() || details().forAllProjects()}
             onClick={() => props.extensions.installForAll(offer()!.id, version())}
           >
             {details().forAllProjects() ? 'Installed for all projects' : 'Install for all projects'}
@@ -59,7 +59,7 @@ export function ExtensionDetails(props: { extensions: Extensions }) {
             variant="solid"
             tone="primary"
             loading={busy()}
-            disabled={details().inProject()}
+            disabled={details().unusable() || details().inProject()}
             onClick={() => props.extensions.addToProject(offer()!.id, version())}
           >
             {details().inProject() ? 'In this project' : 'Add to project'}

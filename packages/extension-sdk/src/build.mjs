@@ -450,7 +450,7 @@ export async function buildExtension({ sourceDir, outDir }) {
 
   const manifest = readManifest(resolvedSource)
   validateOutputDir(resolvedSource, resolvedOut, manifest.id)
-  const copiedFiles = collectPackageFiles(resolvedSource, manifest)
+  const copiedFiles = collectPackageFiles(resolvedSource, manifest, resolvedOut)
 
   const outManifest = structuredClone(manifest)
   let uiResult = null

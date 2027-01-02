@@ -26,6 +26,8 @@ export function createExtensionPrompts(options: {
   const question = new Cell<TrustQuestion | null>(null)
   /** What the user was asked since the project was opened. */
   const asked = new Set<string>()
+  /** The extensions that the message about unlisted ones names. */
+  let offered: readonly string[] = []
   const isNew = (key: string) => !asked.has(key) && !!asked.add(key)
 
   async function attempt(title: string, work: () => Promise<unknown>) {
@@ -46,7 +48,7 @@ export function createExtensionPrompts(options: {
     toast.add({
       id: 'extensions-missing',
       title: missing.length === 1 ? 'An extension is missing' : 'Extensions are missing',
-      description: `This project needs ${names}.`,
+      description: `Not installed: ${names}.`,
       icon: 'i-lucide-puzzle',
       color: 'warning',
       duration: 0,
@@ -71,7 +73,7 @@ export function createExtensionPrompts(options: {
 
   createEffect(
     () => ({ project: installed.listedProject(), list: installed.list() }),
-    ({ project }, previous) => {
+    ({ project, list }, previous) => {
       if (project?.id !== previous?.project?.id) {
         asked.clear()
         question.set(null)
@@ -79,6 +81,13 @@ export function createExtensionPrompts(options: {
         toast.remove?.('extensions-unlisted')
       }
       if (!project) return
+      // The user can also change this in the Extensions view or outside of Salp.
+      if (!list.missing.length) toast.remove?.('extensions-missing')
+      const unlisted = list.extensions.filter(item => item.source === 'global')
+      if (offered.length && !unlisted.some(item => offered.includes(item.id))) {
+        offered = []
+        toast.remove?.('extensions-unlisted')
+      }
       askForTrust()
       offerMissing()
     }
@@ -93,6 +102,7 @@ export function createExtensionPrompts(options: {
     if (!ids.filter(id => isNew(`unlisted:${id}`)).length) return
     const names = ids.map(id => extensions.find(item => item.id === id)?.name ?? id)
     const only = names.length === 1
+    offered = ids
     toast.add({
       id: 'extensions-unlisted',
       title: only ? `Add ${names[0]} to the project?` : 'Add extensions to the project?',

@@ -26,7 +26,11 @@ export function validateOutputDir(
   extensionId: string
 ): { exists: boolean; entries: string[] }
 export function prepareOutputDir(sourceDir: string, outDir: string, extensionId: string): void
-export function collectPackageFiles(sourceDir: string, manifest: ExtensionManifest): string[]
+export function collectPackageFiles(
+  sourceDir: string,
+  manifest: ExtensionManifest,
+  outDir: string
+): string[]
 export function copyPackageFiles(
   sourceDir: string,
   outDir: string,

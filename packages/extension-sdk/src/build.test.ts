@@ -409,6 +409,18 @@ export default () => <p>{parse('"Loaded later"')}</p>`
     }
   })
 
+  it('builds again into a folder inside the source', async () => {
+    const sourceDir = makeTempDir()
+    const outDir = join(sourceDir, 'out')
+    const manifest = { id: 'guest', name: 'Guest', version: '1.0.0' }
+    writeFileSync(join(sourceDir, 'manifest.json'), JSON.stringify(manifest))
+    writeFileSync(join(sourceDir, 'guest.wasm'), 'wasm-bytes')
+    for (let build = 0; build < 2; build++) {
+      const { copiedFiles } = await buildExtension({ sourceDir, outDir })
+      expect(copiedFiles).toEqual(['guest.wasm'])
+    }
+  })
+
   it('empties output only when empty, missing or matching manifest id', async () => {
     const sourceDir = writeExtension({
       'manifest.json': JSON.stringify({

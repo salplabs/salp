@@ -235,10 +235,12 @@ function isExcludedPath(relPosix) {
   return false
 }
 
-function findWasmFiles(dir, rootDir, result) {
+function findWasmFiles(dir, rootDir, outDir, result) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (entry.isDirectory()) {
-      if (!EXCLUDED_DIRS.has(entry.name)) findWasmFiles(join(dir, entry.name), rootDir, result)
+      const path = join(dir, entry.name)
+      if (!EXCLUDED_DIRS.has(entry.name) && path !== outDir)
+        findWasmFiles(path, rootDir, outDir, result)
     } else if (entry.isFile() && entry.name.endsWith('.wasm')) {
       result.add(toPosixPath(relative(rootDir, join(dir, entry.name))))
     }
@@ -248,8 +250,9 @@ function findWasmFiles(dir, rootDir, result) {
 /**
  * Collects all non-UI files to copy into the built package: hook entries with their local
  * transitive imports, themes, `.wasm` files, and package metadata files (`README.md`, `LICENSE`, `icon.svg`).
+ * Leaves out `outDir`, which can be inside `sourceDir` and hold an earlier build.
  */
-export function collectPackageFiles(sourceDir, manifest) {
+export function collectPackageFiles(sourceDir, manifest, outDir) {
   const canonicalSourceDir = realpathSync(sourceDir)
   const files = new Set()
   const contributes = manifest.contributes ?? {}
@@ -302,7 +305,7 @@ export function collectPackageFiles(sourceDir, manifest) {
     files.add(rel)
   }
 
-  findWasmFiles(canonicalSourceDir, canonicalSourceDir, files)
+  findWasmFiles(canonicalSourceDir, canonicalSourceDir, canonicalPath(outDir), files)
 
   for (const name of ROOT_METADATA_FILES) {
     const full = join(canonicalSourceDir, name)

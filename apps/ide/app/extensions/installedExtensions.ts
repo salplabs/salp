@@ -38,6 +38,7 @@ export type InstalledExtensions = ReturnType<typeof createInstalledExtensions>
 
 const affectsExtensions = (path: string) =>
   path === 'config.json' || path === PROJECT_FOLDER || path.startsWith(`${PROJECT_FOLDER}/`)
+const isGenerator = (path: string) => /\.gen\.m?[jt]s$/i.test(path)
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 
 /** The extensions of the open project and of this computer, and what changes them. */
@@ -95,14 +96,15 @@ export function createInstalledExtensions(options: {
 
   async function bringsScripts(project: OpenedProject) {
     const files = await options.projectFiles.list(project)
-    if (files.some(path => /\.gen\.m?[jt]s$/i.test(path))) return true
+    if (files.some(isGenerator)) return true
     // Dash plugins.
     const config = new Jsonc(await project.fs.readText('config.json'))
     return hasJsoncValue(config, '/compiler/plugins/0')
   }
 
   function refreshSoon(path: string) {
-    if (!affectsExtensions(path)) return
+    const firstScript = list.now.scriptsNeedTrust && !hasScripts.now && isGenerator(path)
+    if (!affectsExtensions(path) && !firstScript) return
     clearTimeout(timer)
     timer = setTimeout(() => void refresh(), EDITS_TOGETHER_MS)
   }

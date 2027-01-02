@@ -305,6 +305,45 @@ it.each([
   expect(test.prompts.question()?.scripts ?? false).toBe(asks)
 })
 
+it('asks browsers about the first generator that is added to an open project', async () => {
+  list = { ...NOTHING, scriptsNeedTrust: true }
+  const files: string[] = []
+  const test = setup('{}', { files })
+  await settle()
+  expect(test.installed.scriptsBlocked()).toBe(false)
+  files.push('BP/items/a.gen.ts')
+  list = { ...list }
+  vi.useFakeTimers()
+  test.assetChanges.emit({ path: files[0], kind: 'other', revision: 1 } as never)
+  await vi.runAllTimersAsync()
+  vi.useRealTimers()
+  await settle()
+  expect(test.prompts.question()?.scripts).toBe(true)
+})
+
+it('takes its offers back when they are done elsewhere', async () => {
+  const unlisted = extension('b', { source: 'global' })
+  list = {
+    ...NOTHING,
+    global: { b: '1.0.0' },
+    extensions: [unlisted],
+    missing: [{ id: 'a', version: '1.0.0', source: 'listed' }]
+  }
+  const test = setup()
+  await settle()
+  test.setStats({ unlistedExtensions: ['b'] })
+  await settle()
+  expect(test.toast.add).toHaveBeenCalledTimes(2)
+  test.toast.remove.mockClear()
+  await test.installed.refresh()
+  await settle()
+  expect(test.toast.remove).not.toHaveBeenCalled()
+  list = { ...list, missing: [], extensions: [extension('a'), extension('b')] }
+  await test.installed.refresh()
+  await settle()
+  expect(test.toast.remove.mock.calls).toEqual([['extensions-missing'], ['extensions-unlisted']])
+})
+
 it('offers to install what a project lacks', async () => {
   list = { ...NOTHING, missing: [{ id: 'a', version: '1.0.0', source: 'listed' }] }
   const test = setup('{"salp":{"extensions":{"a":"1.0.0"}}}')
