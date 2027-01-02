@@ -3,6 +3,134 @@ use super::*;
 use salp_json::{JsonDocument, JsonNode};
 use validator::{Environment, SchemaValidator, ValidationError};
 
+const MAX_SHARED_VALIDATOR_ENTRIES: usize = 128;
+const MAX_SHARED_VALIDATORS_PER_SELECTION: usize = 4;
+
+/// Validators by (schema selection, `format_version`), newest first.
+pub(super) type SharedValidators = Arc<std::sync::RwLock<SharedValidatorTable>>;
+
+/// Validators by schema selection, each with the `format_version` it was
+/// specialized for, newest first. At most [`MAX_SHARED_VALIDATOR_ENTRIES`];
+/// the least recently used goes first.
+#[derive(Debug, Default)]
+pub(super) struct SharedValidatorTable {
+    pub(super) by_selection: HashMap<Box<str>, Vec<SharedValidator>>,
+    len: usize,
+    tick: std::sync::atomic::AtomicU64,
+}
+
+#[derive(Debug)]
+pub(super) struct SharedValidator {
+    pub(super) version: Option<Box<str>>,
+    validator: Arc<validator::SchemaValidator>,
+    used: std::sync::atomic::AtomicU64,
+}
+
+impl SharedValidatorTable {
+    /// Up to [`MAX_SHARED_VALIDATORS_PER_SELECTION`] validators of
+    /// `selection` for `format_version`, newest first, marked used.
+    /// Runs under a shared read lock so parallel validation threads never serialize.
+    fn find(
+        &self,
+        selection: &str,
+        format_version: Option<&str>,
+    ) -> [Option<Arc<validator::SchemaValidator>>; MAX_SHARED_VALIDATORS_PER_SELECTION] {
+        use std::sync::atomic::Ordering;
+        let mut found: [Option<_>; MAX_SHARED_VALIDATORS_PER_SELECTION] = Default::default();
+        let Some(entries) = self.by_selection.get(selection) else {
+            return found;
+        };
+        let tick = self.tick.fetch_add(1, Ordering::Relaxed) + 1;
+        let candidates = entries
+            .iter()
+            .filter(|entry| entry.version.as_deref() == format_version);
+        for (slot, entry) in found.iter_mut().zip(candidates) {
+            entry.used.store(tick, Ordering::Relaxed);
+            *slot = Some(Arc::clone(&entry.validator));
+        }
+        found
+    }
+
+    /// Add `validator` as the newest for its selection and version.
+    fn insert(
+        &mut self,
+        selection: &str,
+        format_version: Option<&str>,
+        validator: &Arc<validator::SchemaValidator>,
+    ) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let used = self.tick.fetch_add(1, Ordering::Relaxed) + 1;
+        let slots = self.by_selection.entry(selection.into()).or_default();
+        let before = slots.len();
+        slots.retain(|entry| !Arc::ptr_eq(&entry.validator, validator));
+        slots.insert(
+            0,
+            SharedValidator {
+                version: format_version.map(Box::from),
+                validator: Arc::clone(validator),
+                used: AtomicU64::new(used),
+            },
+        );
+        // Keep the newest few per format version.
+        let mut kept = 0;
+        slots.retain(|entry| {
+            let same = entry.version.as_deref() == format_version;
+            kept += usize::from(same);
+            !same || kept <= MAX_SHARED_VALIDATORS_PER_SELECTION
+        });
+        self.len = self.len + slots.len() - before;
+        while self.len > MAX_SHARED_VALIDATOR_ENTRIES {
+            self.evict_oldest();
+        }
+    }
+
+    fn evict_oldest(&mut self) {
+        use std::sync::atomic::Ordering;
+        let Some((selection, at)) = self
+            .by_selection
+            .iter()
+            .flat_map(|(selection, slots)| {
+                slots
+                    .iter()
+                    .enumerate()
+                    .map(move |(at, entry)| (entry.used.load(Ordering::Relaxed), selection, at))
+            })
+            .min_by_key(|(used, ..)| *used)
+            .map(|(_, selection, at)| (selection.clone(), at))
+        else {
+            return;
+        };
+        let slots = self.by_selection.get_mut(&selection).expect("found above");
+        slots.remove(at);
+        if slots.is_empty() {
+            self.by_selection.remove(&selection);
+        }
+        self.len -= 1;
+    }
+}
+
+#[cfg(test)]
+mod shared_validator_tests {
+    use super::{validator::SchemaValidator, SharedValidatorTable, MAX_SHARED_VALIDATOR_ENTRIES};
+    use std::sync::Arc;
+
+    #[test]
+    fn shared_validators_evict_the_least_recently_used() {
+        let mut table = SharedValidatorTable::default();
+        let validator = || Arc::new(SchemaValidator::standalone(serde_json::json!({})));
+        let kept = validator();
+        table.insert("kept", None, &kept);
+        for index in 0..MAX_SHARED_VALIDATOR_ENTRIES * 2 {
+            table.insert(&format!("other{index}"), Some("1.20.0"), &validator());
+            // A selection in use is never the oldest.
+            assert!(table.find("kept", None)[0].is_some(), "{index}");
+        }
+        assert_eq!(table.len, MAX_SHARED_VALIDATOR_ENTRIES);
+        assert!(!table.by_selection.contains_key("other0"));
+        assert!(table.find("kept", Some("1.20.0"))[0].is_none());
+    }
+}
+
 /// Per-document cached validation outcome retained by open editor snapshots so
 /// unrelated edits in other files reuse findings without any catalog-wide lock.
 #[derive(Debug, Clone)]
@@ -46,7 +174,7 @@ impl BedrockCatalog {
         context: std::sync::Arc<crate::BedrockSchemaContext>,
     ) -> BedrockValidationContext {
         BedrockValidationContext {
-            schemas: ValidationSchemas::new(self.schemas.with_context(context)),
+            schemas: Arc::new(self.schemas.with_context(context)),
         }
     }
 
@@ -64,9 +192,6 @@ impl BedrockResolvedSchema<'_> {
         format_version: Option<&str>,
     ) -> [Option<Arc<SchemaValidator>>; MAX_SHARED_VALIDATORS_PER_SELECTION] {
         let schemas = &self.catalog.schemas;
-        if !schemas.overrides.is_empty() {
-            return Default::default();
-        }
         let mut found = schemas
             .shared_validators
             .read()
@@ -81,25 +206,6 @@ impl BedrockResolvedSchema<'_> {
             }
         }
         found
-    }
-
-    /// Share `validator`. A context whose answers differ for a reference it
-    /// resolved needs another, so a selection keeps its most recent few.
-    fn share_validator(
-        &self,
-        selection: &str,
-        format_version: Option<&str>,
-        validator: &Arc<SchemaValidator>,
-    ) {
-        let schemas = &self.catalog.schemas;
-        if !schemas.overrides.is_empty() {
-            return;
-        }
-        schemas
-            .shared_validators
-            .write()
-            .unwrap()
-            .insert(selection, format_version, validator);
     }
 
     /// Validate a retained parsed document directly on the shared compiled
@@ -254,33 +360,6 @@ impl BedrockResolvedSchema<'_> {
             schemas: Some(schemas),
             context: Some(&schemas.context),
         };
-        // Bundled validators are shared by every catalog and context, and
-        // each checks the answers it relied on. A test catalog's overrides
-        // keep its validators to itself, by context.
-        let local_key = (!schemas.overrides.is_empty()).then(|| {
-            (
-                selection.to_string(),
-                schemas.context_hash(),
-                format_version.map(str::to_owned),
-            )
-        });
-        if let Some(key) = &local_key {
-            let local = self
-                .catalog
-                .validators
-                .lock()
-                .expect("validator cache lock poisoned")
-                .get((&key.0, key.1, key.2.as_deref()));
-            // A stale validator resolved a reference this context answers
-            // differently; a new validator serves it.
-            if let Some(validator) = local {
-                match validator.validate(environment, instance, retain) {
-                    Ok(findings) => return Ok(findings),
-                    Err(ValidationError::Schema(error)) => return Err(*error),
-                    Err(ValidationError::Stale) => {}
-                }
-            }
-        }
         for validator in self
             .shared_validators(&selection, format_version)
             .into_iter()
@@ -294,8 +373,8 @@ impl BedrockResolvedSchema<'_> {
         }
         let (root_schema, root_reads) = recording_reads(|| self.root_schema_arc(true));
         let root_schema = root_schema?;
-        let schema = if self.definition {
-            specialize_format_version_schema(&root_schema, instance)
+        let schema = if let Some(version) = format_version {
+            specialize_format_version_schema(root_schema, version)
         } else {
             root_schema
         };
@@ -322,16 +401,87 @@ impl BedrockResolvedSchema<'_> {
                     message: "a new validator disagreed with its own context".into(),
                 },
             })?;
-        self.share_validator(&selection, format_version, &validator);
-        if let Some(key) = local_key {
-            self.catalog
-                .validators
-                .lock()
-                .expect("validator cache lock poisoned")
-                .insert(key, validator);
-        }
+        schemas
+            .shared_validators
+            .write()
+            .unwrap()
+            .insert(&selection, format_version, &validator);
         Ok(findings)
     }
+}
+
+/// Root schemas that dispatch on literal `format_version` values (the entity
+/// `beta` branch) carry `allOf` branches that cannot apply to a document of
+/// another version. Keep the shared constraints and the matching branches so
+/// the validator compiles only those. Numeric ranges use `x-salp-requires`
+/// `formatVersion` instead, which the validator checks itself.
+pub(super) fn specialize_format_version_schema(schema: SchemaArc, version: &str) -> SchemaArc {
+    let root = schema.get();
+    let (Some(object), Some(branches)) = (
+        root.as_object(),
+        root.get("allOf").and_then(Schema::as_array),
+    ) else {
+        return schema;
+    };
+    let applies = |branch: Schema<'_>| {
+        let Some(condition) = branch.get("if") else {
+            return true;
+        };
+        let Some(constraint) = condition.pointer("/properties/format_version") else {
+            return true;
+        };
+        let matches = if let Some(expected) = constraint.get("const").and_then(Schema::as_str) {
+            expected == version
+        } else if let Some(expected) = constraint.get("enum").and_then(Schema::as_array) {
+            expected.contains_str(version)
+        } else {
+            return true;
+        };
+        // A false guard skips only `then`. Draft-07 also ignores siblings
+        // of a reference, including the version check we just read.
+        matches
+            || branch
+                .as_object()
+                .is_none_or(|object| object.len() != 2 || !object.contains_key("then"))
+            || condition.get("$ref").is_some()
+            || constraint.get("$ref").is_some()
+    };
+    if branches.iter().all(applies) {
+        return schema;
+    }
+    let mut links = vec![Arc::clone(schema.chunk())];
+    links.extend(schema.chunk().links().iter().take(2).cloned());
+    let mut builder = schema_ir::Builder::new(links);
+    let kept: Vec<_> = branches
+        .iter()
+        .filter(|branch| applies(*branch))
+        .map(|branch| builder.import(branch))
+        .collect();
+    let mut members: Vec<(schema_ir::Word, schema_ir::Word)> = (0..object.len())
+        .map(|member| {
+            let (key, value) = object.member(member).expect("in range");
+            let key_word = builder.import(object.key_node(member));
+            (
+                key_word,
+                if key == "allOf" {
+                    schema_ir::NULL
+                } else {
+                    builder.import(value)
+                },
+            )
+        })
+        .collect();
+    let position = object.position("allOf").expect("allOf is a member");
+    // JSON Schema requires allOf to contain at least one schema. An unmatched
+    // version should produce instance diagnostics, not a schema compilation
+    // error. As `serde_json::Map::remove`, the last member takes its place.
+    if kept.is_empty() {
+        members.swap_remove(position);
+    } else {
+        members[position].1 = builder.array(kept);
+    }
+    let word = builder.object(members, false);
+    SchemaArc::new(Arc::new(builder.finish()), word)
 }
 
 #[cfg(test)]

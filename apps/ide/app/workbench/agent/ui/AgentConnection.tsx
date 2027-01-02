@@ -1,7 +1,8 @@
+import { PROVIDER_LABELS } from '@salplabs/agent-host/protocol'
 import { createMemo, createSignal, Show } from 'solid-js'
 import { Alert, Button, createCopyFeedback, Icon, Input } from '@salplabs/ui'
 import type { AgentProviderId } from '@salplabs/agent-host/protocol'
-import { providerLabel } from '../models'
+import { PROGRAMS } from '../models'
 import { useAgent } from './AgentContext'
 
 type Issue = {
@@ -12,9 +13,9 @@ type Issue = {
 
 /** Salp runs the user's own install, so there is one sign-in for both. */
 function signInDetail(provider: AgentProviderId, native: boolean): string {
-  const command = provider === 'codex' ? 'codex login' : 'claude auth login'
+  const { login: command, account } = PROGRAMS[provider]
   if (!native) return `Run ${command} on the machine running Salp, then check again.`
-  return `Use your ${provider === 'codex' ? 'ChatGPT' : 'Claude'} account. This signs in your own ${providerLabel(provider)} install, which Salp runs with your settings, skills and tools.`
+  return `Use your ${account} account. This signs in your own ${PROVIDER_LABELS[provider]} install, which Salp runs with your settings, skills and tools.`
 }
 
 export function AgentConnection(props: {
@@ -26,7 +27,7 @@ export function AgentConnection(props: {
   const { providers } = ui.agent
   const copyLink = createCopyFeedback()
   const [code, setCode] = createSignal('')
-  const label = () => providerLabel(props.provider)
+  const label = () => PROVIDER_LABELS[props.provider]
   const provider = () => ui.providers().find(entry => entry.id === props.provider)
   const issue = createMemo((): Issue | null => {
     if (providers.error.value)

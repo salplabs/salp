@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { parseArgs } from 'node:util'
 import { cpSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { ROOT, isMain, run } from './commands.mjs'
+import { ROOT, run } from '../../../.github/scripts/commands.mjs'
 import { prepareModules } from './prepare-dev.mjs'
 import { prepareResources } from './prepare-resources.mjs'
 import { prepareNativeNotices } from './native-notices.mjs'
@@ -28,18 +28,17 @@ export function stageFrontend(source, destination) {
 function buildFrontends(targets, destination) {
   prepareResources()
   prepareModules(run, ['--release'])
-  const notices = join(ROOT, 'target/legal/native-notices.json')
   for (const target of targets) {
-    prepareNativeNotices({ target, output: notices })
+    const notices = prepareNativeNotices(target)
     run('pnpm', ['-C', 'apps/ide', 'exec', 'vp', 'build'], {
-      env: { ...process.env, SALP_NATIVE_NOTICES: notices, SALP_DESKTOP_BUILD: '1' }
+      env: { ...process.env, SALP_NATIVE_NOTICES: notices.file, SALP_DESKTOP_BUILD: '1' }
     })
     run(process.execPath, ['apps/ide/build/checkDesktopEntry.mjs', 'apps/ide/dist'])
     stageFrontend(join(ROOT, 'apps/ide/dist'), destination(target))
   }
 }
 
-if (isMain(import.meta.url)) {
+if (import.meta.main) {
   const { values } = parseArgs({ options: { targets: { type: 'string' } } })
   const prebuilt = target => join(ROOT, 'target/desktop-frontends', target)
   const staged = join(ROOT, 'target/desktop-frontend')

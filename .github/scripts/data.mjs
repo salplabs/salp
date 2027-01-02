@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { ROOT, isMain, run } from './commands.mjs'
+import { ROOT, run } from './commands.mjs'
 import { isLatest, releaseChannel, remoteTags } from './release.mjs'
 
 const COMMIT = /^[0-9a-f]{40}$/
@@ -96,7 +96,7 @@ export function tagData(directory, tag, commit) {
   return true
 }
 
-if (isMain(import.meta.url)) {
+if (import.meta.main) {
   try {
     const { values, positionals } = parseArgs({
       allowPositionals: true,

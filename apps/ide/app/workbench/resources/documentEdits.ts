@@ -190,6 +190,8 @@ export function createDocumentEdits(options: {
         transactionOwner = owner
       },
       transactionEntries: (direction: Direction) => history.transactionEntries(direction),
+      separateTransaction: transaction => history.separateTransaction(transaction),
+      dropTransaction: transaction => history.dropTransaction(transaction),
       reserveTransaction: () => lifecycle.reserve(typing.flush),
       canStageTransaction,
       stageTransaction(transaction: ResourceTransaction, direction: Direction): void {

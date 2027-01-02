@@ -15,7 +15,7 @@ vi.mock('@salplabs/ide-runtime/browser', async importOriginal => ({
   openLanguageServer: () => new Promise(() => {}),
   discoverProjectFiles: async () => [],
   parseJsonc: vi.fn(async (source: string) => JSON.parse(source)),
-  parseIdeProjectConfig: async (source: string) => JSON.parse(source)
+  parseProjectConfig: async (source: string) => JSON.parse(source)
 }))
 vi.mock('@salplabs/ide-runtime/browser/hub', async importOriginal => ({
   ...(await importOriginal<typeof import('@salplabs/ide-runtime/browser/hub')>()),
@@ -120,7 +120,7 @@ async function openFirst() {
   }
   /** A file that the user opened by itself, with unsaved text. */
   const openLoose = async () => {
-    const { openedFiles } = session.project
+    const { openedFiles } = session.files
     const disk = { text: 'loose', write: Promise.resolve() }
     const writing = vi.fn()
     const path = openedFiles.add({
@@ -372,7 +372,7 @@ it.each(['file.save', 'file.saveAll', 'file.saveWithoutFormatting', 'guard'])(
     await notes.commit('without a pane')
     await whenSettled()
     if (command === 'guard') expect(await f.session.closing.saveAll()).toBe(true)
-    else await f.session.shell.ideActions.run(command)
+    else await f.session.shell.appActions.run(command)
     await vi.waitFor(() => expect(f.one.files.get(PATH)).toBe('without a pane'))
     expect(notes.snapshot().dirty).toBe(false)
   }
@@ -389,7 +389,7 @@ it('formats an open document before an editor mounts and keeps the edit undoable
   const formatted = '{\n  "namespace": "one"\n}'
   const format = vi.spyOn(f.documents.resources.services, 'formatText').mockResolvedValue(formatted)
   await whenSettled()
-  await f.session.shell.ideActions.run('work.format')
+  await f.session.shell.appActions.run('work.format')
   await vi.waitFor(() => expect(format).toHaveBeenCalledWith('config.json', before))
   await active.flush()
   expect(active.snapshot().source).toBe(formatted)

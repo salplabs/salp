@@ -15,7 +15,6 @@ import { dirname, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { loadConfigFromFile } from 'vite'
-import exceptions from '../../../lint/exceptions.mjs'
 
 // Load the production lint config, then exercise it through the actual Vite+ CLI.
 // Isolated directories let pilot probes use real paths without overwriting sources.
@@ -356,26 +355,6 @@ test('state and logic know no components', () => {
     'app/typeImport.ts'
   ])
 })
-
-for (const [rule, files] of Object.entries(exceptions)) {
-  test(`every exception of ${rule} is still needed`, () => {
-    const { jsPlugins } = loaded.config.lint
-    const sources = files.map(file => [file, readFileSync(join(root, '../..', file), 'utf8')])
-    const messages = files.length
-      ? lintFiles(Object.fromEntries(sources), {
-          categories: { correctness: 'off' },
-          jsPlugins,
-          rules: { [rule]: 'error' }
-        })
-      : []
-    const broken = new Set(messages.map(message => message.filename.replaceAll('\\', '/')))
-    assert.deepEqual(
-      files.filter(file => !broken.has(file)),
-      [],
-      'Remove these files from lint/exceptions.mjs'
-    )
-  })
-}
 
 test('rows name their attributes', async () => {
   const rule = 'salp/no-row-spread'

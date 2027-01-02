@@ -1,18 +1,19 @@
+import { sameBytes } from '~/shared/sameBytes'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
-import type { IdeDocuments } from '~/files/useIdeDocuments'
+import type { WorkspaceDocuments } from '~/files/useWorkspaceDocuments'
 import { onDisk } from '~/files/notFound'
 import type { AnyEditorResource } from '~/workbench/resources/editorResources'
 import { needsFile } from '~/workbench/tabs/editorTabRecovery'
-import { groupsWith } from '~/workbench/tabs/ideGroups'
-import { isSourceDocumentTab, type IdeTab } from '~/workbench/tabs/ideTabs'
+import { groupsWith } from '~/workbench/tabs/editorGroups'
+import { isSourceDocumentTab, type EditorTab } from '~/workbench/tabs/editorTabs'
 import { isBinary, isExternalPath } from './recoveryCapture'
 import { withLeftPlaces } from './reloadPlaces'
-import { sameRecoveryBytes, type RecoveredWork, type RecoveryDraft } from './workspaceRecovery'
+import type { RecoveredWork, RecoveryDraft } from './workspaceRecovery'
 
 type Draft<Kind extends RecoveryDraft['kind']> = Extract<RecoveryDraft, { kind: Kind }>
 
 type RestoreOptions = {
-  documents: IdeDocuments
+  documents: WorkspaceDocuments
   project: OpenedProject
   projectKey: string
   /** False once another project or another restore took over. */
@@ -21,7 +22,7 @@ type RestoreOptions = {
   draftsNow(): RecoveryDraft[]
   publishBinary(path: string, bytes: Uint8Array, dirty: boolean): unknown
   /** The tabs that recovery opened in this window. Another restore replaces them. */
-  restoredTabs: WeakSet<IdeTab>
+  restoredTabs: WeakSet<EditorTab>
 }
 
 const bytesOf = (bytes: ArrayLike<number>) => new Uint8Array(bytes)
@@ -34,7 +35,7 @@ export function createRecoveryRestore(options: RestoreOptions) {
   const { documents, project, isCurrent, draftsNow } = options
   const { tabHost, groupStore, resources, editors } = documents
   // A failed editor shows its own error without holding up the others.
-  const loadEditors = (tabs: readonly IdeTab[]) =>
+  const loadEditors = (tabs: readonly EditorTab[]) =>
     Promise.allSettled(tabs.map(tab => editors.ensure(tab.kind)))
   const readText = (path: string) => onDisk(() => project.fs.readText(path))
 
@@ -81,7 +82,7 @@ export function createRecoveryRestore(options: RestoreOptions) {
   async function restoreTabs(
     work: RecoveredWork,
     missing: ReadonlySet<string>
-  ): Promise<readonly IdeTab[]> {
+  ): Promise<readonly EditorTab[]> {
     const restored = work.tabs.flatMap(stored => {
       const tab = editors.tabs.restoredTab(stored)
       if (!tab || missing.has(tab.path)) return []
@@ -114,7 +115,7 @@ export function createRecoveryRestore(options: RestoreOptions) {
    * view wins over its duplicate, in any group: pathless tabs (agent threads, Create
    * Feature) carry an empty path that the focused-group path match never finds.
    */
-  function reopenTabs(opened: readonly IdeTab[]): void {
+  function reopenTabs(opened: readonly EditorTab[]): void {
     for (const tab of opened) {
       const identity = tabHost.identity(tab)
       const duplicate = groupStore
@@ -165,7 +166,7 @@ export function createRecoveryRestore(options: RestoreOptions) {
     const disk = await onDisk(async () => bytesOf(await project.fs.readBytes(draft.path)))
     if (!isCurrent()) return false
     const bytes = bytesOf(draft.bytes)
-    if (sameRecoveryBytes(bytes, disk ?? null)) return true
+    if (disk && sameBytes(bytes, disk)) return true
     const resource = await ownerOf(draft, isBinary)
     if (!resource) return false
     await resource.flush()
@@ -186,7 +187,10 @@ export function createRecoveryRestore(options: RestoreOptions) {
     restoreTexts,
     restoreTabs,
     /** Opens the sessions of hidden tabs that a draft needs. All others stay closed. */
-    async acquireOwners(tabs: readonly IdeTab[], failed: (cause: unknown) => void): Promise<void> {
+    async acquireOwners(
+      tabs: readonly EditorTab[],
+      failed: (cause: unknown) => void
+    ): Promise<void> {
       const needed = new Set(
         draftsNow()
           .filter(draft => draft.kind !== 'text')

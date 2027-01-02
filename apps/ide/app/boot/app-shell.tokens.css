@@ -1,5 +1,5 @@
 /* App-specific shell theme values; visual composition lives in Tailwind classes. */
-/* Theme switches cross-fade the whole workbench (see applyIdeTheme). */
+/* Theme switches cross-fade the whole workbench (see applyTheme). */
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation-duration: 320ms;

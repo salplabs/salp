@@ -11,17 +11,20 @@ export type ProjectTrashEntry = {
   kind: 'file' | 'directory'
   deletedAt: string
   state: 'copying' | 'retained' | 'deleted'
+  companions: string[]
   digest?: string
 }
 type Options = { isCurrent?: () => boolean; scope?: object }
 type RestoreOptions = Options & {
   to?: string
+  companionMoves?: readonly (readonly [string, string])[]
+  checkDestination?: (path: string) => void
   /** Publish the verified destination before releasing the retained copy. */
   publish?: (path: string) => void | Promise<void>
 }
 type Snapshot = { directories: string[]; files: Map<string, Uint8Array> }
 const queues = new WeakMap<object, Promise<unknown>>()
-const restoring = new WeakMap<object, Map<string, symbol>>()
+const restoring = new WeakMap<object, Set<string>>()
 
 function current(options: Options) {
   if (options.isCurrent && !options.isCurrent())
@@ -196,6 +199,8 @@ async function readEntry(fs: ProjectFileSystem, id: string): Promise<ProjectTras
   if (
     value.version !== 1 ||
     value.id !== id ||
+    !Array.isArray(value.companions) ||
+    value.companions.some(child => typeof child !== 'string' || child === id) ||
     typeof value.path !== 'string' ||
     !['file', 'directory'].includes(value.kind ?? '') ||
     !['copying', 'retained', 'deleted'].includes(value.state ?? '') ||
@@ -207,6 +212,7 @@ async function readEntry(fs: ProjectFileSystem, id: string): Promise<ProjectTras
     (typeof value.digest !== 'string' || !/^[a-f0-9]{64}$/.test(value.digest))
   )
     throw new Error('Trash verification metadata is missing or malformed.')
+  for (const child of value.companions) recordPath(child)
   sourcePath(value.path)
   // The verified entry is never rewritten after source removal. A separate
   // marker records the outcome without risking the only recovery metadata.
@@ -219,7 +225,7 @@ async function readEntry(fs: ProjectFileSystem, id: string): Promise<ProjectTras
 export function trashProjectPath(
   fs: ProjectFileSystem,
   path: string,
-  options: Options = {}
+  options: Options & { companions?: string[] } = {}
 ): Promise<ProjectTrashEntry> {
   return serial(fs, options, async () => {
     path = sourcePath(path)
@@ -235,6 +241,7 @@ export function trashProjectPath(
       path,
       kind,
       deletedAt: new Date().toISOString(),
+      companions: [],
       state: 'copying'
     }
     await fs.createDirectory(root)
@@ -250,6 +257,7 @@ export function trashProjectPath(
     if (!equal(original, verifiedSource))
       throw new Error('Source changed while retaining it; source was kept.')
     current(options)
+    entry.companions = options.companions ?? []
     entry.digest = digest
     entry.state = 'retained'
     await fs.writeText(`${root}/entry.json`, JSON.stringify(entry))
@@ -289,43 +297,84 @@ export async function listProjectTrash(
     }
   })
   current(options)
-  const entries = read.filter(entry => entry !== null)
+  const records = read.filter(entry => entry !== null)
+  const hidden = new Set(records.flatMap(entry => entry.companions))
+  const entries = records.filter(entry => !hidden.has(entry.id))
   entries.sort((a, b) => b.deletedAt.localeCompare(a.deletedAt))
   return { entries, problems: problems.sort() }
 }
 
-/** Occupied targets are refused. Failed restores retain the complete Trash copy. */
+/** Reserve the whole item while each destination is written and published. */
 export async function restoreProjectTrash(
   fs: ProjectFileSystem,
   id: string,
   options: RestoreOptions = {}
 ): Promise<string> {
   const scope = options.scope ?? fs
-  const reservations = restoring.get(scope) ?? new Map<string, symbol>()
+  const reservations = restoring.get(scope) ?? new Set<string>()
   restoring.set(scope, reservations)
-  const reservation = Symbol('restore-trash-entry')
-  let attemptedPath: string | undefined
+  const entry = await serial(fs, options, async () => {
+    const entry = await readEntry(fs, id)
+    const ids = [id, ...entry.companions]
+    if (ids.some(key => reservations.has(key)))
+      throw new Error('This Trash item is already being restored.')
+    for (const key of ids) reservations.add(key)
+    return entry
+  })
+  try {
+    const path = sourcePath(options.to ?? entry.path)
+    await restoreEntry(fs, entry, path, options)
+    // Once the owner is gone, any companion left behind appears on its own in Trash.
+    const failures: string[] = []
+    for (const child of entry.companions) {
+      current(options)
+      try {
+        if (!(await fs.exists(recordPath(child)))) continue
+        const companion = await readEntry(fs, child)
+        const target =
+          path === entry.path
+            ? companion.path
+            : options.companionMoves?.find(([from]) => from === companion.path)?.[1]
+        if (!target) throw new Error(`No restore destination for ${companion.path}.`)
+        await restoreEntry(fs, companion, sourcePath(target), options)
+      } catch (error) {
+        failures.push(error instanceof Error ? error.message : String(error))
+      }
+    }
+    if (failures.length)
+      throw new Error(`Restored ${path}. Check the remaining files in Trash. ${failures.join(' ')}`)
+    return path
+  } finally {
+    reservations.delete(id)
+    for (const child of entry.companions) reservations.delete(child)
+  }
+}
+
+async function restoreEntry(
+  fs: ProjectFileSystem,
+  entry: ProjectTrashEntry,
+  path: string,
+  options: RestoreOptions
+) {
+  const { id, kind } = entry
+  let writing = false
   let restored = false
   try {
-    const { path, value, kind } = await serial(fs, options, async () => {
-      recordPath(id)
-      if (reservations.has(id)) throw new Error('This Trash item is already being restored.')
-      reservations.set(id, reservation)
-      const entry = await readEntry(fs, id)
+    const value = await serial(fs, options, async () => {
       if (entry.state === 'copying')
         throw new Error('This retained copy is incomplete; the deletion was not admitted.')
-      const path = sourcePath(options.to ?? entry.path)
+      options.checkDestination?.(path)
       if (await fs.exists(path)) throw new Error(`Restore destination is occupied: ${path}`)
       const payload = `${recordPath(id)}/payload`
       const value = await snapshot(fs, payload, entry.kind, options)
       if ((await digestSnapshot(value)) !== entry.digest)
         throw new Error('Retained contents failed verification; Trash item was kept.')
       current(options)
-      attemptedPath = path
+      writing = true
       await writeSnapshot(fs, path, value, options)
       if (!equal(value, await snapshot(fs, path, entry.kind, options)))
         throw new Error('Restored content could not be verified.')
-      return { path, value, kind: entry.kind }
+      return value
     })
     // Do not hold the filesystem queue while awaiting the workspace storage
     // queue: a concurrent deletion may own storage while waiting to retain bytes.
@@ -340,36 +389,42 @@ export async function restoreProjectTrash(
       restored = true
       await fs.remove(recordPath(id))
     })
-    return path
   } catch (error) {
     if (restored)
       throw new Error(
-        `Restored contents were verified and published at ${attemptedPath}, but Trash cleanup failed; refresh Trash to inspect remaining retention: ${error instanceof Error ? error.message : String(error)}`,
+        `Restored contents were verified and published at ${path}, but Trash cleanup failed; refresh Trash to inspect remaining retention: ${error instanceof Error ? error.message : String(error)}`,
         { cause: error }
       )
-    if (!attemptedPath) throw error
+    if (!writing) throw error
     // Never remove a partial target: it could now contain a newer external edit.
     throw new Error(
-      `Restore failed; the Trash copy is retained and partial contents may remain at ${attemptedPath}: ${error instanceof Error ? error.message : String(error)}`,
+      `Restore failed; the Trash copy is retained and partial contents may remain at ${path}: ${error instanceof Error ? error.message : String(error)}`,
       { cause: error }
     )
-  } finally {
-    if (reservations.get(id) === reservation) reservations.delete(id)
   }
 }
 
-/** Permanent retention cleanup is deliberately separate from deletion/restore. */
+async function purgeEntry(fs: ProjectFileSystem, entry: ProjectTrashEntry, options: Options) {
+  current(options)
+  const reserved = restoring.get(options.scope ?? fs)
+  if ([entry.id, ...entry.companions].some(id => reserved?.has(id)))
+    throw new Error('This Trash item is being restored; its recovery copy cannot be purged yet.')
+  for (const child of entry.companions) {
+    if (await fs.exists(recordPath(child))) {
+      current(options)
+      await fs.remove(recordPath(child))
+    }
+  }
+  current(options)
+  await fs.remove(recordPath(entry.id))
+}
+
 export function purgeProjectTrash(
   fs: ProjectFileSystem,
   id: string,
   options: Options = {}
 ): Promise<void> {
-  return serial(fs, options, async () => {
-    current(options)
-    if (restoring.get(options.scope ?? fs)?.has(id))
-      throw new Error('This Trash item is being restored; its recovery copy cannot be purged yet.')
-    await fs.remove(recordPath(id))
-  })
+  return serial(fs, options, async () => purgeEntry(fs, await readEntry(fs, id), options))
 }
 
 const DAY_MS = 86_400_000
@@ -388,14 +443,12 @@ export async function purgeExpiredProjectTrash(
     return Number.isFinite(deletedAt) && deletedAt <= cutoff
   })
   if (expired.length === 0) return 0
-  const scope = options.scope ?? fs
   return serial(fs, options, async () => {
     let purged = 0
     await mapConcurrent(expired, TRASH_IO_CONCURRENCY, async entry => {
       current(options)
-      if (restoring.get(scope)?.has(entry.id)) return
       try {
-        await fs.remove(recordPath(entry.id))
+        await purgeEntry(fs, entry, options)
         purged++
       } catch {
         /* being restored or removed concurrently; retry next sweep */

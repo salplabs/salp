@@ -1,13 +1,9 @@
-import type {
-  DebuggerRequest,
-  DebuggerResponse,
-  MinecraftLinkState
-} from '@salplabs/ide-runtime/protocol'
+import type { DebuggerRequest, DebuggerResponse } from '@salplabs/ide-runtime/protocol'
 import type { Breakpoints } from './breakpoints'
 import type { ConnectionSettings } from './connectionSettings'
 import type { DebuggerConsole } from './debuggerConsole'
 import type { DebuggerSession } from './debuggerSession'
-import { createValues } from './debuggerValues'
+import { Cell } from '~/shared/cell'
 import type { ScriptTarget } from './scriptTarget'
 
 type Attached = Extract<DebuggerResponse, { type: 'attached' }>
@@ -46,25 +42,9 @@ export function createMinecraftConnection(options: {
 }) {
   const { session, settings, target, breakpoints } = options
   const { log } = options.console
-  const values = createValues({
-    passcode: '',
-    requiresPasscode: false,
-    peerAddress: '',
-    peerTrusted: false,
-    /** What Salp waits for while Minecraft isn't attached. */
-    link: null as MinecraftLinkState | null,
-    /** Debugging this pack takes joining the world again, which the user decides. */
-    needsRejoin: false,
-    lastBuildFailed: false
-  })
-  const { now } = values
+  const lastBuildFailed = new Cell(false)
   const { send } = session
   let timer: ReturnType<typeof setTimeout> | undefined
-  /** What the service offers to join the world again, so its next connection debugs this pack. */
-  let offer: string | null = null
-  /** The offer that the user accepted. */
-  let rejoin: string | null = null
-
   const isListening = () => settings.values.now.mode === 'listen'
   const detach = (sessionId: string) => send({ type: 'detach', sessionId })
 
@@ -85,17 +65,14 @@ export function createMinecraftConnection(options: {
         throw new Error(
           'This project has no script module. Add a "script" module to your behavior pack manifest first.'
         )
-      // The mode can change before the answer arrives.
-      const isJoining = isListening()
-      const response = (await send(isJoining ? joinRequest() : attachRequest())) as
+      const response = (await send(isListening() ? joinRequest() : attachRequest())) as
         | Attached
         | Waiting
       if (!session.isCurrent(epoch)) {
         await detach(response.sessionId)
         return
       }
-      if (isJoining) await onJoined(response, epoch)
-      else await onAttached(response as Attached, epoch)
+      await onJoined(response, epoch)
     } catch (error) {
       await abandon(epoch, error)
     }
@@ -103,11 +80,11 @@ export function createMinecraftConnection(options: {
 
   async function build(epoch: number) {
     session.enter({ kind: 'building' })
-    values.set({ lastBuildFailed: false })
+    lastBuildFailed.set(false)
     try {
       await options.build()
     } catch (error) {
-      if (session.isCurrent(epoch)) values.set({ lastBuildFailed: true })
+      if (session.isCurrent(epoch)) lastBuildFailed.set(true)
       throw error
     }
   }
@@ -132,12 +109,11 @@ export function createMinecraftConnection(options: {
     sessionId: session.sessionIdNow(),
     targetModuleUuids: target.uuids(),
     remote: settings.values.now.bindHost === '0.0.0.0',
-    rejoin
+    rejoin: session.takeRejoin()
   })
 
   async function waitForMinecraft(epoch: number) {
     const request = joinRequest()
-    rejoin = null
     try {
       const response = (await send(request)) as Attached | Waiting
       if (session.isCurrent(epoch)) await onJoined(response, epoch)
@@ -148,13 +124,19 @@ export function createMinecraftConnection(options: {
 
   async function onJoined(response: Attached | Waiting, epoch: number) {
     const { sessionId } = response
-    if (session.phaseNow().kind !== 'listening') session.enter({ kind: 'listening', sessionId })
-    if (response.type === 'attached') {
+    if (response.type !== 'waiting') {
       await onAttached(response, epoch)
       return
     }
-    offer = response.rejoinOffer
-    values.set({ link: response.link, needsRejoin: !!offer && !rejoin })
+    const phase = session.phaseNow()
+    const previous = phase.kind === 'listening' ? phase : null
+    // The user may have agreed while this request was in flight.
+    const { link, rejoinOffer } = response
+    let rejoin = previous?.rejoin ?? null
+    if (!rejoin?.accepted && (rejoin?.token ?? null) !== rejoinOffer)
+      rejoin = rejoinOffer ? { token: rejoinOffer, accepted: false } : null
+    if (previous?.sessionId !== sessionId || previous.link !== link || previous.rejoin !== rejoin)
+      session.enter({ kind: 'listening', sessionId, link, rejoin })
     target.values.set({ loadedPacks: response.loadedPacks })
     timer = setTimeout(() => void waitForMinecraft(epoch), 50)
   }
@@ -167,14 +149,10 @@ export function createMinecraftConnection(options: {
       sessionId,
       configured,
       flight: null,
-      peerConfirmed: false
-    })
-    values.set({
-      requiresPasscode: response.requiresPasscode ?? false,
-      peerAddress: response.peerAddress ?? '',
-      peerTrusted: response.loopback ?? false,
-      link: null,
-      needsRejoin: false
+      peerConfirmed: false,
+      peer: { address: response.peerAddress ?? '', trusted: response.loopback ?? false },
+      passcode: '',
+      requiresPasscode: response.requiresPasscode ?? false
     })
     try {
       target.match(response.plugins ?? [], response.targetModuleUuid ?? null)
@@ -182,7 +160,7 @@ export function createMinecraftConnection(options: {
       await abandon(epoch, error)
       return
     }
-    if (configured || (target.values.now.target && !now.requiresPasscode)) await configure()
+    if (configured || (target.values.now.target && !response.requiresPasscode)) await configure()
   }
 
   function applyConfiguration({
@@ -191,7 +169,7 @@ export function createMinecraftConnection(options: {
     peerConfirmed
   }: DebuggerConfigurationPatch) {
     if (chosen !== undefined) target.choose(chosen)
-    if (passcode !== undefined) values.set({ passcode })
+    if (passcode !== undefined) session.updateConfiguration({ passcode })
     if (peerConfirmed !== undefined) session.updateConfiguration({ peerConfirmed })
   }
 
@@ -201,9 +179,9 @@ export function createMinecraftConnection(options: {
     const epoch = session.epoch()
     const phase = session.phaseNow()
     if (phase.kind !== 'configuring' || phase.flight === epoch) return
-    const { sessionId, configured, peerConfirmed } = phase
+    const { sessionId, configured, peerConfirmed, peer } = phase
     const targetModuleUuid = target.values.now.target
-    if (!configured && now.requiresPasscode && !now.peerTrusted && !peerConfirmed) {
+    if (!configured && phase.requiresPasscode && !peer.trusted && !peerConfirmed) {
       session.setError(
         'Confirm that the connected address belongs to Minecraft before sending the passcode.'
       )
@@ -221,12 +199,11 @@ export function createMinecraftConnection(options: {
           type: 'configure',
           sessionId,
           targetModuleUuid,
-          passcode: now.passcode || null,
-          confirmedPeerAddress: peerConfirmed ? now.peerAddress : null
+          passcode: phase.passcode || null,
+          confirmedPeerAddress: peerConfirmed ? peer.address : null
         })
       if (!session.isCurrent(epoch)) return
-      session.updateConfiguration({ configured: true })
-      values.set({ passcode: '' })
+      session.updateConfiguration({ configured: true, passcode: '' })
       await target.loadSources()
       if (!session.isCurrent(epoch)) return
       await breakpoints.syncAll()
@@ -236,9 +213,9 @@ export function createMinecraftConnection(options: {
       if (!session.isCurrent(epoch)) return
       await session.command('resume')
       if (!session.isCurrent(epoch)) return
-      session.enter({ kind: 'running', sessionId })
+      session.enter({ kind: 'running', sessionId, peer })
       session.setError('')
-      log('system', `Connected to ${target.nameNow()} in Minecraft (${now.peerAddress}).`)
+      log('system', `Connected to ${target.nameNow()} in Minecraft (${peer.address}).`)
       void poll(epoch)
     } catch (error) {
       session.fail(epoch, error)
@@ -305,7 +282,7 @@ export function createMinecraftConnection(options: {
     if (!sessionId) return
     const epoch = session.nextEpoch()
     clearTimeout(timer)
-    session.enter({ kind: 'listening', sessionId })
+    session.enter({ kind: 'listening', sessionId, link: null, rejoin: null })
     target.values.set({ mappingCount: 0 })
     breakpoints.forgetVerified()
     options.onLeft()
@@ -320,19 +297,8 @@ export function createMinecraftConnection(options: {
     const sessionId = session.sessionIdNow()
     session.enter({ kind: 'idle' })
     const epoch = session.nextEpoch()
-    // Consent is for the session that asked, not the next one.
-    rejoin = null
-    offer = null
     clearTimeout(timer)
     target.reset()
-    values.set({
-      passcode: '',
-      requiresPasscode: false,
-      peerAddress: '',
-      peerTrusted: false,
-      link: null,
-      needsRejoin: false
-    })
     breakpoints.forgetVerified()
     options.onLeft()
     if (!sessionId) return
@@ -343,17 +309,5 @@ export function createMinecraftConnection(options: {
     }
   }
 
-  return {
-    values,
-    start,
-    configure,
-    applyConfiguration,
-    dispose,
-    /** The user lets the world be joined again, so its next connection debugs this pack. */
-    rejoinWorld() {
-      if (!now.needsRejoin) return
-      rejoin = offer
-      values.set({ needsRejoin: false })
-    }
-  }
+  return { lastBuildFailed, start, configure, applyConfiguration, dispose }
 }

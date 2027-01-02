@@ -1,105 +1,70 @@
-import { untrack } from '@solidjs/signals'
+import type { FileWorkspace } from '~/files/fileWorkspace'
+import { createShortcuts } from './shortcuts'
+import { createMemo, untrack } from '@solidjs/signals'
 import { scriptDebugging } from '#host/debugger'
-import { useIdeAppActions, type IdeAppActionsOptions } from '~/shell/actions/useIdeAppActions'
-import type { useCommandBarSearch } from '~/shell/commandBar/useCommandBarSearch'
-import type { useProjectSearch } from '~/workbench/search/useProjectSearch'
-import type { useProjectExport } from '~/builds/useProjectExport'
-import type { ProjectConfig } from '~/project/useProjectConfig'
-import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
-import type { createFeatureTabs } from './documents'
-import type { useIdeFileIntake } from '~/files/useIdeFileIntake'
-import type { ProjectFiles } from '~/files/useProjectFiles'
-import type { SidebarRequests } from '~/shell/sidebar/useSidebarRequests'
-import type { ProjectQueries } from '~/files/projectQueries'
+import { useAppActions, type AppActionsOptions } from '~/shell/actions/useAppActions'
 import type { SidebarHost } from '~/shell/sidebar/sidebarHost'
 import { agentToolkits } from '~/features/featureComposition'
-import { useIdeAgent } from '~/workbench/agent/useIdeAgent'
-import { updatePreference } from '~/settings/idePreferences'
-import type { ProjectServices, createLibrary } from './project'
-import type {
-  createLayout,
-  createPanelLayout,
-  createSidebarLayout,
-  createLayoutDialogs
-} from './layout'
-import type { createWorldDiscovery } from './worlds'
-import type { Builds, BuildTargets } from './build'
-import type { createDebugger } from './output'
-import type { createFeatures } from './features'
-import type { trackFiles } from './files'
-
-export function commandSources(
-  dialogs: ReturnType<typeof createLayoutDialogs>,
-  commandBar: ReturnType<typeof useCommandBarSearch>,
-  config: ProjectConfig,
-  { featureTabProject, explorerFeatureGroups }: ReturnType<typeof createFeatureTabs>,
-  openFile: ReturnType<typeof useIdeFileOpeners>['openExplorerFile']
-) {
-  return {
-    open: dialogs.commandBarOpen,
-    mode: dialogs.commandBarMode,
-    setOpen: dialogs.setCommandBarOpen,
-    setMode: dialogs.setCommandBarMode,
-    features: featureTabProject,
-    search: commandBar,
-    openFeatureGroup: (key: string, path: string) => explorerFeatureGroups.open(path, key),
-    resolveProjectFileIcon: config.resolveProjectFileIcon,
-    openFile
-  }
-}
-
-type ActionSources = {
-  project: ProjectServices
-  layout: ReturnType<typeof createLayout>
-  config: ProjectConfig
-  targets: BuildTargets
-  featureStudio: ReturnType<typeof createFeatures>['featureStudio']
-}
+import { useWorkspaceAgent } from '~/workbench/agent/useWorkspaceAgent'
+import { updatePreference } from '~/settings/preferences'
+import type { createLibrary } from '~/project/library/createLibrary'
+import type { ProjectServices, ProjectScope } from './project'
+import type { Layout } from './layout'
+import type { createWorldDiscovery } from '~/minecraft/worlds/worldDiscovery'
+import type { Builds, BuildTargets } from '~/builds/projectBuild'
+import type { ProjectTools } from './output'
+import type { Features } from './features'
 
 export function createActions(
-  options: ActionSources &
-    Pick<IdeAppActionsOptions['view'], 'navigation' | 'restartLanguageServer'> &
-    Pick<IdeAppActionsOptions['file'], 'editor' | 'toast' | 'revertActive'> &
-    Pick<IdeAppActionsOptions['build'], 'lint'> &
-    Pick<IdeAppActionsOptions, 'agentActions'> & {
-      builds: Builds
-      projectExport: ReturnType<typeof useProjectExport>
-      panelLayout: ReturnType<typeof createPanelLayout>
-      sidebarLayout: ReturnType<typeof createSidebarLayout>
-      dialogs: ReturnType<typeof createLayoutDialogs>
-      library: ReturnType<typeof createLibrary>
-      worlds: ReturnType<typeof createWorldDiscovery>
-      debugging: ReturnType<typeof createDebugger>
-      status: ReturnType<typeof trackFiles>
-      fileIntake: ReturnType<typeof useIdeFileIntake>
-      sidebarRequests: SidebarRequests
-    }
+  project: Pick<ProjectServices, 'documents' | 'config'>,
+  layout: Pick<Layout, 'panels' | 'panelLayout' | 'sidebarLayout' | 'dialogs' | 'requests'>,
+  access: Pick<
+    FileWorkspace,
+    | 'workspace'
+    | 'status'
+    | 'commandBar'
+    | 'editorFiles'
+    | 'editor'
+    | 'fileOpeners'
+    | 'fileIntake'
+    | 'projectDocuments'
+  >,
+  tools: Pick<ProjectTools, 'targets' | 'debugging' | 'diagnostics'> & {
+    builds: Pick<Builds, 'server' | 'profile' | 'projectExport'>
+    worlds: ReturnType<typeof createWorldDiscovery>
+  },
+  options: {
+    library: Pick<ReturnType<typeof createLibrary>, 'openRecent' | 'openProjectCreation'>
+    features: Pick<Features, 'featureStudio' | 'featureTabs'>
+    toast: AppActionsOptions['file']['toast']
+    agentActions: AppActionsOptions['agentActions']
+  }
 ) {
+  const { documents, config } = project
+  const { panels, panelLayout, sidebarLayout, dialogs, requests } = layout
   const {
-    project: { workspace, documents },
-    layout: { panels },
-    projectExport,
-    config,
-    panelLayout,
-    sidebarLayout,
-    targets,
-    featureStudio,
-    dialogs,
-    library,
-    worlds,
     fileIntake,
-    editor,
-    toast,
-    restartLanguageServer
+    fileOpeners,
+    editorFiles,
+    workspace,
+    projectDocuments: { closing }
+  } = access
+  const { builds, targets, worlds, debugging, diagnostics } = tools
+  const { projectExport } = builds
+  const {
+    library,
+    features: { featureStudio, featureTabs },
+    toast
   } = options
-  const { hasEditor, activeFilePath, dirtyCount } = options.status
-  const { scriptDebugger, showDebugger } = options.debugging
+  const editor = createMemo(() => ({ ...editorFiles, ...access.editor() }))
+  const { hasEditor, activeFilePath, dirtyCount } = access.status
+  const { scriptDebugger, showDebugger } = debugging
   const { toggleConsole, showLibrary, openConsole, showLanguageServerLog, showProblems } =
     panelLayout
   const { openCommandBar, openProfileSettings, openServerSettings } = dialogs
   const { focusOrToggleSidebarPane } = sidebarLayout
-  const { bdsServer } = options.builds.server
-  const { selectProfile } = options.builds.profile
+  const { bdsServer } = builds.server
+  const { selectProfile } = builds.profile
   const { minecraftSync, deviceLink, liveReload, buildMethod, userBuild, launchDedicatedServer } =
     targets
   const { exportPackAction, exportTemplateAction, exportWorldAction } = projectExport
@@ -124,7 +89,7 @@ export function createActions(
     sendToDeviceAction: desktop ? () => void deviceLink.show() : undefined,
     sendToDeviceAvailable: () => deviceLink.available() && workspace.project() !== null
   }
-  return useIdeAppActions({
+  const actions = useAppActions({
     workspace,
     dirtyCount,
     editorRevision: () => documents.tabState.revision() + documents.historyRevision(),
@@ -147,7 +112,7 @@ export function createActions(
         documents.controller.ownsHistory(direction, activeFilePath())
           ? documents.controller
           : undefined,
-      findInFiles: () => options.sidebarRequests.focusSearch({ seed: selectionSearchSeed() })
+      findInFiles: () => requests.focusSearch({ seed: selectionSearchSeed() })
     },
     file: {
       ...active,
@@ -156,9 +121,9 @@ export function createActions(
       showLibrary,
       openFiles: () => fileIntake.pick(),
       importFiles: () => fileIntake.pickImport(),
-      revertActive: options.revertActive,
+      revertActive: closing.revertActive,
       openProjectCreation: library.openProjectCreation,
-      newFile: () => options.sidebarRequests.requestCreate('file'),
+      newFile: () => requests.requestCreate('file'),
       refreshProjectContext: config.refreshProjectContext,
       openFeatureStudio: kind => featureStudio.open({ kind }),
       openSettings: dialogs.openSettings
@@ -166,13 +131,13 @@ export function createActions(
     view: {
       editor,
       hasEditor,
-      navigation: options.navigation,
+      navigation: fileOpeners.navigation,
       toggleSidebarPane: focusOrToggleSidebarPane,
       isSidebarPaneActive: panels.isPaneVisible,
       toggleSidebarRegion: panelLayout.toggleSidebarRegion,
       toggleConsole,
       openCommandBar,
-      restartLanguageServer,
+      restartLanguageServer: diagnostics.restartLanguageServer,
       showLanguageServerLog,
       showProblems
     },
@@ -181,7 +146,7 @@ export function createActions(
       workspace,
       openConsole,
       build: userBuild,
-      lint: options.lint,
+      lint: diagnostics.lint.commands,
       exportPackAction,
       developmentExportAction: projectExport.developmentExportAction,
       openExportDialog: projectExport.openExportDialog,
@@ -217,36 +182,55 @@ export function createActions(
       startGuidedTour: dialogs.startGuidedTour
     }
   })
+  const shortcuts = createShortcuts({
+    appActions: actions.appActions,
+    navigation: fileOpeners.navigation,
+    focusedGroupId: documents.focusedGroupId
+  })
+  const { featureTabProject, explorerFeatureGroups } = featureTabs
+  const command = {
+    open: dialogs.commandBarOpen,
+    mode: dialogs.commandBarMode,
+    setOpen: dialogs.setCommandBarOpen,
+    setMode: dialogs.setCommandBarMode,
+    features: featureTabProject,
+    search: access.commandBar,
+    openFeatureGroup: (key: string, path: string) => explorerFeatureGroups.open(path, key),
+    resolveProjectFileIcon: config.resolveProjectFileIcon,
+    openFile: fileOpeners.openExplorerFile
+  }
+  return { ...actions, shortcuts, command }
 }
 
 export function connectAgent(
-  options: ActionSources & {
-    ready(): boolean
-    projectSearch: ReturnType<typeof useProjectSearch>
+  { workspace, documents, lifetime }: ProjectScope,
+  {
+    projectSearch,
+    projectFiles,
+    activation,
+    previewServices
+  }: Pick<FileWorkspace, 'projectSearch' | 'projectFiles' | 'activation' | 'previewServices'>,
+  {
+    panels,
+    draftTests,
+    featureStudio,
+    sidebarHost
+  }: {
+    panels: Layout['panels']
+    draftTests: BuildTargets['draftTests']
+    featureStudio: Pick<Features['featureStudio'], 'planner'>
     sidebarHost: SidebarHost
-    queries: ProjectQueries
-    projectFiles: ProjectFiles
   }
 ) {
-  const {
-    project: { workspace, documents, lifetime },
-    layout: { panels },
-    projectSearch,
-    targets: { draftTests },
-    featureStudio,
-    sidebarHost,
-    queries,
-    projectFiles
-  } = options
-  return useIdeAgent({
-    ready: options.ready,
+  return useWorkspaceAgent({
+    ready: () => workspace.hasProject() && !activation.pending(),
     projectNow: workspace.projectNow,
     sidebarHost,
     workspace: {
       captureOperation: lifetime.capture,
       documents,
       sidebarHost,
-      queries,
+      queries: previewServices.queries,
       listProjectFiles: projectFiles.list,
       findProjectMatches: projectSearch.findProjectMatches,
       featurePlanner: featureStudio.planner,

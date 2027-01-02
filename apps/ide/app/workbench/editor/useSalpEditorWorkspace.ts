@@ -3,12 +3,12 @@ import { createEffect, createMemo, onCleanup, onSettled, setContext } from '@sol
 import { untrack } from '@solidjs/signals'
 
 import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
-import type { IdeLanguageClient } from '~/language/client/ideLanguageClient'
-import type { EditorDocuments } from './useIdeWorkspace'
+import type { AppLanguageClient } from '~/language/client/appLanguageClient'
+import type { EditorDocuments } from './useWorkspace'
 import { sameDocumentPath } from './documentIdentity'
 import { TabGroupsKey } from '~/workbench/tabs/tabGroups'
 import { useHorizontalSplitSizes } from '~/workbench/editorPanels/useHorizontalSplitSizes'
-import { MAX_EDITOR_GROUPS } from '~/workbench/tabs/ideGroups'
+import { MAX_EDITOR_GROUPS } from '~/workbench/tabs/editorGroups'
 import { bindEditorDropTarget, installFileDropMonitor, type TabSplitDropHandlers } from './dnd'
 import type { MountedGroup } from './groupInput'
 import type { FooterHint } from '~/workbench/editorPanels/footerHints'
@@ -16,7 +16,7 @@ import type { EditorTabCommand } from './tabCommands'
 
 export type SalpEditorWorkspaceInput = {
   documents: EditorDocuments
-  lspClient: IdeLanguageClient | null
+  lspClient: AppLanguageClient | null
   lspConnection: LanguageServerConnection | null
   /** Map a project-relative path to a stable file URI. */
   toFileUri: ((path: string) => string) | null

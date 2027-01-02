@@ -1,5 +1,6 @@
 import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import type {
+  WorkspaceMove,
   ResourceTransaction,
   ResourceTransactions,
   TransactionResource,
@@ -12,7 +13,7 @@ import type { DocumentHistory } from '~/workbench/editor/documentHistory'
 import type { EditorServices, FileServices } from './editorServices'
 import type { DiskRead } from './fileSync'
 import type { OpenFile } from './openFiles'
-import type { SavedBinary, SaveResult } from '~/files/documentWriter'
+import type { SavedBinary, SavedDocument, SaveResult } from '~/files/documentWriter'
 import type { HistorySelections, ReversibleHistory } from '~/workbench/editor/history'
 
 export type EditorResourceKind =
@@ -43,7 +44,7 @@ export type EditorResourceBase<T> = {
    * Something was renamed, and every `OpenFile` has its new path. Only for what depends on paths in
    * another way, such as a subscription or a text that contains them.
    */
-  filesMoved?(from: string, to: string): void
+  filesMoved?(move: WorkspaceMove): void
   readonly value: ReadonlyPort<T | null>
   /** Monotonic state revision for save/synchronization consumers. */
   readonly revision: ReadonlyPort<number>
@@ -213,8 +214,6 @@ export type DocumentResource = Omit<
     observedDisk(): string | null
     /** `observedDisk`, but undefined while nobody could tell whether the file exists. */
     diskBaseline(): DiskRead<string>
-    /** Whether a save may replace this text of the file. Null if the file doesn't exist. */
-    isExpected(disk: string | null): boolean
     /**
      * Restore a working copy without writing to project storage. `baseline` is
      * the disk text the draft was based on (`null`: the file did not exist);
@@ -334,7 +333,7 @@ export type DocumentResourceOptions = DocumentStart & {
   ) => void | Promise<void>
   /** Optional initial project read, owned and cancelled with the document graph. */
   initialRead?: (signal: AbortSignal) => Promise<DiskRead<string>>
-  save?: (text: string) => SaveResult
+  save?: (text: string, authorizeWrite: SavedDocument['authorizeWrite']) => SaveResult
   revert?: () => Promise<DiskRead<string>>
 }
 

@@ -4,8 +4,8 @@ import { createLifetime } from '~/shared/owner'
 import { createEffect, createMemo, createRoot, setContext } from '@solidjs/signals'
 
 import { afterEach, expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '../../../test/workspace'
-import { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
+import { createWorkspaceDocuments } from '../../../test/workspace'
+import { useFileOpeners } from '~/files/useFileOpeners'
 import { textureFileOpeners } from '~/features/texture/textureFileOpener'
 import { openingEditor, replaceEditors } from '../../../test/editors'
 import { FeatureTabProjectKey, useFeatureTabProject } from '~/workbench/tabs/featureTabProject'
@@ -31,7 +31,7 @@ it.each([
     const restoreEditors = replaceEditors([
       { ...openingEditor('image', { label: 'Image' }), openers: textureFileOpeners }
     ])
-    const documents = createIdeDocuments()
+    const documents = createWorkspaceDocuments()
     const anchor = documents.open({
       path: 'BP/entities/cow.json',
       content: '{}',
@@ -62,7 +62,7 @@ it.each([
         readText
       }
     })
-    const openers = useIdeFileOpeners({
+    const openers = useFileOpeners({
       workspace: project as never,
       documents,
       panels: { showPanel: vi.fn() } as never,

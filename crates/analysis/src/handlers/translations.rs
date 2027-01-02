@@ -82,6 +82,87 @@ impl Analysis {
             .collect()
     }
 
+    /// Rename each matching resource-pack key and its explicit JSON uses.
+    pub(super) fn rename_identifier_keys(
+        &self,
+        uri: &str,
+        symbol: &salp_bedrock::TypedSymbol,
+        new_name: &str,
+        edit: &mut lsp_types::WorkspaceEdit,
+    ) -> Option<()> {
+        let (Some(catalog), Some(index)) = (&self.bedrock, self.project_index_handle(uri)) else {
+            return Some(());
+        };
+        let templates = symbol.translation_key_templates(catalog);
+        if templates.is_empty() || symbol.value == new_name {
+            return Some(());
+        }
+        let Some(scope) = self
+            .relative_path(uri)
+            .and_then(|path| lang::translation_scope(&index, &path))
+        else {
+            return Some(());
+        };
+        let new_id = new_name.strip_prefix("minecraft:").unwrap_or(new_name);
+        let old = symbol.value.as_str();
+        for template in templates {
+            let Some((prefix, suffix)) = template.split_once("{identifier}") else {
+                continue;
+            };
+            let mut matched = false;
+            for id in std::iter::once(old).chain(old.strip_prefix("minecraft:")) {
+                let key = format!("{prefix}{id}{suffix}");
+                let mut matches = index
+                    .translation_matches(&key)
+                    .into_iter()
+                    .filter(|entry| lang::locale_directory(entry.path) == scope)
+                    .peekable();
+                if matches.peek().is_none() || id == new_id {
+                    continue;
+                }
+                let target = format!("{prefix}{new_id}{suffix}");
+                // Both vanilla spellings would collapse into the same key.
+                if matched
+                    || new_id.is_empty()
+                    || !lang::writable_key(&target)
+                    || index
+                        .translation_matches(&target)
+                        .iter()
+                        .any(|entry| lang::locale_directory(entry.path) == scope)
+                {
+                    return None;
+                }
+                matched = true;
+                for location in self.translation_reference_locations(uri, &key) {
+                    // Locale definitions get narrower edits below, including duplicates.
+                    if crate::Language::detect(location.uri.as_str(), "") == crate::Language::Json {
+                        edit.changes
+                            .as_mut()?
+                            .entry(location.uri)
+                            .or_default()
+                            .push(lsp_types::TextEdit::new(location.range, target.clone()));
+                    }
+                }
+                for entry in matches {
+                    let document = index.language_document(entry.path)?;
+                    let file = self.project_file_uri(entry.path)?.parse().ok()?;
+                    edit.changes
+                        .as_mut()?
+                        .entry(file)
+                        .or_default()
+                        .extend(identifier_edits(
+                            document,
+                            &key,
+                            prefix.len(),
+                            id.len(),
+                            new_id,
+                        ));
+                }
+            }
+        }
+        Some(())
+    }
+
     pub(crate) fn translation_hover(
         &self,
         scope_uri: &str,
@@ -120,4 +201,28 @@ impl Analysis {
             )),
         })
     }
+}
+
+/// Include shadowed entries too so the old key cannot reappear.
+fn identifier_edits<'a>(
+    document: &'a salp_bedrock::LangDocument,
+    key: &'a str,
+    prefix: usize,
+    len: usize,
+    replacement: &'a str,
+) -> impl Iterator<Item = lsp_types::TextEdit> + 'a {
+    let order = document.key_order();
+    let first = order.partition_point(|&row| document.entry(row as usize).key() < key);
+    let mut positions = salp_text::LinePositions::new(document.source());
+    order[first..]
+        .iter()
+        .map(|&row| document.entry(row as usize))
+        .take_while(move |entry| entry.key() == key)
+        .map(move |entry| {
+            let start = entry.key_range().start + prefix;
+            lsp_types::TextEdit::new(
+                positions.byte_range_to_lsp(start..start + len),
+                replacement.to_owned(),
+            )
+        })
 }

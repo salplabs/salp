@@ -76,6 +76,7 @@ type ModelDraw = {
   gpu: BlockBatch
   shape: BlockShape
   slot: number
+  sparseBytes?: number
   depth: number
   box: Three.Box3
   opaque: number
@@ -101,6 +102,7 @@ export async function createVoxelRenderer(options: {
   canvas: HTMLCanvasElement
   textures: BlockTextureStore
   library?: () => WorldBlockLibrary | null
+  isShown?: () => boolean
   onFrame?: (deltaSeconds: number) => boolean
   onStats?: (stats: RendererStats) => void
   /** A placeholder first appears, or its last region disappears. */
@@ -468,7 +470,8 @@ export async function createVoxelRenderer(options: {
     }
     if (runs.sparse) {
       const b = mergeBakedVoxelModels(runs, cells)
-      const draw = (models.sparse ??= createDraw(pass.shape(), origin, 0, b))
+      const draw: ModelDraw = (models.sparse ??= createDraw(pass.shape(), origin, 0, b))
+      draw.sparseBytes = b.vertices.byteLength + b.indices.byteLength
       draw.shape.update(b.vertices, b.indices)
       draw.opaque = b.opaqueCount
       draw.blended = b.blendedCount
@@ -627,6 +630,7 @@ export async function createVoxelRenderer(options: {
     orthographic.bottom = -halfHeight
     orthographic.updateProjectionMatrix()
     // Resizing clears the canvas, so draw before this frame is shown.
+    if (options.isShown?.() === false) return
     if (resized && !recovering) frames.drawImmediately()
     else requestRender()
   }
@@ -741,21 +745,26 @@ export async function createVoxelRenderer(options: {
   }
 
   function requestRender() {
-    if (!recovering) frames.request()
+    if (!recovering && options.isShown?.() !== false) frames.request()
   }
 
-  /** Gives up memory that the next frame takes again, for a view that nobody sees. */
-  function rest() {
+  /** Release frame targets before measuring what remains. */
+  function park() {
+    frames.rest()
     if (!recovering) pass.rest?.()
-  }
-
-  /** About how many bytes the blocks and their textures take on the CPU and GPU. */
-  function heldBytes() {
-    // The atlas is in both, and a third larger on the GPU because of its mipmaps.
-    let bytes = voxelTerrain.heldBytes() + (atlas.data.pixels.byteLength * 7) / 3
-    for (const { upload } of regions.values()) {
+    let bytes = voxelTerrain.heldBytes() + atlas.heldBytes() + guides.heldBytes()
+    for (const model of compiledModels.values()) {
+      if (!model) continue
+      const { vertices, indices } = model.buffers
+      bytes += (vertices.byteLength + indices.byteLength) * (model.shape ? 2 : 1)
+    }
+    for (const { upload, materials, models } of regions.values()) {
       const { quads, modelInstances } = upload.mesh
-      bytes += quads.byteLength + (modelInstances ? modelInstances.cells.byteLength * 2 : 0)
+      bytes += quads.byteLength + (materials?.byteLength ?? 0)
+      if (modelInstances) bytes += modelInstances.cells.byteLength + modelInstances.runs.byteLength
+      if (!models) continue
+      bytes += models.sparse?.sparseBytes ?? 0
+      for (const batch of models.modelBatches.values()) bytes += batch.cells.byteLength * 2
     }
     return bytes
   }
@@ -804,8 +813,7 @@ export async function createVoxelRenderer(options: {
     screenRay,
     nearestHandle,
     requestRender,
-    rest,
-    heldBytes,
+    park,
     dispose
   }
 }

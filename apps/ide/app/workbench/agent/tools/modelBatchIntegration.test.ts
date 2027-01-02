@@ -1,18 +1,16 @@
-import { createSignal } from '@solidjs/signals'
 import { expect, it, vi } from 'vite-plus/test'
-import { IDE_TOOLS } from '@salplabs/agent-host/tools'
 import { agentToolkits } from '~/features/agentToolkits'
-import { createIdeDocuments } from '../../../../test/workspace'
+import { createWorkspaceDocuments } from '../../../../test/workspace'
 import { captureProjectOperation } from '~/project/projectOperation'
 import type {
   LanguageServerConnection,
   OpenedProject,
   ProjectFileSystem
 } from '@salplabs/ide-runtime/protocol'
-import { createIdeAgentWorkspace } from '../changes/ideAgentWorkspace'
+import { createAgentWorkspace } from '../changes/agentWorkspace'
 import { createAgentDraft } from '../changes/drafts'
 import { memoryProjectDraft } from '../../../../test/agentDrafts'
-import { executeIdeTool, scopeAgentWorkspace, type AgentWorkspace } from './tools'
+import { executeTool, scopeAgentWorkspace, type AgentWorkspace } from './tools'
 
 vi.mock('@salplabs/ide-runtime/browser', async importOriginal => ({
   ...(await importOriginal<typeof import('@salplabs/ide-runtime/browser')>()),
@@ -37,12 +35,12 @@ function fileSystem(files: Map<string, Uint8Array>) {
 function draftOver(
   id: string,
   fs: ProjectFileSystem,
-  documents: ReturnType<typeof createIdeDocuments>,
+  documents: ReturnType<typeof createWorkspaceDocuments>,
   files: Map<string, Uint8Array>,
   afterRead: (path: string) => Promise<void> = async () => {}
 ) {
   const project = { id, origin: 'browser', fs, session: {} } as unknown as OpenedProject
-  const live = createIdeAgentWorkspace({
+  const live = createAgentWorkspace({
     documents,
     captureOperation: (owns?: () => boolean) =>
       captureProjectOperation(() => project, documents, owns),
@@ -50,12 +48,12 @@ function draftOver(
       readText: async (path: string) => (files.has(path) ? await fs.readText(path) : null)
     },
     queries: {
-      connection: createSignal({} as LanguageServerConnection)[0],
+      connection: () => ({}) as LanguageServerConnection,
       indexReady: () => true,
       indexError: () => null
     },
     toolkits: agentToolkits
-  } as unknown as Parameters<typeof createIdeAgentWorkspace>[0])
+  } as unknown as Parameters<typeof createAgentWorkspace>[0])
   live.listFiles = async () => [...files.keys()]
   const lint = vi.fn(() => [])
   const stored = memoryProjectDraft({ live: live as unknown as AgentWorkspace, lint }, id)
@@ -73,7 +71,7 @@ function draftOver(
   return { draft, lint, workspace: scopeAgentWorkspace(draft.workspace, () => true) }
 }
 
-it.runIf(IDE_TOOLS.some(tool => tool.name === 'ApplyEdits')).each(['model', 'animation'] as const)(
+it.each(['model', 'animation'] as const)(
   'applies production %s commands to the draft in one batch with one check',
   async kind => {
     const value =
@@ -96,10 +94,10 @@ it.runIf(IDE_TOOLS.some(tool => tool.name === 'ApplyEdits')).each(['model', 'ani
     const source = '// preserve comment\n' + JSON.stringify(value, null, 2)
     const path = kind === 'model' ? 'RP/models/test.geo.json' : 'RP/animations/test.animation.json'
     const files = new Map([[path, new TextEncoder().encode(source)]])
-    const documents = createIdeDocuments()
+    const documents = createWorkspaceDocuments()
     const fs = fileSystem(files)
     const { draft, workspace, lint } = draftOver(kind, fs, documents, files)
-    const read = await executeIdeTool(workspace, 'Read', { path })
+    const read = await executeTool(workspace, 'Read', { path })
     const input = {
       path,
       expected_revision: read.data!.revisions![0]!.after,
@@ -124,7 +122,7 @@ it.runIf(IDE_TOOLS.some(tool => tool.name === 'ApplyEdits')).each(['model', 'ani
           })
     }
     try {
-      const result = await executeIdeTool(
+      const result = await executeTool(
         workspace,
         kind === 'model' ? 'EditModel' : 'EditAnimation',
         input
@@ -146,7 +144,7 @@ it.runIf(IDE_TOOLS.some(tool => tool.name === 'ApplyEdits')).each(['model', 'ani
       expect(await draft.changes()).toMatchObject([
         { path, before: { kind: 'text', text: source }, after: edited }
       ])
-      const stale = await executeIdeTool(
+      const stale = await executeTool(
         workspace,
         kind === 'model' ? 'EditModel' : 'EditAnimation',
         input
@@ -160,13 +158,7 @@ it.runIf(IDE_TOOLS.some(tool => tool.name === 'ApplyEdits')).each(['model', 'ani
   }
 )
 
-it.runIf(
-  IDE_TOOLS.some(
-    tool =>
-      tool.name === 'ApplyEdits' &&
-      (tool.inputSchema.properties as Record<string, unknown> | undefined)?.guards
-  )
-)('preserves curve metadata created after planning in the production animation path', async () => {
+it('preserves curve metadata created after planning in the production animation path', async () => {
   const path = 'RP/animations/test.animation.json',
     sidecar = `salp/animation-curves/${path}`
   const source = JSON.stringify({
@@ -174,13 +166,13 @@ it.runIf(
   })
   const bytes = (source: string) => new TextEncoder().encode(source)
   const files = new Map([[path, bytes(source)]])
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   const fs = fileSystem(files)
   const { draft, workspace } = draftOver('curves', fs, documents, files, async target => {
     if (target === sidecar) files.set(sidecar, bytes('{"curves":"user change"}'))
   })
   try {
-    const result = await executeIdeTool(workspace, 'EditAnimation', {
+    const result = await executeTool(workspace, 'EditAnimation', {
       path,
       expected_source: source,
       animation: 'animation.test',

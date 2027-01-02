@@ -1,12 +1,12 @@
 import { createMemo, createSignal, runWithOwner } from '@solidjs/signals'
-import type { useIdePrefs } from '~/settings/useIdePrefs'
-import { useIdePanels, type ContentPanelId } from '~/shell/useIdePanels'
-import { useIdeSidebarLayout } from '~/shell/sidebar/useIdeSidebarLayout'
+import type { useAppPrefs } from '~/settings/useAppPrefs'
+import { useShellPanels, type ContentPanelId } from '~/shell/useShellPanels'
+import { useSidebarLayout } from '~/shell/sidebar/useSidebarLayout'
 import { useBottomPanel } from '~/workbench/output/useBottomPanel'
-import type { useIdeAppActions } from '~/shell/actions/useIdeAppActions'
-import type { useIdeGitStatus } from '~/workbench/sourceControl/useIdeGitStatus'
+import type { useAppActions } from '~/shell/actions/useAppActions'
+import type { useGitStatus } from '~/workbench/sourceControl/useGitStatus'
 import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
-import type { SidebarRequests } from '~/shell/sidebar/useSidebarRequests'
+import { useSidebarRequests, type SidebarRequests } from '~/shell/sidebar/useSidebarRequests'
 import { useWindowChrome } from '~/shell/useWindowChrome'
 import type { SidebarClipboardTarget } from '~/shell/sidebar/sidebarHost'
 import type { GuidedTourId } from '~/shell/tours/guidedTours'
@@ -18,31 +18,29 @@ import {
   isSidebarPaneId,
   type SidebarPaneId
 } from '~/shell/sidebar/sidebarPanes'
-import {
-  contentNavigation,
-  navigationActionItem,
-  sidebarNavigationItems
-} from '~/shell/ideNavigation'
+import { contentNavigation, navigationActionItem, sidebarNavigationItems } from '~/shell/navigation'
 import type { trackFiles } from './files'
 
 type Workspace = ReturnType<typeof useProjectWorkspace>
-type Panels = ReturnType<typeof useIdePanels>
+type Panels = ReturnType<typeof useShellPanels>
 
-export function isMobileViewport() {
+function isMobileViewport() {
   return typeof window !== 'undefined' && window.matchMedia('(max-width: 1023px)').matches
 }
 
+export type Layout = ReturnType<typeof createLayout>
+
 export function createLayout(
   workspace: Workspace,
-  idePrefs: ReturnType<typeof useIdePrefs>,
+  appPrefs: ReturnType<typeof useAppPrefs>,
   persistentStorage: PersistentStorage | null
 ) {
   const windowChrome = useWindowChrome({
     native: createMemo(() => workspace.runtimeKind() === 'tauri')
   })
   const windowChromeStyle = windowChrome.style
-  const panels = useIdePanels({
-    primarySide: () => idePrefs.defaultSidebarSide(),
+  const panels = useShellPanels({
+    primarySide: () => appPrefs.defaultSidebarSide(),
     storage: persistentStorage
       ? {
           read: () => readStored(persistentStorage, 'salp-ide-shell-layout'),
@@ -56,21 +54,26 @@ export function createLayout(
       ? panels.activePanel() === 'explorer' || panels.activePanel() === 'sourceControl'
       : panels.isPaneVisible('explorer') || panels.isPaneVisible('sourceControl')
   )
-  return {
+  const layout = {
     panels,
     mobileViewport,
     gitStatusPanelVisible,
     windowChromeStyle,
     updateMobileViewport: () => setMobileViewport(isMobileViewport())
   }
+  const panelLayout = createPanelLayout(workspace, panels)
+  const requests = useSidebarRequests(panelLayout.openSidebarPane)
+  const sidebarLayout = createSidebarLayout(layout, panelLayout, workspace.hasProject, requests)
+  const dialogs = createLayoutDialogs()
+  return { ...layout, panelLayout, requests, sidebarLayout, dialogs }
 }
 
-export function createPanelLayout(workspace: Workspace, panels: Panels) {
+function createPanelLayout(workspace: Workspace, panels: Panels) {
   const bottomPanelDescriptors = createMemo(() => outputDescriptors(workspace))
   /** A maximized panel covers the editor area until it is restored or closed. */
   const [panelMaximized, setPanelMaximized] = createSignal(false)
   const bottomPanel = useBottomPanel(bottomPanelDescriptors)
-  const { openSidebarPane, toggleSidebarPane, toggleSidebarRegion } = useIdeSidebarLayout({
+  const { openSidebarPane, toggleSidebarPane, toggleSidebarRegion } = useSidebarLayout({
     panels,
     canOpen: id => canOpenSidebarPane(id, !!workspace.project())
   })
@@ -126,6 +129,10 @@ export function createPanelLayout(workspace: Workspace, panels: Panels) {
     toggleConsole,
     openConsole,
     showLibrary: () => showMobilePanel('library'),
+    showCurrentProject() {
+      openSidebarPane('explorer')
+      if (!isMobileViewport()) panels.showPanel('editor')
+    },
     showMobilePanel,
     showProblems: () => showBottomTab('problems'),
     showServerPanel: () => showBottomTab('server'),
@@ -181,8 +188,8 @@ export function createLayoutDialogs() {
   }
 }
 
-export function createSidebarLayout(
-  layout: ReturnType<typeof createLayout>,
+function createSidebarLayout(
+  layout: { panels: Panels; mobileViewport(): boolean },
   panelLayout: ReturnType<typeof createPanelLayout>,
   hasProject: () => boolean,
   { showPane }: SidebarRequests
@@ -238,17 +245,16 @@ export function createSidebarLayout(
 }
 
 export function createNavigation(options: {
-  layout: ReturnType<typeof createLayout>
-  panelLayout: ReturnType<typeof createPanelLayout>
-  ideActions: ReturnType<typeof useIdeAppActions>['ideActions']
-  actionContext: ReturnType<typeof useIdeAppActions>['actionContext']
-  gitStatus: ReturnType<typeof useIdeGitStatus>['gitStatus']
+  layout: Layout
+  appActions: ReturnType<typeof useAppActions>['appActions']
+  actionContext: ReturnType<typeof useAppActions>['actionContext']
+  gitStatus: ReturnType<typeof useGitStatus>['gitStatus']
   status: Pick<ReturnType<typeof trackFiles>, 'dirtyCount' | 'hasEditor' | 'shownLooseFiles'>
 }) {
-  const { ideActions, actionContext, gitStatus } = options
+  const { appActions, actionContext, gitStatus } = options
   const { dirtyCount, hasEditor, shownLooseFiles } = options.status
   const { panels, mobileViewport } = options.layout
-  const { toggleSidebarPane, openSidebarPane, showMobilePanel } = options.panelLayout
+  const { toggleSidebarPane, openSidebarPane, showMobilePanel } = options.layout.panelLayout
   // The rail toggles a pane. A keyboard shortcut first focuses it.
   function toggle(pane: SidebarPaneId) {
     if (mobileViewport() && panels.activePanel() !== pane) openSidebarPane(pane)
@@ -276,9 +282,9 @@ export function createNavigation(options: {
     })
   ])
   const sidebarFooterItems = createMemo(() => {
-    const action = ideActions.registry.get('work.settings')
+    const action = appActions.registry.get('work.settings')
     return action
-      ? [navigationActionItem(action, actionContext(), () => void ideActions.run(action.id))]
+      ? [navigationActionItem(action, actionContext(), () => void appActions.run(action.id))]
       : []
   })
   const mobileTabItems = createMemo(() => [

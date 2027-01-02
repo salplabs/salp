@@ -4,7 +4,7 @@ import { Cell } from '~/shared/cell'
 import type { Changes } from '../changes/changes'
 import { expireDeadlines, RESUME_MARGIN_MS } from './deadlines'
 import type { DraftTest } from '../tools/draftTest'
-import { defaultEffort, defaultModel, effortsFor } from '../models'
+import { defaultModel } from '../models'
 import type { NextMessage } from './nextMessage'
 import type { ProjectThreads } from './projectThreads'
 import type { AgentProviders } from '../providers'
@@ -211,8 +211,8 @@ export function createThreadActions(options: {
         // choose from.
         ...(source.draftOver ? { parentId: source.parentId, draftOver: source.draftOver } : {}),
         ...(source.take ? { take: nextTake(source), createdAt: source.createdAt } : {}),
-        ...(latest && source.sessionReady && source.providerSessionId
-          ? { forkSession: source.providerSessionId, context: source.context }
+        ...(latest && source.session?.kind === 'resume'
+          ? { session: { kind: 'fork', id: source.session.id }, context: source.context }
           : {}),
         // Images stay with the thread they were made in.
         messages: messages
@@ -251,8 +251,8 @@ export function createThreadActions(options: {
         title: question ? titleFromPrompt(question) : 'Side chat',
         parentId: parent.id,
         side: true,
-        ...(parent.sessionReady && parent.providerSessionId && !runs.hasNow(id)
-          ? { forkSession: parent.providerSessionId }
+        ...(parent.session?.kind === 'resume' && !runs.hasNow(id)
+          ? { session: { kind: 'fork', id: parent.session.id } }
           : {})
       }
       addAndOpen(thread)
@@ -293,8 +293,8 @@ export function createThreadActions(options: {
         ...current,
         messages: current.messages.slice(0, at),
         // The provider remembers what was removed; the next turn starts a new session with a recap.
-        providerSessionId: null,
-        sessionReady: false,
+        session: null,
+        context: undefined,
         updatedAt: Date.now()
       }))
       next.writeAgain(id, message.text, message.context)
@@ -328,10 +328,12 @@ export function createThreadActions(options: {
           model: models.some(entry => entry.id === thread.model)
             ? thread.model
             : (models[0]?.id ?? defaultModel(provider)),
-          effort: effortsFor(provider).includes(thread.effort)
-            ? thread.effort
-            : defaultEffort(provider),
-          ...(provider === thread.provider ? {} : { providerSessionId: null, sessionReady: false })
+          ...(provider === thread.provider
+            ? {}
+            : {
+                session: null,
+                context: undefined
+              })
         }
       }),
     setModel: (id: string, value: string) =>

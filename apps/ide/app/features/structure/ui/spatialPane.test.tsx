@@ -12,8 +12,8 @@ import type { SpatialPaneModel } from './contracts'
 import { showSession } from '~/workbench/editor/pane.fixture'
 import { spatialPane } from './spatialPane'
 
-vi.mock('~/settings/useIdePrefs', () => ({
-  useIdePrefs: () => ({ worldRenderDistance: () => 12, worldFarDistance: () => 36 })
+vi.mock('~/settings/useAppPrefs', () => ({
+  useAppPrefs: () => ({ worldRenderDistance: () => 12, worldFarDistance: () => 36 })
 }))
 const cleanups: Array<() => void> = []
 afterEach(() => {

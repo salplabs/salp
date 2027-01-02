@@ -1,6 +1,6 @@
 import { sameDocumentPath } from './documentIdentity'
 import type { SavedTabGroup } from '~/workbench/tabs/savedTabGroups'
-import type { EditorDocuments } from './useIdeWorkspace'
+import type { EditorDocuments } from './useWorkspace'
 
 /** Follow the existing retained-view preference: focused pane and active group first. */
 export function preferredSavedGroupsForFile(documents: EditorDocuments, path: string): string[] {

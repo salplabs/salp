@@ -1,5 +1,6 @@
 import { createMemo, createSignal, Show } from 'solid-js'
 import { Button, Input, Popover, Select, Slider } from '@salplabs/ui'
+import { AGENT_PROVIDERS, PROVIDER_LABELS, isProvider } from '@salplabs/agent-host/protocol'
 import { effortLabel, modelLabel } from '../models'
 import { useAgent } from './AgentContext'
 
@@ -14,7 +15,7 @@ export function AgentModelSettings(props: { threadId: string | null }) {
       ? settings().model
       : 'custom'
   const provider = (value: string | null) => {
-    if (value === 'claude' || value === 'codex') ui.setProvider(props.threadId, value)
+    if (isProvider(value)) ui.setProvider(props.threadId, value)
   }
   return (
     <Popover
@@ -47,10 +48,7 @@ export function AgentModelSettings(props: { threadId: string | null }) {
           label="Provider"
           ariaLabel="Agent provider"
           value={settings().provider}
-          options={[
-            { value: 'claude', label: 'Claude Code' },
-            { value: 'codex', label: 'Codex' }
-          ]}
+          options={AGENT_PROVIDERS.map(value => ({ value, label: PROVIDER_LABELS[value] }))}
           disabled={running()}
           onValueChange={provider}
         />

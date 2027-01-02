@@ -2,7 +2,7 @@ import {
   createTextureHostContext,
   type TextureHostActions
 } from '~/features/texture/textureContracts'
-import type { PreviewInputs } from '~/files/useIdePreviewServices'
+import type { PreviewInputs } from '~/files/usePreviewServices'
 import { modelContext } from './model/modelContext'
 import { particleContext } from './particle/particleContext'
 import type { EditorContexts } from '~/workbench/resources/editorServices'

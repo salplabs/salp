@@ -1606,10 +1606,9 @@ async fn prepare_hook(
     context: &str,
 ) -> Result<HookSource, PipelineError> {
     let source = read_script(fs, path).await?;
-    let prepared =
-        salp_bundler::bundle_script(fs, path, &source, salp_bundler::RestrictedScriptPolicy)
-            .await
-            .map_err(script_bundle_error)?;
+    let prepared = salp_bundler::bundle_script(fs, path, &source, None, None)
+        .await
+        .map_err(script_bundle_error)?;
     let source = prepared.source;
     let exports = prepared.exports;
     if !exports.contains(hook) {
@@ -1631,7 +1630,7 @@ pub(crate) async fn prepare_generator_source(
     source: &str,
     compiler: Option<&dyn salp_bundler::Compiler>,
 ) -> Result<PreparedScript, PipelineError> {
-    let prepared = salp_bundler::bundle_script_with_program(
+    let prepared = salp_bundler::bundle_script(
         fs,
         path,
         source,

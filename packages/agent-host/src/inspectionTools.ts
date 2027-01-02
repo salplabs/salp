@@ -1,4 +1,4 @@
-import type { IdeToolSpec } from './tools'
+import type { ToolSpec } from './tools'
 
 const path = { type: 'string', description: 'Project-relative file path.' }
 const page = {
@@ -71,4 +71,4 @@ export const INSPECTION_TOOLS = [
       examples: [{ path: 'RP/entity/firefly.entity.json', line: 6, column: 24 }]
     }
   }
-] as const satisfies readonly IdeToolSpec[]
+] as const satisfies readonly ToolSpec[]

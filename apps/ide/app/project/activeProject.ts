@@ -6,9 +6,7 @@ import type {
 } from '@salplabs/ide-runtime/protocol'
 import { trackProjectWrites } from './projectWrites'
 import { DEFAULT_PROFILE } from '~/builds/buildProfiles'
-import type { ProjectController } from '~/workbench/editor/useIdeWorkspace'
-import { clearBedrockFileTypeCache } from '~/files/bedrockFileTypes'
-import type { OpenedFileStore } from '~/files/openedFiles'
+import type { ProjectController } from '~/workbench/editor/useWorkspace'
 import { createProjectLifetime, type ProjectSelection } from './projectOperation'
 
 /** Runs one step after the other, also if one fails. */
@@ -44,32 +42,37 @@ type Change =
 
 type Target = OpenedProject | 'missing' | 'catalog'
 
-type ProjectDecision = {
-  before(): true | Promise<boolean>
-  confirm(target: Target, commit: () => Promise<boolean>): Promise<boolean>
-  release(): Promise<void>
+export type ConfirmProjectChange = (
+  target: Target,
+  commit: () => Promise<boolean>
+) => Promise<boolean>
+export type ProjectClosing = {
+  guard(
+    intent: 'open' | 'close',
+    signal: AbortSignal,
+    select: (confirm: ConfirmProjectChange) => Promise<boolean>
+  ): Promise<boolean>
   reportCleanup(error: unknown): void
 }
 
 type Documents = {
   createController(project: OpenedProject | null): ProjectController
-  bind(controller: ProjectController): void
   readResourceSource(path: string): Promise<string | undefined>
-  clear: readonly (() => void | Promise<void>)[]
-  clearClipboards?(): void
+  closeEditors(): Promise<void>
+  releaseFiles?(opening: boolean): void
 }
 
 /** One controller per project, including the files opened without a project. */
-export function createActiveProject(
-  documents: Documents,
-  openedFiles?: Pick<OpenedFileStore, 'clear'>
-) {
+export function createActiveProject(documents: Documents) {
   let controller = documents.createController(null)
   const [buildChanged, publishBuild] = createSignal(undefined, { equals: false })
   const projectNow = (): (OpenedProject & { buildTargets?: string[] }) | null =>
     controller.signal.aborted ? null : controller.project
-  const [project, setProject] = createSignal(projectNow(), { equals: false })
-  const publish = () => runWithOwner(null, () => setProject(projectNow))
+  const [projectChanged, publish] = createSignal(undefined, { equals: false, ownedWrite: true })
+  function project() {
+    projectChanged()
+    return projectNow()
+  }
   const [activationRevision, setActivationRevision] = createSignal(0)
   const listeners = new Set<(previous: OpenedProject | null, next: OpenedProject | null) => void>()
   const subscribeActivation: ProjectSelection['subscribeProjectChange'] = listener => {
@@ -85,7 +88,7 @@ export function createActiveProject(
 
   function notify(previous: OpenedProject | null) {
     const next = projectNow()
-    if (previous !== next) publish()
+    if (previous !== next) publish(undefined)
     const errors: unknown[] = []
     for (const listener of [...listeners]) {
       try {
@@ -101,7 +104,6 @@ export function createActiveProject(
     const previous = projectNow()
     if (controller.sources.active) controller.close()
     controller = documents.createController(next)
-    documents.bind(controller)
     runWithOwner(null, () => setActivationRevision(previous => previous + 1))
     notify(previous)
   }
@@ -121,41 +123,6 @@ export function createActiveProject(
     publishBuild(undefined)
   }
 
-  let draining: Promise<void> | undefined
-  function disposeActivation(checked?: ProjectDecision): Promise<void> {
-    if (draining) return draining
-    const { promise, resolve, reject } = Promise.withResolvers<void>()
-    draining = promise
-    const previous = projectNow()
-    const retiring = controller
-    void runAll('documents', [
-      () => {
-        retiring.end()
-        notify(previous)
-      },
-      () => (checked ? retiring.waitForWrites() : retiring.flush()),
-      () => retiring.close(),
-      ...documents.clear,
-      () => startProject(null)
-    ]).then(
-      () => {
-        draining = undefined
-        resolve()
-      },
-      error => {
-        draining = undefined
-        reject(error)
-      }
-    )
-    return promise
-  }
-
-  function dispose(checked?: ProjectDecision) {
-    const pending = disposeActivation(checked)
-    documents.clearClipboards?.()
-    return pending
-  }
-
   const lifetime = createProjectLifetime(
     { projectNow },
     {
@@ -167,58 +134,73 @@ export function createActiveProject(
     }
   )
 
-  let createDecision: (() => ProjectDecision) | undefined
-  let closing: Promise<void> | null = null
+  let closing: { done: Promise<void>; editors?: Promise<void>; acceptingFiles?: boolean } | null =
+    null
 
-  function retire(next?: OpenedProject, checked?: ProjectDecision): Promise<void> {
-    const current = projectNow()
-    const previous = closing
+  function retire(scope: 'documents' | 'project', change?: ProjectChange): Promise<void> {
+    if (closing) return closing.done
     // A close listener can request another project before the first step returns.
-    const { promise: pending, resolve, reject } = Promise.withResolvers<void>()
-    closing = pending
-    void runAll('project', [
-      // The first close retires the controller synchronously. Overlapping
-      // replacements wait for its session before closing any newly opened files.
-      ...(previous ? [() => previous] : []),
-      () => dispose(checked),
-      clearBedrockFileTypeCache,
-      () => (next ? openedFiles?.clear() : undefined),
-      () => current?.session.dispose()
-    ]).then(resolve, reject)
-    const done = () => {
-      if (closing === pending) closing = null
-    }
-    void pending.then(done, done)
-    return pending
+    const { promise, resolve, reject } = Promise.withResolvers<void>()
+    closing = { done: promise }
+    const previous = projectNow()
+    const retiring = controller
+    const editors = runAll('documents', [
+      () => {
+        retiring.end()
+        notify(previous)
+      },
+      () => (change ? retiring.waitForWrites() : retiring.flush()),
+      () => retiring.close(),
+      documents.closeEditors
+    ])
+    if (scope === 'project') closing.editors = editors
+    const release =
+      scope === 'documents'
+        ? editors
+        : runAll('project', [
+            () => editors,
+            () => documents.releaseFiles?.(!!change?.candidate),
+            () => {
+              if (closing && change?.candidate) closing.acceptingFiles = true
+              return previous?.session.dispose()
+            }
+          ])
+    void release
+      .catch(error => {
+        if (!change) throw error
+        // Retirement cannot be undone. Every cleanup step has run.
+        console.error(error)
+        change.protection.reportCleanup(error)
+      })
+      .finally(() => {
+        closing = null
+        if (change && requests.has(change) && change.candidate) {
+          const next = change.candidate
+          change.candidate = undefined
+          startProject(next)
+        } else if (controller.signal.aborted) startProject(null)
+      })
+      .then(resolve, reject)
+    return promise
   }
+
+  const disposeActivation = () => closing?.editors ?? retire('documents')
 
   const removing = new Set<string>()
   const requests = new Set<ProjectChange>()
 
-  async function remove(id: string, removeEntry: () => Promise<void>) {
-    if (removing.has(id)) return
-    removing.add(id)
-    try {
-      for (const request of requests) if (request.catalogId === id) request.cancel()
-      // An ended controller is already invisible while its writes and session drain.
-      if (closing) await closing.catch(() => {})
-      if (projectNow()?.id === id && !(await change({ close: 'catalog' }))) return
-      await removeEntry()
-    } finally {
-      removing.delete(id)
-    }
-  }
-
   class ProjectChange {
-    private decision = createDecision?.()
-    private candidate?: OpenedProject
+    private readonly cancellation = new AbortController()
+    candidate?: OpenedProject
     claimed = false
-    private released?: Promise<void>
 
-    constructor(readonly catalogId?: string) {}
+    constructor(
+      readonly protection: ProjectClosing,
+      readonly catalogId?: string
+    ) {}
 
     cancel() {
-      if (requests.delete(this)) this.released = this.decision?.release()
+      if (requests.delete(this)) this.cancellation.abort()
     }
 
     /** A cancelled picker leaves an earlier request in charge of the selection. */
@@ -232,27 +214,27 @@ export function createActiveProject(
       let opened = false
       await runAll('change', [
         async () => {
-          opened = await this.select(plan)
+          opened = await this.protection.guard(
+            'close' in plan ? 'close' : 'open',
+            this.cancellation.signal,
+            confirm => this.select(plan, confirm)
+          )
         },
         () => {
           this.cancel()
           return this.candidate?.session.dispose()
-        },
-        () => this.released
+        }
       ])
       return opened
     }
 
-    private async select(plan: Change): Promise<boolean> {
-      const owner = controller
+    private async select(plan: Change, confirm: ConfirmProjectChange): Promise<boolean> {
+      if (!requests.has(this)) return false
       let target: Target
       if ('close' in plan) {
         this.claim()
         target = plan.close
       } else {
-        const allowed = this.decision?.before() ?? true
-        if (allowed !== true && !(await allowed)) return false
-        if (!requests.has(this)) return false
         const prepare = 'choose' in plan ? await plan.choose() : plan.prepare
         if (!prepare || !requests.has(this)) return false
         this.claim()
@@ -263,44 +245,75 @@ export function createActiveProject(
         target = this.candidate
       }
 
-      if (closing) await closing.catch(() => {})
+      if (closing) await closing.done.catch(() => {})
       if (!requests.has(this)) return false
-      // Loose files opened during retirement need their own decision.
-      if (owner !== controller) {
-        const old = this.decision
-        this.decision = createDecision?.()
-        await old?.release()
-        if (!requests.has(this)) return false
-      }
-      return this.decision ? this.decision.confirm(target, () => this.commit()) : this.commit()
+      return confirm(target, () => this.commit())
     }
 
     private async commit() {
       if (!requests.has(this)) return false
-      try {
-        await retire(this.candidate, this.decision)
-      } catch (error) {
-        // Retirement cannot be undone. Every cleanup step has run.
-        console.error(error)
-        this.decision?.reportCleanup(error)
-      }
-      if (!this.candidate) return true
-      if (!requests.has(this)) return false
-      const opened = this.candidate
-      this.candidate = undefined
-      startProject(opened)
-      return true
+      await retire('project', this)
+      return !this.candidate
     }
   }
 
-  function change(plan: Change): Promise<boolean> {
-    const id = 'prepare' in plan ? plan.catalogId : undefined
-    if (id !== undefined && removing.has(id)) return Promise.resolve(false)
-    return new ProjectChange(id).run(plan)
+  function activate(protection: ProjectClosing) {
+    function change(plan: Change): Promise<boolean> {
+      const id = 'prepare' in plan ? plan.catalogId : undefined
+      if (id !== undefined && removing.has(id)) return Promise.resolve(false)
+      return new ProjectChange(protection, id).run(plan)
+    }
+
+    async function remove(
+      id: string,
+      removeEntry: () => Promise<void>,
+      reopen?: (previous: OpenedProject) => Promise<OpenedProject>
+    ) {
+      if (removing.has(id)) return
+      removing.add(id)
+      try {
+        for (const request of requests) if (request.catalogId === id) request.cancel()
+        // An ended controller is already invisible while its writes and session drain.
+        if (closing) await closing.done.catch(() => {})
+        const previous = projectNow()
+        const wasOpen = previous?.id === id
+        if (wasOpen && !(await change({ close: 'catalog' }))) return
+        const owner = controller
+        try {
+          await removeEntry()
+        } catch (error) {
+          // A later choice or window close takes precedence over restoring the entry.
+          if (
+            wasOpen &&
+            reopen &&
+            owner === controller &&
+            !owner.signal.aborted &&
+            !projectNow() &&
+            ![...requests].some(request => request.claimed)
+          ) {
+            try {
+              await change({ prepare: () => reopen(previous) })
+            } catch (restore) {
+              throw new AggregateError([error, restore], `${error} (could not reopen: ${restore})`)
+            }
+          }
+          throw error
+        }
+      } finally {
+        removing.delete(id)
+      }
+    }
+
+    return { change, remove }
   }
 
   return {
     get controller() {
+      return controller
+    },
+    /** Only a file opened during session disposal needs an interim workspace. */
+    controllerForIntake() {
+      if (closing?.acceptingFiles && controller.signal.aborted) startProject(null)
       return controller
     },
     activationRevision,
@@ -316,29 +329,26 @@ export function createActiveProject(
     },
     startProject,
     disposeActivation,
-    dispose,
     ...lifetime,
     project,
     projectNow,
     subscribeProjectChange,
-    change,
-    remove,
-    setClosing(factory: () => ProjectDecision) {
-      createDecision = factory
-    },
+    activate,
     /** Window disposal and native shutdown after confirmation. */
     close(): Promise<void> {
       for (const request of requests) request.cancel()
-      return retire()
+      return retire('project')
     },
     /** Its documents, session and running work stay. */
     rename(name: string): void {
       const current = projectNow()
       if (!current) return
       current.name = name
-      publish()
+      publish(undefined)
     }
   }
 }
 
 export type ActiveProject = ReturnType<typeof createActiveProject>
+
+export type ProjectCommands = ReturnType<ActiveProject['activate']>

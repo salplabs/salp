@@ -1,3 +1,4 @@
+import { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { editorServices } from '../../../test/editorServices'
 import { describe, expect, it, vi } from 'vitest'
 import { DiscardedEdits } from './discardedEdits'
@@ -216,7 +217,7 @@ describe('canonical binary persistence', () => {
       await resource.load(new Uint8Array([1]))
       expect([...listeners.keys()]).toEqual(['before.bin'])
       file.path = 'after.bin'
-      resource.filesMoved?.('before.bin', 'after.bin')
+      resource.filesMoved?.(new WorkspaceMove('before.bin', 'after.bin'))
       expect([...listeners.keys()]).toEqual(['after.bin'])
       expect(released).toEqual(['before.bin'])
       await resource.close?.()

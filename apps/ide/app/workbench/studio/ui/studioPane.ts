@@ -1,5 +1,5 @@
 import { createMemo, untrack } from '@solidjs/signals'
-import type { IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorTab } from '~/workbench/tabs/editorTabs'
 import type { SessionPane } from '~/workbench/editor/paneInput'
 import { rememberEditorPanels } from '~/workbench/editorPanels/editorPanelLayoutCache'
 
@@ -8,7 +8,7 @@ import { rememberEditorPanels } from '~/workbench/editorPanels/editorPanelLayout
  * of handlers (`on*`) or of the `quiet` values alone does not reach it. Call it while the pane is
  * created: `open` runs in an effect, where a hidden studio must not create memos.
  */
-export function studioPane<Tab extends IdeTab, Props extends object>(
+export function studioPane<Tab extends EditorTab, Props extends object>(
   { session, context, isCurrentNow, updateViewState, connect }: SessionPane<Tab>,
   read: () => Props,
   quiet: readonly (keyof Props)[] = []

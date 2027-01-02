@@ -201,6 +201,7 @@ impl BuildHost {
         plan: RebuildPlan<'_>,
         pipeline: &dyn BuildPipeline,
         txn: &mut RebuildTransaction,
+        additional: &BTreeSet<PathKey>,
     ) -> Result<Reload, BuildError> {
         let RebuildPlan {
             sources: changed,
@@ -320,6 +321,7 @@ impl BuildHost {
             // `changed`), so skip redundant manifest parsing and load churn.
             if loader.name == "script"
                 && !manifest_changed
+                && !additional.contains(path)
                 && !loader
                     .options
                     .as_ref()
@@ -389,15 +391,12 @@ impl BuildHost {
         .await?;
         // A newly shared output needs the same source order as a cold build.
         // Discover all such writers before evaluating or publishing anything.
-        let missing = self
+        let mut missing = self
             .graph
             .new_cowriters()
             .filter(|&id| !changed.contains_path(self.graph.path_of(id)))
             .map(|id| self.graph.key_of(id))
             .collect::<BTreeSet<_>>();
-        if !missing.is_empty() {
-            return Ok(Reload::Retry(missing));
-        }
         let ownership_changed =
             self.record.inputs().script_ownership_revision() != prev_ownership_rev;
         let bundled_sources = if ownership_changed || !left_out.is_empty() {
@@ -417,8 +416,8 @@ impl BuildHost {
                 if node.loader == "script" {
                     // A bundle can hide a warning about a missing script module.
                     // Check the manifest again when the last importer goes away.
-                    if node.source_omitted {
-                        return Ok(Reload::Full);
+                    if node.source_omitted && !additional.contains(source) {
+                        missing.insert(source.clone());
                     }
                     continue;
                 }
@@ -452,14 +451,19 @@ impl BuildHost {
                 &self.config,
             );
         } else {
+            let owned = self.record.inputs().script_owned_sources();
+            let owned = owned.collect::<Vec<_>>();
             let reloaded = changed
                 .keys()
-                .filter(|path| self.record.inputs().is_script_bundled_source(path))
+                .filter(|path| owned.iter().any(|sources| sources.contains(*path)))
                 .cloned()
                 .collect::<BTreeSet<_>>();
             if !reloaded.is_empty() {
                 super::super::load::omit_bundled_sources(&mut self.graph, &reloaded, &self.config);
             }
+        }
+        if !missing.is_empty() {
+            return Ok(Reload::Retry(missing));
         }
         // Files new in this rebuild got their ids while loading.
         refresh.extend(changed.values().flatten());
@@ -737,7 +741,7 @@ impl LoadGraph<'_> {
                         .with_compiler(&script_session),
                 )
                 .await?;
-            let topology_changed = script_session.finish(path);
+            let topology_changed = script_session.publish_entry(path);
             drop(script_session);
             if let Some(manifest) = prepared.no_script_module.clone() {
                 left_out

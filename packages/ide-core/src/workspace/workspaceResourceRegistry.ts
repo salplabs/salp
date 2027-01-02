@@ -1,6 +1,7 @@
 import { mapConcurrent } from '@salplabs/task-queue'
 import {
   ResourceTransactions,
+  type HistoryDirection,
   type ResourceTransaction,
   type TransactionResource
 } from './resourceTransactions'
@@ -38,6 +39,8 @@ type WorkspaceResourceRegistryPorts = {
   normalizePath(path: string): string
   /** Publish membership after canonical inventory changes; values stay opaque. */
   inventoryChanged?(): void
+  /** Undo or redo in one file left out these, which have newer edits than the step they share. */
+  leftOut?(resources: readonly WorkspaceResource[], direction: HistoryDirection): void
 }
 
 type EditorResourceFactory<T extends WorkspaceResource> = () => T
@@ -70,7 +73,7 @@ const SAVE_ALL_CONCURRENCY = 8
  * has a handle, unsaved changes or a shared undo step that another open file needs.
  */
 export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = WorkspaceResource> {
-  transactions = new ResourceTransactions(() => this.scheduleCollection())
+  transactions = this.createTransactions()
   private persisting = 0
   private collecting = false
   private collectAgain = false
@@ -80,6 +83,18 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
   private readonly dynamicEntries = new Set<ResourceEntry<TResource>>()
 
   constructor(private readonly ports: WorkspaceResourceRegistryPorts) {}
+
+  private createTransactions(): ResourceTransactions {
+    return new ResourceTransactions({
+      left: () => this.scheduleCollection(),
+      leftOut: (files, direction) => {
+        const open = this.list().filter(resource =>
+          files.some(file => file === (resource as object))
+        )
+        if (open.length) this.ports.leftOut?.(open, direction)
+      }
+    })
+  }
 
   acquire<T extends TResource>(
     identity: string,
@@ -224,7 +239,7 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
 
   clear(): void {
     this.transactions.close()
-    this.transactions = new ResourceTransactions(() => this.scheduleCollection())
+    this.transactions = this.createTransactions()
     const errors: unknown[] = []
     const entries = [...this.entries.values()]
     // Detach the batch up front: cleanup stays linear and a reentrant acquire
@@ -282,7 +297,7 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
     const visited = new Set<ResourceTransaction>()
     for (const entry of retained) {
       for (const step of sharedSteps(entry.resource)) {
-        if (step.isForgotten || visited.has(step)) continue
+        if (visited.has(step)) continue
         visited.add(step)
         for (const member of step.members) {
           const peer = byResource.get(member as unknown as TResource)

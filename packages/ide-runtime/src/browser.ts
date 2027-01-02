@@ -59,8 +59,8 @@ export {
   requestTranslationFiles,
   requestTranslationLookup
 } from './lightningCache'
-export { runLocalCi, type CiReport } from './localCi'
-export { parseIdeProjectConfig } from './projectConfig'
+export type { CiReport } from '@salplabs/protocol'
+export { parseProjectConfig } from './projectConfig'
 export { base64ToBytes } from './binary'
 export { parseTextureSet } from './textureSet'
 export {

@@ -1,4 +1,4 @@
-import type { IdeAction } from './actions'
+import type { AppAction } from './actions'
 import type { NotificationSink } from '../notifications/notifications'
 import { playableWorlds } from '~/minecraft/worlds/playableWorlds'
 import {
@@ -31,7 +31,7 @@ export interface RunActionOptions extends BuildProfileOptions, MinecraftActionOp
 }
 
 /** The dedicated server, worlds, Minecraft on this computer and other devices. */
-export function runActions(options: RunActionOptions): IdeAction[] {
+export function runActions(options: RunActionOptions): AppAction[] {
   const {
     discoveredWorlds,
     toast,
@@ -107,7 +107,7 @@ export function runActions(options: RunActionOptions): IdeAction[] {
       submenu: () => {
         const editions = playedEditions()
         const worlds = playableWorlds(discoveredWorlds(), editions)
-        const actions: IdeAction[] = worlds.map(({ world, title }) => ({
+        const actions: AppAction[] = worlds.map(({ world, title }) => ({
           id: `work.launchWorld:${world.path}`,
           title,
           category: 'Run',

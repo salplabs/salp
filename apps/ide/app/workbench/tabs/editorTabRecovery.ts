@@ -1,4 +1,4 @@
-import { isSourceDocumentTab, type IdeTab } from './ideTabs'
+import { isSourceDocumentTab, type EditorTab } from './editorTabs'
 import { mediaKindForPath } from '~/workbench/editor/mediaKinds'
 
 /**
@@ -73,5 +73,5 @@ export function isRecoveryPath(path: unknown): path is string {
 export type RestoredTabInput = { id: string; path: string; title?: string; preview?: boolean }
 
 /** Whether a tab is of no use without its file. Other editors say what is missing. */
-export const needsFile = (tab: IdeTab): boolean =>
+export const needsFile = (tab: EditorTab): boolean =>
   !isSourceDocumentTab(tab) && mediaKindForPath(tab.path) !== null

@@ -222,6 +222,10 @@ export function requestLightningCacheData(
   connection: LanguageQueryConnection,
   params: LightningCacheDataParams & { cacheKey?: undefined }
 ): Promise<Record<string, string[]>>
+export function requestLightningCacheData(
+  connection: LanguageQueryConnection,
+  params: LightningCacheDataParams
+): Promise<string[] | Record<string, string[]>>
 export async function requestLightningCacheData(
   connection: LanguageQueryConnection,
   params: LightningCacheDataParams

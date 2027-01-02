@@ -1,16 +1,22 @@
 //! Per-session LSP engine state and snapshot journal.
 
-use salp_lsp::{Dispatcher, IndexingProgress, StartupDiagnostics, WorkspaceError};
+use salp_lsp::{Dispatcher, IndexingProgress, WorkspaceError};
 use salp_protocol::WorkspaceFileChange as WorkspaceFileChangeDto;
 use salp_protocol::{Blob, HostError};
-use salp_workspace::workspace_snapshot::{SnapshotFileDiagnostics, WorkspaceStartupSnapshot};
+use salp_workspace::workspace_snapshot::SnapshotFileDiagnostics;
 use serde_json::Value;
-use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use super::{closed_lsp_session, LspMessageBatch, LSP_DEFERRED_POLL_BUDGET};
-use salp_analysis::{DocumentChanges, OpenDocuments};
+use files::{Change, SessionFiles};
+use journal::FileJournal;
+use types::TypeAcquisition;
+
+mod files;
+mod journal;
+mod startup;
+mod types;
 
 /// Files read by the initial seed scan, written by the seed worker and read
 /// by the session to report work-done progress.
@@ -61,73 +67,23 @@ impl SeedProgress {
 /// Progress reports per scan; finer steps only add messages.
 const PROGRESS_STEPS: usize = 50;
 
-/// A file change kept for replay: its saved text or bytes, `None` once deleted.
-pub(crate) type Journaled = Option<salp_workspace::SourceContent>;
-
-/// Watcher changes keep exact spellings, including both sides of a
-/// case-only rename. A later write supersedes a pending editor save even
-/// when it uses another spelling, but deleting the old spelling does not.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(crate) struct FileJournal {
-    changes: BTreeMap<salp_fs::PathKey, Journaled>,
-    folded_saves: BTreeMap<String, (String, Journaled)>,
+pub(super) enum WorkspaceChange {
+    Text(WorkspaceFileChangeDto),
+    Binary {
+        path: String,
+        bytes: Option<Arc<[u8]>>,
+        revision: Option<u64>,
+    },
 }
 
-impl FileJournal {
-    pub(super) fn is_empty(&self) -> bool {
-        self.changes.is_empty() && self.folded_saves.is_empty()
-    }
-
-    fn save(&mut self, path: &str, text: &salp_revision::Revision) {
-        // The save replaces a previous write at this spelling. Retain
-        // tombstones in case a later save uses a different spelling.
-        let key = salp_fs::PathKey::new(path);
-        if self.changes.get(&key).is_some_and(Option::is_some) {
-            self.changes.remove(&key);
+impl WorkspaceChange {
+    pub(super) fn text(&self) -> Option<&WorkspaceFileChangeDto> {
+        match self {
+            Self::Text(change) => Some(change),
+            Self::Binary { .. } => None,
         }
-        let source = salp_workspace::SourceContent::Text(text.clone());
-        self.folded_saves
-            .insert(path.to_ascii_lowercase(), (path.to_owned(), Some(source)));
-    }
-
-    /// Returns the other spelling of a save that this change supersedes.
-    fn insert(&mut self, path: String, source: Journaled) -> Option<String> {
-        let mut superseded = None;
-        let path = salp_fs::PathKey::from(path);
-        // A later deletion supersedes writes below the folder in either journal.
-        if source.is_none() {
-            if matches!(path.as_str(), "" | ".") {
-                return None;
-            }
-            salp_fs::remove_subtree(&mut self.changes, &path);
-        }
-        if !self.folded_saves.is_empty() {
-            let key = path.as_str().to_ascii_lowercase();
-            if source.is_none() {
-                self.folded_saves
-                    .retain(|saved, _| !salp_fs::is_below(saved, &key));
-            }
-            if source.is_some()
-                || self
-                    .folded_saves
-                    .get(&key)
-                    .is_some_and(|(saved, _)| saved == path.as_str())
-            {
-                superseded = self
-                    .folded_saves
-                    .remove(&key)
-                    .map(|(saved, _)| saved)
-                    .filter(|saved| saved != path.as_str());
-            }
-        }
-        self.changes.insert(path, source);
-        superseded
     }
 }
-
-/// A binary file the index reads: its path, its saved bytes (`None` once
-/// deleted) and the host revision of the change.
-pub(crate) type BinaryChange = (String, Option<Arc<[u8]>>, Option<u64>);
 
 pub(super) fn validate_change_count(count: usize) -> Result<(), HostError> {
     if count > 256 {
@@ -139,12 +95,10 @@ pub(super) fn validate_change_count(count: usize) -> Result<(), HostError> {
     Ok(())
 }
 
-/// The state of the initial project scan. The changes to replay and the
-/// progress are only needed while it runs.
+/// Only the initial scan reports progress as it reads files.
 #[derive(Debug, Clone)]
 pub(super) enum SeedPhase {
     Collecting {
-        journal: FileJournal,
         progress: Option<ScanProgress>,
     },
     /// An unsuccessful scan left only the initial configuration.
@@ -184,7 +138,6 @@ struct ActiveReload {
     /// The number of running workers, without the first one.
     additional: usize,
     latest_ticket: u64,
-    journal: FileJournal,
     compiling: Arc<std::sync::Mutex<Option<String>>>,
     /// The path whose change retries a failed reload. Kept until the newest
     /// worker returns a result.
@@ -200,73 +153,9 @@ pub(super) struct ReloadStart {
     pub wake: salp_lsp::BackgroundWake,
 }
 
-/// Keep the import digest across captures without retaining script buffers.
-/// A missing inherited configuration has neither text nor digest.
-#[derive(Default)]
-struct TypeInput {
-    config: Option<salp_revision::Revision>,
-    stamp: Option<u64>,
-    digest: Option<u64>,
-}
-
-impl TypeInput {
-    fn read(
-        analysis: &salp_analysis::Analysis,
-        path: &str,
-        text: &salp_revision::Revision,
-        previous: Option<&Self>,
-    ) -> Self {
-        let script = salp_typescript::is_script(path);
-        let stamp = if script {
-            analysis.source_stamp(path, text)
-        } else {
-            None
-        };
-        let digest = match previous {
-            Some(old)
-                if (stamp.is_some() && old.stamp == stamp) || old.config.as_ref() == Some(text) =>
-            {
-                old.digest
-            }
-            _ => salp_typescript::acquisition_input(path, text),
-        };
-        Self {
-            config: (!script).then(|| text.clone()),
-            stamp,
-            digest,
-        }
-    }
-}
-
-type TypeInputKeys = BTreeMap<String, TypeInput>;
-
-/// The state of type acquisition. If an input changes during a fetch, the state
-/// returns to `Reserved` and the same worker starts over. The keys are kept to
-/// reuse the digests of unchanged files.
-enum TypeAcquisition {
-    Needed(TypeInputKeys),
-    Reserved(TypeInputKeys),
-    Fetching(TypeInputKeys),
-    Current(TypeInputKeys),
-    NoScripts,
-}
-
-impl TypeAcquisition {
-    fn current_keys(&self) -> Option<&TypeInputKeys> {
-        static EMPTY: TypeInputKeys = BTreeMap::new();
-        match self {
-            Self::Fetching(keys) | Self::Current(keys) => Some(keys),
-            Self::NoScripts => Some(&EMPTY),
-            Self::Needed(_) | Self::Reserved(_) => None,
-        }
-    }
-}
-
 pub(crate) struct LspSessionState {
     pub(crate) server: Dispatcher,
-    sources: Option<(Arc<salp_workspace::WorkspaceSources>, String)>,
-    open: OpenDocuments,
-    pub(crate) root_uri: String,
+    pub(super) files: SessionFiles,
     pub(super) seed: SeedPhase,
     /// A compile progress begin went out and still needs its end.
     compile_reported: bool,
@@ -286,26 +175,16 @@ pub(crate) struct LspSessionState {
     pending_cached_diagnostics: Vec<SnapshotFileDiagnostics>,
     /// Completes when the last partial startup snapshot was written. The next
     /// write waits for it.
-    pub(super) partial_save: Option<futures_channel::oneshot::Receiver<()>>,
-    /// Advances only when an edit can change the acquisition plan; results
-    /// captured for an older generation are rejected and re-planned.
-    pub(crate) type_inputs_generation: u64,
-    types: TypeAcquisition,
-    /// Only the last editor revision of each script matters to the next poll.
-    pending_scripts: BTreeMap<String, Option<salp_revision::Revision>>,
+    partial_save: Option<futures_channel::oneshot::Receiver<()>>,
+    pub(super) types: TypeAcquisition,
 }
 
 impl LspSessionState {
     pub(crate) fn new(server: Dispatcher, root_uri: String) -> Self {
         Self {
             server,
-            sources: None,
-            open: OpenDocuments::default(),
-            root_uri,
-            seed: SeedPhase::Collecting {
-                journal: FileJournal::default(),
-                progress: None,
-            },
+            files: SessionFiles::new(root_uri),
+            seed: SeedPhase::Collecting { progress: None },
             compile_reported: false,
             languages_ticket: 0,
             reload: ReloadPhase::Idle,
@@ -315,73 +194,14 @@ impl LspSessionState {
             raw_outbox: Vec::new(),
             pending_cached_diagnostics: Vec::new(),
             partial_save: None,
-            type_inputs_generation: 0,
-            types: TypeAcquisition::Needed(BTreeMap::new()),
-            pending_scripts: BTreeMap::new(),
-        }
-    }
-
-    pub(crate) fn bind_sources(
-        &mut self,
-        sources: Arc<salp_workspace::WorkspaceSources>,
-        owner: String,
-    ) {
-        if let Some(source) = sources
-            .snapshot(None)
-            .source(camino::Utf8Path::new("config.json"))
-        {
-            if let Ok(config) = salp_project_config::parse_project_config(source) {
-                sources.set_config_from_source(
-                    camino::Utf8Path::new("config.json"),
-                    source,
-                    config,
-                );
-            }
-        }
-        self.sources = Some((sources, owner));
-    }
-
-    fn publish_documents(&mut self, changes: DocumentChanges) {
-        for save in changes.saves {
-            if self.seed.is_collecting() || self.reloading() {
-                if self.server.analysis().case_insensitive_paths() {
-                    self.update_journals(|journal| journal.save(&save.spelling, &save.text));
-                } else {
-                    self.journal_file_change(
-                        save.spelling,
-                        Some(salp_workspace::SourceContent::Text(save.text.clone())),
-                    );
-                }
-            }
-            if let Some((sources, _)) = &self.sources {
-                sources.set_saved(
-                    save.path.into(),
-                    Some(salp_workspace::SourceContent::Text(save.text)),
-                );
-            }
-        }
-        if changes.files.is_empty() {
-            return;
-        }
-        for (path, text) in &changes.files {
-            self.note_type_input(path.as_str(), text.as_ref());
-        }
-        if let Some((sources, owner)) = &self.sources {
-            sources.update_overlays(
-                owner,
-                changes
-                    .files
-                    .into_iter()
-                    .map(|(path, text)| (path, text.map(salp_workspace::SourceContent::Text))),
-            );
-            self.server.share_edits();
+            types: TypeAcquisition::default(),
         }
     }
 
     /// Report the seed scan as work-done progress while it runs.
     pub(crate) fn track_seed(&mut self) -> Arc<SeedProgress> {
         let progress = Arc::new(SeedProgress::new(self.server.background_wake()));
-        if let SeedPhase::Collecting { progress: slot, .. } = &mut self.seed {
+        if let SeedPhase::Collecting { progress: slot } = &mut self.seed {
             *slot = Some(ScanProgress {
                 counters: Arc::clone(&progress),
                 reported: None,
@@ -395,7 +215,6 @@ impl LspSessionState {
     fn report_seed_progress(&mut self) {
         let SeedPhase::Collecting {
             progress: Some(ScanProgress { counters, reported }),
-            ..
         } = &mut self.seed
         else {
             return;
@@ -430,14 +249,13 @@ impl LspSessionState {
         }
     }
 
-    /// End the initial scan and its progress notification. Returns the changes
-    /// to replay if the scan was still running.
-    fn finish_seed(&mut self, files: Option<usize>) -> Option<FileJournal> {
+    /// End the initial scan and its progress notification.
+    fn finish_seed(&mut self, files: Option<usize>) {
         self.server.background_wake().notify();
-        let SeedPhase::Collecting { journal, progress } =
+        let SeedPhase::Collecting { progress } =
             std::mem::replace(&mut self.seed, SeedPhase::Settled)
         else {
-            return None;
+            return;
         };
         if progress.and_then(|scan| scan.reported).is_some() {
             self.outbox.extend(
@@ -445,14 +263,13 @@ impl LspSessionState {
                     .indexing_progress(IndexingProgress::End { files }),
             );
         }
-        Some(journal)
     }
 
     pub(super) fn is_closed(&self) -> bool {
         matches!(self.seed, SeedPhase::Closed)
     }
 
-    fn ensure_open(&self) -> Result<(), HostError> {
+    pub(super) fn ensure_open(&self) -> Result<(), HostError> {
         if self.is_closed() {
             Err(closed_lsp_session())
         } else {
@@ -480,16 +297,9 @@ impl LspSessionState {
             pending: !self.is_closed()
                 && (self.server.has_deferred_work()
                     || self.server.analysis().awaits_effective_outputs()
-                    || matches!(
-                        self.seed,
-                        SeedPhase::Collecting {
-                            progress: Some(_),
-                            ..
-                        }
-                    )
+                    || matches!(self.seed, SeedPhase::Collecting { progress: Some(_) })
                     || self.reloading()
-                    || !self.pending_scripts.is_empty()
-                    || self.type_acquisition_running()),
+                    || self.types.pending()),
         }
     }
 
@@ -516,121 +326,15 @@ impl LspSessionState {
         wake
     }
 
-    /// Publish saved diagnostics once the client enables them. If the file
-    /// stamps match, the seed also compares the inputs and paths, to skip the
-    /// first sweep.
-    pub(crate) fn seed_cached_startup_diagnostics(
-        &mut self,
-        cached: WorkspaceStartupSnapshot,
-        stamps_match: bool,
-    ) {
-        if !self.seed.is_collecting() || self.server.workspace_diagnostics_declined() {
-            return;
-        }
-        if stamps_match {
-            self.server
-                .set_startup_diagnostics(StartupDiagnostics::AwaitingSeed {
-                    inputs: cached.inputs,
-                    paths: cached.files.into_iter().map(|file| file.path).collect(),
-                });
-        }
-        let entries = cached.diagnostics;
-        if entries.is_empty() {
-            return;
-        }
-        if self.server.workspace_diagnostics_enabled() {
-            self.server.background_wake().notify();
-            let emitted = self.server.seed_cached_workspace_diagnostics(entries);
-            self.raw_outbox.extend(
-                emitted
-                    .into_iter()
-                    .map(|msg| Blob::from(msg.into_json().into_bytes())),
-            );
-        } else {
-            self.pending_cached_diagnostics = entries;
-        }
-    }
-
-    /// Skip the first sweep if the saved diagnostics were verified. Call this
-    /// after both the seed and `initialize`, which can finish in either order.
-    /// Unsaved text prevents this, because it can change the diagnostics of
-    /// closed files.
-    fn finish_verified_startup(&mut self) {
-        if self.seed.is_collecting()
-            || !self.server.workspace_diagnostics_enabled()
-            || !matches!(
-                self.server.startup_diagnostics(),
-                StartupDiagnostics::Verified
-            )
-        {
-            return;
-        }
-        if self.has_dirty_overlays() {
-            self.server.set_startup_diagnostics(StartupDiagnostics::Off);
-        } else {
-            self.server.skip_verified_sweep();
-        }
-    }
-
-    fn has_dirty_overlays(&self) -> bool {
-        let analysis = self.server.analysis();
-        analysis.open_documents().into_iter().any(|(uri, _)| {
-            let Some(doc) = analysis.document_info(uri) else {
-                return false;
-            };
-            let Some(rel) = analysis.document_path(&self.root_uri, uri) else {
-                return false;
-            };
-            analysis
-                .saved_project_source(&rel)
-                .is_none_or(|saved| doc.text != saved)
-        })
-    }
-
-    /// The startup snapshot to save, once all diagnostics are up to date.
-    ///
-    /// Returns `None` while an open document has unsaved edits. Open files are
-    /// left out of `files`. Their diagnostics are missing, so the next start
-    /// must not skip the sweep because of them.
-    pub(crate) fn take_snapshot_to_persist(&mut self) -> Option<WorkspaceStartupSnapshot> {
-        let StartupDiagnostics::Collecting { snapshot, .. } = self.server.startup_diagnostics()
-        else {
-            return None;
-        };
-        if self.reloading()
-            || !self.server.workspace_diagnostics_enabled()
-            || self.server.has_deferred_work()
-            || self.has_dirty_overlays()
-        {
-            return None;
-        }
-        let open_paths = self
-            .server
-            .analysis()
-            .open_documents()
-            .filter_map(|(uri, _)| self.server.analysis().document_path(&self.root_uri, uri))
-            .filter(|path| {
-                snapshot
-                    .files
-                    .binary_search_by(|stamp| stamp.path.cmp(path))
-                    .is_ok()
-            })
-            .collect();
-        self.server.take_startup_snapshot(open_paths)
-    }
-
     pub(crate) fn close(&mut self) {
         self.seed = SeedPhase::Closed;
         self.reload = ReloadPhase::Idle;
         self.server.background_wake().notify();
-        if let Some((sources, owner)) = &self.sources {
-            sources.set_overlays(owner, Default::default());
-        }
+        self.files.close();
         self.outbox.clear();
         self.raw_outbox.clear();
         self.invalidate_startup_snapshot();
-        self.pending_scripts.clear();
-        self.types = TypeAcquisition::Needed(BTreeMap::new());
+        self.types = TypeAcquisition::default();
     }
 
     /// Apply already-decoded messages; [`decode_messages`] rejects a
@@ -667,19 +371,8 @@ impl LspSessionState {
                         .into_iter()
                         .map(|message| Blob::from(message.into_editor_bytes())),
                 );
-                if dispatch.initialized && self.server.workspace_diagnostics_declined() {
-                    self.invalidate_startup_snapshot();
-                } else if dispatch.initialized {
-                    if !self.pending_cached_diagnostics.is_empty() {
-                        let entries = std::mem::take(&mut self.pending_cached_diagnostics);
-                        let emitted = self.server.seed_cached_workspace_diagnostics(entries);
-                        responses.extend(
-                            emitted
-                                .into_iter()
-                                .map(|msg| Blob::from(msg.into_json().into_bytes())),
-                        );
-                    }
-                    self.finish_verified_startup();
+                if dispatch.initialized {
+                    self.initialize_diagnostics(&mut responses);
                 }
                 if matches!(
                     dispatch.document,
@@ -692,10 +385,8 @@ impl LspSessionState {
             .collect();
         let edited = !events.is_empty();
         if edited {
-            let changes = self
-                .open
-                .apply(self.server.analysis(), &self.root_uri, events);
-            self.publish_documents(changes);
+            self.files
+                .apply(&mut self.server, &mut self.types, Change::Editors(events));
         }
         if reschedule {
             self.server.background_wake().notify();
@@ -715,74 +406,6 @@ impl LspSessionState {
             .map(|response| Blob::from(response.into_editor_bytes()))
             .collect();
         Ok(self.batch(responses))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn query(
-        &mut self,
-        query: salp_protocol::LanguageQuery,
-    ) -> Result<salp_protocol::LanguageQueryResult, HostError> {
-        self.query_layered(query, None)
-    }
-
-    pub(crate) fn query_layered(
-        &mut self,
-        query: salp_protocol::LanguageQuery,
-        vanilla: Option<&salp_bedrock::VanillaLayer>,
-    ) -> Result<salp_protocol::LanguageQueryResult, HostError> {
-        self.ensure_open()?;
-        // Previews layer unsaved buffers over project files over vanilla:
-        // commit pending buffer edits so the index answers with their text.
-        if matches!(
-            &query,
-            salp_protocol::LanguageQuery::ProjectRevision
-                | salp_protocol::LanguageQuery::SymbolReferences { .. }
-                | salp_protocol::LanguageQuery::RenamePlan { .. }
-                | salp_protocol::LanguageQuery::CodeActionPlans { .. }
-                | salp_protocol::LanguageQuery::FeatureGroup { .. }
-                | salp_protocol::LanguageQuery::FeatureGroups
-                | salp_protocol::LanguageQuery::FileReferences { .. }
-                | salp_protocol::LanguageQuery::UnusedFiles
-                | salp_protocol::LanguageQuery::FeatureCatalog { .. }
-                | salp_protocol::LanguageQuery::TranslationFiles
-                | salp_protocol::LanguageQuery::TranslationLookup { .. }
-                | salp_protocol::LanguageQuery::ModelAssets { .. }
-                | salp_protocol::LanguageQuery::FeatureVisual { .. }
-                | salp_protocol::LanguageQuery::LightningFind { .. }
-                | salp_protocol::LanguageQuery::LightningCacheData { .. }
-                | salp_protocol::LanguageQuery::SchemaValues { .. }
-                | salp_protocol::LanguageQuery::Materials
-                | salp_protocol::LanguageQuery::TextureFiles { .. }
-                | salp_protocol::LanguageQuery::WorldBlocks { .. }
-                | salp_protocol::LanguageQuery::BiomeTints { .. }
-                | salp_protocol::LanguageQuery::Definitions { .. }
-        ) {
-            self.server.commit_project_query_inputs();
-        }
-        super::queries::answer_layered(self.server.analysis(), query, vanilla)
-    }
-
-    /// The project's packs as a layer for reading block textures off the
-    /// session: committed buffers included, shared by `Arc`, never copied.
-    pub(crate) fn texture_layer(&mut self) -> Result<Option<salp_bedrock::PackLayer>, HostError> {
-        self.ensure_open()?;
-        self.server.commit_project_query_inputs();
-        Ok(self.server.analysis().pack_layer())
-    }
-
-    /// The jigsaw view, template entries and bytes the index holds, with
-    /// pending buffer edits committed first.
-    pub(crate) fn jigsaw_preview_sources(
-        &mut self,
-        source_path: &str,
-    ) -> Result<salp_bedrock::index_queries::JigsawPreviewSources, HostError> {
-        self.ensure_open()?;
-        self.server.commit_project_query_inputs();
-        self.server
-            .analysis()
-            .jigsaw_preview_sources(source_path)
-            .ok_or_else(|| crate::error::internal("the project is not indexed yet"))?
-            .map_err(crate::error::internal)
     }
 
     #[cfg(test)]
@@ -815,29 +438,26 @@ impl LspSessionState {
         {
             return;
         }
-        // The index, the sources and the journals share one allocation.
+        // The index, the sources and the journal share one allocation.
         let text = text.map(|text| {
             let held = self.server.analysis().saved_project_source(&path);
             held.filter(|held| held.equals(&text)).unwrap_or(text)
         });
+        let first = changes.files().len();
         self.server
             .write_workspace_file(changes, &path, text.clone(), revision);
-        let edits = self
-            .open
-            .rebind(self.server.analysis(), &self.root_uri, Some(&path));
-        self.publish_documents(edits);
-        // Installs and removals on disk change what is already present. A
-        // project without scripts has nothing to acquire for; its first
-        // script re-plans through `compare_type_input`.
-        if installed {
-            if !matches!(self.types, TypeAcquisition::NoScripts) {
-                self.invalidate_type_inputs();
-            }
-        } else {
-            self.compare_type_input(&path, text.as_ref());
-        }
+        self.files.apply(
+            &mut self.server,
+            &mut self.types,
+            Change::Saved {
+                path: &path,
+                text: text.as_ref(),
+                installed,
+                affected: &changes.files()[first..],
+            },
+        );
         let content = text.map(salp_workspace::SourceContent::Text);
-        if let Some((sources, _)) = &self.sources {
+        if let Some(sources) = self.files.sources() {
             if content.is_some() {
                 // A disk read already stored the source with its timestamp.
                 if !from_disk {
@@ -848,7 +468,7 @@ impl LspSessionState {
                 sources.forget(camino::Utf8Path::new(&path));
             }
         }
-        self.journal_file_change(path, content);
+        self.files.journal_file_change(path, content);
     }
 
     fn update_saved_binary(
@@ -866,31 +486,10 @@ impl LspSessionState {
         self.server
             .write_workspace_binary(changes, &path, bytes.clone(), revision);
         let content = bytes.map(salp_workspace::SourceContent::Binary);
-        if let Some((sources, _)) = &self.sources {
+        if let Some(sources) = self.files.sources() {
             sources.set_saved(path.clone().into(), content.clone());
         }
-        self.journal_file_change(path, content);
-    }
-
-    fn journal_file_change(&mut self, path: String, source: Journaled) {
-        let mut superseded = None;
-        self.update_journals(|journal| {
-            if let Some(saved) = journal.insert(path.clone(), source.clone()) {
-                superseded = Some(saved);
-            }
-        });
-        if let (Some(saved), Some((sources, _))) = (superseded, &self.sources) {
-            sources.set_saved(saved.into(), None);
-        }
-    }
-
-    fn update_journals(&mut self, mut update: impl FnMut(&mut FileJournal)) {
-        if let SeedPhase::Collecting { journal, .. } = &mut self.seed {
-            update(journal);
-        }
-        if let ReloadPhase::Running(active) = &mut self.reload {
-            update(&mut active.journal);
-        }
+        self.files.journal_file_change(path, content);
     }
 
     #[cfg(test)]
@@ -898,223 +497,34 @@ impl LspSessionState {
         &mut self,
         changes: Vec<WorkspaceFileChangeDto>,
     ) -> Result<LspMessageBatch, HostError> {
-        self.apply_workspace_changes(changes, Vec::new())
+        self.apply_workspace_changes(changes.into_iter().map(WorkspaceChange::Text).collect())
     }
 
     pub(super) fn apply_workspace_changes(
         &mut self,
-        changes: Vec<WorkspaceFileChangeDto>,
-        binaries: Vec<BinaryChange>,
+        changes: Vec<WorkspaceChange>,
     ) -> Result<LspMessageBatch, HostError> {
         self.ensure_open()?;
-        validate_change_count(changes.len() + binaries.len())?;
+        validate_change_count(changes.len())?;
         let mut batch = salp_analysis::WorkspaceChanges::default();
-        for (path, bytes, revision) in binaries {
-            self.update_saved_binary(&mut batch, &path, bytes, revision);
-        }
         for change in changes {
-            let text = change.source.as_deref().map(Into::into);
-            self.update_saved_file(&mut batch, &change.path, text, change.revision, false);
+            match change {
+                WorkspaceChange::Text(change) => {
+                    let text = change.source.as_deref().map(Into::into);
+                    self.update_saved_file(&mut batch, &change.path, text, change.revision, false);
+                }
+                WorkspaceChange::Binary {
+                    path,
+                    bytes,
+                    revision,
+                } => {
+                    self.update_saved_binary(&mut batch, &path, bytes, revision);
+                }
+            }
         }
         self.server.commit_workspace_changes(batch);
         self.server.background_wake().notify();
         Ok(self.batch(Vec::new()))
-    }
-
-    fn invalidate_type_inputs(&mut self) {
-        self.pending_scripts.clear();
-        self.type_inputs_generation = self.type_inputs_generation.wrapping_add(1);
-        self.types = match &mut self.types {
-            TypeAcquisition::Fetching(keys) => TypeAcquisition::Reserved(std::mem::take(keys)),
-            TypeAcquisition::Current(keys) => TypeAcquisition::Needed(std::mem::take(keys)),
-            TypeAcquisition::NoScripts => TypeAcquisition::Needed(BTreeMap::new()),
-            TypeAcquisition::Reserved(_) | TypeAcquisition::Needed(_) => return,
-        };
-    }
-
-    fn note_type_input(&mut self, path: &str, text: Option<&salp_revision::Revision>) {
-        let Some(keys) = self.types.current_keys() else {
-            return;
-        };
-        if salp_fs::layout::types_path(path).is_some()
-            || path.split('/').any(|part| part == "node_modules")
-        {
-            return;
-        }
-        if salp_typescript::is_script(path) {
-            if matches!(self.types, TypeAcquisition::NoScripts) {
-                self.invalidate_type_inputs();
-            } else {
-                self.pending_scripts.insert(path.to_owned(), text.cloned());
-            }
-            return;
-        }
-        if !keys.contains_key(path) && salp_typescript::acquisition_input(path, "").is_none() {
-            return;
-        }
-        self.compare_editor_input(path, text.cloned());
-    }
-
-    /// Check the final edits between requests and before publishing a fetch.
-    /// If one input changed, the next capture will read all the others.
-    pub(super) fn check_script_imports(&mut self) -> bool {
-        while let Some((path, text)) = self.pending_scripts.pop_first() {
-            self.compare_editor_input(&path, text);
-            if self.types.current_keys().is_none() {
-                return true;
-            }
-        }
-        false
-    }
-
-    fn compare_editor_input(&mut self, path: &str, text: Option<salp_revision::Revision>) {
-        let text = match text {
-            Some(text) => Some(text),
-            None if path == "config.json" => self
-                .server
-                .analysis()
-                .project_config_source()
-                .map(Into::into),
-            None => self
-                .server
-                .typescript_sources()
-                .and_then(|sources| sources.files.get(path).cloned()),
-        };
-        self.compare_type_input(path, text.as_ref());
-    }
-
-    /// Advance the generation only when `path` changes the acquisition plan.
-    /// Body edits keep the same imports, so typing never re-runs acquisition.
-    fn compare_type_input(&mut self, path: &str, text: Option<&salp_revision::Revision>) {
-        let Some(keys) = self.types.current_keys() else {
-            return;
-        };
-        if matches!(self.types, TypeAcquisition::NoScripts) && salp_typescript::is_script(path) {
-            self.invalidate_type_inputs();
-            return;
-        }
-        let previous = keys.get(path);
-        let script = salp_typescript::is_script(path);
-        let next = text
-            .map(|text| TypeInput::read(self.server.analysis(), path, text, previous))
-            .unwrap_or_default();
-        // Even a script with no imports can satisfy a local alias. An inherited
-        // config can have any JSON filename and was selected at capture time.
-        let script_set_changed = script
-            && previous.is_some() != text.is_some()
-            && (keys.contains_key("tsconfig.json") || keys.contains_key("jsconfig.json"));
-        let selected_json_changed = (path.ends_with(".json") || path.ends_with(".jsonc"))
-            && previous.is_some_and(|input| input.config.as_ref() != text);
-        let changed = script_set_changed
-            || selected_json_changed
-            || next.digest != previous.and_then(|input| input.digest);
-        if script {
-            if let TypeAcquisition::Current(keys) | TypeAcquisition::Fetching(keys) =
-                &mut self.types
-            {
-                if let Some(entry) = keys.get_mut(path) {
-                    *entry = next;
-                }
-            }
-        }
-        if changed {
-            self.invalidate_type_inputs();
-        }
-    }
-
-    /// Whether the last capture still describes the current type inputs.
-    #[cfg(test)]
-    pub(crate) fn type_inputs_current(&self) -> bool {
-        self.types.current_keys().is_some()
-    }
-
-    pub(super) fn type_acquisition_running(&self) -> bool {
-        matches!(
-            self.types,
-            TypeAcquisition::Reserved(_) | TypeAcquisition::Fetching(_)
-        )
-    }
-
-    /// Reserve the worker for type acquisition. The worker captures the sources
-    /// later, because that can commit pending project changes.
-    pub(crate) fn reserve_type_acquisition(&mut self) -> bool {
-        if self.is_closed() {
-            return false;
-        }
-        let TypeAcquisition::Needed(previous) = &mut self.types else {
-            return false;
-        };
-        self.types = TypeAcquisition::Reserved(std::mem::take(previous));
-        true
-    }
-
-    /// Plan type acquisition again after the worker stopped early, because its
-    /// results weren't installed.
-    pub(super) fn abandon_type_acquisition(&mut self) {
-        if let TypeAcquisition::Reserved(keys) | TypeAcquisition::Fetching(keys) = &mut self.types {
-            self.types = TypeAcquisition::Needed(std::mem::take(keys));
-        }
-        self.server.background_wake().notify();
-    }
-
-    pub(crate) fn finish_type_acquisition(&mut self) {
-        if let TypeAcquisition::Fetching(keys) = &mut self.types {
-            self.types = TypeAcquisition::Current(std::mem::take(keys));
-        }
-        self.server.background_wake().notify();
-    }
-
-    #[cfg(test)]
-    pub(super) fn capture_type_sources(&mut self) -> Option<(u64, Arc<salp_typescript::Sources>)> {
-        self.check_script_imports();
-        if !self.reserve_type_acquisition() {
-            return None;
-        }
-        let inputs = self.capture_reserved_type_sources()?;
-        self.finish_type_acquisition();
-        Some(inputs)
-    }
-
-    pub(crate) fn capture_reserved_type_sources(
-        &mut self,
-    ) -> Option<(u64, Arc<salp_typescript::Sources>)> {
-        let TypeAcquisition::Reserved(previous) = &mut self.types else {
-            return None;
-        };
-        let Some(mut sources) = self.server.typescript_sources() else {
-            // Remember that there are no scripts, so that edits to JSON files
-            // don't capture the sources again.
-            self.types = TypeAcquisition::NoScripts;
-            self.server.background_wake().notify();
-            return None;
-        };
-        // Its `targetVersion` picks the Script API builds.
-        if let Some(config) = self.server.analysis().project_config_source() {
-            Arc::make_mut(&mut sources)
-                .files
-                .insert("config.json".to_owned(), config.into());
-        }
-        let mut configs = salp_typescript::acquisition_configuration_paths(&sources);
-        let mut keys: TypeInputKeys = sources
-            .files
-            .iter()
-            .filter_map(|(path, text)| {
-                let input = TypeInput::read(
-                    self.server.analysis(),
-                    path,
-                    text,
-                    previous.remove(path).as_ref(),
-                );
-                let config = configs.remove(path);
-                (input.config.is_none() || config || input.digest.is_some())
-                    .then(|| (path.clone(), input))
-            })
-            .collect();
-        // Keep unresolved references too, so restoring a deleted base config
-        // invalidates any fallback request still in flight.
-        keys.extend(configs.into_iter().map(|path| (path, TypeInput::default())));
-        self.types = TypeAcquisition::Fetching(keys);
-        Some((self.type_inputs_generation, sources))
     }
 
     /// Install fetched declarations only if their authored inputs are still current.
@@ -1124,68 +534,24 @@ impl LspSessionState {
         changes: Vec<(String, Option<salp_revision::Revision>)>,
         diagnostics: Vec<salp_typescript::AcquisitionDiagnostic>,
     ) -> bool {
-        self.check_script_imports();
-        if !matches!(self.types, TypeAcquisition::Fetching(_))
-            || generation != self.type_inputs_generation
-        {
+        if !self.types.accepts(&mut self.server, generation) {
             return false;
         }
         let mut batch = salp_analysis::WorkspaceChanges::default();
         for (path, source) in changes {
             self.server
                 .write_workspace_file(&mut batch, &path, source.clone(), None);
-            self.journal_file_change(path, source.map(salp_workspace::SourceContent::Text));
+            self.files
+                .journal_file_change(path, source.map(salp_workspace::SourceContent::Text));
         }
         self.server.commit_workspace_changes(batch);
+        self.types.finish(&mut self.server);
         self.outbox.extend(diagnostics.into_iter().map(|diagnostic| {
             serde_json::json!({"jsonrpc":"2.0", "method":"window/logMessage", "params":{
                 "type":if diagnostic.warning { 2 } else { 1 }, "message":format!("TypeScript declarations: {}", diagnostic.message)
             }})
         }));
         true
-    }
-
-    fn invalidate_startup_snapshot(&mut self) {
-        self.server.set_startup_diagnostics(StartupDiagnostics::Off);
-        self.pending_cached_diagnostics = Vec::new();
-    }
-
-    pub(super) fn set_seed_snapshot_meta(
-        &mut self,
-        snapshot: &salp_lsp::WorkspaceSnapshot,
-        startup: WorkspaceStartupSnapshot,
-    ) {
-        let SeedPhase::Collecting { journal, .. } = &self.seed else {
-            return;
-        };
-        if !journal.is_empty() || self.server.workspace_diagnostics_declined() {
-            self.server.set_startup_diagnostics(StartupDiagnostics::Off);
-            return;
-        }
-        if let StartupDiagnostics::AwaitingSeed { inputs, paths } =
-            self.server.startup_diagnostics()
-        {
-            // Both lists are sorted by path.
-            if inputs == &startup.inputs
-                && paths.len() == snapshot.files.len()
-                && paths
-                    .iter()
-                    .eq(snapshot.files.iter().map(|file| &file.path))
-            {
-                self.server
-                    .set_startup_diagnostics(StartupDiagnostics::Verified);
-                return;
-            }
-        }
-        self.server
-            .set_startup_diagnostics(if startup.files.is_empty() {
-                StartupDiagnostics::Off
-            } else {
-                StartupDiagnostics::Collecting {
-                    snapshot: startup,
-                    exported: false,
-                }
-            });
     }
 
     /// Install the initial seed scan, replaying changes that arrived while it
@@ -1216,8 +582,9 @@ impl LspSessionState {
         }
         self.extension_files = Some(extension_files);
         self.set_languages(languages, ticket);
-        let journal = self.finish_seed(Some(files)).expect("collecting seed");
-        self.replay_file_changes(&journal);
+        self.finish_seed(Some(files));
+        let reloading = self.reloading();
+        self.files.replay(&mut self.server, reloading);
         self.finish_verified_startup();
         Ok(())
     }
@@ -1298,6 +665,9 @@ impl LspSessionState {
     /// ticket 1.
     pub(super) fn begin_reload(&mut self) -> Result<ReloadStart, HostError> {
         self.ensure_open()?;
+        if !self.reloading() {
+            self.files.journal.get_or_insert_default().begin_reload();
+        }
         let mut active = match std::mem::take(&mut self.reload) {
             ReloadPhase::Running(mut active) => {
                 active.additional += 1;
@@ -1314,7 +684,7 @@ impl LspSessionState {
         };
         active.latest_ticket += 1;
         let start = ReloadStart {
-            root_uri: self.root_uri.clone(),
+            root_uri: self.files.root_uri.clone(),
             ticket: active.latest_ticket,
             snapshot_epoch: self.snapshot_epoch,
             files: self.extension_files.clone(),
@@ -1339,6 +709,9 @@ impl LspSessionState {
         if active.additional > 0 {
             active.additional -= 1;
         } else {
+            if !self.seed.is_collecting() {
+                self.files.journal = None;
+            }
             self.reload = active
                 .retry
                 .take()
@@ -1371,13 +744,7 @@ impl LspSessionState {
                 let result = snapshot
                     .map_err(crate::error::workspace)
                     .and_then(|snapshot| {
-                        self.apply_reload(
-                            reload.ticket,
-                            languages,
-                            files,
-                            snapshot,
-                            &active.journal,
-                        )
+                        self.apply_reload(reload.ticket, languages, files, snapshot)
                     });
                 if let Err(error) = result {
                     active.retry = Some(retry_path.unwrap_or_else(|| "config.json".to_owned()));
@@ -1401,19 +768,15 @@ impl LspSessionState {
         languages: salp_lsp::Languages,
         files: salp_workspace::ExtensionFiles,
         snapshot: Option<salp_lsp::WorkspaceSnapshot>,
-        journal: &FileJournal,
     ) -> Result<(), HostError> {
         if self.extension_files.as_ref() != Some(&files) {
             let Some(snapshot) = snapshot else {
                 return Ok(());
             };
             self.install(snapshot)?;
-            // A recapture supersedes a seed that is still scanning. Apply
-            // its earlier edits first, then the latest values from the reload.
-            if let Some(journal) = self.finish_seed(None) {
-                self.replay_file_changes(&journal);
-            }
-            self.replay_file_changes(journal);
+            // A recapture supersedes the seed. Replay their common changes once.
+            self.finish_seed(None);
+            self.files.replay(&mut self.server, true);
         }
         self.extension_files = Some(files);
         self.set_languages(languages, ticket);
@@ -1421,56 +784,11 @@ impl LspSessionState {
         Ok(())
     }
 
-    fn replay_file_changes(&mut self, journal: &FileJournal) {
-        let mut batch = salp_analysis::WorkspaceChanges::default();
-        for (path, source) in &journal.changes {
-            self.replay_file_change(&mut batch, path.as_str(), source);
-        }
-        for (path, source) in journal.folded_saves.values() {
-            // The editor saved before the scan knew the file's own spelling.
-            let live = self.server.analysis().project_spelling(path);
-            if live != *path {
-                if let Some((sources, _)) = &self.sources {
-                    sources.set_saved(path.into(), None);
-                    sources.set_saved(live.clone().into(), source.clone());
-                }
-            }
-            self.replay_file_change(&mut batch, &live, source);
-        }
-        self.server.commit_workspace_changes(batch);
-    }
-
-    fn replay_file_change(
-        &mut self,
-        changes: &mut salp_analysis::WorkspaceChanges,
-        path: &str,
-        source: &Journaled,
-    ) {
-        if salp_analysis::WorkspaceInput::builtin(path.into())
-            == salp_analysis::WorkspaceInput::Bytes
-        {
-            let bytes = source
-                .as_ref()
-                .map(salp_workspace::SourceContent::shared_bytes);
-            self.server
-                .write_workspace_binary(changes, path, bytes, None);
-            return;
-        }
-        self.server.write_workspace_file(
-            changes,
-            path,
-            source
-                .as_ref()
-                .and_then(salp_workspace::SourceContent::revision)
-                .cloned(),
-            None,
-        );
-    }
-
     pub(crate) fn abandon_seed(&mut self) {
         if self.seed.is_collecting() {
             self.finish_seed(None);
             self.seed = SeedPhase::Abandoned;
+            self.files.end_seed(self.reloading());
             self.invalidate_startup_snapshot();
         }
         if std::mem::take(&mut self.compile_reported) {
@@ -1498,8 +816,9 @@ impl LspSessionState {
         self.invalidate_startup_snapshot();
         self.finish_seed(None);
         self.snapshot_epoch += 1;
+        self.files.journal = self.reloading().then(FileJournal::default);
         self.extension_files = None;
-        if let Some((sources, _)) = &self.sources {
+        if let Some(sources) = self.files.sources() {
             sources.set_saved(
                 "config.json".into(),
                 Some(salp_workspace::SourceContent::from(
@@ -1532,17 +851,16 @@ impl LspSessionState {
         if self.is_closed() {
             return Ok(());
         }
-        self.invalidate_type_inputs();
+        self.types.invalidate();
         let root_uri = snapshot.root_uri.clone();
         self.server
             .set_workspace_snapshot(snapshot)
             .map_err(crate::error::lsp)?;
-        self.root_uri = root_uri;
-        // The new snapshot can change which file each document shows.
-        let changes = self
-            .open
-            .rebind(self.server.analysis(), &self.root_uri, None);
-        self.publish_documents(changes);
+        self.files.apply(
+            &mut self.server,
+            &mut self.types,
+            Change::Snapshot(root_uri),
+        );
         Ok(())
     }
 }
@@ -1628,14 +946,6 @@ impl LspSessionState {
     }
 }
 
-impl Drop for LspSessionState {
-    fn drop(&mut self) {
-        if let Some((sources, owner)) = &self.sources {
-            sources.set_overlays(owner, Default::default());
-        }
-    }
-}
-
 /// Parse a whole batch before mutating the server, so a malformed trailing
 /// message cannot discard replies to edits already applied. Each message is
 /// parsed exactly once, straight from its frame blob.
@@ -1646,351 +956,4 @@ pub(crate) fn decode_messages(
         .iter()
         .map(|message| salp_lsp::EditorMessage::decode(message).map_err(crate::error::json))
         .collect()
-}
-
-#[cfg(test)]
-mod startup_tests {
-    use super::super::tests::test_snapshot;
-    use super::*;
-
-    fn snapshot() -> salp_lsp::WorkspaceSnapshot {
-        test_snapshot("file:///salp/test", &[("BP/a.json", "{}")])
-    }
-
-    fn startup(path: &str) -> WorkspaceStartupSnapshot {
-        WorkspaceStartupSnapshot::new(
-            "old",
-            "inputs".into(),
-            vec![salp_workspace::workspace_snapshot::SnapshotFileStamp {
-                path: path.into(),
-                length: 2,
-                version: Some(salp_fs::FileVersion(1)),
-            }],
-            Vec::new(),
-        )
-    }
-
-    fn seeded(cached_path: &str) -> LspSessionState {
-        let mut state = LspSessionState::new(
-            Dispatcher::with_workspace(snapshot()).unwrap(),
-            snapshot().root_uri,
-        );
-        state.seed_cached_startup_diagnostics(startup(cached_path), true);
-        state.set_seed_snapshot_meta(&snapshot(), startup("BP/a.json"));
-        state
-            .install_seed(
-                snapshot(),
-                salp_lsp::Languages::bundled(),
-                Default::default(),
-                1,
-            )
-            .unwrap();
-        state
-    }
-
-    fn enable_diagnostics(state: &mut LspSessionState) {
-        state
-            .send_batch(vec![serde_json::json!({
-                "jsonrpc": "2.0", "id": 1, "method": "initialize",
-                "params": {
-                    "capabilities": {},
-                    "initializationOptions": { "workspaceDiagnostics": true }
-                }
-            })])
-            .unwrap();
-    }
-
-    fn settle(state: &mut LspSessionState) -> Vec<Value> {
-        let mut responses = Vec::new();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while state.server.has_deferred_work() && std::time::Instant::now() < deadline {
-            responses.extend(state.server.poll_diagnostics(true));
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        assert!(!state.server.has_deferred_work());
-        responses
-    }
-
-    fn two_files() -> (salp_lsp::WorkspaceSnapshot, WorkspaceStartupSnapshot) {
-        let project = test_snapshot(
-            "file:///salp/test",
-            &[("BP/a.json", "{}"), ("BP/b.json", "{")],
-        );
-        let mut captured = startup("BP/a.json");
-        captured
-            .files
-            .push(salp_workspace::workspace_snapshot::SnapshotFileStamp {
-                path: "BP/b.json".into(),
-                length: 1,
-                version: Some(salp_fs::FileVersion(2)),
-            });
-        (project, captured)
-    }
-
-    #[test]
-    fn a_partial_snapshot_becomes_complete_when_the_editor_closes() {
-        let (project, captured) = two_files();
-        let mut state = LspSessionState::new(
-            Dispatcher::with_workspace(project.clone()).unwrap(),
-            project.root_uri.clone(),
-        );
-        state.set_seed_snapshot_meta(&project, captured.clone());
-        state
-            .install_seed(
-                project.clone(),
-                salp_lsp::Languages::bundled(),
-                Default::default(),
-                1,
-            )
-            .unwrap();
-        enable_diagnostics(&mut state);
-        let uri = "file:///salp/test/BP/a.json";
-        state.send_batch(vec![serde_json::json!({
-            "jsonrpc": "2.0", "method": "textDocument/didOpen",
-            "params": {"textDocument": {"uri": uri, "languageId": "json", "version": 1, "text": "{}"}}
-        })]).unwrap();
-        settle(&mut state);
-        let partial = state.take_snapshot_to_persist().unwrap();
-        assert_eq!(partial.files, captured.files[1..]);
-        assert_eq!(partial.diagnostics.len(), 1);
-        assert_eq!(partial.diagnostics[0].path, "BP/b.json");
-        assert!(state.take_snapshot_to_persist().is_none());
-        state
-            .send_batch(vec![serde_json::json!({
-                "jsonrpc": "2.0", "method": "textDocument/didClose",
-                "params": {"textDocument": {"uri": uri}}
-            })])
-            .unwrap();
-        settle(&mut state);
-        let full = state.take_snapshot_to_persist().unwrap();
-        assert_eq!(full.files, captured.files);
-        assert!(full.diagnostics.contains(&partial.diagnostics[0]));
-        assert!(state.take_snapshot_to_persist().is_none());
-
-        let mut next = LspSessionState::new(
-            Dispatcher::with_workspace(project.clone()).unwrap(),
-            project.root_uri.clone(),
-        );
-        next.seed_cached_startup_diagnostics(full, true);
-        next.set_seed_snapshot_meta(&project, captured);
-        assert!(matches!(
-            next.server.startup_diagnostics(),
-            StartupDiagnostics::Verified
-        ));
-    }
-
-    #[test]
-    fn only_the_first_set_of_open_files_makes_a_partial_snapshot() {
-        let (project, captured) = two_files();
-        let mut state = LspSessionState::new(
-            Dispatcher::with_workspace(project.clone()).unwrap(),
-            project.root_uri.clone(),
-        );
-        state.set_seed_snapshot_meta(&project, captured.clone());
-        let languages = salp_lsp::Languages::bundled();
-        state
-            .install_seed(project, languages, Default::default(), 1)
-            .unwrap();
-        enable_diagnostics(&mut state);
-        let mut snapshot_after = |method: &str, path: &str| {
-            // A document with unsaved edits would prevent every snapshot.
-            let text = if path == "BP/a.json" { "{}" } else { "{" };
-            let document = serde_json::json!({
-                "uri": format!("file:///salp/test/{path}"), "languageId": "json", "version": 1, "text": text
-            });
-            let message = serde_json::json!({
-                "jsonrpc": "2.0", "method": method, "params": {"textDocument": document}
-            });
-            state.send_batch(vec![message]).unwrap();
-            settle(&mut state);
-            state.take_snapshot_to_persist()
-        };
-        let (open, close) = ("textDocument/didOpen", "textDocument/didClose");
-        let partial = snapshot_after(open, "BP/a.json").unwrap();
-        assert_eq!(partial.files, captured.files[1..]);
-        for (method, path) in [
-            (open, "BP/b.json"),
-            (close, "BP/a.json"),
-            (open, "BP/a.json"),
-            (close, "BP/b.json"),
-        ] {
-            assert!(snapshot_after(method, path).is_none(), "{method} {path}");
-        }
-        let full = snapshot_after(close, "BP/a.json").unwrap();
-        assert_eq!(full.files, captured.files);
-        assert!(snapshot_after(open, "BP/a.json").is_none());
-    }
-
-    #[test]
-    fn handing_off_a_snapshot_ends_collection_even_after_an_editor_event() {
-        let mut state = seeded("BP/old.json");
-        enable_diagnostics(&mut state);
-        settle(&mut state);
-        let snapshot = state.take_snapshot_to_persist().unwrap();
-        assert_eq!(snapshot.key, "old");
-        assert_eq!(snapshot.files[0].path, "BP/a.json");
-        assert!(state.take_snapshot_to_persist().is_none());
-        state
-            .send_batch(vec![serde_json::json!({
-                "jsonrpc": "2.0", "method": "textDocument/didOpen",
-                "params": {"textDocument": {
-                    "uri": "file:///salp/test/BP/a.json", "languageId": "json",
-                    "version": 1, "text": "{}"
-                }}
-            })])
-            .unwrap();
-        assert!(matches!(
-            state.server.startup_diagnostics(),
-            StartupDiagnostics::Off
-        ));
-    }
-
-    #[test]
-    fn verified_membership_skips_only_the_initial_sweep() {
-        let mut state = seeded("BP/a.json");
-        assert!(matches!(
-            state.server.startup_diagnostics(),
-            StartupDiagnostics::Verified
-        ));
-        enable_diagnostics(&mut state);
-        assert!(matches!(
-            state.server.startup_diagnostics(),
-            StartupDiagnostics::Off
-        ));
-        assert!(state.take_snapshot_to_persist().is_none());
-    }
-
-    #[test]
-    fn initialize_before_the_scan_still_checks_the_captured_inputs() {
-        for inputs in ["inputs", "changed"] {
-            let mut state = LspSessionState::new(
-                Dispatcher::with_workspace(snapshot()).unwrap(),
-                snapshot().root_uri,
-            );
-            enable_diagnostics(&mut state);
-            state.seed_cached_startup_diagnostics(startup("BP/a.json"), true);
-            let mut captured = startup("BP/a.json");
-            captured.inputs = inputs.into();
-            state.set_seed_snapshot_meta(&snapshot(), captured);
-            state
-                .install_seed(
-                    snapshot(),
-                    salp_lsp::Languages::bundled(),
-                    Default::default(),
-                    1,
-                )
-                .unwrap();
-            match state.server.startup_diagnostics() {
-                StartupDiagnostics::Off => assert_eq!(inputs, "inputs"),
-                StartupDiagnostics::Collecting { .. } => assert_eq!(inputs, "changed"),
-                phase => panic!("unexpected phase {phase:?}"),
-            }
-        }
-    }
-
-    #[test]
-    fn acquisition_keys_do_not_hold_closed_script_text() {
-        let mut state = seeded("BP/a.json");
-        let path = "BP/scripts/main.ts";
-        let uri = "file:///salp/test/BP/scripts/main.ts";
-        state
-            .set_snapshot(test_snapshot(
-                "file:///salp/test",
-                &[(path, "import 'test';")],
-            ))
-            .unwrap();
-        enable_diagnostics(&mut state);
-        state
-            .send_batch(vec![serde_json::json!({
-            "jsonrpc":"2.0","method":"textDocument/didOpen",
-            "params":{"textDocument":{"uri":uri,"languageId":"typescript","version":1,
-                "text":"import 'test'; const unsaved = 1;"}}})])
-            .unwrap();
-        state.capture_type_sources().unwrap();
-        state.send_batch(vec![serde_json::json!({
-            "jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}
-        })]).unwrap();
-        assert!(state.type_inputs_current());
-        let input = &state.types.current_keys().unwrap()[path];
-        assert!(input.config.is_none());
-        assert!(input.digest.is_some());
-    }
-
-    #[test]
-    fn unsaved_text_during_the_seed_keeps_the_first_diagnostics_sweep() {
-        for (text, skipped) in [("{}", true), ("{", false)] {
-            let (project, captured) = two_files();
-            let mut state = LspSessionState::new(
-                Dispatcher::with_workspace(project.clone()).unwrap(),
-                project.root_uri.clone(),
-            );
-            state.seed_cached_startup_diagnostics(captured.clone(), true);
-            state.set_seed_snapshot_meta(&project, captured);
-            enable_diagnostics(&mut state);
-            state
-                .send_batch(vec![serde_json::json!({
-                    "jsonrpc": "2.0", "method": "textDocument/didOpen",
-                    "params": {"textDocument": {
-                        "uri": "file:///salp/test/BP/a.json", "languageId": "json",
-                        "version": 1, "text": text
-                    }}
-                })])
-                .unwrap();
-            state
-                .install_seed(
-                    project,
-                    salp_lsp::Languages::bundled(),
-                    Default::default(),
-                    1,
-                )
-                .unwrap();
-            assert!(matches!(
-                state.server.startup_diagnostics(),
-                StartupDiagnostics::Off
-            ));
-            let closed = settle(&mut state).iter().any(|message| {
-                message["method"] == "textDocument/publishDiagnostics"
-                    && message["params"]["uri"] == "file:///salp/test/BP/b.json"
-            });
-            assert_eq!(closed, !skipped, "{text}");
-        }
-    }
-
-    #[test]
-    fn an_edit_before_initialize_keeps_the_first_diagnostics_sweep() {
-        let mut state = seeded("BP/a.json");
-        state
-            .apply_file_change(WorkspaceFileChangeDto {
-                path: "BP/a.json".into(),
-                source: Some("{".into()),
-                revision: None,
-            })
-            .unwrap();
-        enable_diagnostics(&mut state);
-        assert!(state.server.workspace_diagnostics_enabled());
-        assert!(matches!(
-            state.server.startup_diagnostics(),
-            StartupDiagnostics::Off
-        ));
-        assert!(
-            state.server.has_deferred_work(),
-            "dirty files skipped diagnostics"
-        );
-    }
-
-    #[test]
-    fn replacing_the_workspace_discards_the_seed_stamps() {
-        let mut state = seeded("BP/old.json");
-        assert!(matches!(
-            state.server.startup_diagnostics(),
-            StartupDiagnostics::Collecting { .. }
-        ));
-        let mut replacement = snapshot();
-        replacement.files[0].source = "{".into();
-        state.set_snapshot(replacement).unwrap();
-        assert!(matches!(
-            state.server.startup_diagnostics(),
-            StartupDiagnostics::Off
-        ));
-    }
 }

@@ -18,7 +18,7 @@ export async function renderDocumentation(
   host: DocumentationHost
 ): Promise<HTMLElement> {
   const element = document.createElement('div')
-  element.className = 'salp-doc'
+  element.className = 'pegea-doc'
   if (typeof content === 'object' && 'kind' in content && content.kind === 'plaintext') {
     element.textContent = content.value
     element.style.whiteSpace = 'pre-wrap'

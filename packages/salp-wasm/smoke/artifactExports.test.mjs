@@ -108,7 +108,7 @@ test('artifacts export one protocol version and dispatch through typed envelopes
       'build',
       'scaffoldProject',
       'scaffoldCatalog',
-      'parseIdeProjectConfig',
+      'parseProjectConfig',
       'discoverProjectFiles',
       'exportMcaddon',
       'importMcaddon',

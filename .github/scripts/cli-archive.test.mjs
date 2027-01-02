@@ -114,60 +114,62 @@ async function installerFixture() {
     })
   return { root, install }
 }
-test.skipIf(!platform || process.platform === 'win32')(
-  'installer refuses directories in place of its executable',
-  async () => {
-    const { root, install } = await installerFixture()
-    const clean = join(root, 'clean')
-    const success = await install(clean)
-    assert.equal(success.status, 0, success.stderr)
-    assert.ok(statSync(join(clean, 'bin/salp')).isFile())
-    for (const name of ['salp', 'salp.next']) {
-      const dir = join(root, name)
-      const existing = join(dir, 'bin', name)
-      mkdirSync(existing, { recursive: true })
-      const result = await install(dir)
-      assert.notEqual(result.status, 0, result.stdout)
-      assert.equal(existsSync(join(dir, 'INSTALLER_MANAGED')), false)
-      assert.ok(statSync(existing).isDirectory())
-      assert.equal(existsSync(join(existing, 'salp.next')), false)
-    }
+const installerTest = test.skipIf(!platform || process.platform === 'win32')
+installerTest('installer refuses directories in place of its executable', async () => {
+  const { root, install } = await installerFixture()
+  const clean = join(root, 'clean')
+  const success = await install(clean)
+  assert.equal(success.status, 0, success.stderr)
+  assert.ok(statSync(join(clean, 'bin/salp')).isFile())
+  for (const name of ['salp', 'salp.next']) {
+    const dir = join(root, name)
+    const existing = join(dir, 'bin', name)
+    mkdirSync(existing, { recursive: true })
+    const result = await install(dir)
+    assert.notEqual(result.status, 0, result.stdout)
+    assert.equal(existsSync(join(dir, 'INSTALLER_MANAGED')), false)
+    assert.ok(statSync(existing).isDirectory())
+    assert.equal(existsSync(join(existing, 'salp.next')), false)
   }
-)
-test.skipIf(!platform || process.platform === 'win32')(
-  'installer adds Salp to the PATH of new terminals once',
+})
+const mac = process.platform === 'darwin'
+installerTest.each([
+  ['zsh', '.zshrc', 'export PATH="$HOME/my salp/bin:$PATH"'],
+  ['bash', mac ? '.bash_profile' : '.bashrc', 'export PATH="$HOME/my salp/bin:$PATH"'],
+  ['fish', '.config/fish/conf.d/salp.fish', 'fish_add_path --global "$HOME/my salp/bin"'],
+  ['dash', '.profile', 'export PATH="$HOME/my salp/bin:$PATH"']
+])('installer adds Salp to the PATH of new %s terminals once', async (shell, file, line) => {
+  const { root, install } = await installerFixture()
+  const dir = join(root, 'my salp')
+  const profile = join(root, file)
+  const read = () => (existsSync(profile) ? readFileSync(profile, 'utf8') : '')
+  if (shell === 'zsh') writeFileSync(profile, 'alias ll=ls') // Without a line break at the end.
+  const SHELL = `/bin/${shell}`
+  const untouched = await install(dir, { SHELL, SALP_NO_MODIFY_PATH: '1' })
+  assert.match(untouched.stdout, /^Add .+ to PATH/m)
+  const before = read()
+  assert.equal(before.includes('Salp'), false)
+  for (let run = 0; run < 2; run++) {
+    const result = await install(dir, { SHELL })
+    assert.equal(result.status, 0, result.stderr)
+    assert.ok(result.stdout.includes(profile), result.stdout)
+    assert.equal(read(), `${before}\n# Salp\n${line}\n`)
+  }
+  if (shell !== 'zsh') return
+  const found = await run('sh', ['-c', '. "$HOME/.zshrc"; command -v salp'], {
+    cwd: root,
+    env: { PATH: '/usr/bin:/bin', HOME: root }
+  })
+  assert.equal(found.stdout.trim(), join(dir, 'bin/salp'))
+})
+installerTest(
+  'installer leaves the profile alone when PATH is set or cannot be updated',
   async () => {
     const { root, install } = await installerFixture()
     const dir = join(root, 'my salp')
-    const mac = process.platform === 'darwin'
-    const read = file =>
-      existsSync(join(root, file)) ? readFileSync(join(root, file), 'utf8') : ''
-    writeFileSync(join(root, '.zshrc'), 'alias ll=ls') // Without a line break at the end.
-    for (const [shell, file, line] of [
-      ['zsh', '.zshrc', 'export PATH="$HOME/my salp/bin:$PATH"'],
-      ['bash', mac ? '.bash_profile' : '.bashrc', 'export PATH="$HOME/my salp/bin:$PATH"'],
-      ['fish', '.config/fish/conf.d/salp.fish', 'fish_add_path --global "$HOME/my salp/bin"'],
-      ['dash', '.profile', 'export PATH="$HOME/my salp/bin:$PATH"']
-    ]) {
-      const SHELL = `/bin/${shell}`
-      const untouched = await install(dir, { SHELL, SALP_NO_MODIFY_PATH: '1' })
-      assert.match(untouched.stdout, /^Add .+ to PATH/m)
-      const before = read(file)
-      assert.equal(before.includes('Salp'), false)
-      for (let run = 0; run < 2; run++) {
-        const result = await install(dir, { SHELL })
-        assert.equal(result.status, 0, result.stderr)
-        assert.ok(result.stdout.includes(join(root, file)), result.stdout)
-        assert.equal(read(file), `${before}\n# Salp\n${line}\n`)
-      }
-    }
-    const found = await run('sh', ['-c', '. "$HOME/.zshrc"; command -v salp'], {
-      cwd: root,
-      env: { PATH: '/usr/bin:/bin', HOME: root }
-    })
-    assert.equal(found.stdout.trim(), join(dir, 'bin/salp'))
-
-    const written = read('.zshrc')
+    const profile = join(root, '.zshrc')
+    const written = 'alias ll=ls\n# Salp\nexport PATH="$HOME/my salp/bin:$PATH"\n'
+    writeFileSync(profile, written)
     const present = await install(dir, { PATH: `${join(dir, 'bin')}:${process.env.PATH}` })
     assert.match(present.stdout, /^Run: salp --help/m)
     // Salp is installed all the same if the file can't be written, or the folder's name needs escaping.
@@ -176,7 +178,7 @@ test.skipIf(!platform || process.platform === 'win32')(
     assert.match(blocked.stdout, /^Add .+ to PATH/m)
     const odd = await install(join(root, 'a$b'))
     assert.match(odd.stdout, /^Add .+ to PATH/m)
-    assert.equal(read('.zshrc'), written)
+    assert.equal(readFileSync(profile, 'utf8'), written)
   }
 )
 test('untrusted CLI archive paths cannot escape extraction', async () => {

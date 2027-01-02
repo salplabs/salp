@@ -15,7 +15,7 @@ import {
   resolveActionBadge,
   resolveActionValue,
   type ActionContext,
-  type IdeAction
+  type AppAction
 } from '~/shell/actions/actions'
 import { keybindParts, resolveKeybind, trackKeybinds } from '~/shell/actions/keybinds'
 import { menuSectionsFromEntries } from '~/shell/menus/contextMenu'
@@ -24,7 +24,7 @@ import { actionTone } from '~/shell/actions/actionTone'
 
 /** An action as a button, or as a menu of its submenu. */
 export function EditorToolbarAction(props: {
-  action: IdeAction
+  action: AppAction
   /** With its title beside the icon. */
   expanded?: boolean
   context: ActionContext

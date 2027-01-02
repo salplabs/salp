@@ -2,7 +2,7 @@ import { whenSettled } from '~/shared/settled'
 import type { FileOpenRequest } from './fileOpeners'
 import type { OpenedFileStore } from './openedFiles'
 import { claimFocus } from '~/workbench/editor/openingFocus'
-import type { IdeDocuments } from './useIdeDocuments'
+import type { WorkspaceDocuments } from './useWorkspaceDocuments'
 import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
 
 export type BesideOptions = NonNullable<FileOpenRequest['beside']>
@@ -49,7 +49,7 @@ export const canActivateExisting = (options: ExplorerOpenOptions) =>
  * switch of the project or a move of the focus can come first.
  */
 export function createOpenRequests(
-  documents: IdeDocuments,
+  documents: WorkspaceDocuments,
   workspace: Pick<ReturnType<typeof useProjectWorkspace>, 'projectNow'>,
   openedFiles: OpenedFileStore | undefined
 ) {

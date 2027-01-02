@@ -29,8 +29,8 @@ const builtins = [
 
 export const sidebarPanelIds = sidebarPanels.map(panel => panel.id)
 export type SidebarPaneId = (typeof builtins)[number]['id'] | `extension.${string}`
-type IdeSidebarPaneDef = Pane<SidebarPaneId>
-const panes = new Map<string, IdeSidebarPaneDef>(builtins.map(pane => [pane.id, pane]))
+type SidebarPaneDef = Pane<SidebarPaneId>
+const panes = new Map<string, SidebarPaneDef>(builtins.map(pane => [pane.id, pane]))
 export const IDE_SIDEBAR_PANE_ORDER: SidebarPaneId[] = []
 export const IDE_SHELL_VIEWS: ShellViewDescriptor<SidebarPaneId>[] = []
 const registryListeners = new Set<() => void>()
@@ -45,7 +45,7 @@ function publishPanes() {
 }
 publishPanes()
 
-export function getSidebarPane(id: SidebarPaneId): IdeSidebarPaneDef {
+export function getSidebarPane(id: SidebarPaneId): SidebarPaneDef {
   const pane = panes.get(id)
   if (!pane) throw new Error(`Unknown sidebar: ${id}`)
   return pane
@@ -60,7 +60,7 @@ export function canOpenSidebarPane(id: SidebarPaneId, hasProject: boolean): bool
 }
 
 /** Neutral metadata only; the native host owns extension rendering and lifetime. */
-export function registerSidebarPane(pane: IdeSidebarPaneDef): () => void {
+export function registerSidebarPane(pane: SidebarPaneDef): () => void {
   if (!pane.id.startsWith('extension.') || isSidebarPaneId(pane.id))
     throw new Error(`Sidebar already registered or reserved: ${pane.id}`)
   panes.set(pane.id, pane)

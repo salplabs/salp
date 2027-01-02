@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vite-plus/test'
 import { sanitizeToolResult } from '@salplabs/agent-host/toolBroker'
 import { applyAgentEvent } from '../threads/transcript'
 import { imageViewSize, viewImage, type AgentImageHost } from './imageTools'
-import { executeIdeTool, type AgentWorkspace } from './tools'
+import { executeTool, type AgentWorkspace } from './tools'
 
 function workspace(files: Record<string, Uint8Array>, host?: AgentImageHost): AgentWorkspace {
   return {
@@ -55,7 +55,7 @@ it('refuses paths that are not images, missing files and hosts without a codec',
 })
 
 it('points Read at ViewImage for image files', async () => {
-  expect(await executeIdeTool(workspace({}), 'Read', { path: 'RP/pack_icon.png' })).toMatchObject({
+  expect(await executeTool(workspace({}), 'Read', { path: 'RP/pack_icon.png' })).toMatchObject({
     ok: false,
     output: expect.stringContaining('use ViewImage')
   })

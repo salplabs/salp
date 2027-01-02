@@ -204,6 +204,18 @@ describe('ToolSession', () => {
     expect([s.at(1, 2), s.at(6, 2), s.at(1, 5), s.at(6, 5)]).toEqual([RED, RED, RED, RED])
   })
 
+  it('reflects the covered pixels of an even brush in the cursor and stroke', () => {
+    const s = studio(8, 8, { size: 2, mirrorX: true, mirrorY: true })
+    const preview = s.session.footprint(s.pointer(1, 2))
+    s.drag('pencil', [[1, 2]])
+    for (let y = 0; y < 8; y++)
+      for (let x = 0; x < 8; x++) {
+        const covered = [1, 2, 5, 6].includes(x) && y >= 2 && y <= 5
+        expect(preview.some(p => p.x === x && p.y === y)).toBe(covered)
+        expect(s.at(x, y)).toBe(covered ? RED : 0)
+      }
+  })
+
   it('draws a line from the last stroke end on Shift', () => {
     const s = studio()
     s.drag('pencil', [[0, 0]])

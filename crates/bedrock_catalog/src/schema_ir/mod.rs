@@ -1021,32 +1021,6 @@ impl<'a> Schema<'a> {
             _ => false,
         }
     }
-
-    /// `serde_json`'s structural hash order is not needed; this hashes the
-    /// node's content for cache keys.
-    pub(crate) fn content_hash<H: std::hash::Hasher>(self, hasher: &mut H) {
-        use std::hash::Hash;
-        match self.kind() {
-            Kind::Null => 0u8.hash(hasher),
-            Kind::Bool(value) => (1u8, value).hash(hasher),
-            Kind::Number(number) => {
-                2u8.hash(hasher);
-                number.as_number().map(|n| n.to_string()).hash(hasher)
-            }
-            Kind::String(text) => (3u8, text).hash(hasher),
-            Kind::Array(array) => {
-                (4u8, array.len()).hash(hasher);
-                array.iter().for_each(|item| item.content_hash(hasher));
-            }
-            Kind::Object(object) => {
-                (5u8, object.len()).hash(hasher);
-                for (key, value) in object.iter() {
-                    key.hash(hasher);
-                    value.content_hash(hasher);
-                }
-            }
-        }
-    }
 }
 
 impl fmt::Debug for Schema<'_> {

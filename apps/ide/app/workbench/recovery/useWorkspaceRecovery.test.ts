@@ -5,7 +5,7 @@ import { describe, expect, it, vi, onTestFinished } from 'vitest'
 
 import { createFeatureCompositeProbe } from '~/workbench/editor/featureTabTestFixtures'
 import { createJsonFormTab } from '~/features/json-form/jsonFormContracts'
-import { jsonFormSessionDefinition } from '~/features/json-form/jsonFormSessionDefinition'
+import { jsonFormSessionDefinition } from '~/features/json-form/ui/parts'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { createBinaryResource } from '~/workbench/resources/binaryResource'
 import { memoryRecoveryStore } from '../../../test/recoveryStore'
@@ -125,7 +125,10 @@ describe('workspace recovery', () => {
       await vi.waitFor(() => expect(first.snapshot()?.viewStates[visual.id]).toBeDefined())
       expect(first.snapshot()?.viewStates[visual.id]?.value).toEqual({})
       session.updateViewState!(draft =>
-        jsonFormSessionDefinition.actionAdapter.writeState(draft, { page: '/minecraft:entity' })
+        jsonFormSessionDefinition.actionAdapter.writeState(draft, {
+          ...jsonFormSessionDefinition.actionAdapter.getState(draft),
+          page: '/minecraft:entity'
+        })
       )
       // No checkpoint/save call: the view-state command must schedule recovery.
       await vi.waitFor(() =>

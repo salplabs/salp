@@ -22,7 +22,7 @@ type Readers = {
   openTextPaths(): readonly string[]
   readText(path: string): Promise<string>
   emitAssetChange(change: { path: string; kind: AssetKind }): void
-  markProjectIndexDirty(): void
+  fileListChanged(): void
 }
 
 /** The last change of each open text. An older read that ends later says nothing. */
@@ -50,7 +50,7 @@ async function reloadText(
 
 /** Let everything that shows project files read those again that other programs changed. */
 export function publishOutsideChanges({ paths, everything }: OutsideChanges, readers: Readers) {
-  readers.markProjectIndexDirty()
+  readers.fileListChanged()
   const kindOf = createAssetKindResolver()
   const emit = (path: string) => readers.emitAssetChange({ path, kind: kindOf(path) })
   // Previews read the text of an open file from its editor, so that goes first.

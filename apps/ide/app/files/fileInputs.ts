@@ -5,13 +5,13 @@ import {
 } from '@salplabs/ide-core/workspace'
 import { decodeFileText } from '@salplabs/ide-runtime/browser/shell'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
-import type { IdeDocuments } from './useIdeDocuments'
+import type { WorkspaceDocuments } from './useWorkspaceDocuments'
 import type { ProjectOperation } from '~/project/projectOperation'
 
 /** Captures disk and live inputs without replacing them with clean source-cache entries. */
 export function captureFileInputs(
   operation: ProjectOperation,
-  documents: Pick<IdeDocuments, 'getResource' | 'resources'>
+  documents: Pick<WorkspaceDocuments, 'getResource' | 'resources'>
 ) {
   const inputs = new Map<string, AuthoredFilePrecondition>()
   const owners = new Map<string, ReturnType<typeof documents.getResource>>()

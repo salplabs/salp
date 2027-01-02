@@ -1,6 +1,6 @@
 import { SerialQueue } from '@salplabs/task-queue'
 import { recoveryStorage } from '#host/recovery'
-import type { EditorGroup } from '~/workbench/tabs/ideGroups'
+import type { EditorGroup } from '~/workbench/tabs/editorGroups'
 import type { EditorRecoveryDraft, SerializedEditorTab } from '~/workbench/tabs/editorTabRecovery'
 import type { SerializedTabState } from '~/workbench/tabs/tabState'
 import type { SerializedTabGroup } from '~/workbench/tabs/tabGroups'
@@ -190,10 +190,4 @@ export function createWorkspaceRecoveryStore(
       return disposal
     }
   }
-}
-
-export function sameRecoveryBytes(left: Uint8Array | null, right: Uint8Array | null): boolean {
-  if (left === null || right === null || left.length !== right.length) return false
-  for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return false
-  return true
 }

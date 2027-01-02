@@ -1,10 +1,6 @@
 import type { EditorView } from '@salplabs/pegea'
 import { reserveOverview } from '@salplabs/pegea/features'
-import {
-  preferenceSnapshot,
-  subscribePreferences,
-  type PreferenceId
-} from '~/settings/idePreferences'
+import { preferenceSnapshot, subscribePreferences, type PreferenceId } from '~/settings/preferences'
 
 /** The map of the code, only the marks beside the scrollbar, or nothing. */
 type Mode = 'map' | 'marks' | ''

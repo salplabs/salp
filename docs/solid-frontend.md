@@ -26,21 +26,21 @@ Rules with a name in parentheses are enforced by a lint rule.
 
 ## State
 
-- `app/session/createSession.ts` creates the modules of `app/session/`. Each owns its signals and returns getters and commands. Create a module after everything it uses, also in callbacks (`no-use-before-define`). If an earlier module has to react to a later one, let the later one subscribe to an event or register a handler. `app/shell/mount.ts` creates the session and its editor workspace. `app/session/workbench/createShell.ts` connects the models that components read.
+- `app/session/createSession.ts` connects the areas of one window. Keep each area’s state and commands together in its folder, for example in `app/files/fileWorkspace.ts`. Declare the services a consumer needs at its entry point. Give components their own models instead of indexing the session type. Create a module after everything it uses, also in callbacks (`no-use-before-define`). If an earlier module has to react to a later one, let the later one subscribe to an event or register a handler. `app/shell/mount.ts` creates the session and its editor workspace. `app/session/workbench/createShell.ts` connects the models that components read.
 - Each file has one document, which all editors of the file share: its text, undo history, saved version and saves. Get it with `resources.acquireDocument(path)`, which loads the file, or find an open one with `documentAt(path)`. `missing` is true if the file doesn't exist yet. Moving a file keeps its document. Moving it to the path of another open document fails. Acquire the document before editing a closed file. Publishing an overlay only updates consumers of the edit.
 - `resources.acquireDocument(path)` returns a handle. Return it in the session's `resources`, or release it in `finally` after a temporary read or edit. A tab leases its files as soon as it enters the layout, even before its editor loads. `documents.openInBackground` gives the workspace a handle until an editor takes over or the file closes. A rename keeps all handles. Unsaved changes and shared undo steps keep a document available after the last handle leaves.
 - A resource that saves related files lists their resources in `members()`. Use `navigationPaths()` for additional files the editor can show. Close a tab with `await documents.closeTab(id)` after the unsaved work check. This also waits for its session to finish.
 - The open file owns read-only access. Use `resources.file(path, true)` for a read-only view and `resources.isReadonly(path)` before changing a linked file. Access follows a rename until the view closes or the project adopts the file. Pending opens check their original location through `OpenFiles` and stop if it moved or disappeared.
 - The binary resource and the workspace source index share one encoded revision. Replace its bytes on edit. Copy bytes supplied by mutable callers and isolate readers, listeners and transport from the shared array.
-- A rename changes the path of an open file in one place, `openFiles.ts`. An editor resource gets the file with `resources.file(path)`, keeps that object and reads `file.path` each time, also after an `await`. `resources.acquireAt` finds the resource that is open for a path. If a resource has to do something after a rename, such as subscribing again, it implements `filesMoved`. `TabHost.remapPaths` moves the tabs, unsaved bytes and remembered places together.
-- Save a document with `document.save()`. It passes itself to `saveText`, which writes the file or finds that somebody else has changed it, and then changes its own state with the result. `saveText` and `saveBytes` don't look for open documents. Wait for `saveText(...).published` to finish a save. Only file sync uses `onDisk` to record the new baseline before a watcher reports it.
+- A rename changes the path of an open file in one place, `openFiles.ts`. An editor resource gets the file with `resources.file(path)`, keeps that object and reads `file.path` each time, also after an `await`. `resources.acquireAt` finds the resource that is open for a path. A resource that needs to subscribe again implements `filesMoved(move)`. For paths outside the open files, use `documents.subscribeMoves(listener)` and release the subscription on cleanup. Each listener gets one `WorkspaceMove` after the files and tabs move. Use `move.destination(path) ?? path` for a remembered path. It covers the file or folder, curves and layers together.
+- Save a document with `document.save()`. It gives `saveText` the path, a live snapshot reader and a check for this write. The writer checks the file under the path reservation. The document applies the result. `saveText` and `saveBytes` don't look for open documents. Wait for `saveText(...).published` to finish a save. Only file sync uses `onDisk` to record the new baseline before a watcher reports it.
 - `fileSync.ts` decides for texts and binary files what a save, a reload, a conflict, a restored draft or a new version on disk means. `documentResource.ts` and `binaryResource.ts` only supply how to read, compare and replace their contents. Of a document, `documentText.ts` has the text, `documentEdits.ts` the queue of edits with undo and redo, and `typingPause.ts` what waits until typing pauses. `subscribeBytes` reports changes on disk, and leaves out what editors publish.
 - `app/project/activeProject.ts` owns the controller of the window, including files opened without a project. Use `project()` for rendering, `projectNow()` for commands and `lifetime.capture()` for work that can outlive a project. `subscribeProjectChange` reports a change of project immediately. Renaming and configuring a project keep its controller. `configurationNow()` gives drafts the profile and targets accepted by the host. `useProjectWorkspace` prepares candidates and `useProjectCatalog` lists projects and linked folders.
 - `app/files/` has one module for each step of an edit in a project: `useProjectOverlays` tells builds, diagnostics and previews about unsaved edits, and `useProjectSaves` writes files. `useProjectDocumentServices` connects them.
 - `app/session/project.ts` creates the save, format, revert and close commands in `app/files/editorFiles.ts`. They work before the editor mounts. A studio calls `pane.connect` to register its handle with `TabHost`. The handle stays connected while the studio is hidden. Report input awaiting transfer to the file with `hasPendingEdits` and transfer it in `flush`. A recovery checkpoint flushes only those panes and reads live snapshots so typing can continue.
-- Use the commands of `useProjectWorkspace` to open, create or import a project. They ask about unsaved work before opening a picker or reading an archive. Each `activeProject.change` request owns its candidate and its decision. Cancelling a picker leaves an earlier request in charge. Choosing a project releases the earlier decision, even if its candidate is still loading. Pass `catalogId` when opening a listed project. `activeProject.remove` cancels pending opens for that ID and blocks new ones until removal finishes. Once a candidate is ready, the decision checks newer edits, stores recovery and finishes pending work. If that work fails, the old project stays open. A failed recovery copy is only reported, because nothing is unsaved by then. The last check and retirement run together. Cleanup waits for writes, releases the old session and reports failures. Activation starts recovery through `subscribeProjectChange`. Startup waits for the saved layout while draft replay continues. Window disposal and confirmed native shutdown skip the questions. Removing the editor view leaves open files and their drafts intact.
+- Use the commands of `useProjectWorkspace` to open, create or import a project. They ask about unsaved work before opening a picker or reading an archive. Each `activeProject.change` request owns its candidate. The guard in `closing.ts` keeps the answers until the request finishes or is cancelled. Cancelling a picker leaves an earlier request in charge. Choosing a project releases the earlier decision, even if its candidate is still loading. Pass `catalogId` when opening a listed project. `activeProject.remove` cancels pending opens for that ID and blocks new ones until removal finishes. If removal fails after closing the project, it tries to reopen it unless the selection changed. Once a candidate is ready, the decision checks newer edits, stores recovery and finishes pending work. If that work fails, the old project stays open. A failed recovery copy is only reported, because nothing is unsaved by then. The last check and retirement run together. Cleanup waits for writes, closes the editors through `TabHost.clear` and releases the old session. A direct switch creates only the destination controller. If a loose file arrives while the previous session is closing, `controllerForIntake()` gives it a workspace until the new project opens. Activation starts recovery through `subscribeProjectChange`. Startup waits for the saved layout while draft replay continues. Window disposal and confirmed native shutdown skip the questions. Removing the editor view leaves open files and their drafts intact.
 - `documents.unsavedWork` knows which files would be lost if tabs, files, folders or the whole project closed. `app/files/closing.ts` asks the user about them, with one dialog for everything that closes, deletes, reverts or replaces files. Use `withFileGuard` for selected files and `withDirtyGuard` for a command that can replace edits across the workspace. Project changes already own their decision. For native quit or restart, pass the action to `confirmLeave`. Return true only if the host accepted it. A failure or cancellation resumes recovery. If a pane has input that no file takes, such as a draft, its `hasPendingEdits` has to return true, so that the dialog appears for it, too. `inputNow` returns that input, so that the dialog appears again if it changes after the user discarded it.
-- `useIdeFileOpeners` decides which editor opens a file. What it uses is in `app/files/`: which open counts and may take the focus (`openRequests.ts`), the type of the file, the group and tab that show it, and going to a place in it.
+- `useFileOpeners` decides which editor opens a file. What it uses is in `app/files/`: which open counts and may take the focus (`openRequests.ts`), the type of the file, the group and tab that show it, and going to a place in it.
 - New editors call `sourceResource(path)` in their session factory. Pass `{ readsJson: true }` only if the editor uses `parsed`, since the JSON is parsed only while such an editor is open.
 - `EditorServices` is all that editors get of the open project: its files, the contexts of the studios, formatting, and parsers. `app/session/editor.ts` creates it together with each `documents.controller`, also for the time without a project, and its calls fail once that controller ends. Read it from `resources.services` in the session factory and not later, because the next project gets new ones. `app/files/fileServices.ts` decides for each path whether it belongs to the project or to a file that was opened by itself. Creating and deleting files fails for the latter.
 - A feature extends `EditorContexts` in its contracts. Build the context in the feature from `PreviewInputs` and add it to `featureContexts`. The shared inputs work for files opened by themselves. The project inputs are null without a project. Use `readText` and `readBytes` for layered reads, `readProjectText` and `readProjectBytes` for the project's own files including edits, and `readExternalText` and `readExternalBytes` for disk contents. Tests use `editorServices` for a few functions, or `provideProjectEditors` for all of them, connected as in the app.
@@ -52,7 +52,7 @@ Rules with a name in parentheses are enforced by a lint rule.
 - If an object reads better than functions, such as for a row, use getters: `get title() { return thread().title }`. Don't spread or destructure it in setup code, because the copy doesn't update (`salp/no-state-copy`).
 - Models expose the service they show, such as `ui.agent.stop(id)`. Don't wrap its methods or add command types to dispatch. Editor groups are called directly with typed actions (`salp/direct-editor-commands`).
 - Write project files with the commands below, which also notify all listeners once:
-  - `useIdeFileMutations` for explorer actions including moves (`app/files/useIdeFileMutations.ts`), `writeEntries` for direct creates, imports, copies and deletions, `editProjectJson` for settings (`app/files/projectFiles.ts`)
+  - `useFileMutations` for explorer actions including moves (`app/files/useFileMutations.ts`), `writeEntries` for direct creates, imports, copies and deletions, `editProjectJson` for settings (`app/files/projectFiles.ts`)
   - `createFilePlan` for several related files, with a rollback if a write fails, `prepareDraft` for edits that the user reviews first, `writeStudioFile` and `writeWorld` (`app/files/filePlan.ts`)
 - A save waits for the edits already accepted by the resource. Later edits can proceed during disk I/O. The controller reserves paths for file operations. A move holds binary and other non-document saves before document saves because a studio save can still need to save a related document. Publish the committed paths and live text while saves wait. Apply reference edits after the reservation ends because they can save files.
 - Use `projectChanges(session)` for disk changes and editor revisions. It keeps the newest waiting edit per file, reads live text when publishing saves and moves, and sends outstanding writes before a tracked build. The build waits for admitted changes. Overlay notifications to the language server run separately. Flushing overlays also waits for those notifications.
@@ -92,11 +92,18 @@ Rules with a name in parentheses are enforced by a lint rule.
 
 Register each tab kind in `app/features/editors.ts`. Its order there determines the order of Open With. Both workbench loaders pass the list to the window at startup. Its catalog at `documents.editors` has the tab descriptions in `editors.tabs` before any studio loads. Use those for labels, file ownership and recovery. Calls to `ensure(kind)` share a pending import and retry after failure. Declare the tab in `ContributedEditorTabs` in the same file as the definition or in the feature's contracts. A tab is plain data because recovery stores it.
 
-For one JSON file, write `ui/definition.ts` and a component. Here is a minimal definition using `defineDocumentEditor` from `~/workbench/studio/ui/documentEditor`, `fileCategory` from `~/files/editorDefaults` and the tab helpers from `~/workbench/tabs/ideTabs`.
+### One JSON document
+
+Use `sourceTab` for the usual visual tab. It supplies the ID, path, title and preview flag and marks the tab as a view of its document. In `ui/definition.ts` write
 
 ```ts
-type NoteTab = IdeTabBase & { kind: 'note'; path: string; sourceDocument: true }
-declare module '~/workbench/tabs/ideTabs' {
+import { fileCategory } from '~/files/editorDefaults'
+import { sourceTab } from '~/workbench/editor/tabDefinition'
+import { defineDocumentEditor } from '~/workbench/studio/ui/documentEditor'
+
+const createNoteTab = sourceTab('note', 'Note')
+type NoteTab = ReturnType<typeof createNoteTab>
+declare module '~/workbench/tabs/editorTabs' {
   interface ContributedEditorTabs { note: NoteTab }
 }
 
@@ -110,7 +117,7 @@ export const noteEditor = defineDocumentEditor<NoteTab, { readonly: boolean }>({
     matches: target => target.path.endsWith('.note.json'),
     sample: { path: 'example.note.json' }
   }),
-  createTab: input => ({ ...createFileTab(input), kind: 'note' }),
+  createTab: createNoteTab,
   load: async () => ({
     component: (await import('./NoteEditor')).NoteEditor,
     props: ({ readonly }) => ({ readonly })
@@ -118,13 +125,55 @@ export const noteEditor = defineDocumentEditor<NoteTab, { readonly: boolean }>({
 })
 ```
 
-The component takes `{ model: DocumentStudioModel<{ readonly: boolean }> }`. Read `model.props().readonly` in JSX and get the shared document with `model.commands.document()!`. Use its `edit` method and respect read-only access. The helper supplies the session, opener, pane and recovery. Dialogue Studio also supplies commands, initial view state and a preview context. Its `quiet` list lets the toolbar change without updating the whole studio.
+Add `note: noteEditor` to `byKind` in `app/features/editors.ts`. The component takes `{ model: DocumentStudioModel<{ readonly: boolean }> }`. Read `model.props().readonly` in JSX and get the shared document with `model.commands.document()!`. Use its `edit` method and respect read-only access. The helper supplies the session, opener, pane and recovery. Dialogue Studio also supplies commands, initial view state and a preview context. Its `quiet` list lets the toolbar change without updating the whole studio.
 
 Each category provides its settings label, icon, sample, and the rule for recognizing the file. By default the category ID is the Bedrock file type. Lower `order` values match first, with general JSON last. `balanced` and `artist` select opener IDs for Hybrid and Visual. The catalog checks opener support for the sample in settings and the actual target when opening.
 
-For other editors, use `defineEditor` and describe the tab in `tabDefinition.ts` terms. Give it `parts` for a small editor with a lazy component, or `load` to import the whole editor on first use. A `SessionDefinition` creates the resources and commands. Use `documentParts(session, { component, props })` for a props mapping. Use `editorParts({ session, createPane, component })` for a custom pane, as in Flow. Its `isReady` can delay `open` while the file loads.
+### A studio
 
-- `EditorGroupStore.openTab` in `app/workbench/tabs/ideGroups.ts` places tabs and replaces previews. The editor's `tab.reuse` can match the full view in the pane or the workspace, and `tab.refresh` updates a match in place. `tabGroups.ts` keeps each group's members and recent selection. The strip reads them from the same publication as the panes and tabs.
+Keep the tab description, openers and loading policy in `ui/definition.ts`. For example, a studio using the same Note tab could replace the definition above with
+
+```ts
+export const noteEditor = defineEditor({
+  kind: 'note',
+  paneLifetime: 'keep',
+  tab: { icon: 'i-lucide-pencil', editable: true, restore: createNoteTab },
+  load: async () => (await import('./parts')).noteParts
+})
+```
+
+Use `paths` for additional file fields and `view` for other fields that distinguish two tabs of the same file. Validate stored values in `restore`, since recovery reads them from disk.
+
+In `ui/parts.ts`, import the component and describe what it needs. Import `defineEditor` and `editorParts` from `~/workbench/editor/defineEditor`, `SessionDefinition` from `~/workbench/editor/editorDefinitions` and `emptyActionAdapter` from `~/workbench/editor/editorActionAdapters`. Export the tab type from the definition and use a type-only import here.
+
+```ts
+const session = {
+  kind: 'note',
+  createViewState: () => ({ page: 1 }),
+  createSession: ({ resources, tab }) => ({
+    resources: [resources.acquireDocument(tab.path)],
+    context: { listFiles: resources.services.listFiles }
+  }),
+  actionAdapter: emptyActionAdapter
+} satisfies SessionDefinition<NoteTab>
+
+export const noteParts = editorParts({
+  session,
+  component: NoteStudio,
+  createPane: pane => ({
+    open: () => ({
+      document: pane.session.resources[0]!,
+      listFiles: pane.session.context.listFiles,
+      page: () => pane.context().viewState.page,
+      next: () => pane.updateViewState(view => { view.page++ })
+    })
+  })
+})
+```
+
+Use `satisfies` so TypeScript keeps the types of the resources, context and initial state. The component takes the model returned by `open`. A separate pane function can declare its parameter as `PaneFor<typeof session>`. See Flow for waiting on a document with `isReady` and Texture for commands that update the toolbar through `state-change`. Use `documentParts` when the shared document pane only needs a props mapping. Small editors can supply `parts` at startup and load just their component with `lazy`.
+
+- `EditorGroupStore.openTab` in `app/workbench/tabs/editorGroups.ts` places tabs and replaces previews. The editor's `tab.reuse` can match the full view in the pane or the workspace, and `tab.refresh` updates a match in place. `tabGroups.ts` keeps each group's members and recent selection. The strip reads them from the same publication as the panes and tabs.
 - Ask about a tab through `app/workbench/tabs/tabs.ts`, such as `isEditableTab(tab)`. Don't check its `kind` in the workbench.
 - `app/workbench/editor/group.ts` is the editor group. It gets the session and releases it, and `pane.ts` opens the editor for it. A shared pane lasts as long as its session is shown, and the old pane closes before the new one opens, so that the new one reads what the old one saved.
 - Create memos in the pane function and not in `open`, which runs in an effect. Hidden studios can't create memos there. Clean up what `open` creates with `onCleanup`.
@@ -141,7 +190,8 @@ Choose `paneLifetime` in the definition independently of how the editor loads. U
 - Wrap listeners for changed assets in `viewAssetListener`. It reports the last change of each file when the studio returns. Pause a `TapeReader` while the studio is hidden.
 - Animations, timers and listeners on the window check `ViewShown`. Popups close with their view. Use `closesWithView` for dialogs, and cancel requests that would open something in `onViewHidden`.
 - A text field saves its text when it loses the focus, which also happens when the studio is hidden.
-- The optional `heldBytes` estimate defaults to zero. It reports about how many bytes the studio holds besides its elements, its canvases and its document. When all hidden studios of the window hold more than the limit in `keptStudios.ts`, those shown longest ago close, and are built again from their saved state when they return. If `hasPendingEdits` is true, the studio first runs `flush`, and stays if that fails.
+- A pane can implement `park()`. Release drawing targets that the next frame can recreate, keep the last displayed image and return the bytes still held by the renderer. Count private buffers and offscreen images here. The workbench budgets DOM elements and displayed canvases separately. Leave out the document, which lives as long as its tab.
+- The window keeps up to eight hidden studios within 256 MiB. The most recently shown studios stay. A single hidden studio may exceed the budget. Pending input goes to the document before eviction. A failed transfer gets one retry while hidden. The pane stays mounted while it still has input.
 
 ## Components
 
@@ -154,8 +204,8 @@ Choose `paneLifetime` in the definition independently of how the editor loads. U
 - Components that appear many times render one element. List their attributes and forward the rest with `applyRest` instead of `omit` and `{...rest}` (`salp/no-row-spread`). For a hint, use `hintRef(props)` as the `ref` instead of a `Tooltip`.
 - Menus create their items when they open. Pass `groups` as an expression, not as the value of a memo that runs while the menu is closed.
 - Define getters in the object literal under a fixed name. Chrome leaks the first getter that is added to an object with other properties through `get [name]()` or `Object.defineProperty`.
-- Add a stored setting to `IDE_PREFERENCES` in `app/settings/preferenceDefinitions.ts`. Define sections and groups in `app/settings/sections.ts`. Its kind determines its value type. Use `as const` on a fixed list of options to restrict the value to those choices. Set `desktopOnly` to hide the field in the browser.
-- Shell buttons call `runAction` for commands without arguments. Shortcut storage and matching live in `app/shell/actions/keybinds.ts`. The commands of the app are in `app/shell/actions/`, one module per topic. Add a command to its topic and supply any new dependencies in the matching section of `app/session/actions.ts`. `useIdeAppActions` joins them and recreates the list when a value that a topic reads directly changes. Read frequently changing state inside the functions of an action, such as `disabled` or `pressed`.
+- Add a stored setting to `APP_PREFERENCES` in `app/settings/preferenceDefinitions.ts`. Define sections and groups in `app/settings/sections.ts`. Its kind determines its value type. Use `as const` on a fixed list of options to restrict the value to those choices. Set `desktopOnly` to hide the field in the browser.
+- Shell buttons call `runAction` for commands without arguments. Shortcut storage and matching live in `app/shell/actions/keybinds.ts`. The commands of the app are in `app/shell/actions/`, one module per topic. Add a command to its topic and supply any new dependencies in the matching section of `app/session/actions.ts`. `useAppActions` joins them and recreates the list when a value that a topic reads directly changes. Read frequently changing state inside the functions of an action, such as `disabled` or `pressed`.
 - Pass menu icons by name (`iconName`). Icons created in an event handler don't work.
 - When you add a ref to a trigger button, keep the existing one: `[ownRef, attributes.ref]`. The menu is positioned with it.
 - Wrap related menu buttons in a `MenuGroup` to switch between open menus on hover.

@@ -102,30 +102,7 @@ fn source_section(path: &str) -> Option<String> {
 /// How a compile stores each section and the index: as a zstd frame.
 pub type Frame = fn(&[u8]) -> Vec<u8>;
 
-/// The largest block of a zstd frame, and the window that such blocks need.
-const RAW_BLOCK: usize = 128 * 1024;
-
-/// A zstd frame of raw blocks. Packing takes most of a compile, which the
-/// bundle of `salp data dev` can do without. See RFC 8878 §3.1.1.
-pub fn unpacked(payload: &[u8]) -> Vec<u8> {
-    let mut frame = Vec::with_capacity(payload.len() + payload.len() / RAW_BLOCK * 3 + 16);
-    frame.extend(0xfd2f_b528_u32.to_le_bytes());
-    // A content size of 8 bytes; a window of 2^(10 + 7) bytes.
-    frame.extend([0b1100_0000, 7 << 3]);
-    frame.extend((payload.len() as u64).to_le_bytes());
-    let mut rest = payload;
-    loop {
-        let (block, after) = rest.split_at(rest.len().min(RAW_BLOCK));
-        // Bit 0 marks the last block; type 0 in the next two is a raw one.
-        let header = (block.len() as u32) << 3 | u32::from(after.is_empty());
-        frame.extend(&header.to_le_bytes()[..3]);
-        frame.extend(block);
-        rest = after;
-        if rest.is_empty() {
-            return frame;
-        }
-    }
-}
+pub use salp_bedrock_data::unpacked;
 
 fn invalid(message: impl std::fmt::Display) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.to_string())
@@ -228,7 +205,8 @@ mod tests {
 
     #[test]
     fn any_zstd_decoder_reads_an_unpacked_frame() {
-        for length in [0, 1, RAW_BLOCK, RAW_BLOCK + 1, 3 * RAW_BLOCK] {
+        const BLOCK: usize = 128 * 1024;
+        for length in [0, 1, BLOCK - 1, BLOCK, BLOCK + 1, 3 * BLOCK] {
             let payload: Vec<u8> = (0..length).map(|index| (index % 251) as u8).collect();
             let decoded = zstd::decode_all(unpacked(&payload).as_slice()).unwrap();
             assert!(decoded == payload, "{length} bytes");

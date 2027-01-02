@@ -1,3 +1,4 @@
+import { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { editorServices } from '../../../test/editorServices'
 import { layerFilePathFor } from '~/workbench/editor/studioFiles'
 import { savesBytes, savesText } from '../../../test/savedFiles'
@@ -110,17 +111,19 @@ it('resizes duplicate references once without duplicate reservations or historie
   expect(f.resource.imageDataForLayer('normal')?.width).toBe(1)
 })
 
-it('preflights every pixel peer before direct grouped undo and follows later direct edits first', async () => {
+it('undoes a resize of all layers in one texture while another has a newer edit', async () => {
   const f = await fixture()
   const color = acquireTextureResource(f.color, f.store)
   const normal = acquireTextureResource(f.normal, f.store)
   await f.resource.resizeAllLayers(2, 1)
   await normal.resource.commit(state(8))
-  expect(await color.resource.undo()).toBe(false)
-  expect(color.resource.value.value?.imageData.width).toBe(2)
-  expect(await f.resource.undo()).toBe(true)
+  const widths = () => [color, normal].map(({ resource }) => resource.value.value?.imageData.width)
   expect(await color.resource.undo()).toBe(true)
-  expect(normal.resource.value.value?.imageData.width).toBe(1)
+  expect(normal.resource.value.value?.imageData.data[0]).toBe(8)
+  expect(await normal.resource.undo()).toBe(true)
+  expect(widths()).toEqual([1, 2])
+  expect(await normal.resource.undo()).toBe(true)
+  expect(widths()).toEqual([1, 1])
   color.release()
   normal.release()
 })
@@ -163,7 +166,7 @@ it('preserves dirty canonical textures and their save path across rename and reo
     f.disk.delete(path)
     f.disk.set(path.replace('RP/textures/', 'RP/moved/'), bytes)
   }
-  f.store.moveFiles('RP/textures', 'RP/moved')
+  f.store.moveFiles(new WorkspaceMove('RP/textures', 'RP/moved'))
   const reopened = acquireTextureResource(renamed, f.store)
   expect(reopened.resource).toBe(direct.resource)
   expect(f.resource.value.value?.imageData.data[0]).toBe(8)
@@ -243,7 +246,7 @@ it('moves the rejected layers of a renamed texture to the trash', async () => {
   const texture = acquireTextureResource('RP/textures/a.tga', store).resource
   texture.setRejectedLayers({ reason: 'invalid', source: 'layers' })
   await whenSettled()
-  store.moveFiles('RP/textures', 'RP/moved')
+  store.moveFiles(new WorkspaceMove('RP/textures', 'RP/moved'))
   await texture.trashRejectedLayers(texture.rejectedLayers()!)
   expect(deleteFile).toHaveBeenCalledExactlyOnceWith(layerFilePathFor('RP/moved/a.tga'))
   await whenSettled()

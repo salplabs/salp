@@ -3,7 +3,8 @@ import { ERASE_COLOR, type ToolPreview } from '../tools/toolTypes'
 import type { BlockIconCache } from './blockIcons'
 import type { Overlays } from './overlays'
 import { placementBounds, type StudioPlacement } from './studioState'
-import { isAirBlock, hasVoxelContent, type Cell, type StudioBlock } from './studioTypes'
+import { placementBlock } from './selectionOps'
+import type { Cell, StudioBlock } from './studioTypes'
 export function createVoxelGhost(options: {
   placement(): StudioPlacement | null
   includeAir(): boolean
@@ -35,7 +36,8 @@ export function createVoxelGhost(options: {
       const colors: number[] = []
       let outside = 0
       for (const entry of current.clipboard.blocks) {
-        if (isAirBlock(entry.block) && !includeAir && !hasVoxelContent(entry.voxelData)) continue
+        const block = placementBlock(entry, includeAir)
+        if (block === undefined) continue
         const cell = {
           x: current.anchor.x + entry.dx,
           y: current.anchor.y + entry.dy,
@@ -45,9 +47,7 @@ export function createVoxelGhost(options: {
         const editableCell = options.canEdit(cell)
         if (!editableCell) outside++
         cells.push(cell)
-        colors.push(
-          !editableCell ? ERASE_COLOR : isAirBlock(entry.block) ? 0x93c5fd : ghostColor(entry.block)
-        )
+        colors.push(!editableCell ? ERASE_COLOR : block ? ghostColor(block) : 0x93c5fd)
       }
       writeHint(
         outside

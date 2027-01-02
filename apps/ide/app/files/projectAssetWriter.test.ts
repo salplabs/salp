@@ -39,7 +39,7 @@ describe('writeProjectAsset', () => {
     const notifyWorkspaceFileChange = vi.fn(async () => undefined)
     const emitAssetChange = vi.fn()
     const scheduleWatchBuild = vi.fn()
-    const markProjectIndexDirty = vi.fn()
+    const fileListChanged = vi.fn()
 
     await writeProjectAsset({
       ...project,
@@ -49,7 +49,7 @@ describe('writeProjectAsset', () => {
       notifyWorkspaceFileChange,
       emitAssetChange,
       scheduleWatchBuild,
-      markProjectIndexDirty
+      fileListChanged
     })
 
     expect(project.directories).toEqual(
@@ -69,20 +69,23 @@ describe('writeProjectAsset', () => {
       { emitAssetChange: false }
     )
     expect(scheduleWatchBuild).toHaveBeenCalledOnce()
-    expect(markProjectIndexDirty).toHaveBeenCalledOnce()
+    expect(fileListChanged).toHaveBeenCalledOnce()
   })
 
   it('does not index an image again when only its pixels change', async () => {
     const project = fakeProject()
+    const fileListChanged = vi.fn()
     project.files.set('RP/textures/halo.png', new Uint8Array([1]))
     const notifyWorkspaceFileChange = vi.fn(async () => undefined)
     await writeProjectAsset({
       ...project,
+      fileListChanged,
       path: 'RP/textures/halo.png',
       content: new Uint8Array([2]),
       kind: 'texture',
       notifyWorkspaceFileChange
     })
+    expect(fileListChanged).not.toHaveBeenCalled()
     expect(notifyWorkspaceFileChange).not.toHaveBeenCalled()
   })
 
@@ -168,7 +171,7 @@ it('captures bytes before asynchronous work and suppresses stale publication', a
 it('does not schedule watch or index work after a notification outlives its project', async () => {
   const project = fakeProject()
   const scheduleWatchBuild = vi.fn()
-  const markProjectIndexDirty = vi.fn()
+  const fileListChanged = vi.fn()
   let current = true
   let complete!: () => void
   const pending = writeProjectAsset({
@@ -182,14 +185,14 @@ it('does not schedule watch or index work after a notification outlives its proj
         complete = resolve
       }),
     scheduleWatchBuild,
-    markProjectIndexDirty
+    fileListChanged
   })
   await vi.waitFor(() => expect(complete).toBeTypeOf('function'))
   current = false
   complete()
   await pending
   expect(scheduleWatchBuild).not.toHaveBeenCalled()
-  expect(markProjectIndexDirty).not.toHaveBeenCalled()
+  expect(fileListChanged).not.toHaveBeenCalled()
 })
 
 it('waits for the previous session change before publishing a studio write', async () => {

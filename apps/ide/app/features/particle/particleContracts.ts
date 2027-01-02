@@ -1,12 +1,12 @@
 import type { ParticlePreviewContext } from '~/workbench/preview/previewContext'
-import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/tabs/ideTabs'
+import { createTabId, titleFromPath, type EditorTabBase } from '~/workbench/tabs/editorTabs'
 
-export interface IdeParticlePreviewTab extends IdeTabBase {
+export interface ParticlePreviewTab extends EditorTabBase {
   kind: 'particle-preview'
   path: string
 }
 
-export interface IdeParticleEditTab extends IdeTabBase {
+export interface ParticleEditTab extends EditorTabBase {
   kind: 'particle-edit'
   path: string
   /** The entity another studio opened this effect from; a new object each time. */
@@ -24,7 +24,7 @@ type ParticleTabInput = {
   testEntity?: ParticleOnEntity | null
 }
 
-export function createParticlePreviewTab(input: ParticleTabInput): IdeParticlePreviewTab {
+export function createParticlePreviewTab(input: ParticleTabInput): ParticlePreviewTab {
   return {
     id: input.id ?? createTabId(),
     kind: 'particle-preview',
@@ -34,7 +34,7 @@ export function createParticlePreviewTab(input: ParticleTabInput): IdeParticlePr
   }
 }
 
-export function createParticleEditTab(input: ParticleTabInput): IdeParticleEditTab {
+export function createParticleEditTab(input: ParticleTabInput): ParticleEditTab {
   return {
     id: input.id ?? createTabId(),
     kind: 'particle-edit',
@@ -51,10 +51,10 @@ declare module '@salplabs/ide-core' {
   }
 }
 
-declare module '~/workbench/tabs/ideTabs' {
+declare module '~/workbench/tabs/editorTabs' {
   interface ContributedEditorTabs {
-    'particle-preview': IdeParticlePreviewTab
-    'particle-edit': IdeParticleEditTab
+    'particle-preview': ParticlePreviewTab
+    'particle-edit': ParticleEditTab
   }
 }
 

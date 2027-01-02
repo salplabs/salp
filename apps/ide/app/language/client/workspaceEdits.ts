@@ -8,8 +8,8 @@ import {
   type Snapshot
 } from '@salplabs/pegea-lsp'
 import type * as lsp from 'vscode-languageserver-protocol'
-import { documentPathSuffix } from '~/workbench/editor/documentIdentity'
-import type { IdeLanguageClient } from './ideLanguageClient'
+import { WorkspaceMove } from '@salplabs/ide-core/workspace'
+import type { AppLanguageClient } from './appLanguageClient'
 
 /** What the IDE does with the files of the project. Paths are relative to the project. */
 export interface WorkspaceFiles {
@@ -25,7 +25,7 @@ export interface WorkspaceFiles {
    * was made for. Returns null if that is not possible.
    */
   openDocument(path: string, text: string): Promise<EditorDocument | null>
-  applyTextEdits?(edits: WorkspaceTextEdits): Promise<boolean>
+  applyTextEdits?(edits: WorkspaceTextEdits, rename?: WorkspaceMove): Promise<boolean>
   renameFile?(from: string, to: string, content?: string): Promise<boolean>
   /** An existing file that the edit wants to keep is `ignored`. */
   createFile?(path: string, options?: lsp.CreateFileOptions): Promise<boolean | 'ignored'>
@@ -34,7 +34,6 @@ export interface WorkspaceFiles {
 
 type FileStep = lsp.CreateFile | lsp.RenameFile | lsp.DeleteFile
 type Step = lsp.TextDocumentEdit | FileStep
-type Move = { from: string; to: string }
 type EditRequest = 'textDocument/rename' | 'workspace/willRenameFiles' | 'codeAction/resolve'
 
 /** The texts that the server knew when it was asked for an edit. */
@@ -68,7 +67,7 @@ const MOST_LOADS = 8
 /** Applies edits of the server that may concern any file of the project. */
 export class WorkspaceEdits {
   constructor(
-    private readonly client: IdeLanguageClient,
+    private readonly client: AppLanguageClient,
     private readonly files: WorkspaceFiles
   ) {}
 
@@ -112,7 +111,7 @@ export class WorkspaceEdits {
     if (!result || isEmpty(result)) return async () => true
     const from = this.files.toProjectPath(oldUri)
     const to = this.files.toProjectPath(newUri)
-    const apply = from && to && (await this.prepareAll(result, texts, { from, to }))
+    const apply = from && to && (await this.prepareAll(result, texts, new WorkspaceMove(from, to)))
     if (!apply) throw new Error('A file that names it could not be edited.')
     return apply
   }
@@ -130,14 +129,29 @@ export class WorkspaceEdits {
   private async prepareAll(
     edit: lsp.WorkspaceEdit,
     texts: Texts,
-    move?: Move
+    move?: WorkspaceMove
   ): Promise<(() => Promise<boolean>) | null> {
     const steps = stepsOf(edit)
     const { known, later } = splitSteps(steps, texts)
     const prepared = await this.prepare(known, texts)
     if (!prepared) return null
-    if (this.files.applyTextEdits && known.length > 1 && steps.every(step => !('kind' in step)))
-      return () => this.applyTextPlan(prepared, move)
+    if (this.files.applyTextEdits && known.length) {
+      const fileSteps = steps.filter(step => 'kind' in step)
+      if (!fileSteps.length && known.length > 1) return () => this.applyTextPlan(prepared, move)
+      const [rename] = fileSteps
+      // Edits that depend on newly created names still have to run in server order.
+      if (
+        !move &&
+        fileSteps.length === 1 &&
+        rename?.kind === 'rename' &&
+        steps.every(step => 'kind' in step || !step.edits.length || prepared.has(step))
+      ) {
+        const from = this.files.toProjectPath(rename.oldUri)
+        const to = this.files.toProjectPath(rename.newUri)
+        if (!from || !to) return null
+        return () => this.applyTextPlan(prepared, undefined, new WorkspaceMove(from, to))
+      }
+    }
 
     return async () => {
       let isApplied = false
@@ -190,13 +204,14 @@ export class WorkspaceEdits {
     return prepared
   }
 
-  private currentPath(step: lsp.TextDocumentEdit, { document, version }: Prepared, move?: Move) {
+  private currentPath(
+    step: lsp.TextDocumentEdit,
+    { document, version }: Prepared,
+    move?: WorkspaceMove
+  ) {
     let path = this.files.toProjectPath(step.textDocument.uri)
     if (!path || document.version !== version || !document.canEdit()) return null
-    if (move) {
-      const suffix = documentPathSuffix(path, move.from)
-      if (suffix !== null) path = move.to + suffix
-    }
+    path = move?.destination(path) ?? path
     return this.files.documentOf(path) === document ? path : null
   }
 
@@ -233,14 +248,18 @@ export class WorkspaceEdits {
   }
 
   /** A symbol rename has one undo step even when it touches several files. */
-  private async applyTextPlan(prepared: Map<lsp.TextDocumentEdit, Prepared>, move?: Move) {
+  private async applyTextPlan(
+    prepared: Map<lsp.TextDocumentEdit, Prepared>,
+    move?: WorkspaceMove,
+    rename?: WorkspaceMove
+  ) {
     const byPath = new Map<string, Prepared>()
     for (const [step, ready] of prepared) {
       const path = this.currentPath(step, ready, move)
       if (!path || byPath.has(path)) return false
       byPath.set(path, ready)
     }
-    return this.files.applyTextEdits!(byPath)
+    return this.files.applyTextEdits!(byPath, rename)
   }
 
   private async applyFileStep(step: FileStep): Promise<boolean> {

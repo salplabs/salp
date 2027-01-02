@@ -1,5 +1,6 @@
 import { readStructuredToolOutput, readableToolText, readToolImages } from './toolResults'
 
+import { PROVIDER_LABELS } from './protocol'
 import { availableTools } from './capabilities'
 import { AppServerRpc, object, string, type Json } from './rpc'
 import { providerEnvironment, spawnProvider } from './process'
@@ -93,7 +94,7 @@ export async function codexStatus(binary: string): Promise<AgentProviderStatus> 
       : {}
     return {
       id: 'codex',
-      label: 'Codex',
+      label: PROVIDER_LABELS.codex,
       available: authenticated,
       authenticated,
       detail: authenticated
@@ -729,7 +730,7 @@ export function createAppServerRunner(runtime: CodexRuntime) {
           type: 'status',
           text: 'Codex runs with "Ask first" this turn: its hooks are off or it is too old, so Salp could not keep its own edits out of your project.'
         })
-      const effort = request.effort === 'minimal' ? 'low' : request.effort
+      const { effort } = request
       const started = await rpc.request('turn/start', {
         threadId,
         cwd,

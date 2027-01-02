@@ -2,7 +2,7 @@ import { FormDocument } from '@salplabs/editor-json-form'
 import type { JsonEditorModel, LanguageServerConnection } from '@salplabs/ide-runtime/browser'
 import { EditorDocument, Text } from '@salplabs/pegea/document'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { IdeLanguageClient } from '~/language/client/ideLanguageClient'
+import type { AppLanguageClient } from '~/language/client/appLanguageClient'
 import { FormSchemas } from './formSchemas'
 
 const request = vi.hoisted(() => ({ models: vi.fn(), isBudget: vi.fn(() => false) }))
@@ -233,7 +233,7 @@ describe('FormSchemas', () => {
       languageIdForPath: () => 'json',
       diagnostics: { subscribe: () => () => {} },
       problemsOf: () => problems
-    } as unknown as IdeLanguageClient
+    } as unknown as AppLanguageClient
     const connection = { ready: new Promise(() => {}) } as unknown as LanguageServerConnection
     schemas.connect({ connection, client, uri: 'file:///bee.json' })
     expect(form.tape.pointer(form.problemEntry(0))).toBe('/b/c')
@@ -250,7 +250,7 @@ describe('FormSchemas', () => {
       languageIdForPath: () => 'json',
       diagnostics: { subscribe: (listener: typeof publish) => ((publish = listener), () => {}) },
       problemsOf: () => problems
-    } as unknown as IdeLanguageClient
+    } as unknown as AppLanguageClient
     const connection = { ready: new Promise(() => {}) } as unknown as LanguageServerConnection
     schemas.connect({ connection, client, uri: 'file:///known.json' })
     const rows = () => [...form.rows.kind.subarray(0, form.rows.count)]
@@ -278,7 +278,7 @@ describe('FormSchemas', () => {
           subscribe: (listener: typeof publish) => ((publish = listener), () => {})
         },
         problemsOf: () => file.all ?? []
-      } as unknown as IdeLanguageClient
+      } as unknown as AppLanguageClient
       const connection = { ready: new Promise(() => {}) } as unknown as LanguageServerConnection
       schemas.connect({ connection, client, uri })
       return (problems: object[]) => {
@@ -313,7 +313,7 @@ describe('FormSchemas', () => {
       languageIdForPath: () => 'json',
       diagnostics: { subscribe: () => () => {} },
       problemsOf: () => problems
-    } as unknown as IdeLanguageClient
+    } as unknown as AppLanguageClient
     const connection = { ready: new Promise(() => {}) } as unknown as LanguageServerConnection
     schemas.connect({ connection, client, uri: 'file:///other.json' })
     expect(form.pathOf(form.problemEntry(0))).toContain('Wrong')

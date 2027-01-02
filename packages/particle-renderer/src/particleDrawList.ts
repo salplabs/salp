@@ -11,6 +11,20 @@ const order = { opaque: 0, alpha: 0, blend: 1, add: 2 }
 export class ParticleDrawList {
   private readonly draws: Draw[] = []
   private readonly ordered: Draw[] = []
+  heldBytes(runtime: ParticleRuntime | undefined, textures: Set<Batch['texture']>) {
+    let bytes = 0
+    // Each arena's simulation columns share one backing allocation.
+    if (runtime)
+      for (const effect of runtime.effects) bytes += effect.arena.columns.age.buffer.byteLength
+    for (const { source, draw } of this.draws) {
+      bytes += source.heldBytes() + draw.heldBytes()
+      const image = source.texture
+      if (textures.has(image)) continue
+      textures.add(image)
+      bytes += image.width * image.height * 8
+    }
+    return bytes
+  }
   dispose() {
     for (const entry of this.draws) entry.draw.dispose()
     this.draws.length = this.ordered.length = 0

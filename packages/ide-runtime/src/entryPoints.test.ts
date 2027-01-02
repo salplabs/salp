@@ -107,6 +107,7 @@ describe('package entry points', () => {
   it('keeps browser operation implementations and language worker clients behind separate demand imports', () => {
     const browserGraph = collectStaticImports('src/browser.ts')
     expect(browserGraph).not.toContain('src/webAdapter.ts')
+    expect(browserGraph).not.toContain('src/localCi.ts')
     expect(browserGraph).not.toContain('src/languageOps.ts')
     const adapterGraph = collectStaticImports('src/webAdapter.ts')
     expect(adapterGraph).not.toContain('src/languageOps.ts')

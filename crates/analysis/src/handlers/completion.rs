@@ -1,8 +1,8 @@
 //! Completion and completion-resolution requests.
 
 use crate::analysis::Analysis;
-use crate::completion::{is_typing_property, CompletionItems, CompletionOrigin};
-use crate::features::{features, json_completion_list, CompletionRequest};
+use crate::completion::{is_typing_property, CompletionItems, CompletionOrigin, CompletionResult};
+use crate::features::{features, CompletionRequest};
 use crate::Language;
 
 use lsp_types::{CompletionContext, CompletionItem, MarkupContent, MarkupKind, Position};
@@ -18,28 +18,25 @@ impl Analysis {
         context: Option<&CompletionContext>,
         include_documentation: bool,
     ) -> Option<(CompletionItems, bool)> {
-        Some(self.completion_list(&CompletionRequest {
+        let result = self.completion_list(&CompletionRequest {
             uri,
             document: self.document(uri)?,
             position,
             context,
             include_documentation,
             only_label: None,
-        }))
+        });
+        Some((result.items, result.is_incomplete))
     }
 
-    fn completion_list(&self, request: &CompletionRequest<'_>) -> (CompletionItems, bool) {
+    fn completion_list(&self, request: &CompletionRequest<'_>) -> CompletionResult {
         let document = request.document;
         if let Some(items) =
             crate::ignore_completion::ignore_completion(self, document, request.position)
         {
-            return (CompletionItems::Items(items), false);
+            return CompletionResult::complete(items);
         }
-        if document.language == Language::Json {
-            return json_completion_list(self, request);
-        }
-        let (items, is_incomplete) = features(document.language).completion(self, request);
-        (CompletionItems::Items(items), is_incomplete)
+        features(document.language).completion(self, request)
     }
 
     /// [`Self::completion_list_at`] as protocol items.
@@ -164,7 +161,7 @@ impl Analysis {
             }
             return resolved;
         }
-        let (items, _) = self.completion_list(&CompletionRequest {
+        let result = self.completion_list(&CompletionRequest {
             uri: &origin.uri,
             document,
             position: origin.position,
@@ -172,7 +169,7 @@ impl Analysis {
             include_documentation: true,
             only_label: Some(&item.label),
         });
-        let items = items.into_vec();
+        let items = result.items.into_vec();
         let Some(mut resolved) = requested_item(&items, index, &item).cloned() else {
             return item;
         };

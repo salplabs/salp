@@ -1,6 +1,5 @@
 import { createEffect, untrack } from '@solidjs/signals'
 import type { ModelAnimationBindingOptions } from '../../modelAnimationBindingTypes'
-import type { AnimationClock } from './clock'
 import type { AnimationDiscovery } from './discovery'
 import type { OnionSkin } from './onionSkin'
 import type { AnimationRequests } from './requests'
@@ -14,36 +13,33 @@ export function createAnimatePanel(
     | 'props'
     | 'loading'
     | 'sidePanel'
-    | 'setSidePanel'
+    | 'openMotion'
     | 'writeTool'
     | 'selectedAnimation'
     | 'setActiveAnimationPath'
-    | 'persistModelEditLayout'
     | 'emitState'
   >,
   {
     viewer,
-    clock,
     onion,
     transport,
     requests,
     discovery
   }: {
     viewer: TimelineViewer
-    clock: AnimationClock
     onion: OnionSkin
     transport: AnimationTransport
     requests: AnimationRequests
     discovery: AnimationDiscovery
   }
 ) {
-  const { props, loading, sidePanel, setSidePanel, writeTool, selectedAnimation } = options
+  const { props, loading, sidePanel, writeTool, selectedAnimation } = options
   /** Whether the panel was opened as the tab asked for, which happens once. */
   let isInitialToolApplied = false
 
   function loadClips() {
     const id = selectedAnimation()
-    const play = id !== null && clock.playingAnimationIds().includes(id)
+    const play = id !== null && transport.isClipMarkedPlaying(id)
     void discovery.load({ force: true, play }).then(onion.refresh)
   }
 
@@ -53,10 +49,7 @@ export function createAnimatePanel(
     // Camera orbit must work immediately; pose tools are opted into with W/E/R.
     writeTool('select')
     if (sidePanel() === 'animate') loadClips()
-    else {
-      setSidePanel('animate')
-      options.persistModelEditLayout()
-    }
+    else options.openMotion()
     options.emitState()
   }
 

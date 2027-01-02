@@ -16,6 +16,7 @@ import {
   textureReferenceForProjectPath
 } from '../particleSpriteTexture'
 import type { ParticleDocument } from './particleDocument'
+import type { ParticleScenario } from './particleScenario'
 import type { ParticleTransport } from './particleTransport'
 
 export const TEXTURE_POINTER = '/particle_effect/description/basic_render_parameters/texture'
@@ -27,6 +28,7 @@ export function createParticleAssets(options: {
   context: () => ParticlePreviewContext | null
   document: ParticleDocument
   transport: ParticleTransport
+  updateSetting: ParticleScenario['updateSetting']
 }) {
   const [candidates, setCandidates] = createSignal<Array<{ label: string; value: string }>>([])
   /** Names of the materials the project's `.material` files define. */
@@ -159,8 +161,8 @@ export function createParticleAssets(options: {
     }))
     if (committed) {
       const { parentMode, movement } = template.preview ?? {}
-      if (parentMode) options.transport.updateSetting('parentMode', parentMode)
-      if (movement) options.transport.updateSetting('movement', movement)
+      if (parentMode) options.updateSetting('parentMode', parentMode)
+      if (movement) options.updateSetting('movement', movement)
       await play()
     }
     return committed

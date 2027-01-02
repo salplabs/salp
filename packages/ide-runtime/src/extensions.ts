@@ -110,33 +110,18 @@ async function readManifest(source: ExtensionSource, directory: string): Promise
   return record
 }
 
-export async function discoverExtensions(sources: ExtensionSource[]): Promise<ExtensionSnapshot> {
-  const sourceGroups = await Promise.all(
-    sources.map(async source => {
-      let entries: FsEntry[]
-      try {
-        entries = await source.store.list('')
-      } catch {
-        entries = []
-      }
-      const directories = entries
-        .filter(entry => entry.kind === 'directory')
-        .sort((a, b) => a.name.localeCompare(b.name))
-      return Promise.all(directories.map(entry => readManifest(source, entry.name)))
-    })
+export async function scanExtensions(source: ExtensionSource): Promise<ExtensionRecord[]> {
+  let entries: FsEntry[]
+  try {
+    entries = await source.store.list('')
+  } catch {
+    return []
+  }
+  return Promise.all(
+    entries
+      .filter(entry => entry.kind === 'directory')
+      .map(entry => readManifest(source, entry.name))
   )
-  const records: ExtensionRecord[] = sourceGroups.flat()
-  return buildExtensionSnapshot(records)
-}
-
-export function mergeExtensionSnapshots(
-  ...snapshots: readonly (ExtensionSnapshot | null | undefined)[]
-): ExtensionSnapshot {
-  const nonEmpty = snapshots.filter(
-    (snapshot): snapshot is ExtensionSnapshot => !!snapshot && snapshot.records.length > 0
-  )
-  if (nonEmpty.length === 1) return nonEmpty[0]!
-  return buildExtensionSnapshot(nonEmpty.flatMap(snapshot => snapshot.records))
 }
 
 function compareExtensions(a: ExtensionRecord, b: ExtensionRecord) {
@@ -145,7 +130,7 @@ function compareExtensions(a: ExtensionRecord, b: ExtensionRecord) {
   return aName.localeCompare(bName) || a.directory.localeCompare(b.directory)
 }
 
-function buildExtensionSnapshot(recordsInput: ExtensionRecord[]): ExtensionSnapshot {
+export function buildExtensionSnapshot(recordsInput: ExtensionRecord[]): ExtensionSnapshot {
   const records = recordsInput.sort(
     (a, b) => compareExtensions(a, b) || a.scope.localeCompare(b.scope)
   )
@@ -207,14 +192,4 @@ export function extensionThemeKey(
 
 export function builtinThemeKey(mode: 'light' | 'dark'): string {
   return `builtin:${mode}`
-}
-
-export function themeRefKey(ref: {
-  scope: ExtensionScope | 'builtin'
-  extensionId?: string
-  themeId: string
-}): string {
-  return ref.scope === 'builtin'
-    ? `builtin:${ref.themeId}`
-    : `${ref.scope}:${ref.extensionId ?? ''}:${ref.themeId}`
 }

@@ -1,15 +1,19 @@
-import type { PathMove } from '~/workbench/editor/studioFiles'
+import type { PathMove, WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { createMemo, createSignal, onCleanup, runWithOwner, type Accessor } from '@solidjs/signals'
 import { createKeySet, type KeySet } from '@salplabs/ui/key-set'
 import { createLifetime, type Lifetime } from '~/shared/owner'
 import {
   hasUnsavedResourceChangesNow,
   WorkspaceResourceRegistry,
-  type EditorResourceHandle as ResourceHandle
+  type HistoryDirection,
+  type EditorResourceHandle as ResourceHandle,
+  type WorkspaceResource
 } from '@salplabs/ide-core/workspace'
 import { createProjectDocumentResource } from './documentResource'
 import type { AnyEditorResource, DocumentResource, DocumentStart } from './editorResourceTypes'
 import { noServices, type EditorServices } from './editorServices'
+import { plural } from '~/project/featurePlanning'
+import { showMessage } from '~/shell/notifications/showMessage'
 import { isUnsavedFile } from '~/workbench/recovery/unsavedWork'
 import { OpenFiles, type OpenFile } from './openFiles'
 import { documentPathSuffix, normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
@@ -28,6 +32,18 @@ function hasConflict(resource: AnyEditorResource): boolean {
     sourceConflict?: { value: boolean }
   }
   return !!(conflict?.value || sourceConflict?.value)
+}
+
+/** Undo and redo work in the file that the user looks at, so they have to hear what stays as it is. */
+function reportLeftOut(files: readonly WorkspaceResource[], direction: HistoryDirection): void {
+  const [only, ...others] = files.map(file => file.sourcePaths?.[0]?.split('/').at(-1) ?? 'A file')
+  const verb = direction === 'undo' ? 'Undo' : 'Redo'
+  showMessage(
+    'code',
+    `${verb} left out ${others.length ? plural(files.length, 'file') : only}`,
+    'info',
+    `${others.length ? 'They have' : 'It has'} newer edits. ${verb} this change there as well.`
+  )
 }
 
 /** Solid collection observation over the framework-independent resource owner. */
@@ -55,12 +71,12 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
   private openedDocuments = 0
   private openedAgain = 0
   /** Where files are being moved to right now. */
-  private readonly destinations = new Set<{ readonly path: string }>()
+  private readonly destinations = new Set<readonly PathMove[]>()
   private project: { services: EditorServices }
 
   constructor(services = noServices) {
     const lifetime = createLifetime()
-    const [read, publish] = lifetime.run(() => createSignal<readonly AnyEditorResource[]>([]))!
+    const [read, publish] = createSignal<readonly AnyEditorResource[]>([])
     let inventory: () => AnyEditorResource[] = () => []
     const changed = () => {
       const next = inventory()
@@ -68,7 +84,8 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
     }
     super({
       normalizePath: normalizeDocumentPath,
-      inventoryChanged: changed
+      inventoryChanged: changed,
+      leftOut: reportLeftOut
     })
     inventory = () => super.list()
     this.project = { services }
@@ -242,18 +259,10 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
   }
 
   /** A file or folder was renamed. Fails if that would give a file two documents. */
-  moveFiles(
-    from: string,
-    to: string,
-    adoptReadonly = false,
-    companions: readonly PathMove[] = []
-  ): void {
-    const pairs: PathMove[] = [[from, to], ...companions]
-    for (const [source, target] of pairs) this.assertCanMove(source, target)
-    for (const [source, target] of pairs)
-      this.files.move(source, target, adoptReadonly && source === from)
-    for (const resource of this.list())
-      for (const [source, target] of pairs) resource.filesMoved?.(source, target)
+  moveFiles(move: WorkspaceMove): void {
+    for (const [source, target] of move.pairs) this.assertCanMove(source, target)
+    this.files.move(move)
+    for (const resource of this.list()) resource.filesMoved?.(move)
     this.changed()
   }
 
@@ -266,31 +275,27 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
     }
   }
 
-  /**
-   * Keeps files from being opened at `to` until the returned function runs, which has to be right
-   * before the documents move. Like `assertCanMove`, but also checks the moved files that aren't
-   * open.
-   */
+  /** Reserve all destinations before checking the first closed file on disk. */
   async reserveMove(
-    from: string,
-    to: string,
+    pairs: readonly PathMove[],
     exists: (path: string) => Promise<boolean>
   ): Promise<() => void> {
-    const destination = { path: to }
-    this.destinations.add(destination)
-    const release = () => void this.destinations.delete(destination)
+    this.destinations.add(pairs)
+    const release = () => void this.destinations.delete(pairs)
     try {
-      this.assertCanMove(from, to)
-      for (const resource of this.within(to)) {
-        if (
-          !isDocument(resource) &&
-          !(resource.kind === 'binary' && hasUnsavedResourceChangesNow(resource))
-        )
-          continue
-        for (const path of resource.sourcePaths ?? []) {
-          const suffix = documentPathSuffix(path, to)
-          const isMoved = documentPathSuffix(path, from) !== null
-          if (suffix !== null && !isMoved && (await exists(from + suffix))) throw stillOpen(path)
+      for (const [from, to] of pairs) {
+        this.assertCanMove(from, to)
+        for (const resource of this.within(to)) {
+          if (
+            !isDocument(resource) &&
+            !(resource.kind === 'binary' && hasUnsavedResourceChangesNow(resource))
+          )
+            continue
+          for (const path of resource.sourcePaths ?? []) {
+            const suffix = documentPathSuffix(path, to)
+            const isMoved = documentPathSuffix(path, from) !== null
+            if (suffix !== null && !isMoved && (await exists(from + suffix))) throw stillOpen(path)
+          }
         }
       }
       return release
@@ -301,10 +306,11 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
   }
 
   private assertNotReserved(resource: AnyEditorResource): void {
-    for (const { path: to } of this.destinations)
-      for (const path of resource.sourcePaths ?? [])
-        if (documentPathSuffix(path, to) !== null)
-          throw new Error(`${path} is being moved. Open it again in a moment.`)
+    for (const pairs of this.destinations)
+      for (const [, to] of pairs)
+        for (const path of resource.sourcePaths ?? [])
+          if (documentPathSuffix(path, to) !== null)
+            throw new Error(`${path} is being moved. Open it again in a moment.`)
   }
 
   override acquire<T extends AnyEditorResource>(

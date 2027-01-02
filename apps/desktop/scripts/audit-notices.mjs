@@ -4,15 +4,10 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { isMain, ROOT } from './commands.mjs'
+import { ROOT } from '../../../.github/scripts/commands.mjs'
 import { sha256 } from './license-notices.mjs'
 
-export function auditDesktopNotices({
-  app,
-  frontend = join(ROOT, 'target/desktop-frontend'),
-  root = ROOT,
-  readEmbedded
-} = {}) {
+function auditDesktopNotices({ app, frontend = join(ROOT, 'target/desktop-frontend') }) {
   if (!app || !app.endsWith('.app')) throw new Error('A built macOS .app path is required')
   const directory = resolve(app)
   const executableName = execFileSync(
@@ -36,20 +31,18 @@ export function auditDesktopNotices({
     { encoding: 'utf8' }
   ).trim()
   if (!existsSync(executable)) throw new Error('Packaged Salp executable is missing')
-  const embedded = readEmbedded
-    ? readEmbedded(executable)
-    : execFileSync(executable, ['--print-bundled-notices'], {
-        maxBuffer: 12 * 1024 * 1024,
-        timeout: 30000,
-        env: {
-          ...process.env,
-          HTTP_PROXY: 'http://127.0.0.1:1',
-          HTTPS_PROXY: 'http://127.0.0.1:1',
-          ALL_PROXY: 'http://127.0.0.1:1'
-        }
-      })
+  const embedded = execFileSync(executable, ['--print-bundled-notices'], {
+    maxBuffer: 12 * 1024 * 1024,
+    timeout: 30000,
+    env: {
+      ...process.env,
+      HTTP_PROXY: 'http://127.0.0.1:1',
+      HTTPS_PROXY: 'http://127.0.0.1:1',
+      ALL_PROXY: 'http://127.0.0.1:1'
+    }
+  })
   const staged = readFileSync(join(frontend, 'licenses/notices.json'))
-  if (!Buffer.from(embedded).equals(staged))
+  if (!embedded.equals(staged))
     throw new Error('Packaged embedded notices differ from the audited staged payload')
   const payload = JSON.parse(staged)
   if (
@@ -57,7 +50,7 @@ export function auditDesktopNotices({
     payload.missing.length ||
     !Array.isArray(payload.inventory?.binaries) ||
     !payload.inventory?.packages?.length ||
-    payload.inventory.cargoLockSha256 !== sha256(readFileSync(join(root, 'Cargo.lock')))
+    payload.inventory.cargoLockSha256 !== sha256(readFileSync(join(ROOT, 'Cargo.lock')))
   )
     throw new Error('Packaged native notice inventory is missing, stale or incomplete')
   const ids = new Set()
@@ -89,7 +82,7 @@ export function auditDesktopNotices({
     const packaged = join(directory, 'Contents/Resources/agent', name)
     if (
       !existsSync(packaged) ||
-      !readFileSync(packaged).equals(readFileSync(join(root, 'target/agent-host', name)))
+      !readFileSync(packaged).equals(readFileSync(join(ROOT, 'target/agent-host', name)))
     )
       throw new Error(`Missing or changed packaged sidecar resource: ${name}`)
   }
@@ -108,7 +101,7 @@ export function auditDesktopNotices({
   }
 }
 
-if (isMain(import.meta.url)) {
+if (import.meta.main) {
   try {
     const { values } = parseArgs({
       options: { app: { type: 'string' }, frontend: { type: 'string' }, report: { type: 'string' } }

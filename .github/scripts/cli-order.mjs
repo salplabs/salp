@@ -24,7 +24,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { isMain, run } from './commands.mjs'
+import { run } from './commands.mjs'
 
 const LINKER = fileURLToPath(import.meta.url)
 const ORDER = join(dirname(LINKER), 'cli-order.txt')
@@ -417,7 +417,7 @@ async function recordOrder(args) {
   console.log(`Wrote ${ORDER}`)
 }
 
-if (isMain(import.meta.url)) {
+if (import.meta.main) {
   const args = process.argv.slice(2)
   if (args.includes('-o')) process.exitCode = await link(args)
   // Not awaited: `cli-size.mjs` imports this module and would wait for it.

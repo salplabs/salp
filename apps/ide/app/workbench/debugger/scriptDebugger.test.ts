@@ -444,6 +444,33 @@ describe('the shared connection', () => {
     await debug.dispose()
   })
 
+  it('drops consent given during a join once the world attaches', async () => {
+    vi.useFakeTimers()
+    const joining = Promise.withResolvers<unknown>()
+    const waiting = {
+      type: 'waiting',
+      sessionId: 'session',
+      link: 'connected',
+      loadedPacks: null,
+      rejoinOffer: 'world'
+    }
+    let joins = 0
+    const mc = fakeMinecraft({
+      join: () => (++joins === 2 ? joining.promise : waiting),
+      poll: () => ({ connected: false, events: [] })
+    })
+    const debug = createScriptDebugger(mc.send, vi.fn(), context())
+    await debug.start()
+    await vi.advanceTimersByTimeAsync(50)
+    debug.rejoinWorld()
+    joining.resolve(attached)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(joins).toBe(3)
+    expect(mc.requests.at(-1)).toMatchObject({ type: 'join', rejoin: null })
+    expect(debug.snapshot().needsRejoin).toBe(true)
+    await debug.dispose()
+  })
+
   it('forgets that the user agreed to rejoin when debugging stops', async () => {
     vi.useFakeTimers()
     const mc = fakeMinecraft({
@@ -647,11 +674,23 @@ describe('debugger setup', () => {
         setItem: (k: string, v: string) => void store.set(k, v),
         removeItem: (k: string) => void store.delete(k)
       }
-      const debug = createScriptDebugger(vi.fn(), vi.fn(), context())
+      const mc = fakeMinecraft({
+        join: () => ({
+          type: 'attached',
+          sessionId: 'session',
+          plugins: [{ name: 'Test', moduleUuid: 'script' }],
+          requiresPasscode: true,
+          peerAddress: '127.0.0.1:50000',
+          loopback: true
+        })
+      })
+      const debug = createScriptDebugger(mc.send, vi.fn(), context())
+      await debug.start()
       owner.run(() => persistDebuggerSettings(debug, storage))
       debug.configureSettings({ port: 19150, bindHost: '0.0.0.0' })
       debug.addWatch('player.location')
       debug.applyConfiguration({ passcode: 'secret' })
+      expect(debug.snapshot().passcode).toBe('secret')
       await whenSettled()
       {
         const saved = [...store.values()].join()

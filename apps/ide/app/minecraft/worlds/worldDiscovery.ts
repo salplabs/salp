@@ -1,0 +1,141 @@
+import { createEffect, createSignal, untrack } from '@solidjs/signals'
+import {
+  configuredWorldDirectories,
+  DEFAULT_WORLD_DIRECTORY,
+  listConfiguredWorlds,
+  type WorldEntry
+} from '@salplabs/ide-runtime/browser/shell'
+import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
+import type { NotificationSink } from '~/shell/notifications/notifications'
+import type { TemplateExportTarget, WorldDiscoveryStatus } from '~/builds/templateExport'
+import type { ProjectScope } from '~/session/project'
+
+export function createWorldDiscovery(
+  { workspace, documents, lifetime }: ProjectScope,
+  allowed: () => boolean
+) {
+  const [installed, setInstalled] = createSignal<WorldEntry[]>([])
+  const [targets, setTargets] = createSignal<TemplateExportTarget[]>([])
+  const [status, setStatus] = createSignal<WorldDiscoveryStatus>('searching')
+  let listed: { project: unknown } | null = null
+  let latest = 0
+
+  async function refresh() {
+    const request = ++latest
+    const opened = workspace.projectNow()
+    const isNative = workspace.runtimeKind() === 'tauri'
+    const operation = lifetime.capture()
+    const stillCurrent = () =>
+      request === latest && (operation ? operation.isCurrent() : !workspace.projectNow())
+    // Clear the lists only for another project. Other refreshes keep them, to avoid flicker.
+    if (listed?.project !== opened) {
+      listed = { project: opened }
+      setInstalled([])
+      setTargets([])
+      setStatus('searching')
+    }
+    let failed = false
+    const settle = () => setStatus(failed ? 'failed' : 'ready')
+    async function projectTargets(): Promise<TemplateExportTarget[]> {
+      if (!opened || !stillCurrent()) return []
+      try {
+        const worlds = isNative
+          ? await listConfiguredWorlds(opened.locationKey)
+          : await listConfiguredWorlds(operation!.fs)
+        if (!stillCurrent()) return []
+        return worlds.map(world => ({
+          name: world.name,
+          path: world.path,
+          location: 'project' as const
+        }))
+      } catch {
+        failed = true
+        return []
+      }
+    }
+    const configured = projectTargets()
+    if (!isNative) {
+      setInstalled([])
+      const targets = await configured
+      if (!stillCurrent()) return
+      setTargets(targets)
+      settle()
+      return
+    }
+    try {
+      const desktop = await import('@salplabs/ide-runtime/desktop')
+      const [listing, targets] = await Promise.all([
+        opened ? desktop.listNativeWorlds(opened.locationKey) : desktop.listNativeMinecraftWorlds(),
+        configured
+      ])
+      if (!stillCurrent()) return
+      setInstalled(listing.minecraftWorlds)
+      const installed = listing.minecraftWorlds.map(world => ({
+        name: world.name,
+        displayName: world.displayName,
+        path: world.path,
+        location: 'minecraft' as const
+      }))
+      setTargets([...targets, ...installed])
+      settle()
+    } catch {
+      if (!stillCurrent()) return
+      failed = true
+      setInstalled([])
+      const targets = await configured
+      if (!stillCurrent()) return
+      setTargets(targets)
+      settle()
+    }
+  }
+
+  createEffect(
+    () => [allowed(), workspace.project(), documents.activationRevision()] as const,
+    ([enabled]) => {
+      if (enabled) void untrack(refresh)
+    }
+  )
+  return {
+    installed,
+    targets,
+    status,
+    refresh,
+    onAppMenuOpen(groupId: string) {
+      if (groupId === 'Build' || groupId === 'Run') void refresh()
+    }
+  }
+}
+
+export function createWorldFolders(
+  { workspace, documents, lifetime }: ProjectScope,
+  toast: NotificationSink
+) {
+  const [roots, setRoots] = createSignal<string[]>([DEFAULT_WORLD_DIRECTORY])
+  async function refresh() {
+    if (!workspace.projectNow()) {
+      setRoots([DEFAULT_WORLD_DIRECTORY])
+      return
+    }
+    const operation = lifetime.capture()
+    if (!operation) return
+    try {
+      const roots = await configuredWorldDirectories(operation.fs)
+      if (operation.isCurrent()) setRoots(roots)
+    } catch (error) {
+      if (operation.isCurrent()) throw error
+    }
+  }
+  createEffect(
+    () => [workspace.project(), documents.activationRevision()] as const,
+    () => {
+      void untrack(refresh).catch(error =>
+        toast.add({
+          title: 'Could not read the project’s world folders',
+          description: hostErrorFromUnknown(error).message,
+          color: 'error'
+        })
+      )
+    }
+  )
+  return { roots, refresh }
+}

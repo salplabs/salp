@@ -495,7 +495,14 @@ it('does not write or publish a text conflict when its disk check finishes after
       finish = resolve
     })
   )
-  const saving = f.editors().saveText(resource, resource.source.value).published
+  const saving = f.editors().saveText(
+    {
+      path: resource.path,
+      snapshot: resource.snapshot,
+      authorizeWrite: disk => disk === original
+    },
+    resource.source.value
+  ).published
   await vi.waitFor(() => expect(f.read).toHaveBeenCalledOnce())
   f.documents.startProject(null)
   finish(new TextEncoder().encode('{"otherAppEdit":true}'))

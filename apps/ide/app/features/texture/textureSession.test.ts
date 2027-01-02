@@ -1,6 +1,6 @@
 import { editorServices } from '../../../test/editorServices'
 import { expect, it } from 'vitest'
-import { createTextureSession } from './textureSession'
+import { createTextureSession } from './ui/parts'
 import { createTextureTab, type TextureEditorContext } from './textureContracts'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 

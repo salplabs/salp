@@ -58,7 +58,7 @@ async function fixture(options: { open?: boolean; mode?: 'quickOpen' | 'commands
     shell: {
       hasProject: () => true,
       dirtyCount: () => 0,
-      ideActions: { registry, run: runAction },
+      appActions: { registry, run: runAction },
       actionContext: () => ({})
     },
     command: {
@@ -117,7 +117,7 @@ describe('command bar', () => {
   it('does not build the commands again while it is closed', async () => {
     const test = await fixture({ open: false })
     const title = vi.fn(() => 'Counted')
-    test.page.shell.ideActions.registry.register({ id: 'counted', title, run() {} })
+    test.page.shell.appActions.registry.register({ id: 'counted', title, run() {} })
     test.setFeatureReady(false)
     test.setColor('#ffffff')
     await whenSettled()

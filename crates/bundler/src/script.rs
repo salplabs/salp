@@ -1,8 +1,6 @@
-//! Restricted synchronous hooks share graph discovery, Oxc compilation and
-//! linking with pack scripts, while retaining host-owned module evaluation.
-use super::{
-    exports, link, maps, resolve, BundleContext, BundleError, DirectLinkQueries, Graph, GraphPolicy,
-};
+//! Synchronous hooks use a separate graph because they reject cycles and resolve
+//! relative imports in a different order from pack scripts.
+use super::{exports, graph, link, maps, resolve, BundleContext, BundleError, DirectLinkQueries};
 use camino::{Utf8Path, Utf8PathBuf};
 use oxc::{
     allocator::Allocator,
@@ -14,15 +12,12 @@ use oxc::{
 use salp_fs::{ProjectFs, SharedSource};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 
 mod program;
 pub use program::RestrictedScriptProgram;
-
-/// Relative JS/TS files, installed npm ESM packages, and documented Salp host
-/// globals. Dynamic imports, native ESM chunks, and cycles stay rejected.
-#[derive(Debug, Clone, Copy)]
-pub struct RestrictedScriptPolicy;
 
 #[derive(Debug)]
 pub struct ScriptBundle {
@@ -35,7 +30,7 @@ pub struct ScriptBundle {
     pub exports: BTreeSet<String>,
 }
 
-pub(super) fn import_error(
+fn import_error(
     path: &Utf8Path,
     source: &str,
     specifier: &str,
@@ -51,17 +46,9 @@ pub(super) fn import_error(
     }
 }
 
+/// Bundle a synchronous hook or generator. A prepare batch can share successful
+/// compilation and linking through `program`.
 pub async fn bundle_script(
-    fs: &dyn ProjectFs,
-    path: &Utf8Path,
-    source: &str,
-    _policy: RestrictedScriptPolicy,
-) -> Result<ScriptBundle, BundleError> {
-    bundle_script_with_program(fs, path, source, None, None).await
-}
-
-/// Reuse only successful pure stages from this explicitly owned prepare batch.
-pub async fn bundle_script_with_program(
     fs: &dyn ProjectFs,
     path: &Utf8Path,
     source: &str,
@@ -69,7 +56,7 @@ pub async fn bundle_script_with_program(
     program: Option<&RestrictedScriptProgram>,
 ) -> Result<ScriptBundle, BundleError> {
     let mut graph = Graph {
-        policy: GraphPolicy::RestrictedScript,
+        program,
         resolver: resolve::Resolver::new(),
         modules: Vec::new(),
         ids: BTreeMap::new(),
@@ -83,16 +70,124 @@ pub async fn bundle_script_with_program(
         sources: None,
         compiler,
         entry: path,
-        restricted_program: program,
         mapped: true,
     };
     let entry = graph
         .visit(fs, path.to_owned(), Some(source), &context)
         .await?;
-    emit(graph, entry, program)
+    emit(graph, entry)
 }
 
-pub(super) fn compile_restricted(
+struct Graph<'a> {
+    program: Option<&'a RestrictedScriptProgram>,
+    resolver: resolve::Resolver,
+    modules: Vec<link::Module>,
+    ids: BTreeMap<Utf8PathBuf, usize>,
+    pending: BTreeSet<usize>,
+    order: Vec<usize>,
+    /// Every imported module with the source that was compiled.
+    imports: Vec<(Utf8PathBuf, SharedSource)>,
+    absent: BTreeSet<Utf8PathBuf>,
+    external: BTreeSet<String>,
+}
+#[cfg(not(target_arch = "wasm32"))]
+type GraphFuture<'a> = Pin<Box<dyn Future<Output = Result<usize, BundleError>> + Send + 'a>>;
+#[cfg(target_arch = "wasm32")]
+type GraphFuture<'a> = Pin<Box<dyn Future<Output = Result<usize, BundleError>> + 'a>>;
+impl Graph<'_> {
+    fn visit<'a>(
+        &'a mut self,
+        fs: &'a dyn ProjectFs,
+        path: Utf8PathBuf,
+        entry: Option<&'a str>,
+        ctx: &'a BundleContext<'a>,
+    ) -> GraphFuture<'a> {
+        Box::pin(async move {
+            if let Some(id) = self.ids.get(&path) {
+                if self.pending.contains(id) {
+                    return Err(import_error(
+                        &path,
+                        &self.modules[*id].code,
+                        "<cycle>",
+                        1,
+                        "cyclic JavaScript module import",
+                    ));
+                }
+                return Ok(*id);
+            }
+            let source = match entry {
+                Some(source) => source.into(),
+                None => {
+                    let (source, _) = graph::read_source_shared(fs, &path, None, ctx).await?;
+                    let read = SharedSource::Text(source.clone());
+                    self.imports.push((path.clone(), read));
+                    source
+                }
+            };
+            let compiled = match self.program {
+                Some(program) => program.compile(&path, &source, &self.external)?,
+                None => Arc::new(compile_restricted(&path, &source, &self.external)?),
+            };
+            let specifiers = compiled.dependencies.clone();
+            let id = self.modules.len();
+            self.ids.insert(path.clone(), id);
+            self.pending.insert(id);
+            self.modules.push(link::Module {
+                path: Arc::from(path.as_str()),
+                computed: compiled.computed,
+                has_default_export: compiled.has_default_export,
+                code: Arc::clone(&compiled.code),
+                map: compiled.map.clone(),
+                exports: compiled.exports.clone(),
+                link_template: compiled.link_template.clone(),
+                dependencies: Arc::new(BTreeMap::new()),
+            });
+            let mut deps = BTreeMap::new();
+            for specifier in specifiers.iter() {
+                let dep = if self.external.contains(specifier.as_ref()) {
+                    None
+                } else {
+                    if specifier.starts_with("@minecraft/") {
+                        return Err(BundleError::other(format!(
+                            "{path}: `{specifier}` must be configured as a runtime external"
+                        )));
+                    }
+                    // Hook-authored relatives keep resolve_script precedence.
+                    // Modules under node_modules use oxc_resolver so package
+                    // relative imports can follow exports and index files.
+                    let use_package_resolver = !is_relative_restricted_import(specifier)
+                        || path
+                            .components()
+                            .any(|component| component.as_str() == "node_modules");
+                    let resolved = if use_package_resolver {
+                        let (resolved, _) =
+                            self.resolver.resolve(fs, &path, specifier, ctx).await?;
+                        if !matches!(resolved.extension(), Some("js" | "mjs" | "ts" | "mts")) {
+                            return Err(import_error(
+                                &path,
+                                &self.modules[id].code,
+                                specifier,
+                                1,
+                                "only JavaScript/TypeScript hook modules are supported",
+                            ));
+                        }
+                        resolved
+                    } else {
+                        resolve::resolve_script(fs, &path, specifier, &mut self.absent, ctx).await?
+                    };
+                    Some(self.visit(fs, resolved, None, ctx).await?)
+                };
+                deps.insert(specifier.to_string(), dep);
+            }
+            self.modules[id].dependencies = Arc::new(deps);
+            self.pending.remove(&id);
+            self.order.push(id);
+            Ok(id)
+        })
+    }
+}
+
+fn compile_restricted(
     path: &Utf8Path,
     source: &str,
     external: &BTreeSet<String>,
@@ -116,7 +211,7 @@ pub(super) fn compile_restricted(
 }
 
 /// Check emitted JavaScript so type-only TS imports never become graph edges.
-pub(super) fn validate(path: &Utf8Path, source: &str) -> Result<Vec<String>, BundleError> {
+fn validate(path: &Utf8Path, source: &str) -> Result<Vec<String>, BundleError> {
     if !matches!(path.extension(), Some("js" | "mjs" | "ts" | "mts")) {
         return Err(import_error(
             path,
@@ -166,13 +261,13 @@ impl PolicyVisitor<'_> {
 /// Relative paths, documented `@salp/*` host modules, or installed package
 /// specifiers (bare or scoped). Schemes such as `node:` / `https:`, `#`
 /// import maps, tsconfig-only aliases, and unknown `@salp/*` names stay rejected.
-pub(super) fn allowed_restricted_import(specifier: &str) -> bool {
+fn allowed_restricted_import(specifier: &str) -> bool {
     is_relative_restricted_import(specifier)
         || is_salp_virtual(specifier)
         || is_package_import(specifier)
 }
 
-pub(super) fn is_relative_restricted_import(specifier: &str) -> bool {
+fn is_relative_restricted_import(specifier: &str) -> bool {
     specifier.starts_with("./") || specifier.starts_with("../")
 }
 
@@ -318,11 +413,8 @@ impl crate::LinkQueries for ProgramInterfaces<'_> {
     }
 }
 
-fn emit(
-    graph: Graph,
-    entry: usize,
-    program: Option<&RestrictedScriptProgram>,
-) -> Result<ScriptBundle, BundleError> {
+fn emit(graph: Graph<'_>, entry: usize) -> Result<ScriptBundle, BundleError> {
+    let program = graph.program;
     const PREFIX: &str = "__salp_script_";
     // Collect occupied suffixes in one pass. A module can contain many
     // consecutive candidates, or a very long run of underscores.
@@ -564,7 +656,7 @@ mod tests {
     async fn compile(fs: &MemFs, entry: &str) -> Result<ScriptBundle, BundleError> {
         let path = Utf8Path::new(entry);
         let source = String::from_utf8(fs.read(path).await?).unwrap();
-        bundle_script(fs, path, &source, RestrictedScriptPolicy).await
+        bundle_script(fs, path, &source, None, None).await
     }
 
     fn call(
@@ -1131,10 +1223,8 @@ mod projection_tests {
     async fn parity(fs: &MemFs, path: &str, program: &RestrictedScriptProgram) -> ScriptBundle {
         let path = Utf8Path::new(path);
         let source = String::from_utf8(fs.read(path).await.unwrap()).unwrap();
-        let fresh = bundle_script(fs, path, &source, RestrictedScriptPolicy)
-            .await
-            .unwrap();
-        let projected = bundle_script_with_program(fs, path, &source, None, Some(program))
+        let fresh = bundle_script(fs, path, &source, None, None).await.unwrap();
+        let projected = bundle_script(fs, path, &source, None, Some(program))
             .await
             .unwrap();
         assert_eq!(projected.source, fresh.source);
@@ -1235,11 +1325,10 @@ mod projection_tests {
         ]);
         let program = RestrictedScriptProgram::default();
         let source = "import value from './helper.js'; export default value;";
-        let error =
-            bundle_script_with_program(&fs, Utf8Path::new("main.js"), source, None, Some(&program))
-                .await
-                .unwrap_err()
-                .to_string();
+        let error = bundle_script(&fs, Utf8Path::new("main.js"), source, None, Some(&program))
+            .await
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("CommonJS"));
         fs.write(
             Utf8Path::new("helper.js"),
@@ -1247,18 +1336,16 @@ mod projection_tests {
         )
         .await
         .unwrap();
-        let error =
-            bundle_script_with_program(&fs, Utf8Path::new("main.js"), source, None, Some(&program))
-                .await
-                .unwrap_err()
-                .to_string();
+        let error = bundle_script(&fs, Utf8Path::new("main.js"), source, None, Some(&program))
+            .await
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("cyclic"));
         fs.remove_file(Utf8Path::new("helper.js")).await.unwrap();
-        let error =
-            bundle_script_with_program(&fs, Utf8Path::new("main.js"), source, None, Some(&program))
-                .await
-                .unwrap_err()
-                .to_string();
+        let error = bundle_script(&fs, Utf8Path::new("main.js"), source, None, Some(&program))
+            .await
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("was not found"));
         fs.write(Utf8Path::new("helper.js"), b"export default 42;")
             .await
@@ -1285,10 +1372,9 @@ mod projection_execution_tests {
         let program = RestrictedScriptProgram::default();
         let mut host = salp_script::JavaScriptHost::new();
         for (index, path) in ["one.js", "two.js", "three.js"].iter().enumerate() {
-            let bundle =
-                bundle_script_with_program(&fs, Utf8Path::new(path), source, None, Some(&program))
-                    .await
-                    .unwrap();
+            let bundle = bundle_script(&fs, Utf8Path::new(path), source, None, Some(&program))
+                .await
+                .unwrap();
             let value = host.call_generator(path, &bundle.source).unwrap();
             assert_eq!(
                 value,
@@ -1302,10 +1388,9 @@ mod projection_execution_tests {
         let hits = program.stats().2;
         assert!(hits[0] > 0 && hits[1] > 0 && hits[3] > 0, "{hits:?}");
         fs.write(Utf8Path::new("counter.js"), b"export function next() { globalThis.effectCount = (globalThis.effectCount || 0) + 10; return globalThis.effectCount; }").await.unwrap();
-        let bundle =
-            bundle_script_with_program(&fs, Utf8Path::new("four.js"), source, None, Some(&program))
-                .await
-                .unwrap();
+        let bundle = bundle_script(&fs, Utf8Path::new("four.js"), source, None, Some(&program))
+            .await
+            .unwrap();
         assert_eq!(
             host.call_generator("four.js", &bundle.source).unwrap(),
             salp_script::GeneratorOutput::Value(salp_script::ScriptValue::Json(

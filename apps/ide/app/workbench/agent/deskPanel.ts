@@ -2,7 +2,7 @@ import type { SidebarHost } from '~/shell/sidebar/sidebarHost'
 import { Cell } from '~/shared/cell'
 import type { Changes } from './changes/changes'
 import { DESK_TITLE } from './desk'
-import { deskModel, modelsFor } from './models'
+import { deskModel, PROGRAMS } from './models'
 import type { NextMessage } from './threads/nextMessage'
 import type { ProjectThreads } from './threads/projectThreads'
 import type { AgentProviders } from './providers'
@@ -40,7 +40,7 @@ export function createDeskPanel(options: {
     const id = known?.provider ?? providers.defaults.now.provider
     const choices = providers.modelChoicesNow(id)
     // Only the model picked here is picked again; the user's own may be one the list lacks.
-    const automatic = known?.model === deskModel(id, modelsFor(id))
+    const automatic = known?.model === deskModel(id, PROGRAMS[id].models)
     if (known && (!automatic || choices.some(choice => choice.id === known.model))) return known
     const model = deskModel(id, choices)
     const settings = { provider: id, model, effort: providers.modelEffortsNow(id, model)[0]! }
@@ -81,8 +81,7 @@ export function createDeskPanel(options: {
       threads.patch(desk.id, thread => ({
         ...thread,
         messages: [],
-        providerSessionId: null,
-        sessionReady: false,
+        session: null,
         context: undefined
       }))
       void threads.save()

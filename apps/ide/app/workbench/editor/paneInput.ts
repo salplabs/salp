@@ -1,29 +1,47 @@
 import type { Accessor } from '@solidjs/signals'
 import type { EditorPaneEvent, EditorPaneHandle, EditorPaneRenderContext } from './editorRegistry'
-import type { IdeTab } from '~/workbench/tabs/ideTabs'
-import type { EditorSession } from './editorDefinitions'
+import type { EditorTab } from '~/workbench/tabs/editorTabs'
+import type {
+  EditorSession,
+  EditorSessionSetup,
+  EditorViewState,
+  PaneSession,
+  SessionDefinition
+} from './editorDefinitions'
 import type { PaneModel, PaneStatus } from './editorPane'
 import type { MenuItem } from '@salplabs/ui'
 import type { CodeEditorSnapshot } from '~/workbench/codeEditor/types'
 
 /** A session as it shows in an editor group, until the group shows another one or closes it. */
-export type SessionPane<Tab extends IdeTab = IdeTab> = {
+export type SessionPane<
+  Tab extends EditorTab = EditorTab,
+  Setup extends EditorSessionSetup = EditorSessionSetup,
+  View extends EditorViewState = EditorViewState,
+  State = unknown
+> = {
   /** Names the tab and what it edits. */
   key: string
-  session: EditorSession & { tab: Tab }
+  session: PaneSession<Tab, Setup, View>
   /** The tab, its view state and what the workbench lends it. Keeps the last value once closed. */
-  context: Accessor<EditorPaneRenderContext<Tab>>
+  context: Accessor<EditorPaneRenderContext<Tab, Setup, View, State>>
   /** Whether the group still shows it. Commands ask, because what is published follows later. */
   isCurrentNow(): boolean
   /** Tells the workbench what happened in the editor. Does nothing once the pane is closed. */
-  emit(event: EditorPaneEvent): void
+  emit(event: EditorPaneEvent<State>): void
   /** Does nothing once the pane is closed. */
-  updateViewState(edit: (draft: Record<string, unknown>) => void): void
+  updateViewState(edit: (draft: View) => void): void
   /** Gives the workbench the commands of the component. Returns what takes them back. */
   connect(handle: EditorPaneHandle, panels?: EditorSession['panels']): () => void
   /** What the text editor shows around the text, or null when it leaves. */
   showCode(code: EditorCode | null): void
 }
+
+export type PaneFor<Session extends SessionDefinition> = SessionPane<
+  Extract<EditorTab, { kind: Session['kind'] }>,
+  ReturnType<Session['createSession']>,
+  ReturnType<Session['createViewState']>,
+  ReturnType<Session['actionAdapter']['getState']>
+>
 
 /** What an editor shows for a session. */
 export type PaneContent<Model extends PaneModel = PaneModel> = {

@@ -1,10 +1,10 @@
-import type { ActionContext, IdeActionGroup } from '~/shell/actions/actions'
+import type { ActionContext, AppActionGroup } from '~/shell/actions/actions'
 import { menuSectionsFromActions } from '~/shell/menus/contextMenu'
 import type { EditorMenuGroup } from '~/workbench/codeEditor/types'
 
 export function editorMenuSections(groups: EditorMenuGroup[], context: ActionContext) {
-  const sections: IdeActionGroup[] = []
-  const more: IdeActionGroup = { id: 'editor-more', actions: [] }
+  const sections: AppActionGroup[] = []
+  const more: AppActionGroup = { id: 'editor-more', actions: [] }
   for (const { id, actions, submenu } of groups) {
     const group = { id, actions: actions.filter(action => action.quick || !action.disabled) }
     if (!group.actions.length) continue

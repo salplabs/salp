@@ -20,9 +20,11 @@ pub(super) fn identify(
     };
     let packs = ProjectPacks::read(root, &config, channels);
     let known = destinations(root, &config, resolver, &packs);
-    let mut roots = Vec::new();
+    #[cfg(not(any(feature = "world", feature = "device")))]
+    let roots = [];
     #[cfg(any(feature = "world", feature = "device"))]
-    {
+    let roots = {
+        let mut roots = Vec::new();
         roots.extend(
             salp_world::detect_minecraft_installs()
                 .into_iter()
@@ -33,7 +35,8 @@ pub(super) fn identify(
                 .into_iter()
                 .filter_map(|path| path.parent().map(Path::to_owned)),
         );
-    }
+        roots
+    };
     classify(folders, &roots, &known, &packs)
 }
 

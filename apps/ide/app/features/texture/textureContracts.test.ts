@@ -1,9 +1,10 @@
+import { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { editorCatalog } from '../../../test/editors'
 import { TabHost } from '~/workbench/editor/tabHost'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createTextureHostContext, createTextureTab, reuseTextureTab } from './textureContracts'
-import { EditorGroupStore } from '~/workbench/tabs/ideGroups'
+import { EditorGroupStore } from '~/workbench/tabs/editorGroups'
 import { textureActionAdapter } from './textureActionAdapter'
 import { flattenActionGroups } from '~/workbench/editor/editorActions'
 
@@ -41,7 +42,7 @@ describe('Texture feature tab ownership', () => {
       createTextureTab({ ...input, textureSetPath: 'RP/sets/stone.texture_set.json' })
     ).tab
     const originalIdentity = editorCatalog().tabs.tabIdentity(tab)
-    groups.remapPath(from, to)
+    groups.remapPath(new WorkspaceMove(from, to))
     expect(tab.path).toBe(input.path)
     expect(tab.textureSetPath).toBe(expected)
     expect(editorCatalog().tabs.tabIdentity(tab)).not.toBe(originalIdentity)

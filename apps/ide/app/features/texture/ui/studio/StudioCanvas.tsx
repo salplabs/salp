@@ -132,6 +132,7 @@ export function StudioCanvas(props: {
   }
 
   const controls: CanvasControls = {
+    heldBytes: () => renderer?.heldBytes() ?? 0,
     zoomBy: controlsZoom,
     fit,
     actualSize() {

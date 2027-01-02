@@ -834,3 +834,28 @@ it('sorts a selected block, changes case and joins as document edits', () => {
   expect(model.text.toString()).toBe('A\nz\nout')
   view.dispose()
 })
+
+it('names the textbox for the current document and options', () => {
+  const { view } = create('first', { label: 'Script' })
+  view.setOptions({ label: 'Source' })
+  expect(view.textbox.getAttribute('aria-label')).toBe('Source')
+  view.open(modelOf('second'), {})
+  expect(view.textbox.getAttribute('aria-label')).toBe('Code editor')
+  view.dispose()
+})
+
+it('extends a rectangle beyond the rendered prefix across tabs and surrogate pairs', () => {
+  const first = 'a'.repeat(3999) + '界\txy'
+  const second = 'b'.repeat(3999) + '😀\txy'
+  const { model, view } = create(first + '\nshort\n' + second, { wraps: false, tabSize: 4 })
+  model.select(singleSelection(first.length - 2))
+  runCommand(view, editorCommands.boxDown)
+  runCommand(view, editorCommands.boxDown)
+  runCommand(view, editorCommands.boxRight)
+  const end = model.text.length
+  expect(model.selection.ranges).toEqual([
+    { anchor: first.length - 2, head: first.length - 1 },
+    { anchor: end - 2, head: end - 1 }
+  ])
+  view.dispose()
+})

@@ -1,36 +1,94 @@
-import { isVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
-import type { IdeParticleEditTab, IdeParticlePreviewTab } from '../particleContracts'
+import { type ParticlePreviewTab, type ParticleEditTab } from '../particleContracts'
 import {
-  particleEditSessionDefinition,
-  particlePreviewSessionDefinition
-} from '../particleSessionDefinitions'
-import type { ParticleStudioProps } from '../runtime/createParticleStudio'
+  type EditorSessionFactoryContext,
+  type SessionDefinition
+} from '~/workbench/editor/editorDefinitions'
+import { createSessionTools } from '~/workbench/editor/editorSessionFactories'
+import { acquireLinkedFiles, linkedFilesOf } from '~/workbench/editor/linkedFiles'
+import {
+  createRuntimeLocalActionGroups,
+  markGroupsRequiresEditorFocus
+} from '~/workbench/editor/localActionSources'
+import { particlePreviewActions, particlePreviewSettingsActions } from '../particlePreviewActions'
+import { particleActionAdapter } from '../particleActionAdapter'
+import { isVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
+import { type ParticleStudioProps } from '../runtime/createParticleStudio'
 import { editorParts } from '~/workbench/editor/defineEditor'
 import { previewResourceFor } from '~/workbench/editor/editorBindings'
-import { editorSessionContext } from '~/workbench/editor/editorDefinitions'
-import { linkedFilesOf } from '~/workbench/editor/linkedFiles'
-import type { SessionPane } from '~/workbench/editor/paneInput'
+import { type PaneFor } from '~/workbench/editor/paneInput'
 import { documentStudioPane } from '~/workbench/studio/ui/documentStudioPane'
 import { ParticleEditor } from './ParticleEditor'
 
-function particlePreviewProps(pane: SessionPane<IdeParticlePreviewTab>): ParticleStudioProps {
+export function createParticleEditSession(context: EditorSessionFactoryContext<ParticleEditTab>) {
+  const { sourceResource, previewResource, services } = createSessionTools(context)
+  const handle = sourceResource(context.tab.path, { readsJson: true })
+  return {
+    resources: [
+      handle,
+      previewResource('particle', context.tab.path),
+      acquireLinkedFiles(context, { readsJson: true })
+    ],
+    context: services.contexts.particle
+  }
+}
+
+export function createParticlePreviewSession(
+  context: EditorSessionFactoryContext<ParticlePreviewTab>
+) {
+  const { sourceResource, previewResource, services } = createSessionTools(context)
+  return {
+    resources: [
+      sourceResource(context.tab.path, { readsJson: true }),
+      previewResource('particle', context.tab.path)
+    ],
+    context: services.contexts.particle
+  }
+}
+
+export const particlePreviewSessionDefinition = {
+  kind: 'particle-preview',
+  createViewState: () => ({ cameraView: 'perspective' }),
+  createSession: createParticlePreviewSession,
+  actionAdapter: {
+    getState: () => ({}),
+    writeState: () => undefined,
+    createGroups: context => [
+      ...markGroupsRequiresEditorFocus(particlePreviewActions(context.onReloadPreview)),
+      ...createRuntimeLocalActionGroups(context)
+    ],
+    createSettingsGroups: () => particlePreviewSettingsActions()
+  }
+} satisfies SessionDefinition<ParticlePreviewTab>
+
+export const particleEditSessionDefinition = {
+  kind: 'particle-edit',
+  createViewState: () => ({ cameraView: 'perspective', panels: null }),
+  createSession: createParticleEditSession,
+  actionAdapter: particleActionAdapter
+} satisfies SessionDefinition<ParticleEditTab>
+
+function particlePreviewProps(
+  pane: PaneFor<typeof particlePreviewSessionDefinition>
+): ParticleStudioProps {
   const { tab, session, readonly } = pane.context()
   return {
     path: tab.path,
     readonly,
-    context: editorSessionContext(session),
+    context: session.context,
     previewResource: previewResourceFor(session)
   }
 }
 
-function particleEditProps(pane: SessionPane<IdeParticleEditTab>): ParticleStudioProps {
+function particleEditProps(
+  pane: PaneFor<typeof particleEditSessionDefinition>
+): ParticleStudioProps {
   const { tab, session, readonly, actions, lspConnection, lspUri } = pane.context()
   return {
     path: tab.path,
     // Vanilla effects can be looked at and tested; a duplicate can be edited.
     readonly: readonly || isVanillaResourcePath(tab.path),
     testEntity: tab.testEntity ?? null,
-    context: editorSessionContext(session),
+    context: session.context,
     previewResource: previewResourceFor(session),
     links: linkedFilesOf(session),
     actionState: actions.state,

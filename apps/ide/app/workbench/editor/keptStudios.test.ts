@@ -1,7 +1,41 @@
 // @vitest-environment jsdom
 import { createRoot, createSignal, flush, untrack } from 'solid-js'
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { createKeptStudios } from './keptStudios'
+
+it('asks a studio that could not save again when another one is hidden', async () => {
+  vi.useFakeTimers()
+  onTestFinished(() => void vi.useRealTimers())
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const studios = createKeptStudios()
+  let canSave = false
+  let isDirty = true
+  const close = vi.fn()
+  const dispose = createRoot(dispose => {
+    studios.track({
+      isShown: () => false,
+      isConnected: () => true,
+      handleNow: () => ({
+        hasPendingEdits: () => isDirty,
+        async flush() {
+          if (!canSave) throw new Error('disk full')
+          isDirty = false
+        }
+      }),
+      keep: () => false,
+      close
+    })
+    return dispose
+  })
+  flush()
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(close).not.toHaveBeenCalled()
+  canSave = true
+  studios.hide(1, () => {})
+  await vi.advanceTimersByTimeAsync(0)
+  expect(close).toHaveBeenCalledOnce()
+  dispose()
+})
 
 it.each([
   { title: 'a studio that turns out too large', keep: true },
@@ -15,7 +49,7 @@ it.each([
     studios.track({
       isShown: () => false,
       isConnected,
-      handleNow: () => (untrack(isConnected) ? { heldBytes: () => 1_000 } : null),
+      handleNow: () => (untrack(isConnected) ? { park: () => 1_000 } : null),
       keep: () => keep,
       close
     })

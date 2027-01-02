@@ -98,6 +98,19 @@ it('surfaces a terminal geometry error without leaving the editor loading or edi
   }
 })
 
+it('keeps complete geometry editable after a failed reload', async () => {
+  const f = loadingFixture()
+  try {
+    f.setPreview({ size: { x: 1, y: 1, z: 1 }, palette: [], regions: [region(0)] })
+    await whenSettled()
+    f.setError('invalid replacement')
+    await whenSettled()
+    expect(f.source.editable()).toBe(true)
+  } finally {
+    f.dispose()
+  }
+})
+
 it('accepts a zero-volume structure without waiting for a geometry batch', async () => {
   const f = loadingFixture()
   try {
@@ -191,16 +204,23 @@ it('writes palette indices for known blocks and lists used blocks by count', asy
     expect(source.usedBlocks()).toEqual([palette[2], palette[1]])
     const gold = block('a:gold')
     const stone = block('a:stone')
-    await source.apply([
-      { x: 0, y: 0, z: 0, block: stone },
-      { x: 1, y: 0, z: 0, block: gold },
-      { x: 2, y: 0, z: 0, block: gold }
-    ])
-    expect(applyEdits).toHaveBeenCalledExactlyOnceWith([
-      { x: 0, y: 0, z: 0, layer: 'primary', paletteIndex: 1 },
-      { x: 1, y: 0, z: 0, layer: 'primary', paletteIndex: -1, block: gold },
-      { x: 2, y: 0, z: 0, layer: 'primary', paletteIndex: -1, block: gold }
-    ])
+    await source.apply(
+      [
+        { x: 0, y: 0, z: 0, block: stone },
+        { x: 1, y: 0, z: 0, block: gold },
+        { x: 2, y: 0, z: 0, block: gold }
+      ],
+      undefined,
+      'Paint'
+    )
+    expect(applyEdits).toHaveBeenCalledExactlyOnceWith(
+      [
+        { x: 0, y: 0, z: 0, layer: 'primary', paletteIndex: 1 },
+        { x: 1, y: 0, z: 0, layer: 'primary', paletteIndex: -1, block: gold },
+        { x: 2, y: 0, z: 0, layer: 'primary', paletteIndex: -1, block: gold }
+      ],
+      'Paint'
+    )
   } finally {
     scope.dispose()
   }

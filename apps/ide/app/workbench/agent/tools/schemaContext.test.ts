@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
 import { schemaLookupContext } from './schemaContext'
-import { executeIdeTool, type AgentWorkspace } from './tools'
+import { executeTool, type AgentWorkspace } from './tools'
 import type { JsonEditorModel } from '@salplabs/ide-runtime/protocol'
 
 const table = {
@@ -177,14 +177,14 @@ describe('bounded effective schema context', () => {
         }
       }
     } as unknown as AgentWorkspace
-    const result = await executeIdeTool(workspace, 'LookupSchema', {
+    const result = await executeTool(workspace, 'LookupSchema', {
       path: 'BP/loot_tables/table.json',
       pointer: '/pools/0/conditions/0'
     })
     expect(result.ok).toBe(true)
     expect(result.output).toContain('chance')
     expect(
-      await executeIdeTool(workspace, 'LookupSchema', {
+      await executeTool(workspace, 'LookupSchema', {
         path: 'BP/loot_tables/table.json',
         pointer: '/pools/0/conditions/0/unknown'
       })

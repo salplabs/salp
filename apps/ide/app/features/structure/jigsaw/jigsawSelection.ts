@@ -1,5 +1,4 @@
 import { createMemo, createSignal, createEffect, untrack } from '@solidjs/signals'
-import { documentPathSuffix } from '~/workbench/editor/documentIdentity'
 import type {
   JigsawGraphConnector,
   JigsawPlacedConnector,
@@ -62,19 +61,16 @@ export function createJigsawSelection(options: {
   const [selection, setSelection] = createSignal<JigsawSelection | null>(null)
   const [hovered, setHovered] = createSignal<JigsawSelection | null>(null)
   createEffect(options.resource, resource => {
-    const stop = resource?.subscribePathRemap?.((from, to) => {
-      const remap = (path: string) => {
-        const suffix = documentPathSuffix(path, from)
-        return suffix === null ? path : `${to}${suffix}`
-      }
+    const stop = resource?.subscribePathRemap?.(move => {
+      const remap = (path: string) => move.destination(path) ?? path
       const remapSelection = (value: JigsawSelection | null): JigsawSelection | null => {
         if (!value) return value
         if ('path' in value) return { ...value, path: remap(value.path) }
         if (value.kind === 'connector') return { ...value, template: remap(value.template) }
         return value
       }
-      setSelection(remapSelection(selection()))
-      setHovered(remapSelection(hovered()))
+      setSelection(remapSelection)
+      setHovered(remapSelection)
     })
     return stop
   })

@@ -7,7 +7,7 @@ import {
 import { resolveWebProjectDirectoryHandle } from '@salplabs/ide-runtime/browser/hub'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import { createProjectSearchRead } from './createProjectSearchRead'
-import type { IdeDocuments } from '~/files/useIdeDocuments'
+import type { WorkspaceDocuments } from '~/files/useWorkspaceDocuments'
 import { taskProgress, updateWorkspaceTask } from '~/shell/taskProgress'
 import type { NotificationSink } from '~/shell/notifications/notifications'
 import type { ProjectLifetime } from '~/project/projectOperation'
@@ -15,11 +15,10 @@ import type { ProjectLifetime } from '~/project/projectOperation'
 /** Finds and replaces text in the files of the project, for the sidebar and the agent. */
 export function useProjectSearch(options: {
   lifetime: ProjectLifetime
-  documents: IdeDocuments
+  documents: WorkspaceDocuments
   toast: NotificationSink
-  markProjectIndexDirty: () => void
 }) {
-  const { lifetime, documents, toast, markProjectIndexDirty } = options
+  const { lifetime, documents, toast } = options
 
   const searchRead = createProjectSearchRead({
     capture: lifetime.capture,
@@ -133,7 +132,6 @@ export function useProjectSearch(options: {
         }
       )
       if (!isCurrent()) return
-      if (count > 0) markProjectIndexDirty()
       toast.add({
         title: `Replaced in ${count} file${count === 1 ? '' : 's'}`,
         description: 'Changes are unsaved — review them in the editor and save.',

@@ -4,7 +4,7 @@ import { createProjectSearch, type SearchDocument } from '@salplabs/ide-runtime/
 import { resolveWebProjectDirectoryHandle } from '@salplabs/ide-runtime/browser/hub'
 import { createSearch } from './search'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
-import { createIdeDocuments } from '../../../test/workspace'
+import { createWorkspaceDocuments } from '../../../test/workspace'
 import { testSidebar } from '~/shell/sidebar/testSidebar'
 import { createLifetime } from '~/shared/owner'
 import { whenSettled } from '~/shared/settled'
@@ -17,7 +17,7 @@ vi.mock('@salplabs/ide-runtime/browser/hub', () => ({
 }))
 
 function setup() {
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   const readText = vi.fn(async () => '{"old":true}')
   const writeText = vi.fn(async () => {})
   const publishOverlay = vi.fn()
@@ -49,9 +49,7 @@ function setup() {
   const toast = { add: vi.fn() }
   const scope = createLifetime()
   const lifetime = createProjectLifetime(opened as never, documents)
-  const commands = scope.run(() =>
-    useProjectSearch({ lifetime, documents, toast, markProjectIndexDirty: vi.fn() })
-  )
+  const commands = scope.run(() => useProjectSearch({ lifetime, documents, toast }))
   return { documents, commands, readText, writeText, search, scope, opened, toast }
 }
 

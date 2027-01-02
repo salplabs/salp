@@ -1,9 +1,9 @@
 import type { FileOpenerContribution, FileOpenRequest, FileOpenTarget } from '@salplabs/ide-core'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
-import type { IdeAction } from '~/shell/actions/actions'
+import type { AppAction } from '~/shell/actions/actions'
 import { bedrockFileType } from './bedrockFileTypes'
-import type { IdeTab } from '~/workbench/tabs/ideTabs'
-import type { IdeDocuments } from './useIdeDocuments'
+import type { EditorTab } from '~/workbench/tabs/editorTabs'
+import type { WorkspaceDocuments } from './useWorkspaceDocuments'
 import type { ImageEditContext, ModelPreviewContext } from '~/workbench/preview/previewContext'
 
 export type { FileOpenRequest, FileOpenTarget }
@@ -12,7 +12,7 @@ export type EditorPlacement = Pick<FileOpenRequest, 'beside' | 'split'>
 
 /** Shell services available to contributed file openers. */
 export type FileOpenerHost = {
-  readonly documents: IdeDocuments
+  readonly documents: WorkspaceDocuments
   project(path?: string): {
     locationKey: string
     fs: Pick<OpenedProject['fs'], 'readText' | 'readBytes' | 'exists'>
@@ -38,7 +38,7 @@ export type FileOpenerDefinition = FileOpenerContribution<FileOpenerHost> & {
   /** Whether it opens the text that the host reads, so that the read can start at once. */
   readsText?: boolean
   /** Optional feature-owned distinction between view variants sharing one kind. */
-  matchesView?(tab: IdeTab, target: FileOpenTarget): boolean
+  matchesView?(tab: EditorTab, target: FileOpenTarget): boolean
 }
 
 export function canOpen(opener: FileOpenerDefinition, target: FileOpenTarget) {
@@ -57,7 +57,7 @@ export function createFileOpenActions(
   target: FileOpenTarget,
   openers: readonly FileOpenerDefinition[],
   run: (opener: FileOpenerDefinition, path: string) => void | Promise<void>
-): IdeAction[] {
+): AppAction[] {
   return supportedOpeners(openers, target).map(opener => ({
     id: opener.actionId,
     title: opener.label,

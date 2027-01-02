@@ -1,4 +1,4 @@
-import type { PreviewInputs } from '~/files/useIdePreviewServices'
+import type { PreviewInputs } from '~/files/usePreviewServices'
 import { parseTextureSet } from '@salplabs/ide-runtime/browser'
 import {
   createTexturePaletteStore,
@@ -8,15 +8,15 @@ import type { TextureSetupRequest } from '~/workbench/creation/textureCreation'
 import type { ImageEditContext } from '~/workbench/preview/previewContext'
 import type { ToolId } from '@salplabs/editor-texture/sprite'
 import type { TgaViewMode } from '@salplabs/editor-texture'
-import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/tabs/ideTabs'
+import { createTabId, titleFromPath, type EditorTabBase } from '~/workbench/tabs/editorTabs'
 
-export interface IdeTextureTab extends IdeTabBase {
+export interface TextureTab extends EditorTabBase {
   kind: 'image'
   path: string
   textureSetPath?: string
 }
 
-type IdeTextureTabInput = {
+type TextureTabInput = {
   id?: string
   path: string
   textureSetPath?: string | null
@@ -24,7 +24,7 @@ type IdeTextureTabInput = {
   preview?: boolean
 }
 
-export function createTextureTab(input: IdeTextureTabInput): IdeTextureTab {
+export function createTextureTab(input: TextureTabInput): TextureTab {
   return {
     id: input.id ?? createTabId(),
     kind: 'image',
@@ -36,7 +36,7 @@ export function createTextureTab(input: IdeTextureTabInput): IdeTextureTab {
 }
 
 /** Another texture set needs a new session. */
-export function reuseTextureTab(tab: IdeTextureTab, input: IdeTextureTabInput): void {
+export function reuseTextureTab(tab: TextureTab, input: TextureTabInput): void {
   if (input.textureSetPath !== undefined) tab.textureSetPath = input.textureSetPath ?? undefined
 }
 
@@ -56,9 +56,9 @@ type TextureEditorCapabilities = {
   swapColors?: () => void
 }
 
-declare module '~/workbench/tabs/ideTabs' {
+declare module '~/workbench/tabs/editorTabs' {
   interface ContributedEditorTabs {
-    image: IdeTextureTab
+    image: TextureTab
   }
 }
 

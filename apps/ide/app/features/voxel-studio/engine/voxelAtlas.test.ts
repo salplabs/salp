@@ -15,17 +15,21 @@ describe('voxel atlas', () => {
   it('starts small and doubles its layers as tiles arrive, keeping every tile', () => {
     const atlas = createVoxelAtlas(three, 200)
     const first = atlas.data.pixels
+    const initial = atlas.heldBytes()
     expect(atlas.data.layers).toBe(64)
     for (let index = 0; index < 70; index++)
       atlas.resolveMaterial(atlas.material(`m${index}`), `tile${index}`, texels(index), 'none')
     const grown = atlas.data.pixels
     expect(grown).not.toBe(first)
     expect(atlas.data.layers).toBe(128)
+    const mipPixels = 64 ** 2 + 32 ** 2 + 16 ** 2 + 8 ** 2 + 4 ** 2 + 2 ** 2 + 1
+    expect(atlas.heldBytes() - initial).toBe(first.byteLength + 64 * mipPixels * 4)
     const data = grown
     expect(data[0]).toBe(0)
     expect(data[63 * TILE_BYTES]).toBe(63)
     expect(data[69 * TILE_BYTES]).toBe(69)
     atlas.clear()
+    expect(atlas.heldBytes()).toBe(initial)
     expect(atlas.data.layers).toBe(64)
     atlas.dispose()
   })

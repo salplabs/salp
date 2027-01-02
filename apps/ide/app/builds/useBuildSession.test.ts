@@ -12,6 +12,10 @@ function project(build: OpenedProject['session']['build'], id = 'project'): Open
   return { id, session: { build, cancel: vi.fn() } } as unknown as OpenedProject
 }
 
+function selection(session: OpenedProject['session']) {
+  return { session, draft: null, isCurrent: () => true }
+}
+
 function pendingBuild(first: Promise<BuildStats>) {
   const build = vi
     .fn()
@@ -70,7 +74,7 @@ describe('build session lifecycle', () => {
       useBuildSession({
         workspace: createTestProjectWorkspace(project(own)),
         source: async opened =>
-          testing ? ({ build: draft, cancel: vi.fn() } as never) : opened.session
+          selection(testing ? ({ build: draft, cancel: vi.fn() } as never) : opened.session)
       })
     )
     state.setWatchEnabled(true)
@@ -89,8 +93,23 @@ describe('build session lifecycle', () => {
     scope.dispose()
   })
 
+  it('skips dispatch if the returned selection has already expired', async () => {
+    const build = vi.fn().mockResolvedValue(stats)
+    const scope = createLifetime()
+    const state = scope.run(() =>
+      useBuildSession({
+        workspace: createTestProjectWorkspace(project(build)),
+        source: async opened => ({ session: opened.session, draft: null, isCurrent: () => false })
+      })
+    )
+    await state.runBuild()
+    expect(build).not.toHaveBeenCalled()
+    expect(state.snapshot().phase).toBe('idle')
+    scope.dispose()
+  })
+
   it('cancels a build whose session is still being opened', async () => {
-    const opening = Promise.withResolvers<never>()
+    const opening = Promise.withResolvers<ReturnType<typeof selection>>()
     const draft = vi.fn().mockResolvedValue(stats)
     const scope = createLifetime()
     const state = scope.run(() =>
@@ -102,7 +121,7 @@ describe('build session lifecycle', () => {
     const pending = state.runBuild()
     await new Promise(resolve => setTimeout(resolve))
     state.cancel()
-    opening.resolve({ build: draft, cancel: vi.fn() } as never)
+    opening.resolve(selection({ build: draft, cancel: vi.fn() } as never))
     await pending
     expect(draft).not.toHaveBeenCalled()
     expect(state.snapshot().phase).toBe('cancelled')
@@ -571,7 +590,7 @@ it('keeps the active draft cancellable when a previous project finishes building
   const state = scope.run(() =>
     useBuildSession({
       workspace,
-      source: async opened => (opened === previous ? previous.session : draft.session)
+      source: async opened => selection(opened === previous ? previous.session : draft.session)
     })
   )
   try {

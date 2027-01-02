@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vite-plus/test'
 import type { AgentWorkspace } from './tools'
-import { executeIdeTool, scopeAgentWorkspace } from './tools'
+import { executeTool, scopeAgentWorkspace } from './tools'
 import type { AgentVisualHost, ModelToolkit, ParticleToolkit } from './visualToolkit'
 import { VisualPreviewError } from './visualToolkit'
 
@@ -81,7 +81,7 @@ function fixture() {
 describe('bounded visual agent tools', () => {
   it('inspects without rendering and exposes complete page offsets', async () => {
     const f = fixture()
-    const result = await executeIdeTool(f.workspace, 'InspectModel', { path: 'RP/model.geo.json' })
+    const result = await executeTool(f.workspace, 'InspectModel', { path: 'RP/model.geo.json' })
     expect(result.ok).toBe(true)
     const report = JSON.parse(result.output)
     expect(report.bones).toHaveLength(40)
@@ -91,7 +91,7 @@ describe('bounded visual agent tools', () => {
       { path: 'RP/model.geo.json', after: expect.stringMatching(/^rev_/) }
     ])
     expect(f.render).not.toHaveBeenCalled()
-    const last = await executeIdeTool(f.workspace, 'InspectModel', {
+    const last = await executeTool(f.workspace, 'InspectModel', {
       path: 'RP/model.geo.json',
       bone_offset: 40
     })
@@ -106,7 +106,7 @@ describe('bounded visual agent tools', () => {
       { views: ['invalid'] }
     ]) {
       expect(
-        (await executeIdeTool(f.workspace, 'ViewModel', { path: 'RP/model.geo.json', ...input })).ok
+        (await executeTool(f.workspace, 'ViewModel', { path: 'RP/model.geo.json', ...input })).ok
       ).toBe(false)
     }
     expect(f.workspace.visuals).not.toHaveBeenCalled()
@@ -118,7 +118,7 @@ describe('bounded visual agent tools', () => {
       ...f.host,
       geometrySources: sources
     }))
-    const result = await executeIdeTool(f.workspace, 'ViewModel', {
+    const result = await executeTool(f.workspace, 'ViewModel', {
       path: 'RP/model.geo.json',
       entity_path: 'RP/entity/pig.json',
       scenario: { 'query.is_moving': 1, is_baby: 1 },
@@ -131,7 +131,7 @@ describe('bounded visual agent tools', () => {
         scenario: { is_moving: 1, is_baby: 1 }
       })
     )
-    const bad = await executeIdeTool(f.workspace, 'ViewModel', {
+    const bad = await executeTool(f.workspace, 'ViewModel', {
       path: 'RP/model.geo.json',
       scenario: { is_moving: 'yes' }
     })
@@ -142,7 +142,7 @@ describe('bounded visual agent tools', () => {
     const f = fixture()
     f.host.readBytes = vi.fn(async () => new Uint8Array([3]))
     vi.mocked(f.host.render).mockResolvedValueOnce('a'.repeat(700_001))
-    const result = await executeIdeTool(f.workspace, 'ViewModel', {
+    const result = await executeTool(f.workspace, 'ViewModel', {
       path: 'RP/model.geo.json',
       texture: 'RP/texture.png',
       times: [1, 0],
@@ -168,7 +168,7 @@ describe('bounded visual agent tools', () => {
         else current = false
         return [{ image, label: 'stale' }]
       })
-      const result = await executeIdeTool(
+      const result = await executeTool(
         scopeAgentWorkspace(f.workspace, () => current),
         'ViewModel',
         { path: 'RP/model.geo.json' }
@@ -181,7 +181,7 @@ describe('bounded visual agent tools', () => {
     const f = fixture()
     f.render.mockRejectedValueOnce(new VisualPreviewError('PREVIEW_UNAVAILABLE', 'No WebGL'))
     expect(
-      await executeIdeTool(f.workspace, 'ViewModel', { path: 'RP/model.geo.json' })
+      await executeTool(f.workspace, 'ViewModel', { path: 'RP/model.geo.json' })
     ).toMatchObject({
       ok: false,
       data: {
@@ -200,11 +200,10 @@ describe('bounded visual agent tools', () => {
       { variables: { x: Infinity } }
     ])
       expect(
-        (await executeIdeTool(f.workspace, 'PreviewParticle', { path: 'RP/effect.json', ...input }))
-          .ok
+        (await executeTool(f.workspace, 'PreviewParticle', { path: 'RP/effect.json', ...input })).ok
       ).toBe(false)
     expect(f.particle.preview).not.toHaveBeenCalled()
-    const result = await executeIdeTool(f.workspace, 'PreviewParticle', {
+    const result = await executeTool(f.workspace, 'PreviewParticle', {
       path: 'RP/effect.json',
       seed: 42,
       times: [2, 0],

@@ -8,11 +8,11 @@ import '../../../test/installEditors'
 import { fireEvent, render, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import { useIdePrefs } from '~/settings/useIdePrefs'
+import { useAppPrefs } from '~/settings/useAppPrefs'
 import { useEditorPrefs } from '~/settings/useEditorPrefs'
-import { createIdeDocuments } from '../../../test/workspace'
-import { installIdeEditors } from '../../../test/editors'
-import { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
+import { createWorkspaceDocuments } from '../../../test/workspace'
+import { installEditors } from '../../../test/editors'
+import { useFileOpeners } from '~/files/useFileOpeners'
 import { installFeatureTabProject } from '../../../test/featureTabProject'
 import { rangeGeometry } from '../../../test/rangeGeometry'
 import { createWorkbenchWorkspace } from './workspace'
@@ -42,11 +42,11 @@ it.each([false, true])(
   'opens Visual and Flow from real canonical source toolbar commands (split=%s)',
   async split => {
     // Exercise cold feature admission, as the production entry does.
-    installIdeEditors((await import('~/features/editors')).editors)
+    installEditors((await import('~/features/editors')).editors)
     const scope = createLifetime()
     const f = scope.run(() => {
-      const documents = createIdeDocuments()
-      const idePrefs = useIdePrefs()
+      const documents = createWorkspaceDocuments()
+      const appPrefs = useAppPrefs()
       const prefs = { ...useEditorPrefs(), indentSpaces: () => null }
       const path = 'BP/entities/cow.json'
       const [editor, setEditor] = createSignal<EditorCommands | null>(null)
@@ -59,7 +59,7 @@ it.each([false, true])(
       documents.provideServices(() =>
         editorServices({ readText, saveText: savesText(async () => true) })
       )
-      const openers = useIdeFileOpeners({
+      const openers = useFileOpeners({
         workspace: project as never,
         documents,
         panels: { showPanel: vi.fn() } as never,
@@ -76,7 +76,7 @@ it.each([false, true])(
           colorMode: 'dark',
           theme: null,
           prefs,
-          idePrefs,
+          appPrefs,
           language: {
             client: () => null,
             connection: () => null,

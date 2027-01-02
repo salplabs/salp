@@ -297,6 +297,7 @@ export function glEntity(
       }
     },
     releaseModels,
+    rest: () => capacity + uniforms.data.byteLength,
     dispose() {
       sprites?.dispose()
       grid?.dispose()

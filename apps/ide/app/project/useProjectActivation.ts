@@ -1,11 +1,11 @@
 import { onCleanup } from '@solidjs/signals'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import type { useProjectWorkspace } from './useProjectWorkspace'
+import type { ProjectWorkspace } from './useProjectWorkspace'
 import { useInitialWorkspaceRestore } from './useInitialWorkspaceRestore'
 
 type Workspace = Pick<
-  ReturnType<typeof useProjectWorkspace>,
-  'initialProjectPlan' | 'projectNow' | 'openProject' | 'subscribeProjectChange'
+  ProjectWorkspace,
+  'initialProjectPlan' | 'project' | 'projectNow' | 'openProject' | 'subscribeProjectChange'
 >
 export type ProjectActivationDependencies = {
   workspace: Workspace
@@ -31,7 +31,7 @@ export function useProjectActivation({
       : Promise.resolve()
   })
   onCleanup(stop)
-  return useInitialWorkspaceRestore({
+  const activation = useInitialWorkspaceRestore({
     restore: async signal => {
       const entry = await workspace.initialProjectPlan
       if (!signal.aborted && !workspace.projectNow() && entry) {
@@ -43,4 +43,9 @@ export function useProjectActivation({
     afterRestore: () => recoveryFlight,
     onError: report
   })
+  const restorePhase = (): 'idle' | 'opening' | 'tabs' => {
+    if (!activation.pending()) return 'idle'
+    return workspace.project() ? 'tabs' : 'opening'
+  }
+  return { ...activation, restorePhase }
 }

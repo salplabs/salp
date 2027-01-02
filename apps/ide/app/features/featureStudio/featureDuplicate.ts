@@ -23,7 +23,6 @@ export function createFeatureDuplicate(options: {
   duplicate(kind: string, path: string, input: FeatureDuplicate): Promise<CreatedFeature>
   openFile(path: string): Promise<void> | void
   toast: NotificationSink
-  created(): void
 }): SidebarFeatureDuplicate {
   const dialog = createCreationDialog<FeatureDuplicateRequest, void>({
     ...options,

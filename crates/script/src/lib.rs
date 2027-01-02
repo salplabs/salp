@@ -122,98 +122,6 @@ pub struct VirtualFile {
     pub content: Vec<u8>,
 }
 
-#[cfg(any(feature = "native-quickjs", feature = "wasm"))]
-pub trait ScriptRuntime {
-    #[allow(clippy::result_large_err)]
-    fn prepare(&mut self, path: &str, source: &str) -> Result<PreparedModule, ScriptError>;
-
-    #[allow(clippy::result_large_err)]
-    fn invoke(
-        &mut self,
-        module: &PreparedModule,
-        export: &str,
-        args: &[ScriptValue],
-        context: &InvocationContext,
-    ) -> Result<(ScriptValue, InvocationContext), ScriptError>;
-}
-
-#[cfg(any(feature = "native-quickjs", feature = "wasm"))]
-impl ScriptRuntime for JavaScriptHost {
-    #[allow(clippy::result_large_err)]
-    fn prepare(&mut self, path: &str, source: &str) -> Result<PreparedModule, ScriptError> {
-        JavaScriptHost::prepare(self, path, source)
-    }
-
-    #[allow(clippy::result_large_err)]
-    fn invoke(
-        &mut self,
-        module: &PreparedModule,
-        export: &str,
-        args: &[ScriptValue],
-        context: &InvocationContext,
-    ) -> Result<(ScriptValue, InvocationContext), ScriptError> {
-        JavaScriptHost::invoke_value(self, module, export, args, context)
-    }
-}
-
-/// A worker-affine pool of native JavaScript hosts.
-///
-/// Each slot owns its runtime, context, module instances, and persistent
-/// handles. Callers should assign a stable worker/slot index so module state
-/// remains isolated and warm between invocations.
-#[cfg(feature = "native-quickjs")]
-pub struct JavaScriptHostPool {
-    hosts: Vec<JavaScriptHost>,
-}
-
-#[cfg(feature = "native-quickjs")]
-impl JavaScriptHostPool {
-    /// Create a pool with one host per worker slot.
-    pub fn new(size: usize) -> Self {
-        assert!(
-            size > 0,
-            "a JavaScript host pool must have at least one slot"
-        );
-        Self {
-            hosts: (0..size).map(|_| JavaScriptHost::new()).collect(),
-        }
-    }
-
-    pub fn len(&self) -> usize {
-        self.hosts.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.hosts.is_empty()
-    }
-
-    /// Borrow a worker-affine host. The index must be less than `len()`.
-    pub fn host(&mut self, index: usize) -> &mut JavaScriptHost {
-        &mut self.hosts[index]
-    }
-
-    #[allow(clippy::result_large_err)]
-    pub fn call(
-        &mut self,
-        index: usize,
-        path: &str,
-        source: &str,
-        export: &str,
-        args: &[ScriptValue],
-        context: &InvocationContext,
-    ) -> Result<(ScriptValue, InvocationContext), ScriptError> {
-        self.host(index)
-            .call_value(path, source, export, args, context)
-    }
-}
-
-#[cfg(feature = "native-quickjs")]
-impl Default for JavaScriptHostPool {
-    fn default() -> Self {
-        Self::new(1)
-    }
-}
-
 use base64::Engine;
 use miette::{Diagnostic, NamedSource, SourceSpan};
 use oxc_sourcemap::SourceMap;
@@ -229,6 +137,85 @@ pub struct PreparedModule {
     pub(crate) key: String,
     pub(crate) path: String,
     pub(crate) source: Arc<str>,
+}
+
+#[cfg(any(feature = "native-quickjs", feature = "wasm"))]
+#[derive(Debug, Default)]
+struct Modules {
+    // Only successfully evaluated modules have a current key.
+    current: HashMap<String, String>,
+    // Stack traces can still name code shared by a replaced module.
+    sources: HashMap<String, PreparedModule>,
+    last: Option<(String, PreparedModule)>,
+}
+
+#[cfg(any(feature = "native-quickjs", feature = "wasm"))]
+impl JavaScriptHost {
+    #[allow(clippy::result_large_err)]
+    pub fn call_value(
+        &mut self,
+        path: &str,
+        source: &str,
+        export: &str,
+        args: &[ScriptValue],
+        context: &InvocationContext,
+    ) -> Result<(ScriptValue, InvocationContext), ScriptError> {
+        let module = self.prepare(path, source)?;
+        self.invoke_value(&module, export, args, context)
+    }
+
+    /// Invoke a hook whose ABI is explicitly context-free. These hooks do not
+    /// receive a trailing `ctx` argument and do not allocate or inspect the
+    /// invocation state bridge.
+    #[allow(clippy::result_large_err)]
+    pub fn call_value_without_context(
+        &mut self,
+        path: &str,
+        source: &str,
+        export: &str,
+        args: &[ScriptValue],
+    ) -> Result<ScriptValue, ScriptError> {
+        self.call_optional_value_without_context(path, source, export, args)
+            .map(|value| value.unwrap_or_else(|| ScriptValue::Json("null".into())))
+    }
+
+    #[allow(clippy::result_large_err)]
+    pub fn prepare(&mut self, path: &str, source: &str) -> Result<PreparedModule, ScriptError> {
+        // Callers can reuse the same allocation with different bytes.
+        if let Some((cached_source, module)) = &self.modules.last {
+            if cached_source == source && module.path == path {
+                return Ok(module.clone());
+            }
+        }
+
+        let key = module_key(path, source);
+        let module = if self.modules.current.get(path) == Some(&key) {
+            self.modules.sources[&key].clone()
+        } else {
+            if let Some(previous) = self.modules.current.remove(path) {
+                self.modules.last = None;
+                self.release_module(&previous);
+            }
+            self.install_helpers(path, source)?;
+            let prepared = module_prepare::prepare_module(source, &key)
+                .map_err(|error| ScriptError::from_javascript(path, source, error.to_string()))?;
+            let module = PreparedModule {
+                key: key.clone(),
+                path: path.to_owned(),
+                source: prepared.into(),
+            };
+            // Evaluation itself can throw and needs the source map.
+            self.modules.sources.insert(key.clone(), module.clone());
+            if let Err(error) = self.evaluate_module(&module, source) {
+                self.release_module(&key);
+                return Err(error);
+            }
+            self.modules.current.insert(path.to_owned(), key);
+            module
+        };
+        self.modules.last = Some((source.to_owned(), module.clone()));
+        Ok(module)
+    }
 }
 
 /// Shared input shape for the synchronous hook ABI. Keeping this structure

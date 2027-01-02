@@ -2,6 +2,9 @@ import type { Accessor } from '@solidjs/signals'
 import type { RegionUpload } from './voxelRenderer'
 import type { Box, Cell, ReadCell, StudioBlock, StudioEdit } from './studioTypes'
 
+export type StudioHistoryEntry = { readonly label: string; readonly count?: number }
+export type StudioHistory = { index: number; entries: StudioHistoryEntry[] }
+
 /** Part of a single edit has already been staged and is available for undo. */
 export class PartialVoxelEditError extends Error {
   constructor(
@@ -40,9 +43,7 @@ export type VoxelStudioSource = {
   /** Bumped whenever blocks change, for UI that reads blocks. */
   readonly revision: Accessor<number>
   /** Bumped when retained undo/redo history is discarded. */
-  readonly historyGeneration?: Accessor<number>
-  /** Immediate generation query for admitted mutation guards. */
-  historyEpoch?(): number
+  readonly historyGeneration?: { readonly now: number; readonly value: number }
   /** Inclusive space that may be edited. Worlds use very large X/Z limits. */
   limits: () => Box
   /** Bounds of existing content for framing, or null when empty. */
@@ -59,7 +60,8 @@ export type VoxelStudioSource = {
    */
   readBox: (box: Box) => Promise<ReadCell[]>
   /** Apply edits as one undoable step. Returns the number of changed blocks. */
-  apply: (edits: StudioEdit[], operation?: 'move' | 'place') => Promise<number>
+  apply: (edits: StudioEdit[], operation?: 'move' | 'place', label?: string) => Promise<number>
+  history: () => StudioHistory
   undo: () => Promise<boolean>
   redo: () => Promise<boolean>
   canUndo: () => boolean

@@ -1,10 +1,11 @@
 //! mcfunction documents, including JSON embedded in command arguments.
 
+use crate::completion::CompletionResult;
 use std::collections::HashMap;
 
 use lsp_types::{
-    CodeAction, CodeActionKind, CodeActionOrCommand, CompletionItem, Diagnostic, DocumentLink,
-    Hover, Position, SignatureHelp, TextEdit, Uri, WorkspaceEdit,
+    CodeAction, CodeActionKind, CodeActionOrCommand, Diagnostic, DocumentLink, Hover, Position,
+    SignatureHelp, TextEdit, Uri, WorkspaceEdit,
 };
 
 use super::{
@@ -19,11 +20,7 @@ use crate::mcfunction::LspSchemaValueProvider;
 pub(super) struct Mcfunction;
 
 impl LanguageFeatures for Mcfunction {
-    fn completion(
-        &self,
-        analysis: &Analysis,
-        request: &CompletionRequest<'_>,
-    ) -> (Vec<CompletionItem>, bool) {
+    fn completion(&self, analysis: &Analysis, request: &CompletionRequest<'_>) -> CompletionResult {
         let document = request.document;
         let text = &document.text;
         let snapshot = document.effective_snapshot();
@@ -37,8 +34,7 @@ impl LanguageFeatures for Mcfunction {
             snapshot.position_to_offset(text, request.position),
         ) {
             // Inside an embedded JSON argument only JSON completion applies.
-            let result = embedded_json_completion(analysis, request, &embedded, inner);
-            return (result.items.into_vec(), result.is_incomplete);
+            return embedded_json_completion(analysis, request, &embedded, inner);
         }
         // standalone_command also supplies a current index while background
         // analysis is pending; the lightweight snapshot has no retained index.
@@ -59,7 +55,7 @@ impl LanguageFeatures for Mcfunction {
         } else {
             service.completions_with_index(text, index, request.position, &provider)
         };
-        (list.items, list.is_incomplete)
+        CompletionResult::new(list.items, list.is_incomplete)
     }
 
     fn hover(&self, analysis: &Analysis, document: &Document, position: Position) -> Option<Hover> {

@@ -1,5 +1,5 @@
 import { useOptionalToast } from '@salplabs/ui'
-import { createEffect, onCleanup, onSettled, untrack } from 'solid-js'
+import { onCleanup, onSettled, untrack } from 'solid-js'
 import type { FeatureRuntime } from '../runtime/featureRuntime'
 import {
   expressionVariables as completeExpressionVariables,
@@ -7,6 +7,7 @@ import {
 } from '~/workbench/codeEditor/expressionVariableModel'
 import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
 import type { EditorPanelLayoutModel } from '~/workbench/editorPanels/createEditorPanelLayout'
+import { useFooterHintBinding } from '~/workbench/editorPanels/useFooterHintBinding'
 import { createEditorPanelLayout } from '~/workbench/editorPanels/createEditorPanelLayout'
 import { usePreviewResourceBinding } from '~/workbench/resources/usePreviewResourceBinding'
 import type { DocumentStudioModel } from './documentStudio'
@@ -33,14 +34,11 @@ export function useDocumentStudio<P extends object>(model: DocumentStudioModel<P
     updateViewState: model.commands.updateViewState,
     preview: usePreviewResourceBinding,
     panels: (descriptors, options) =>
-      createEditorPanelLayout(typeof descriptors === 'function' ? descriptors : () => descriptors, {
+      createEditorPanelLayout(descriptors, {
         ...options,
         memory: model.commands.panelMemory
       }),
-    footerHints: (read, provider) => {
-      createEffect(read, value => value?.register(provider))
-      return { invalidate: () => untrack(() => read()?.invalidate()) }
-    },
+    footerHints: useFooterHintBinding,
     expressionVariables: read => {
       expressionVariables = read
     },

@@ -1,13 +1,11 @@
 import { cloneJson } from '@salplabs/json-source'
 import type { Accessor, Setter } from '@solidjs/signals'
 import {
+  setGeometryField,
   FACE_NAMES,
   followCubeSize,
   previewToModelPositionDelta,
   previewToModelRotationDelta,
-  promoteBoneField,
-  promoteCubeField,
-  promoteLocatorField,
   snapMovedModelValue,
   type EditableBone,
   type EditableCube,
@@ -77,7 +75,7 @@ export function useModelViewportEdits(options: UseModelViewportEditsOptions) {
   /** Give a cube a new size; its fitted face mappings follow when the setting asks. */
   function resize(cube: EditableCube, size: Vec3) {
     const before = cube.size
-    cube.size = size
+    setGeometryField(cube, 'size', size)
     if (options.keepUvFitted?.() ?? true) followCubeSize(cube, before)
   }
   /** Translation snapping at the configured increment, only on axes that moved. */
@@ -308,32 +306,31 @@ export function useModelViewportEdits(options: UseModelViewportEditsOptions) {
             ? (bone.locators?.[payload.selection.locator] ?? null)
             : null
         if (locator) {
-          promoteLocatorField(locator, payload.mode === 'rotate' ? 'rotation' : 'offset')
           locator.sourceShape = 'object'
           if (payload.mode === 'move') {
             const delta = previewToModelPositionDelta(payload.position)
-            locator.offset = [
+            setGeometryField(locator, 'offset', [
               snapMoved(locator.offset[0] + delta[0], delta[0]),
               snapMoved(locator.offset[1] + delta[1], delta[1]),
               snapMoved(locator.offset[2] + delta[2], delta[2])
-            ]
+            ])
           }
           if (payload.mode === 'rotate') {
             const rotation = locator.rotation ?? [0, 0, 0]
             const delta = previewToModelRotationDelta(payload.rotation)
-            locator.rotation = [
+            setGeometryField(locator, 'rotation', [
               rotation[0] + delta[0],
               rotation[1] + delta[1],
               rotation[2] + delta[2]
-            ]
+            ])
           }
           if (payload.mode === 'scale') {
             const pivot = bone.pivot ?? [0, 0, 0]
-            locator.offset = [
+            setGeometryField(locator, 'offset', [
               pivot[0] + (locator.offset[0] - pivot[0]) * payload.scale[0],
               pivot[1] + (locator.offset[1] - pivot[1]) * payload.scale[1],
               pivot[2] + (locator.offset[2] - pivot[2]) * payload.scale[2]
-            ]
+            ])
           }
           return
         }
@@ -342,29 +339,27 @@ export function useModelViewportEdits(options: UseModelViewportEditsOptions) {
         const tool = options.tool()
         if (cube) {
           if (tool === 'pivot' && payload.mode === 'move') {
-            promoteCubeField(cube, 'pivot')
             // Without its own pivot a cube turns around its center.
             const pivot = cube.pivot ?? cubeCenter(cube)
             const delta = previewToModelPositionDelta(payload.position)
-            cube.pivot = [
+            setGeometryField(cube, 'pivot', [
               snapMoved(pivot[0] + delta[0], delta[0]),
               snapMoved(pivot[1] + delta[1], delta[1]),
               snapMoved(pivot[2] + delta[2], delta[2])
-            ]
+            ])
             return
           }
           applyCubeTransform(cube, payload)
           return
         }
         if (tool === 'pivot' && payload.mode === 'move' && payload.selection.locator == null) {
-          promoteBoneField(bone, 'pivot')
           const pivot = bone.pivot ?? [0, 0, 0]
           const delta = previewToModelPositionDelta(payload.position)
-          bone.pivot = [
+          setGeometryField(bone, 'pivot', [
             snapMoved(pivot[0] + delta[0], delta[0]),
             snapMoved(pivot[1] + delta[1], delta[1]),
             snapMoved(pivot[2] + delta[2], delta[2])
-          ]
+          ])
           return
         }
         applyBoneTransform(bone, payload)
@@ -394,32 +389,31 @@ export function useModelViewportEdits(options: UseModelViewportEditsOptions) {
 
   /** Move/rotate/scale one cube by an authored gizmo delta (scale is center-anchored). */
   function applyCubeTransform(cube: EditableCube, payload: ViewportTransformPayload) {
-    promoteCubeField(
-      cube,
-      payload.mode === 'rotate' ? 'rotation' : payload.mode === 'scale' ? 'size' : 'origin'
-    )
     if (payload.mode === 'move') {
       const delta = previewToModelPositionDelta(payload.position)
-      cube.origin = [
+      setGeometryField(cube, 'origin', [
         snapMoved(cube.origin[0] + delta[0], delta[0]),
         snapMoved(cube.origin[1] + delta[1], delta[1]),
         snapMoved(cube.origin[2] + delta[2], delta[2])
-      ]
+      ])
       // A custom cube pivot moves with the cube in Blockbench. Inherited
       // bone pivots remain owned by the bone and are intentionally unchanged.
       if (cube.pivot) {
-        promoteCubeField(cube, 'pivot')
-        cube.pivot = [
+        setGeometryField(cube, 'pivot', [
           snapMoved(cube.pivot[0] + delta[0], delta[0]),
           snapMoved(cube.pivot[1] + delta[1], delta[1]),
           snapMoved(cube.pivot[2] + delta[2], delta[2])
-        ]
+        ])
       }
     }
     if (payload.mode === 'rotate') {
       const rotation = cube.rotation ?? [0, 0, 0]
       const delta = previewToModelRotationDelta(payload.rotation)
-      cube.rotation = [rotation[0] + delta[0], rotation[1] + delta[1], rotation[2] + delta[2]]
+      setGeometryField(cube, 'rotation', [
+        rotation[0] + delta[0],
+        rotation[1] + delta[1],
+        rotation[2] + delta[2]
+      ])
     }
     if (payload.mode === 'scale' && payload.resize) {
       // A face handle moves only its own face. The viewer reflects X, so a
@@ -432,10 +426,9 @@ export function useModelViewportEdits(options: UseModelViewportEditsOptions) {
       sizes[axis] = size
       resize(cube, sizes)
       if (side < 0) {
-        promoteCubeField(cube, 'origin')
         const origin = [...cube.origin] as Vec3
         origin[axis] = origin[axis]! - grown
-        cube.origin = origin
+        setGeometryField(cube, 'origin', origin)
       }
       return
     }
@@ -453,10 +446,8 @@ export function useModelViewportEdits(options: UseModelViewportEditsOptions) {
         Math.max(0.1, options.snapModelValue(cube.size[1] * Math.abs(payload.scale[1]))),
         Math.max(0.1, options.snapModelValue(cube.size[2] * Math.abs(payload.scale[2])))
       ]
-      promoteCubeField(cube, 'origin')
       if (cube.pivot) {
-        promoteCubeField(cube, 'pivot')
-        cube.pivot = [
+        setGeometryField(cube, 'pivot', [
           options.snapModelValue(
             cube.size[0]
               ? center[0] + ((cube.pivot[0] - center[0]) * size[0]) / cube.size[0]
@@ -472,13 +463,13 @@ export function useModelViewportEdits(options: UseModelViewportEditsOptions) {
               ? center[2] + ((cube.pivot[2] - center[2]) * size[2]) / cube.size[2]
               : cube.pivot[2]
           )
-        ]
+        ])
       }
-      cube.origin = [
+      setGeometryField(cube, 'origin', [
         options.snapModelValue(center[0] - size[0] / 2),
         options.snapModelValue(center[1] - size[1] / 2),
         options.snapModelValue(center[2] - size[2] / 2)
-      ]
+      ])
       resize(cube, size)
     }
   }
@@ -488,60 +479,57 @@ export function useModelViewportEdits(options: UseModelViewportEditsOptions) {
       const delta = previewToModelPositionDelta(payload.position)
       for (const subtreeBone of options.boneSubtree(bone)) {
         if (options.isElementLocked(subtreeBone.name)) continue
-        promoteBoneField(subtreeBone, 'pivot')
         const pivot = subtreeBone.pivot ?? [0, 0, 0]
-        subtreeBone.pivot = [
+        setGeometryField(subtreeBone, 'pivot', [
           snapMoved(pivot[0] + delta[0], delta[0]),
           snapMoved(pivot[1] + delta[1], delta[1]),
           snapMoved(pivot[2] + delta[2], delta[2])
-        ]
+        ])
         for (const [cubeIndex, child] of subtreeBone.cubes.entries()) {
           if (options.isElementLocked(subtreeBone.name, cubeIndex)) continue
-          promoteCubeField(child, 'origin')
-          child.origin = [
+          setGeometryField(child, 'origin', [
             snapMoved(child.origin[0] + delta[0], delta[0]),
             snapMoved(child.origin[1] + delta[1], delta[1]),
             snapMoved(child.origin[2] + delta[2], delta[2])
-          ]
+          ])
         }
         for (const [locatorName, locator] of Object.entries(subtreeBone.locators ?? {})) {
           if (options.isElementLocked(subtreeBone.name, null, locatorName)) continue
-          promoteLocatorField(locator, 'offset')
-          locator.offset = [
+          setGeometryField(locator, 'offset', [
             snapMoved(locator.offset[0] + delta[0], delta[0]),
             snapMoved(locator.offset[1] + delta[1], delta[1]),
             snapMoved(locator.offset[2] + delta[2], delta[2])
-          ]
+          ])
         }
       }
     }
     if (payload.mode === 'rotate') {
-      promoteBoneField(bone, 'rotation')
       const rotation = bone.rotation ?? [0, 0, 0]
       const delta = previewToModelRotationDelta(payload.rotation)
-      bone.rotation = [rotation[0] + delta[0], rotation[1] + delta[1], rotation[2] + delta[2]]
+      setGeometryField(bone, 'rotation', [
+        rotation[0] + delta[0],
+        rotation[1] + delta[1],
+        rotation[2] + delta[2]
+      ])
     }
     if (payload.mode === 'scale') {
       const pivot = bone.pivot ?? [0, 0, 0]
       for (const subtreeBone of options.boneSubtree(bone)) {
         if (options.isElementLocked(subtreeBone.name)) continue
         if (subtreeBone !== bone && subtreeBone.pivot) {
-          promoteBoneField(subtreeBone, 'pivot')
-          subtreeBone.pivot = [
+          setGeometryField(subtreeBone, 'pivot', [
             options.snapModelValue(pivot[0] + (subtreeBone.pivot[0] - pivot[0]) * payload.scale[0]),
             options.snapModelValue(pivot[1] + (subtreeBone.pivot[1] - pivot[1]) * payload.scale[1]),
             options.snapModelValue(pivot[2] + (subtreeBone.pivot[2] - pivot[2]) * payload.scale[2])
-          ]
+          ])
         }
         for (const [cubeIndex, child] of subtreeBone.cubes.entries()) {
           if (options.isElementLocked(subtreeBone.name, cubeIndex)) continue
-          promoteCubeField(child, 'origin')
-          promoteCubeField(child, 'size')
-          child.origin = [
+          setGeometryField(child, 'origin', [
             options.snapModelValue(pivot[0] + (child.origin[0] - pivot[0]) * payload.scale[0]),
             options.snapModelValue(pivot[1] + (child.origin[1] - pivot[1]) * payload.scale[1]),
             options.snapModelValue(pivot[2] + (child.origin[2] - pivot[2]) * payload.scale[2])
-          ]
+          ])
           resize(child, [
             Math.max(0.1, options.snapModelValue(child.size[0] * Math.abs(payload.scale[0]))),
             Math.max(0.1, options.snapModelValue(child.size[1] * Math.abs(payload.scale[1]))),
@@ -550,12 +538,11 @@ export function useModelViewportEdits(options: UseModelViewportEditsOptions) {
         }
         for (const [locatorName, locator] of Object.entries(subtreeBone.locators ?? {})) {
           if (options.isElementLocked(subtreeBone.name, null, locatorName)) continue
-          promoteLocatorField(locator, 'offset')
-          locator.offset = [
+          setGeometryField(locator, 'offset', [
             options.snapModelValue(pivot[0] + (locator.offset[0] - pivot[0]) * payload.scale[0]),
             options.snapModelValue(pivot[1] + (locator.offset[1] - pivot[1]) * payload.scale[1]),
             options.snapModelValue(pivot[2] + (locator.offset[2] - pivot[2]) * payload.scale[2])
-          ]
+          ])
         }
       }
     }

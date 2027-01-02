@@ -449,3 +449,26 @@ it('continues blinking when the renderer changes with the editor focused', () =>
     vi.useRealTimers()
   }
 })
+
+it('protects a multiline selection from touch input in a read-only editor', () => {
+  stubPage(400, 200, true)
+  onTestFinished(() => stubPage())
+  const { view, model } = createEditor('abc\ndef', { readOnly: true })
+  model.select(singleSelection(1, 5))
+  view.focus()
+  view.flush()
+  view.content.dispatchEvent(new CompositionEvent('compositionstart'))
+  expect(model.text.toString()).toBe('abc\ndef')
+  expect(view.input.composed).toBeUndefined()
+  const row = view.content.firstElementChild!
+  row.textContent = 'aか'
+  getSelection()!.setPosition(row.firstChild, 2)
+  view.content.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  view.content.dispatchEvent(new CompositionEvent('compositionend', { data: 'か' }))
+  expect(model.text.toString()).toBe('abc\ndef')
+  expect(view.content.firstElementChild!.textContent).toBe('abc')
+  view.setOptions({ readOnly: false })
+  view.content.dispatchEvent(new CompositionEvent('compositionstart'))
+  expect(view.input.composed).toBeDefined()
+  view.dispose()
+})

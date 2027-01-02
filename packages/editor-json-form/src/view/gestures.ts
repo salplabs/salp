@@ -180,9 +180,10 @@ export class Gestures {
     }
     const { row } = this
     // It was removed, or its element shows something else.
+    const control = drag.kind === 'number' && row !== NONE ? form.control(row) : NONE
     const isGone =
       (row === NONE && !!this.at) ||
-      (drag.kind === 'number' && !isNumber(form.control(row))) ||
+      (drag.kind === 'number' && !isNumber(control)) ||
       (drag.kind === 'swipe' && view.rowOf(drag.element) !== row)
     if (isGone) {
       this.reset()
@@ -190,7 +191,7 @@ export class Gestures {
     }
     switch (drag.kind) {
       case 'number': {
-        const isPart = form.control(row) === VECTOR
+        const isPart = control === VECTOR
         const range = rangeOf(isPart ? null : form.schemaOf(row), drag.start)
         const speed = latest.shiftKey ? 10 : latest.altKey ? 0.1 : 1
         const by = (latest.clientX - this.x) / 4

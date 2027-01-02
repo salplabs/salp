@@ -7,7 +7,7 @@ use serde_json::json;
 
 /// The walker `IndexSchemaGraph` replaced, kept verbatim except that its
 /// per-document reach answers live in `reach` instead of a catalog cache, and
-/// that a project may have any experiment.
+/// that requirements can have either outcome.
 struct Legacy<'c> {
     catalog: &'c BedrockCatalog,
     reach: HashMap<String, bool>,
@@ -210,12 +210,9 @@ impl Legacy<'_> {
         }
         if let Some(condition) = schema.get("if") {
             let condition = SchemaArc::from_value(condition);
-            let is_experiment = condition
-                .get()
-                .pointer("/x-salp-requires/experimentalGameplay")
-                .is_some();
+            let requires = condition.get().get("x-salp-requires").is_some();
             let matches = schema_condition_matches(condition.get(), Some(value));
-            let branches: &[&str] = match matches.filter(|_| !is_experiment) {
+            let branches: &[&str] = match matches.filter(|_| !requires) {
                 Some(true) => &["then"],
                 Some(false) => &["else"],
                 None => &["then", "else"],
@@ -639,4 +636,31 @@ fn damaged_index_graphs_fail_to_load_or_stay_in_bounds() {
         }
     }
     assert!(rejected > table.len(), "{rejected} of {}", 4 * table.len());
+}
+
+#[test]
+fn shared_index_keeps_both_outcomes_of_version_requirements() {
+    let mut catalog = BedrockCatalog::bundled().unwrap();
+    catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
+        "bedrock/schema/entity/main.json".into(),
+        json!({"properties": {
+            "format": {
+                "if": {"x-salp-requires": {"formatVersion": {"minimum": "1.21.0"}}},
+                "then": {"x-salp-index": {"key": "modern"}},
+                "else": {"x-salp-index": {"key": "legacy"}}
+            },
+            "target": {
+                "if": {"x-salp-requires": {"targetVersion": [">=", "1.21.0"]}},
+                "then": {"x-salp-index": {"key": "current"}},
+                "else": {"x-salp-index": {"key": "previous"}}
+            }
+        }}),
+    )]));
+    let document = salp_json::JsonDocument::parse(r#"{"format":"a","target":"b"}"#.to_owned());
+    let values = catalog.schema_index_values("entity", document.root().unwrap());
+    let keys: BTreeSet<_> = values.iter().map(|value| &*value.cache_key).collect();
+    assert_eq!(
+        keys,
+        BTreeSet::from(["modern", "legacy", "current", "previous"])
+    );
 }

@@ -123,27 +123,10 @@ pub(crate) async fn snapshot(
         .filter(|(path, _)| salp_typescript::is_script(path) && !sources.is_overlay(path))
         .filter_map(|(path, text)| Some((path.clone(), text.clone()?)))
         .collect();
-    let read_binaries = async {
-        let mut bytes = BTreeMap::new();
-        for chunk in pack.binaries.chunks(32) {
-            let reads = chunk.iter().map(|path| fs.read(path.as_str().into()));
-            for (path, result) in chunk
-                .iter()
-                .zip(futures_util::future::join_all(reads).await)
-            {
-                if let Ok(data) = result {
-                    bytes.insert(path.as_str(), data.into());
-                }
-            }
-        }
-        bytes
-    };
-    let (captured, mut binaries) = futures_util::future::join(
-        salp_typescript::load_sources_with_captured(fs, None, Some(config_source), false, &scripts),
-        read_binaries,
-    )
-    .await;
-    let mut captured = captured.map_err(|error| LintError::Language(error.to_string()))?;
+    let mut captured =
+        salp_typescript::load_sources_with_captured(fs, None, Some(config_source), false, &scripts)
+            .await
+            .map_err(|error| LintError::Language(error.to_string()))?;
     // Keep on-disk configs and potential extends targets distinct from
     // configs the acquisition step adds only to the analysis snapshot.
     let mut paths = salp_typescript::acquisition_configuration_paths(&captured);
@@ -219,7 +202,7 @@ pub(crate) async fn snapshot(
         .collect();
     let authored = salp_typescript::configuration_paths(&captured);
     let mut files = captured.files;
-    for path in pack.paths.iter().chain(&pack.binaries) {
+    for path in pack.paths.iter().chain(pack.binaries.keys()) {
         files.entry(path.clone()).or_insert_with(|| "".into());
     }
     Ok((
@@ -229,7 +212,7 @@ pub(crate) async fn snapshot(
             files: files
                 .into_iter()
                 .map(|(path, source)| salp_analysis::WorkspaceFileEntry {
-                    bytes: binaries.remove(path.as_str()),
+                    bytes: pack.binaries.get(&path).cloned().flatten(),
                     path,
                     source,
                 })

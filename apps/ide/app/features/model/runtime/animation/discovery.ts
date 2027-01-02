@@ -183,10 +183,7 @@ export function createAnimationDiscovery(
         keys.setTime(null)
         keys.setPosedBoneNames([])
         // Fresh source: don't carry playing toggles from a previous file.
-        if (pathChanged) {
-          clock.setPlayingAnimationIds([])
-          clock.setPausedAnimationIds([])
-        }
+        if (pathChanged) transport.clearStack()
         if (!ids.length) setAnimateStatus(`No clips found in ${path.split('/').pop()}.`)
         if (bindViewer) await viewerClips.reload({ play })
       } catch (cause) {
@@ -224,11 +221,8 @@ export function createAnimationDiscovery(
     const isCurrent = () => current === request && source.isCurrent()
     await options.readAnimationSource(path, isCurrent)
     if (!isCurrent()) return
-    setAnimationDocument(null)
-    setSelectedAnimation(null)
-    clock.setPlayingAnimationIds([])
-    clock.setPausedAnimationIds([])
-    transport.stopAnimateTransport()
+    clearDocument()
+    transport.clearStack()
     emitState()
     await whenSettled()
     await load({ force: true })

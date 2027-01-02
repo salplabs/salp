@@ -1,9 +1,11 @@
 import { expect, it } from 'vitest'
 import { EditorDocument } from '@salplabs/pegea/document'
 import {
+  setDescriptionField,
+  editBones,
+  editCubes,
+  setGeometryField,
   parseGeometryDocument,
-  promoteGeometryBones,
-  promoteCubeField,
   serializeGeometryDocument,
   type GeometryDocument
 } from '@salplabs/editor-model'
@@ -48,8 +50,7 @@ it.each([
   expect(
     h.edit(model => {
       const cube = model.geometries[0]!.bones[1]!.cubes[1]!
-      promoteCubeField(cube, 'size')
-      cube.size = [2, 2, 2]
+      setGeometryField(cube, 'size', [2, 2, 2])
     })
   ).toBe(source.replace('1,2', '7,2').replace('"bad"', '[2, 2, 2]'))
 })
@@ -58,7 +59,7 @@ it('promotes only an explicitly edited opaque bones value', () => {
   const h = setup('{"minecraft:geometry":[{"bones":"opaque","untouched":true}]}')
   expect(
     h.edit(model => {
-      promoteGeometryBones(model.geometries[0]!)
+      editBones(model.geometries[0]!)
     })
   ).toBe('{"minecraft:geometry":[{"bones":[],"untouched":true}]}')
 })
@@ -92,9 +93,9 @@ it('matches a plain object through random structural and vector commands', () =>
       if (kind === 0 && list.length < 12) list.splice(index, 0, create(100 + i))
       else if (kind === 1 && list.length > 1) list.splice(index, 1)
       else if (kind === 2) bone.cubes[0]!.size[axis] = value
-      else if (kind === 3) bone.cubes[0]!.origin = [value, 0, 2]
-      else if (kind === 4) bone.mirror = !!value
-      else delete bone.mirror
+      else if (kind === 3) setGeometryField(bone.cubes[0]!, 'origin', [value, 0, 2])
+      else if (kind === 4) setGeometryField(bone, 'mirror', !!value)
+      else setGeometryField(bone, 'mirror', undefined)
     }
     change(bones)
     const result = h.edit(model => change(model.geometries[0]!.bones))
@@ -149,14 +150,14 @@ it.each([
         bones.splice(pick(bones.length), 1 + pick(2) * +(bones.length > 3))
       else if (kind === 2)
         bones.splice(pick(bones.length), 0, ...bones.splice(pick(bones.length), 1))
-      else if (kind === 3) bone.pivot = [pick(9), 0, pick(9)]
+      else if (kind === 3) setGeometryField(bone, 'pivot', [pick(9), 0, pick(9)])
       else if (kind === 4 && bone.cubes[0]) bone.cubes[0].origin[pick(3)] = pick(9)
-      else if (kind === 5) bone.cubes.push(newBone('').cubes[0]!)
-      else if (kind === 6) bone.cubes.splice(pick(bone.cubes.length + 1), 1)
-      else if (kind === 7) bone.name = `r${i}${step}`
-      else if (kind === 8) geometry.description.texture_width = 16 * (1 + pick(4))
-      else if (bone.mirror) delete bone.mirror
-      else bone.mirror = true
+      else if (kind === 5) editCubes(bone).push(newBone('').cubes[0]!)
+      else if (kind === 6) editCubes(bone).splice(pick(bone.cubes.length + 1), 1)
+      else if (kind === 7) setGeometryField(bone, 'name', `r${i}${step}`)
+      else if (kind === 8) setDescriptionField(geometry, 'texture_width', 16 * (1 + pick(4)))
+      else if (bone.mirror) setGeometryField(bone, 'mirror', undefined)
+      else setGeometryField(bone, 'mirror', true)
     }
     const fields = draft.finish()
     const after = draft.base

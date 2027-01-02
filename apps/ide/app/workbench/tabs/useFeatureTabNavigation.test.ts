@@ -11,7 +11,7 @@ import { createAgentTab } from '~/workbench/agent/agentContracts'
 import { FeatureTabProjectKey, type FeatureTabProject } from './featureTabProject'
 import { TabGroupsKey, type TabGroupRecord, type TabGroups } from './tabGroups'
 import { createFeatureCompositeProbe } from '~/workbench/editor/featureTabTestFixtures'
-import { createDiffTab, createFileTab, type IdeTab } from './ideTabs'
+import { createDiffTab, createFileTab, type EditorTab } from './editorTabs'
 import { useFeatureTabNavigation } from './useFeatureTabNavigation'
 
 const shared = 'RP/textures/entity/shared.png'
@@ -46,8 +46,8 @@ afterEach(() => {
   for (const wrapper of wrappers.splice(0)) wrapper.unmount()
 })
 function setup(path = shared, currentId?: string) {
-  const [tabs, setTabs] = createSignal<IdeTab[]>([createFileTab({ id: 'tab', path })])
-  const [foreignTabs] = createSignal<IdeTab[]>([])
+  const [tabs, setTabs] = createSignal<EditorTab[]>([createFileTab({ id: 'tab', path })])
+  const [foreignTabs] = createSignal<EditorTab[]>([])
   const [owner, setOwner] = createSignal<object | null>({})
   const [groupId, setGroupId] = createSignal('left')
   const [activeTabId] = createSignal<string | null>(currentId ?? null)

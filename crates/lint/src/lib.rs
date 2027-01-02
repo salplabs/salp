@@ -55,7 +55,7 @@ pub enum FileFindings {}
 pub enum SweepFingerprint {}
 
 /// Bump when rule or schema validation semantics or the memo layout change.
-pub const ENGINE_VERSION: &str = "salp-lint-v15";
+pub const ENGINE_VERSION: &str = "salp-lint-v16";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
@@ -108,18 +108,22 @@ pub trait LanguageBackend {
 #[cfg(feature = "language")]
 pub type BuildOutputs = salp_analysis::OutputList;
 
+/// Binary inputs of the language index. A failed read leaves the path listed.
+#[cfg(feature = "language")]
+pub type BinaryInputs = BTreeMap<String, Option<Arc<[u8]>>>;
+
 /// Builds the project in memory, so files are checked against what generators,
 /// loaders and transformers make, not only against what is written by hand.
 /// Hosts without the build engine have none.
 #[cfg(not(target_arch = "wasm32"))]
 pub trait ProjectBuilder: Send + Sync {
-    /// Build with the project's `config` and `texts`: every text source, edits
-    /// included, so none is read from disk again.
+    /// Use the same texts, edits and binary inputs as the language index.
     #[cfg(feature = "language")]
     fn build<'a>(
         &'a self,
         config: &'a str,
         texts: &'a BTreeMap<String, Option<salp_revision::Revision>>,
+        binaries: &'a BinaryInputs,
     ) -> BoxFuture<'a, Result<BuildOutputs, salp_protocol::HostError>>;
 }
 
@@ -131,6 +135,7 @@ pub trait ProjectBuilder {
         &'a self,
         config: &'a str,
         texts: &'a BTreeMap<String, Option<salp_revision::Revision>>,
+        binaries: &'a BinaryInputs,
     ) -> BoxFuture<'a, Result<BuildOutputs, salp_protocol::HostError>>;
 }
 
@@ -284,10 +289,33 @@ struct PackFiles<'a> {
     #[cfg(feature = "language")]
     paths: Vec<String>,
     #[cfg(feature = "language")]
-    binaries: Vec<String>,
+    binaries: BinaryInputs,
 }
 
 impl<'a> PackFiles<'a> {
+    async fn read(
+        &mut self,
+        fs: &dyn ProjectFs,
+        sources: &Sources,
+    ) -> BTreeMap<String, salp_fs::FsError> {
+        let texts = read_all(fs, sources, &mut self.texts);
+        #[cfg(feature = "language")]
+        {
+            let binaries = async {
+                let mut inputs = self.binaries.iter_mut();
+                while inputs.len() != 0 {
+                    let reads = inputs.by_ref().take(32).map(|(path, bytes)| async move {
+                        *bytes = fs.read(path.as_str().into()).await.ok().map(Into::into);
+                    });
+                    futures_util::future::join_all(reads).await;
+                }
+            };
+            futures_util::future::join(texts, binaries).await.0
+        }
+        #[cfg(not(feature = "language"))]
+        texts.await
+    }
+
     fn select(
         config: &'a salp_project_config::ProjectConfig,
         extensions: &'a ExtensionFiles,
@@ -305,7 +333,7 @@ impl<'a> PackFiles<'a> {
             #[cfg(feature = "language")]
             paths: Vec::new(),
             #[cfg(feature = "language")]
-            binaries: Vec::new(),
+            binaries: BinaryInputs::new(),
         };
         for path in discovered {
             let key = normalize_path(path.as_str());
@@ -314,7 +342,9 @@ impl<'a> PackFiles<'a> {
                 use salp_analysis::WorkspaceInput;
                 match WorkspaceInput::in_project(path, extensions, &files.loaders) {
                     WorkspaceInput::Path => files.paths.push(key),
-                    WorkspaceInput::Bytes => files.binaries.push(key),
+                    WorkspaceInput::Bytes => {
+                        files.binaries.insert(key, None);
+                    }
                     WorkspaceInput::Skip if !plugin(&key) => {}
                     WorkspaceInput::Text | WorkspaceInput::Skip => {
                         files.texts.insert(key, None);
@@ -358,10 +388,20 @@ async fn run_once(
     let mut diagnostics = Vec::new();
 
     let mut originals = fix::Originals::new();
-    if request.runs(LintCategory::Project) {
+    let mut check_project = async |extensions: Option<&ExtensionFiles>| {
+        if !request.runs(LintCategory::Project) {
+            return;
+        }
         let phase = Instant::now();
-        for finding in
-            project::project_rules(fs, &sources, &config_source, &config, &mut originals).await
+        for finding in project::project_rules(
+            fs,
+            &sources,
+            &config_source,
+            &config,
+            extensions,
+            &mut originals,
+        )
+        .await
         {
             let severity = rules.severity(finding.rule, finding.default);
             if let Some(severity) = lint_severity(severity) {
@@ -372,13 +412,14 @@ async fn run_once(
             }
         }
         profile.project_ms = elapsed_ms(phase);
-    }
+    };
 
     let run_language =
         request.runs(LintCategory::Language) && available(request, LintCategory::Language)?;
     let run_plugins =
         request.runs(LintCategory::Plugin) && available(request, LintCategory::Plugin)?;
     if !run_language && !run_plugins {
+        check_project(None).await;
         return finish_fixes(fs, &sources, &originals, request, diagnostics, 0, profile).await;
     }
 
@@ -438,6 +479,7 @@ async fn run_once(
     #[cfg(not(feature = "plugins"))]
     let (manifests, mut cache, setup_ms) = setup_result;
     profile.setup_ms = setup_ms;
+    check_project(Some(&manifests.files)).await;
     // Files no plugin rule checks are not read or run for plugin rules; a
     // registry that failed to load reports its error once instead.
     #[cfg(feature = "plugins")]
@@ -466,7 +508,7 @@ async fn run_once(
         standalone_language,
         &plugin_checks,
     );
-    for (path, error) in read_all(fs, &sources, &mut files.texts).await {
+    for (path, error) in files.read(fs, &sources).await {
         if plugin_checks(&path) {
             return Err(LintError::Discover(format!(
                 "cannot check `{path}`: {error}"
@@ -506,7 +548,7 @@ async fn run_once(
                 let build = async {
                     Some(
                         builder?
-                            .build(&config_source, texts)
+                            .build(&config_source, texts, &files.binaries)
                             .await
                             .map_err(|error| build_error = Some(error))
                             .ok(),
@@ -798,7 +840,7 @@ fn elapsed_ms(start: Instant) -> u64 {
 }
 
 #[cfg(test)]
-mod read_all_tests {
+mod tests {
     use super::*;
     use salp_fs::{FsMetadata, MemFs, SharedSource};
 
@@ -831,68 +873,128 @@ mod read_all_tests {
         assert_eq!(texts["BP/missing.json"], None);
 
         // 2. Filesystem exposing `read_shared_sources` (Text + Binary + NotFound).
-        struct SharedFs(MemFs);
-        impl ProjectFs for SharedFs {
-            fn read<'a>(&'a self, path: &'a Utf8Path) -> salp_fs::FsFuture<'a, Vec<u8>> {
-                self.0.read(path)
-            }
-            fn write<'a>(
-                &'a self,
-                path: &'a Utf8Path,
-                bytes: &'a [u8],
-            ) -> salp_fs::FsFuture<'a, ()> {
-                self.0.write(path, bytes)
-            }
-            fn remove_file<'a>(&'a self, path: &'a Utf8Path) -> salp_fs::FsFuture<'a, ()> {
-                self.0.remove_file(path)
-            }
-            fn create_dir_all<'a>(&'a self, path: &'a Utf8Path) -> salp_fs::FsFuture<'a, ()> {
-                self.0.create_dir_all(path)
-            }
-            fn remove_dir_all<'a>(&'a self, path: &'a Utf8Path) -> salp_fs::FsFuture<'a, ()> {
-                self.0.remove_dir_all(path)
-            }
-            fn exists<'a>(&'a self, path: &'a Utf8Path) -> salp_fs::FsFuture<'a, bool> {
-                self.0.exists(path)
-            }
-            fn is_dir<'a>(&'a self, path: &'a Utf8Path) -> salp_fs::FsFuture<'a, bool> {
-                self.0.is_dir(path)
-            }
-            fn read_dir<'a>(
-                &'a self,
-                path: &'a Utf8Path,
-            ) -> salp_fs::FsFuture<'a, Vec<salp_fs::DirEntry>> {
-                self.0.read_dir(path)
-            }
-
-            fn read_shared_sources<'a>(
-                &'a self,
-                paths: &'a [camino::Utf8PathBuf],
-            ) -> salp_fs::FsFuture<'a, Option<Vec<salp_fs::SharedRead>>> {
-                Box::pin(async move {
-                    let mut out = Vec::with_capacity(paths.len());
-                    for path in paths {
-                        match self.0.read(path).await {
-                            Ok(bytes) => {
-                                let source = match String::from_utf8(bytes) {
-                                    Ok(text) => SharedSource::Text(text.into()),
-                                    Err(err) => SharedSource::Binary(Arc::from(err.into_bytes())),
-                                };
-                                out.push(Ok((source, FsMetadata::default())));
-                            }
-                            Err(err) => out.push(Err(err)),
-                        }
-                    }
-                    Ok(Some(out))
-                })
-            }
-        }
-        let shared_fs = SharedFs(fs);
+        let shared_fs = SharedFs::new(fs);
         let mut texts = make_texts();
         read_all(&shared_fs, &sources, &mut texts).await;
         assert_eq!(texts["BP/a.json"].as_deref(), Some("overlay-a"));
         assert_eq!(texts["BP/b.json"].as_deref(), Some("disk-b"));
         assert_eq!(texts["BP/bin.json"], None);
         assert_eq!(texts["BP/missing.json"], None);
+    }
+
+    struct SharedFs {
+        files: MemFs,
+        manifest_reads: std::sync::atomic::AtomicUsize,
+    }
+
+    impl SharedFs {
+        fn new(files: MemFs) -> Self {
+            Self {
+                files,
+                manifest_reads: Default::default(),
+            }
+        }
+    }
+
+    impl ProjectFs for SharedFs {
+        fn read<'a>(&'a self, path: &'a Utf8Path) -> salp_fs::FsFuture<'a, Vec<u8>> {
+            if path == "salp/extensions/demo/manifest.json" {
+                self.manifest_reads
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            self.files.read(path)
+        }
+        fn write<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> salp_fs::FsFuture<'a, ()> {
+            self.files.write(path, bytes)
+        }
+        fn save<'a>(&'a self, _: &'a Utf8Path, _: &'a [u8]) -> salp_fs::FsFuture<'a, ()> {
+            Box::pin(async { Err(salp_fs::FsError::Other("sync failed".into())) })
+        }
+        fn remove_file<'a>(&'a self, path: &'a Utf8Path) -> salp_fs::FsFuture<'a, ()> {
+            self.files.remove_file(path)
+        }
+        fn create_dir_all<'a>(&'a self, path: &'a Utf8Path) -> salp_fs::FsFuture<'a, ()> {
+            self.files.create_dir_all(path)
+        }
+        fn remove_dir_all<'a>(&'a self, path: &'a Utf8Path) -> salp_fs::FsFuture<'a, ()> {
+            self.files.remove_dir_all(path)
+        }
+        fn exists<'a>(&'a self, path: &'a Utf8Path) -> salp_fs::FsFuture<'a, bool> {
+            self.files.exists(path)
+        }
+        fn is_dir<'a>(&'a self, path: &'a Utf8Path) -> salp_fs::FsFuture<'a, bool> {
+            self.files.is_dir(path)
+        }
+        fn read_dir<'a>(
+            &'a self,
+            path: &'a Utf8Path,
+        ) -> salp_fs::FsFuture<'a, Vec<salp_fs::DirEntry>> {
+            self.files.read_dir(path)
+        }
+
+        fn read_shared_sources<'a>(
+            &'a self,
+            paths: &'a [camino::Utf8PathBuf],
+        ) -> salp_fs::FsFuture<'a, Option<Vec<salp_fs::SharedRead>>> {
+            Box::pin(async move {
+                let mut out = Vec::with_capacity(paths.len());
+                for path in paths {
+                    match self.files.read(path).await {
+                        Ok(bytes) => {
+                            let source = match String::from_utf8(bytes) {
+                                Ok(text) => SharedSource::Text(text.into()),
+                                Err(err) => SharedSource::Binary(Arc::from(err.into_bytes())),
+                            };
+                            out.push(Ok((source, FsMetadata::default())));
+                        }
+                        Err(err) => out.push(Err(err)),
+                    }
+                }
+                Ok(Some(out))
+            })
+        }
+    }
+
+    #[cfg(feature = "language")]
+    #[tokio::test]
+    async fn doctor_and_language_share_extension_manifests() {
+        let fs = SharedFs::new(MemFs::with_files([
+            ("config.json", br#"{"name":"test","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":["script"]}}}"#.as_slice()),
+            ("BP/manifest.json", br#"{"modules":[{"type":"data"}]}"#),
+            ("BP/scripts/main.js", b"export {}"),
+            ("salp/extensions/demo/manifest.json", br#"{"id":"demo","name":"Demo","version":"1.0.0"}"#),
+        ]));
+        let mut request = LintRunRequest::new(".");
+        request.categories = vec![LintCategory::Project, LintCategory::Language];
+        request.no_cache = true;
+        let report = run(&fs, &request, &LintEnvironment::default(), None, None)
+            .await
+            .unwrap();
+        assert!(report
+            .diagnostics
+            .iter()
+            .any(|d| d.rule == "std/doctor/missing-script-module"));
+        assert_eq!(
+            fs.manifest_reads.load(std::sync::atomic::Ordering::Relaxed),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn fix_reports_failed_save_and_preserves_original() {
+        let fs = SharedFs::new(MemFs::with_files([
+            ("config.json", br#"{"name":"test","packs":{}}"#.as_slice()),
+            (".gitignore", b"private/".as_slice()),
+        ]));
+        let mut request = LintRunRequest::new(".");
+        request.categories = vec![LintCategory::Project];
+        request.fix = LintFixMode::Safe;
+        let result = run(&fs, &request, &LintEnvironment::default(), None, None).await;
+        assert!(matches!(result, Err(LintError::Write { path, message })
+            if path == ".gitignore" && message.contains("sync failed")));
+        assert_eq!(
+            fs.read(Utf8Path::new(".gitignore")).await.unwrap(),
+            b"private/"
+        );
     }
 }

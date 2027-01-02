@@ -111,7 +111,12 @@ export class InputField {
   }
 
   /** Has the menu that is about to open belong to the field. */
-  offerMenu({ clientX, clientY }: MouseEvent): void {
+  offerMenu(event: MouseEvent): void {
+    // The page would take the focus away from the field.
+    event.preventDefault()
+    this.view.focus()
+    this.view.flush()
+    const { clientX, clientY } = event
     const { element } = this
     this.fill()
     const box = element.parentElement!.getBoundingClientRect()

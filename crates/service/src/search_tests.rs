@@ -1437,7 +1437,7 @@ async fn watched_searches_find_what_fresh_ones_do_after_random_changes() {
     assert!(free > 300, "{free}");
 }
 
-#[cfg(all(unix, not(target_arch = "wasm32")))]
+#[cfg(all(unix, any(feature = "build", feature = "language")))]
 #[tokio::test]
 async fn a_real_watcher_keeps_searches_right() {
     use std::time::{Duration, Instant};

@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::documents::{Document, DocumentInput};
 use crate::queries::{IndexInputs, ProjectWorkspaceInput, ProjectWorkspaceInputs, SourceFile};
 use salp_bedrock::{bedrock_pack_roots, bedrock_project_settings};
 use salp_bedrock_catalog::{BedrockProjectSettings, PackRoots};
@@ -358,11 +359,11 @@ impl Project {
         config_only: bool,
         config: &ProjectConfig,
         previous: Option<Project>,
-        overlays: impl IntoIterator<Item = (String, Revision)>,
+        mut editors: Vec<(String, &mut Document)>,
         fold_case: bool,
     ) -> Self {
         let input = previous.as_ref().map(|project| project.input);
-        let (mut sources, config_source, effective) = match previous {
+        let (mut sources, config_source, mut effective) = match previous {
             Some(project) if project.root_uri == snapshot.root_uri => {
                 (project.sources, project.config_source, project.effective)
             }
@@ -406,24 +407,25 @@ impl Project {
         // Only open buffers have a second text. Merge that sparse set with
         // the sorted disk stream; never build a path map of all disk files.
         let mut edits = BTreeMap::new();
-        for (mut path, text) in overlays {
+        // The last edit wins even when URI ordering would pick another alias.
+        editors.sort_unstable_by_key(|(_, document)| document.edited);
+        for (path, document) in &mut editors {
             if fold_case
-                && files.binary_search_by(|f| f.path.cmp(&path)).is_err()
-                && !edits.contains_key(&path)
+                && files.binary_search_by(|f| f.path.cmp(path)).is_err()
+                && !edits.contains_key(path)
             {
                 if let Some(spelling) = files
                     .iter()
                     .map(|f| &f.path)
                     .chain(edits.keys())
-                    .filter(|p| p.eq_ignore_ascii_case(&path))
+                    .filter(|p| p.eq_ignore_ascii_case(path))
                     .min()
                 {
-                    path = spelling.clone();
+                    *path = spelling.clone();
                 }
             }
-            edits.insert(path, text);
+            edits.insert(path.clone(), document.text.clone());
         }
-        let opened = edits.keys().cloned().collect::<Vec<_>>();
         let mut disk = files.into_iter().peekable();
         let mut edits = edits.into_iter().peekable();
         sources.sync_files(
@@ -478,6 +480,15 @@ impl Project {
             }
             None => ProjectWorkspaceInput::new(db, inputs),
         };
+        // Each document takes the same input that received its overlay.
+        for (path, document) in editors {
+            document.input = Some(DocumentInput {
+                file: sources.file(&path).expect("snapshot includes open files"),
+                workspace: Some(input),
+            });
+            // A held output may have used a different revision.
+            effective.edits.entry(path.into()).or_insert(0);
+        }
         let mut project = Self {
             root_uri: snapshot.root_uri,
             fold_case,
@@ -495,10 +506,6 @@ impl Project {
             journal_epoch: next_journal_epoch(),
             effective,
         };
-        // Their text may differ from what the outputs held were built from.
-        for path in opened {
-            project.effective.edits.entry(path.into()).or_insert(0);
-        }
         project.effective.edits_changed = true;
         project.effective.relisted = true;
         project.observe_config_source(db, Some(&snapshot.config_source));

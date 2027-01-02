@@ -1,7 +1,10 @@
+import type { WorkspaceMove } from '@salplabs/ide-core/workspace'
+import type { NotificationSink } from '~/shell/notifications/notifications'
+import type { ProjectOperation } from '~/project/projectOperation'
 import { SourceText } from '~/workbench/editor/sourceText'
 import type { CaptureFileChangeNotifications, ProjectLifetime } from '~/project/projectOperation'
 import { fileEvents, writeEntries } from '~/files/projectFiles'
-import type { IdeDocuments } from '~/files/useIdeDocuments'
+import type { WorkspaceDocuments } from '~/files/useWorkspaceDocuments'
 import type { LanguageOperationOwner, LanguageRequests } from './languageRequests'
 
 type LanguageCallbacks = Pick<
@@ -20,14 +23,43 @@ type LanguageCallbacks = Pick<
 /** Storage and canonical document callbacks belong to the requesting LSP owner. */
 export function createProjectLanguageOperations(options: {
   lifetime: ProjectLifetime
-  documents: IdeDocuments
+  documents: WorkspaceDocuments
   captureFileChangeNotifications: CaptureFileChangeNotifications
+  fileListChanged(): void
+  toast: NotificationSink
+  dropFile(path: string): void
   rename(input: { kind: 'rename'; path: string; to: string; content?: string }): Promise<void>
 }): LanguageCallbacks {
   const { documents } = options
   function capture(owner: LanguageOperationOwner) {
     const operation = options.lifetime.capture(owner.isCurrent)
     return operation?.project === owner.project ? operation : null
+  }
+  // The project owns history across language server restarts. Resolve the client on each move.
+  function fileStep(operation: ProjectOperation, { from, to }: WorkspaceMove) {
+    let path = from
+    return async (direction: 'undo' | 'redo') => {
+      const target = direction === 'undo' ? from : to
+      if (target === path || !operation.isCurrent()) return false
+      try {
+        if (documents.resources.isReadonly(path) || documents.resources.isReadonly(target))
+          throw new Error('The file is read-only.')
+        if (path.toLowerCase() !== target.toLowerCase() && (await operation.fs.exists(target)))
+          throw new Error('The destination already exists.')
+        await operation.run(() => options.rename({ kind: 'rename', path, to: target }))
+        options.dropFile(path)
+        path = target
+        return true
+      } catch (error) {
+        if (operation.isCurrent())
+          options.toast.add({
+            title: 'Could not move file',
+            description: `${path} → ${target}: ${error instanceof Error ? error.message : String(error)}`,
+            color: 'warning'
+          })
+        return false
+      }
+    }
   }
   return {
     async loadFile(path, owner) {
@@ -84,25 +116,57 @@ export function createProjectLanguageOperations(options: {
         return null
       }
     },
-    async applyTextEdits(edits, owner) {
-      const operation = capture(owner)
-      if (!operation?.isCurrent()) return false
-      const count = await operation.controller.applyPlan([...edits.keys()], files => {
-        if (!operation.isCurrent()) return []
-        const plan = []
-        for (const { path, source } of files) {
-          const { document, version, changes } = edits.get(path)!
-          if (documents.getResource(path)?.document !== document || document.version !== version)
-            return []
-          const after = new SourceText(
-            document.text.edit(changes),
-            source.includes('\r\n') ? '\r\n' : '\n'
-          )
-          plan.push({ path, before: source, after: after.toString(), replacements: changes.length })
-        }
-        return plan
-      })
-      return operation.isCurrent() && count === edits.size
+    async applyTextEdits(edits, owner, rename) {
+      const operation = options.lifetime.capture()
+      if (!operation || operation.project !== owner.project || !owner.isCurrent()) return false
+      const move = rename && fileStep(operation, rename)
+      if (move && !(await move('redo'))) return false
+      let staged = false
+      try {
+        const targets = new Map(
+          [...edits].map(([path, edit]) => [rename?.destination(path) ?? path, edit])
+        )
+        if (targets.size !== edits.size || !owner.isCurrent()) return false
+        const count = await operation.controller.applyPlan(
+          [...targets.keys()],
+          files => {
+            if (!operation.isCurrent() || !owner.isCurrent()) return []
+            const plan = []
+            for (const { path, source } of files) {
+              const { document, version, changes } = targets.get(path)!
+              if (
+                documents.getResource(path)?.document !== document ||
+                document.version !== version ||
+                !document.canEdit()
+              )
+                return []
+              const after = new SourceText(
+                document.text.edit(changes),
+                source.includes('\r\n') ? '\r\n' : '\n'
+              )
+              plan.push({
+                path,
+                before: source,
+                after: after.toString(),
+                replacements: changes.length
+              })
+            }
+            return plan
+          },
+          undefined,
+          transaction => {
+            staged = true
+            if (move)
+              transaction.restore.add(async direction => {
+                await move(direction)
+              })
+          }
+        )
+        return operation.isCurrent() && count === edits.size
+      } finally {
+        // Publication can fail after the text and its undo step are already in place.
+        if (move && !staged) await move('undo')
+      }
     },
     async renameFile(oldPath, newPath, content, owner) {
       if (documents.resources.isReadonly(oldPath) || documents.resources.isReadonly(newPath))
@@ -134,6 +198,7 @@ export function createProjectLanguageOperations(options: {
             mode: input?.overwrite ? 'overwrite' : undefined
           },
           async changes => {
+            if (operation.isCurrent()) options.fileListChanged()
             // The file already exists, so a failed refresh must not stop the edit that fills it.
             try {
               await publish(changes)
@@ -155,7 +220,10 @@ export function createProjectLanguageOperations(options: {
       if (!operation?.isCurrent()) return false
       const { publish } = fileEvents(operation, options.captureFileChangeNotifications)
       try {
-        await writeEntries(operation, documents, { kind: 'remove', path }, publish)
+        await writeEntries(operation, documents, { kind: 'remove', path }, changes => {
+          if (operation.isCurrent()) options.fileListChanged()
+          return publish(changes)
+        })
         return operation.isCurrent()
       } catch {
         return operation.isCurrent() && !!input?.ignoreIfNotExists && !documents.isDirtyNow(path)

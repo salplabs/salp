@@ -1,4 +1,4 @@
-import type { IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorTab } from '~/workbench/tabs/editorTabs'
 import type { EditorPanelLayoutModel } from '~/workbench/editorPanels/createEditorPanelLayout'
 import type { HistoryController } from './history'
 import type { EditorToolbarSelect, PaneCommands } from './editorRegistry'
@@ -26,17 +26,22 @@ export interface EditorActionAdapter<State> {
 }
 
 /** How an editor makes and controls the sessions of its tabs. */
-export interface SessionDefinition<Tab extends IdeTab = IdeTab> {
+export interface SessionDefinition<
+  Tab extends EditorTab = EditorTab,
+  Setup extends EditorSessionSetup = EditorSessionSetup,
+  View extends EditorViewState = EditorViewState,
+  State = unknown
+> {
   kind: Tab['kind']
   toolbarControls?(session: EditorSession, pane: PaneCommands): EditorToolbarSelect[]
-  createViewState(tab: Tab): EditorViewState
-  createSession(context: EditorSessionFactoryContext<Tab>): EditorSessionSetup
-  actionAdapter: EditorActionAdapter<unknown>
+  createViewState(tab: Tab): View
+  createSession(context: EditorSessionFactoryContext<Tab>): Setup
+  actionAdapter: EditorActionAdapter<State>
   /** What the controls dialog lists for the keyboard and mouse while the editor shows. */
   controls?(): readonly ControlGroup[]
 }
 
-export type EditorSessionFactoryContext<Tab extends IdeTab = IdeTab> = {
+export type EditorSessionFactoryContext<Tab extends EditorTab = EditorTab> = {
   tab: Tab
   /** Also has the services of the project. */
   resources: EditorResourceRegistry
@@ -45,7 +50,7 @@ export type EditorSessionFactoryContext<Tab extends IdeTab = IdeTab> = {
 export type EditorSessionSetup = {
   resources: Array<EditorResourceHandle<AnyEditorResource>>
   /** Typed by the definition that created the session and consumed by its pane. */
-  context?: unknown | (() => unknown)
+  context?: object | null
 }
 
 /** Runtime owner shared by every mounted editor pane. */
@@ -66,7 +71,7 @@ export type EditorSession = {
     | 'hasPanel'
     | 'isVisible'
   > & { readonly mobile?: boolean; setMobile?(mobile: boolean): void }
-  tab: IdeTab
+  tab: EditorTab
   identity: string
   /** Stable authored workspace scope for per-resource UI preferences. */
   readonly workspaceKey?: string
@@ -81,13 +86,18 @@ export type EditorSession = {
    */
   connectViewState?(read: () => EditorViewState): () => void
   readonly resources: readonly AnyEditorResource[]
-  readonly context?: unknown | (() => unknown)
+  readonly context?: object | null
   readonly history?: HistoryController
   dispose(): void
 }
 
-/** Resolve definition-owned context whether it is static or read on demand. */
-export function editorSessionContext<T>(session: EditorSession): T | null {
-  const value = session.context
-  return (typeof value === 'function' ? value() : value) as T | null
-}
+/** The resources and services supplied by this editor's factory. */
+export type PaneSession<
+  Tab extends EditorTab,
+  Setup extends EditorSessionSetup,
+  View extends EditorViewState
+> = Omit<EditorSession, 'tab' | 'context' | 'resources' | 'viewState'> & {
+  tab: Tab
+  readonly viewState: View
+  readonly resources: readonly Setup['resources'][number]['resource'][]
+} & Pick<Setup, Extract<'context', keyof Setup>>

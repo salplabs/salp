@@ -1,5 +1,5 @@
 import type { Accessor } from '@solidjs/signals'
-import type { IdeDocuments } from './useIdeDocuments'
+import type { WorkspaceDocuments } from './useWorkspaceDocuments'
 import { whenSettled } from '~/shared/settled'
 import { createLocationHistory, type DocumentLocation } from '~/workbench/editor/locationHistory'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
@@ -19,7 +19,7 @@ export type EditorFocusHandle = {
 
 /** Goes to a place in a file, and back to earlier ones. */
 export function createFileNavigation(options: {
-  documents: IdeDocuments
+  documents: WorkspaceDocuments
   projectNow(): unknown
   requests: OpenRequests
   editor: Accessor<EditorFocusHandle | null>

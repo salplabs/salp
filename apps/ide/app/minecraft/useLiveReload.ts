@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, untrack, type Accessor } from '@solidjs/signals'
 import type { LiveReloadStatus, MinecraftSetup, ReloadPolicy } from '@salplabs/protocol'
+import { SerialQueue } from '@salplabs/task-queue'
 import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
 
 /** What the footer asks for so that Minecraft gets new builds, and the action behind it. */
@@ -56,18 +57,19 @@ export function useLiveReload(options: {
    * Calls run in order, and only the open project's answer is shown. A choice
    * is saved even if another project opened while it waited.
    */
-  let queue: Promise<void> = Promise.resolve()
+  const queue = new SerialQueue({ defer: true })
   const update = (
     path: string,
     call: (module: Awaited<ReturnType<typeof runtime>>) => Promise<LiveReloadStatus>
   ) =>
-    (queue = queue.then(async () => {
+    queue.enqueue(async () => {
       try {
         const next = await call(await runtime())
         if (untrack(options.projectPath) !== path) return
         setStatus(next)
         setError(null)
       } catch (cause) {
+        if (untrack(options.projectPath) !== path) return
         // Shown in the window and settings; builds work without live reload.
         setError(hostErrorFromUnknown(cause).message)
         // The project's policy applies either way, such as to its server.
@@ -76,7 +78,7 @@ export function useLiveReload(options: {
           .catch(() => null)
         if (saved && untrack(options.projectPath) === path) setStatus(saved)
       }
-    }))
+    })
   const start = (path: string) =>
     update(path, module =>
       untrack(options.projectPath) === path && untrack(options.reaches)
@@ -119,9 +121,12 @@ export function useLiveReload(options: {
   createEffect(
     () => ({ path: options.projectPath(), reaches: options.reaches() }),
     ({ path, reaches }, previous) => {
-      if (path !== previous?.path) setStatus(null)
+      if (path !== previous?.path) {
+        setStatus(null)
+        setError(null)
+      }
       if (previous?.path && previous.reaches && !(path && reaches))
-        queue = queue.then(async () => (await runtime()).stopLiveReload()).catch(() => {})
+        void queue.enqueue(async () => (await runtime()).stopLiveReload()).catch(() => {})
       if (!path) return
       // Debugging and performance need Minecraft whatever the profile builds.
       void readSetup()
@@ -129,17 +134,18 @@ export function useLiveReload(options: {
     }
   )
 
+  const connected = () => {
+    const link = status()?.link
+    return link === 'connected' || link === 'confirmWorld'
+  }
+
   /**
    * Builds don't reload the game someone debugs, such as one on another device,
    * so that's left to the user.
    */
   const debugsElsewhere = () =>
     options.debugger?.connected() === true &&
-    !(
-      options.debugger.peerTrusted() &&
-      options.reaches() &&
-      ['connected', 'confirmWorld'].includes(status()?.link ?? '')
-    )
+    !(options.debugger.peerTrusted() && options.reaches() && connected())
 
   const native = createMemo(() => options.projectPath() !== null)
   createEffect(
@@ -177,7 +183,7 @@ export function useLiveReload(options: {
     open,
     error,
     /** Whether Minecraft connects its worlds to Salp by itself; null until known. */
-    setup: setup,
+    setup,
     checkSetup: () => void readSetup(),
     /**
      * Turn that on in Minecraft's settings, now or once it quits. `announce`
@@ -189,7 +195,7 @@ export function useLiveReload(options: {
       if (settings.announce && !(waited && next !== 'running')) announce(next)
     },
     /** Whether Minecraft is connected, for this project or any other. */
-    connected: () => ['connected', 'confirmWorld'].includes(status()?.link ?? ''),
+    connected,
     /** What the user should do so that Minecraft gets new builds; null when all is well. */
     attention: (): MinecraftAttention | null => {
       if (debugsElsewhere()) return { label: 'Reload World', action: 'work.reloadMinecraft' }
@@ -214,6 +220,7 @@ export function useLiveReload(options: {
       let failed: string | null = null
       try {
         const asked = await (await runtime()).reloadMinecraft(path, policy)
+        if (path !== untrack(options.projectPath)) return
         if (asked) {
           if (asked.held)
             options.notify?.(
@@ -231,6 +238,7 @@ export function useLiveReload(options: {
       } catch (cause) {
         failed = hostErrorFromUnknown(cause).message
       }
+      if (path !== untrack(options.projectPath)) return
       this.show()
       if (failed) setError(failed)
     },

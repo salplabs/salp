@@ -92,7 +92,7 @@ const schemaOf = (pointer: string): FormSchema | null => {
 /** Answers what the form wants to know, as the language server does. */
 function answer(first: number, last: number, count: number): void {
   const ids = form.wanted(first, last)
-  const schemas = ids.map(id => schemaOf(form.tape.pointer(form.entryOf(id))))
+  const schemas = ids.map(id => schemaOf(form.tape.pointer(form.values.entryOf(id))))
   form.setModels(ids, schemas, document_.version, problems(count))
 }
 
@@ -166,7 +166,7 @@ const actions: Record<string, (frame: number) => void> = {
     form.moveTo(tape.find(`/groups/salp:group_1/${tape.keyText(memberOf(frame))}`), 0)
   },
   'edit many': frame => {
-    if (!form.selectedCount)
+    if (!form.values.selectedCount)
       form.selectAlike(tape_('/groups/salp:group_1/minecraft:behavior.example_0/priority'))
     form.commit(
       form.rows.of(tape_('/groups/salp:group_1/minecraft:behavior.example_0/priority')),

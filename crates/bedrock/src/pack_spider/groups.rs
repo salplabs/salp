@@ -301,31 +301,24 @@ pub(crate) fn feature_groups_with_graph_and_classification(
     classify: &dyn Fn(&str) -> String,
 ) -> Vec<FeatureGroup> {
     let mut groups = Vec::new();
-    let mut claimed = vec![false; graph.indexed_count as usize];
-    let mut visit_gen = vec![0u32; graph.file_count()];
-    let mut gen = 0u32;
+    // A visited file cannot start a group, but another seed can reach it.
+    let mut visited_by = vec![0; graph.file_count()];
+    let mut queue = VecDeque::new();
 
     for seed_type in seed_types {
         for (path, _) in store.entries_of_type(seed_type) {
             let slot = store.rank(path).expect("the store has its own files");
-            if claimed[slot] {
+            if visited_by[slot] != 0 {
                 continue;
             }
             let seed_id = FileId::pack(slot, false);
             let seed_path = normalize_slashes(path);
 
-            gen = gen.wrapping_add(1);
-            if gen == 0 {
-                visit_gen.fill(0);
-                gen = 1;
-            }
-
             let mut members = Vec::new();
             let mut seed_identifier = None;
             let mut texture_priority = BTreeMap::new();
-            let mut queue = VecDeque::new();
-            visit_gen[seed_id.index()] = gen;
-            claimed[slot] = true;
+            let visit = seed_id.0 + 1;
+            visited_by[slot] = visit;
             queue.push_back(seed_id);
 
             while let Some(id) = queue.pop_front() {
@@ -345,15 +338,10 @@ pub(crate) fn feature_groups_with_graph_and_classification(
                     }
                 }
                 for &next in graph.neighbors(id) {
-                    let next_index = next.index();
-                    if visit_gen[next_index] == gen {
-                        continue;
+                    if visited_by[next.index()] != visit {
+                        visited_by[next.index()] = visit;
+                        queue.push_back(next);
                     }
-                    visit_gen[next_index] = gen;
-                    if !next.is_external() {
-                        claimed[next_index] = true;
-                    }
-                    queue.push_back(next);
                 }
             }
 

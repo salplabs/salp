@@ -1,10 +1,11 @@
+import type { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { createExplorerNavigation } from './explorerNavigation'
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from '@solidjs/signals'
 import type { MenuItem } from '@salplabs/ui'
 import { createKeySet } from '@salplabs/ui/key-set'
 import type { ExplorerHost } from './explorerHost'
 import type { SidebarProjectOperation } from '~/shell/sidebar/sidebarHost'
-import type { IdeMenuSections } from '~/shell/menus/contextMenu'
+import type { AppMenuSections } from '~/shell/menus/contextMenu'
 import type { ExplorerClipboardStore } from './explorerClipboard'
 import {
   directoryOf,
@@ -13,7 +14,7 @@ import {
   parentPath,
   type FileTreeEntry
 } from './fileTree'
-import { preferenceSnapshot } from '~/settings/idePreferences'
+import { preferenceSnapshot } from '~/settings/preferences'
 import type { VanillaImportMode } from '~/vanillaPacks/vanillaImport'
 import type { NotificationSink } from '~/shell/notifications/notifications'
 import { resolveDirectoryIcon } from '~/project/packAppearance'
@@ -34,6 +35,7 @@ export function createExplorer(options: {
   host: ExplorerHost
   toast: NotificationSink
   clipboardStore: ExplorerClipboardStore
+  subscribeMoves(listener: (move: WorkspaceMove) => void): () => void
   savedGroups?: SavedTabGroups | null
   touchedPaths?: () => Iterable<string>
   /** Whether the user can see the Explorer. It follows the active tab only then. */
@@ -86,6 +88,7 @@ export function createExplorer(options: {
 
   const tree = useExplorerTree({
     fs: () => host.fs,
+    revisionNow: host.revisionNow,
     projectKey: () => host.projectKey,
     filterInput: () => draft.filter,
     setFilterInput: filter => updateDraft({ filter }),
@@ -94,6 +97,13 @@ export function createExplorer(options: {
       if (!disposed) setError(message)
     }
   })
+  onCleanup(
+    options.subscribeMoves(move => {
+      tree.remapExpanded(move)
+      setFocused(path => path && (move.destination(path) ?? path))
+      setSelection(paths => paths.map(path => move.destination(path) ?? path))
+    })
+  )
   const { revealRequest, reveal, isBehind, activePaths } = createExplorerNavigation(
     host,
     tree,
@@ -160,9 +170,9 @@ export function createExplorer(options: {
   }))
 
   /** A menu acts only in the project that it was opened in. */
-  function menuItems(sections: IdeMenuSections, stillValid?: () => boolean): MenuItem[][] {
+  function menuItems(sections: AppMenuSections, stillValid?: () => boolean): MenuItem[][] {
     const owner = host.captureProjectOperation()
-    const map = (groups: IdeMenuSections, prefix: string): MenuItem[][] =>
+    const map = (groups: AppMenuSections, prefix: string): MenuItem[][] =>
       groups
         .map((group, section) =>
           group
@@ -198,7 +208,7 @@ export function createExplorer(options: {
     )
     // Imports land in a folder, so they sit with its New… items; files don't offer them.
     if (host.fs && target?.kind !== 'file' && sections[0]) {
-      const imports: IdeMenuSections = []
+      const imports: AppMenuSections = []
       if (host.pickImportFiles)
         imports.push([
           {
@@ -271,10 +281,19 @@ export function createExplorer(options: {
     const sweep = setTimeout(() => void safely(actions.sweepTrash), 1500)
     return () => clearTimeout(sweep)
   })
+  // A command reads the folders it needs before selecting a row. Wait for it to finish,
+  // then refresh the other folders once for the whole batch.
+  let refreshed = untrack(() => host.refreshRevision)
   createEffect(
-    () => host.refreshRevision,
-    () => void safely(tree.refresh),
-    { defer: true }
+    () => [host.refreshRevision, actions.pending(), activation()] as const,
+    ([next, pending]) => {
+      if (pending || next === refreshed) return
+      const timer = setTimeout(() => {
+        refreshed = next
+        void safely(() => tree.refresh(next))
+      }, 40)
+      return () => clearTimeout(timer)
+    }
   )
   createEffect(
     () => host.createRequest,

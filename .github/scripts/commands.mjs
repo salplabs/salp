@@ -1,12 +1,7 @@
 import { spawnSync } from 'cross-spawn'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { resolve } from 'node:path'
 
-export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-
-export function isMain(url) {
-  return Boolean(process.argv[1]) && url === pathToFileURL(resolve(process.argv[1])).href
-}
+export const ROOT = resolve(import.meta.dirname, '../..')
 
 // cross-spawn resolves Windows .cmd launchers without constructing shell commands.
 export function run(command, args = [], options = {}) {

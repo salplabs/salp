@@ -183,6 +183,9 @@ it.each([16, 513])('updates only one texel of both ghosts and the filtered %i² 
   upload.mockClear()
   renderer.setFrame(sprite, 'f2', null, onion)
   expect(upload).not.toHaveBeenCalled()
+  expect(renderer.heldBytes()).toBe(3 * size * size * 4)
+  renderer.setFrame(sprite, 'f2', null)
+  expect(renderer.heldBytes()).toBe(size * size * 4)
 })
 
 it('keeps the cursor anchored to the device pixel while zooming at fractional DPI', () => {

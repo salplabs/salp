@@ -200,7 +200,7 @@ impl LiveReload {
 
     /// What builds do to the project's Dedicated Server: as in Minecraft, unless
     /// its settings say otherwise. It only asks first if they say so. A policy given for this run applies to both.
-    #[cfg(feature = "bds")]
+    #[cfg(all(feature = "bds", any(feature = "build", test)))]
     pub(crate) fn server_policy(
         &self,
         project: &Path,
@@ -253,6 +253,7 @@ impl LiveReload {
     }
 
     /// A build of `project` committed; `build` when it reached Minecraft.
+    #[cfg(feature = "build")]
     pub(crate) fn after_build(&self, project: &Path, build: Option<MinecraftBuild>) {
         *lock(&self.last) = build.map(|build| MinecraftBuild {
             reload: build.reload.and_then(|need| {

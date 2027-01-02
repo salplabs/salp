@@ -1,5 +1,6 @@
 //! Bedrock `.lang` translation files.
 
+use crate::completion::CompletionResult;
 use lsp_types::{
     CompletionItem, CompletionItemKind, CompletionTextEdit, Documentation, Hover, MarkupContent,
     MarkupKind, Position, TextEdit,
@@ -13,11 +14,7 @@ use crate::lang;
 pub(super) struct Lang;
 
 impl LanguageFeatures for Lang {
-    fn completion(
-        &self,
-        analysis: &Analysis,
-        request: &CompletionRequest<'_>,
-    ) -> (Vec<CompletionItem>, bool) {
+    fn completion(&self, analysis: &Analysis, request: &CompletionRequest<'_>) -> CompletionResult {
         let document = request.document;
         let snapshot = document.effective_snapshot();
         let source = document.text.as_ref();
@@ -26,7 +23,7 @@ impl LanguageFeatures for Lang {
             offset < header.len() || (offset == header.len() && !header.ends_with('\n'))
         }) {
             if let Some(items) = lang::import_completions(analysis, request, &header, offset) {
-                return (items, false);
+                return CompletionResult::complete(items);
             }
             if let Some(items) = crate::transformer::completions_in(
                 &header,
@@ -37,7 +34,7 @@ impl LanguageFeatures for Lang {
                 lang::transformer_region(&header),
                 None,
             ) {
-                return (items, false);
+                return CompletionResult::complete(items);
             }
         }
         let line_start = source[..offset].rfind('\n').map_or(0, |i| i + 1);
@@ -46,26 +43,26 @@ impl LanguageFeatures for Lang {
             .map_or(source.len(), |i| offset + i);
         let line = &source[line_start..line_end];
         if line.trim_start().starts_with('#') || line.trim_start().starts_with("//") {
-            return (Vec::new(), false);
+            return CompletionResult::default();
         }
         let key_end = line.find('=').map_or(line_end, |i| line_start + i);
         if offset > key_end {
-            return (Vec::new(), false);
+            return CompletionResult::default();
         }
         let start = line_start + source[line_start..key_end].len()
             - source[line_start..key_end].trim_start().len();
         if offset < start {
-            return (Vec::new(), false);
+            return CompletionResult::default();
         }
         let prefix = &source[start..offset];
         let Some(path) = analysis.relative_path(request.uri) else {
-            return (Vec::new(), false);
+            return CompletionResult::default();
         };
         let Some(index) = analysis.project_index_handle(request.uri) else {
-            return (Vec::new(), false);
+            return CompletionResult::default();
         };
         let Some(base) = lang::base_locale(&index, &path) else {
-            return (Vec::new(), false);
+            return CompletionResult::default();
         };
         let local = salp_bedrock::parse_lang(source);
         let existing = local
@@ -116,7 +113,7 @@ impl LanguageFeatures for Lang {
                 ..Default::default()
             });
         }
-        (items, incomplete)
+        CompletionResult::new(items, incomplete)
     }
 
     fn hover(&self, analysis: &Analysis, document: &Document, position: Position) -> Option<Hover> {

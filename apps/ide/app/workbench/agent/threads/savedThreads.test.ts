@@ -257,3 +257,30 @@ describe('what threads must not lose', () => {
     )
   })
 })
+
+it('resumes the source and forks its copy after reopening the project', async () => {
+  const threads = createMemoryThreadStore()
+  const { agent, id, close } = setup(undefined, undefined, threads)
+  vi.mocked(streamAgentTurn).mockImplementationOnce(async (_, emit) => {
+    await emit({ type: 'session', providerSessionId: 'original' })
+    await emit(piece('Answer'))
+  })
+  await agent.turns.submit(id, 'Question')
+  agent.actions.fork(id)
+  const copy = agent.threads.activeId.now!
+  await agent.threads.save()
+  close()
+  const again = setup(undefined, undefined, threads).agent
+  await flushPromises()
+  await again.turns.submit(copy, 'Copied')
+  await again.turns.submit(id, 'Original')
+  const requests = vi
+    .mocked(streamAgentTurn)
+    .mock.calls.slice(1)
+    .map(([request]) => request)
+  expect(requests).toMatchObject([
+    { prompt: 'Copied', resumeSessionId: 'original', fork: true },
+    { prompt: 'Original', resumeSessionId: 'original' }
+  ])
+  expect(requests[1]).not.toHaveProperty('fork')
+})

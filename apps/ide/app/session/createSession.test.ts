@@ -3,25 +3,28 @@ import { editorCatalog } from '../../test/editors'
 import { editorServices } from '../../test/editorServices'
 import { parseJsonc } from '@salplabs/ide-runtime/browser'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import { resetPreference, updatePreference } from '~/settings/idePreferences'
+import { resetPreference, updatePreference } from '~/settings/preferences'
 import { getContext, onCleanup } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
-import { installIdeEditors } from '../../test/editors'
+import { installEditors } from '../../test/editors'
 import { FeatureStudioKey } from '~/features/featureStudio/featureStudio'
 import { AgentViewKey } from '~/workbench/agent/agentViewKey'
 import { createLifetime } from '~/shared/owner'
 import { whenSettled } from '~/shared/settled'
 import { setKeybindOverride } from '~/shell/actions/keybinds'
-import { createSession, type Session } from './createSession'
+import { createSession } from './createSession'
 import { createUiExtensions } from '~/extensions/createUiExtensions'
 import { createWorkbenchHost } from '~/shell/host'
 import { mountWorkbenchSession } from '~/shell/mount'
+import { createShell } from './workbench/createShell'
+import { WorkspaceDocumentsKey } from '~/workbench/editor/injectionKeys'
+import type { WorkspaceDocuments } from '~/files/useWorkspaceDocuments'
 
 // Uses the real session. Only parsing and the background WASM download are mocked.
 vi.mock('@salplabs/ide-runtime/browser', async importOriginal => ({
   ...(await importOriginal<typeof import('@salplabs/ide-runtime/browser')>()),
   parseJsonc: vi.fn(async (source: string) => JSON.parse(source)),
-  parseIdeProjectConfig: async (source: string) => JSON.parse(source)
+  parseProjectConfig: async (source: string) => JSON.parse(source)
 }))
 
 vi.mock('@salplabs/ide-runtime/browser/hub', async importOriginal => ({
@@ -51,7 +54,7 @@ it('constructs the empty IDE session before publishing its eager diagnostics and
   try {
     await vi.waitFor(() => expect(session.library.visible()).toBe(true))
     expect(session.shell.hasProject()).toBe(false)
-    expect(session.projectDiagnostics.counts()).toEqual({ errors: 0, warnings: 0, infos: 0 })
+    expect(session.problemCounts()).toEqual({ errors: 0, warnings: 0, infos: 0 })
     expect(session.editor.documents.groupStore.listTabs()).toEqual([])
   } finally {
     scope.dispose()
@@ -61,9 +64,12 @@ it('constructs the empty IDE session before publishing its eager diagnostics and
 
 it('runs the command palette and settings through the mounted window', async () => {
   localStorage.clear()
-  const owner = createWorkbenchHost(createUiExtensions(), extensions =>
-    mountWorkbenchSession(extensions, editorCatalog().definitions)
-  )
+  let documents: WorkspaceDocuments | null = null
+  const owner = createWorkbenchHost(createUiExtensions(), extensions => {
+    const host = mountWorkbenchSession(extensions, editorCatalog().definitions)
+    documents = getContext(WorkspaceDocumentsKey)
+    return host
+  })
   const { state, commands, windows } = owner.host
   try {
     await whenSettled()
@@ -76,27 +82,27 @@ it('runs the command palette and settings through the mounted window', async () 
     commands.runAction('work.settings')
     await whenSettled()
     expect(windows!.session.shell.dialogs.settingsOpen()).toBe(true)
-    const registry = windows!.session.shell.ideActions.registry
+    const registry = windows!.session.shell.appActions.registry
     expect(registry.get('work.summonAgent')).toBeDefined()
     expect(registry.list().some(action => action.id === 'work.summonAgent')).toBe(false)
   } finally {
     owner.dispose()
-    await windows!.session.editor.documents.dispose()
+    await documents!.dispose()
   }
 })
 
 it('keeps one workspace for editors, with the agent and Create Feature of the window', async () => {
   localStorage.clear()
-  installIdeEditors((await import('~/features/editors')).editors)
-  const owner = createWorkbenchHost(createUiExtensions(), extensions =>
-    mountWorkbenchSession(extensions, editorCatalog().definitions)
-  )
-  const session = owner.host.windows!.session as Session
+  installEditors((await import('~/features/editors')).editors)
+  const scope = createLifetime()
+  const session = scope.run(() => createSession(editorCatalog().definitions))
+  const extensions = createUiExtensions()
+  scope.run(() => createShell(session, extensions))
   const { documents } = session.editor
   try {
     expect(editors.create).not.toHaveBeenCalled()
     const open = () =>
-      session.project.openedFiles.add({
+      session.files.openedFiles.add({
         id: 'note',
         name: 'note.txt',
         read: async () => new Uint8Array(),
@@ -113,7 +119,8 @@ it('keeps one workspace for editors, with the agent and Create Feature of the wi
     await whenSettled()
     expect(editors.create).toHaveBeenCalledTimes(2)
   } finally {
-    owner.dispose()
+    scope.dispose()
+    extensions.dispose()
     await documents.dispose()
   }
   expect(editors.release).toHaveBeenCalledTimes(2)
@@ -137,7 +144,7 @@ it('runs app chords from the session but not from form fields, and leaves editor
   const run = vi.fn()
   const chord = { key: 'k', primary: true, second: { key: 'x' } }
   try {
-    session.shell.ideActions.registry.registerSource('test.chord', {
+    session.shell.appActions.registry.registerSource('test.chord', {
       actions: () => [
         {
           id: 'test.chord',
@@ -151,11 +158,11 @@ it('runs app chords from the session but not from form fields, and leaves editor
 
     expect(press(document.body, 'k', { ctrlKey: true })).toBe(true)
     await whenSettled()
-    expect(session.shortcuts.pending()).toMatchObject({ key: 'k', primary: true })
+    expect(session.pendingChord()).toMatchObject({ key: 'k', primary: true })
     press(document.body, 'x')
     await whenSettled()
     expect(run).toHaveBeenCalledOnce()
-    expect(session.shortcuts.pending()).toBeNull()
+    expect(session.pendingChord()).toBeNull()
 
     expect(press(input, 'k', { ctrlKey: true })).toBe(false)
     expect(press(input, 'x')).toBe(false)
@@ -368,3 +375,20 @@ it.each(['blur', 'leave'])(
     }
   }
 )
+
+it('refreshes both file panels after the agent keeps changes in the worktree', async () => {
+  const { scope, session, documents } = await settingsProject()
+  try {
+    const { host, explorer, worlds } = session.sidebar
+    const before = explorer.refreshRevision
+    await session.agent.load()
+    await host.worktreeChanged()
+    await whenSettled()
+    expect(explorer.refreshRevision).toBe(before + 1)
+    expect(worlds.refreshRevision).toBe(before + 1)
+  } finally {
+    vi.mocked(session.library.workspace.projectNow).mockRestore()
+    scope.dispose()
+    await documents.dispose()
+  }
+})

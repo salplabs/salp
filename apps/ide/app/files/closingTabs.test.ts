@@ -16,7 +16,7 @@ import {
   type DocumentResource
 } from '~/workbench/resources/editorResources'
 import { createProjectLifetime } from '~/project/projectOperation'
-import { useIdeWorkspace } from '../../test/workspace'
+import { useWorkspace } from '../../test/workspace'
 import { createEditorFiles } from './editorFiles'
 import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
 
@@ -28,7 +28,7 @@ const newLifetime = trackLifetimes()
 it.each(['group', 'all', 'members'] as const)(
   'treats a %s close batch as one saved membership decision',
   async kind => {
-    const documents = useIdeWorkspace()
+    const documents = useWorkspace()
     const tabs = ['a.ts', 'b.ts', 'c.ts'].map(
       path => documents.open({ path, content: 'saved', preview: false }).tab
     )
@@ -80,7 +80,7 @@ it('checkpoints the released retained resource before completing Discard and Clo
       session: { applyChanges: vi.fn(async () => {}) }
     }) as never,
     documents: {
-      controller: useIdeWorkspace().controller,
+      controller: useWorkspace().controller,
       tabs: () => tabs,
       getResource: () => resource,
       unsavedWork: { discardTabs: async () => true }
@@ -113,7 +113,7 @@ it('clears the build-session overlay when a dirty text tab is discarded', async 
   }
   const closeFile = vi.fn()
   const documents = {
-    controller: useIdeWorkspace().controller,
+    controller: useWorkspace().controller,
     tabs: () => [{ id: 'tab-1', kind: 'file', path: 'BP/example.json' }],
     getResource: vi.fn(() => resource),
     unsavedWork: {
@@ -167,7 +167,7 @@ it('keeps a discarded tab open after host restoration fails and retries through 
       fs: { readText }
     }) as never,
     documents: {
-      controller: useIdeWorkspace().controller,
+      controller: useWorkspace().controller,
       tabs: () => [{ id: 'tab', kind: 'file', path: 'a.json' }],
       getResource: () => resource,
       unsavedWork: {
@@ -220,7 +220,7 @@ it.each(['save', 'discard'] as const)(
     const services = createProbedServices({
       workspace: project as never,
       documents: {
-        controller: useIdeWorkspace().controller,
+        controller: useWorkspace().controller,
         tabs: () => [{ id: 'tab', kind: 'file', path: 'a.json' }],
         getResource: () => resource,
         unsavedWork: { saveTabs: finishSaveOrDiscard, discardTabs: finishSaveOrDiscard }
@@ -255,7 +255,7 @@ it.each([
         session: { applyChanges: vi.fn(async () => {}) }
       }) as never,
       documents: {
-        controller: useIdeWorkspace().controller,
+        controller: useWorkspace().controller,
         tabs: () => [{ id: 'tab', kind: 'file', path: 'a.json' }],
         getResource: () => resource,
         unsavedWork: { saveTabs: saveTab }
@@ -280,7 +280,7 @@ it('closes a shared dirty tab without discarding sibling edits', async () => {
   const closeFile = vi.fn()
   const discardTab = vi.fn(async () => true)
   const documents = {
-    controller: useIdeWorkspace().controller,
+    controller: useWorkspace().controller,
     tabs: () => [
       { id: 'tab-1', kind: 'file', path: 'BP/shared.json' },
       { id: 'tab-2', kind: 'file', path: 'BP/shared.json' }
@@ -312,7 +312,7 @@ it('keeps an overlay-only document open when its external file is missing', asyn
   const closeFile = vi.fn()
   const resource = documentProbe({ dirty: true })
   const documents = {
-    controller: useIdeWorkspace().controller,
+    controller: useWorkspace().controller,
     tabs: () => [{ id: 'tab-1', kind: 'file', path: 'BP/new.json' }],
     getResource: vi.fn(() => resource)
   }
@@ -346,7 +346,7 @@ it('flushes debounced visual edits before deciding a tab is clean', async () => 
     resource.update({ dirty: true })
   })
   const documents = {
-    controller: useIdeWorkspace().controller,
+    controller: useWorkspace().controller,
     tabs: () => [{ id: 'tab-1', kind: 'structure', path: 'BP/structures/house.mcstructure' }],
     getResource: vi.fn(() => resource)
   }
@@ -371,7 +371,7 @@ it('flushes debounced visual edits before deciding a tab is clean', async () => 
 it('keeps a Flow tab dirty when only its layout sidecar changed', async () => {
   const closeFile = vi.fn()
   const documents = {
-    controller: useIdeWorkspace().controller,
+    controller: useWorkspace().controller,
     tabs: () => [{ id: 'flow-tab', kind: 'flow', path: 'BP/entities/demo.json' }],
     unsavedWork: {
       lostPathsNow: () => ['salp/flow-layouts.json'],
@@ -401,7 +401,7 @@ it('checks the editor tab after flushing secondary resources', async () => {
   const layout = documentProbe({ dirty: true })
   const flushTab = vi.fn(async () => void unsaved.push('salp/flow-layouts.json'))
   const documents = {
-    controller: useIdeWorkspace().controller,
+    controller: useWorkspace().controller,
     tabs: () => [{ id: 'flow-tab', kind: 'flow', path: 'BP/entities/demo.json' }],
     unsavedWork: { lostPathsNow: () => unsaved, filesNow: () => unsaved.map(() => layout) }
   }
@@ -430,7 +430,7 @@ it('closes a discarded binary structure without reading it as UTF-8 text', async
     throw new Error('file is not valid UTF-8')
   })
   const documents = {
-    controller: useIdeWorkspace().controller,
+    controller: useWorkspace().controller,
     tabs: () => [
       {
         id: 'tab-1',
@@ -462,7 +462,7 @@ it('closes a discarded binary structure without reading it as UTF-8 text', async
 
 /** A file and Create Feature in the tabs of a real workspace. `pane` is what the shown tab has. */
 function openWorkspace(pane: EditorPaneHandle) {
-  const documents = useIdeWorkspace()
+  const documents = useWorkspace()
   const file = documents.open({ path: 'a.txt', content: 'saved', preview: false }).tab
   const { tab: studio } = documents.openEditorTab(createFeatureStudioTab())
   const { closing } = newLifetime().run(() =>

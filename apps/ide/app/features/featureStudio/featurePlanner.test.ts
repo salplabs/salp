@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { FeatureCatalogEntry, FeatureGroup } from '@salplabs/ide-runtime/protocol'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
 import { encode, decode, featureProject, boxTemplate } from '../../../test/featureFixtures'
-import { createIdeDocuments } from '../../../test/workspace'
+import { createWorkspaceDocuments } from '../../../test/workspace'
 import { createLateFeaturePlanner } from './lateFeaturePlanner'
 import {
   featureFileRole,
@@ -109,7 +109,7 @@ function harness(
 ) {
   const { files, project } = featureProject(existing)
   const workspace = createTestProjectWorkspace(project)
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   const projectCatalog = vi.fn(async (kind: string): Promise<FeatureCatalogEntry[]> =>
     kind === 'entity' && files.has('BP/entities/pig.json')
       ? [entry('BP/entities/pig.json', 'demo:pig', 'Demo Pig')]
@@ -125,7 +125,7 @@ function harness(
     captureFileChangeNotifications: () => vi.fn(async () => undefined),
     emitAssetChange: vi.fn(),
     scheduleWatchBuild: vi.fn(),
-    markProjectIndexDirty: vi.fn()
+    fileListChanged: vi.fn()
   }
   const planner = createLateFeaturePlanner({
     project: workspace.projectNow as never,

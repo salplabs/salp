@@ -1,3 +1,4 @@
+import { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { createRoot, createSignal, flush } from '@solidjs/signals'
 import { expect, it, vi } from 'vite-plus/test'
 import type { ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
@@ -24,6 +25,7 @@ function fixture(initial: Record<string, Listing>, files: Record<string, string>
   const tree = createRoot(() =>
     useExplorerTree({
       fs: () => fs,
+      revisionNow: () => 1,
       projectKey: () => undefined,
       filterInput,
       setFilterInput,
@@ -81,7 +83,7 @@ it('keeps a renamed folder open with its contents', async () => {
   await tree.expand('fx')
   await tree.expand('fx/hot')
   listings.set('', [{ name: 'art', path: 'art', kind: 'directory' }])
-  tree.remapExpanded('fx', 'art')
+  tree.remapExpanded(new WorkspaceMove('fx', 'art'))
   await tree.refreshDirectories([''])
   expect(visible()).toEqual(['art', 'art/hot', 'art/hot/a.png'])
 })
@@ -219,4 +221,23 @@ it('keeps the newer directory listing when an older refresh finishes last', asyn
   } finally {
     tree.dispose()
   }
+})
+
+it('skips folders read by a command only for the same file list revision', async () => {
+  const { tree, listed, visible, listings } = fixture({
+    '': [{ name: 'BP', path: 'BP', kind: 'directory' }],
+    BP: []
+  })
+  await tree.initialize()
+  await tree.expand('BP')
+  listed.length = 0
+  listings.set('BP', [{ name: 'added', path: 'BP/added', kind: 'file' }])
+  await tree.refreshDirectories(['BP'])
+  await tree.refresh(1)
+  expect(listed).toEqual(['BP', ''])
+  expect(visible()).toEqual(['BP', 'BP/added'])
+  await tree.refreshDirectories(['BP'])
+  listings.set('BP', [])
+  await tree.refresh(2)
+  expect(visible()).toEqual(['BP'])
 })

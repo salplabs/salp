@@ -1,5 +1,9 @@
 import type { Accessor, Setter } from '@solidjs/signals'
 import {
+  editBones,
+  editCubes,
+  editLocators,
+  setGeometryField,
   cloneModelElement,
   copyModelElements,
   createDefaultBone,
@@ -8,8 +12,6 @@ import {
   type EditableBone,
   type EditableCube,
   pasteModelElements,
-  promoteBoneField,
-  promoteGeometryBones,
   uniqueElementName,
   type ModelClipboardPayload,
   type ModelElementRef
@@ -45,14 +47,13 @@ export function createGeometryCommands(bindings: Context) {
       () => {
         const geometry = bindings.activeGeometry()
         if (!geometry) return
-        promoteGeometryBones(geometry)
         const bone = createDefaultBone(geometry.bones.length)
-        bone.name = uniqueBoneName(bone.name)
+        setGeometryField(bone, 'name', uniqueBoneName(bone.name))
         if (parent) {
-          bone.parent = parent.name
-          if (parent.pivot) bone.pivot = [...parent.pivot]
+          setGeometryField(bone, 'parent', parent.name)
+          if (parent.pivot) setGeometryField(bone, 'pivot', [...parent.pivot])
         }
-        geometry.bones.push(bone)
+        editBones(geometry).push(bone)
         created = bone
       },
       'Add bone',
@@ -68,12 +69,16 @@ export function createGeometryCommands(bindings: Context) {
     if (!bone || bindings.isElementLocked(bone.name)) return
     bindings.mutate(
       () => {
-        promoteBoneField(bone, 'cubes')
         const cube = createDefaultCube()
         // Start at the bone pivot so new cubes appear where the user is working.
-        if (bone.pivot) cube.origin = [bone.pivot[0] - 0.5, bone.pivot[1], bone.pivot[2] - 0.5]
+        if (bone.pivot)
+          setGeometryField(cube, 'origin', [
+            bone.pivot[0] - 0.5,
+            bone.pivot[1],
+            bone.pivot[2] - 0.5
+          ])
         bindings.prepareNewCube?.(cube, bone)
-        bone.cubes.push(cube)
+        editCubes(bone).push(cube)
       },
       'Add cube',
       () => ({ kind: 'topology' })
@@ -87,13 +92,12 @@ export function createGeometryCommands(bindings: Context) {
     let created: string | null = null
     bindings.mutate(
       () => {
-        promoteBoneField(bone, 'locators')
-        const locators = (bone.locators ??= {})
+        const locators = editLocators(bone)
         const name = uniqueElementName(`locator${Object.keys(locators).length + 1}`, candidate =>
           bindings.bones().some(entry => entry.locators?.[candidate] !== undefined)
         )
         const locator = createDefaultLocator()
-        if (bone.pivot) locator.offset = [...bone.pivot]
+        if (bone.pivot) setGeometryField(locator, 'offset', [...bone.pivot])
         locators[name] = locator
         created = name
       },
@@ -228,11 +232,10 @@ export function createGeometryCommands(bindings: Context) {
       let created: string | null = null
       bindings.mutate(
         () => {
-          promoteBoneField(bone, 'locators')
           const name = uniqueElementName(first.name, candidate =>
             bindings.bones().some(entry => entry.locators?.[candidate] !== undefined)
           )
-          bone.locators![name] = cloneModelElement(source)
+          editLocators(bone)[name] = cloneModelElement(source)
           created = name
         },
         'Duplicate locator',
@@ -254,11 +257,10 @@ export function createGeometryCommands(bindings: Context) {
         for (const [boneName, indexes] of byBone) {
           const bone = bindings.boneByName().get(boneName)
           if (!bone) continue
-          promoteBoneField(bone, 'cubes')
           const sorted = [...indexes].sort((a, b) => b - a)
           for (const index of sorted) {
             const cube = bone.cubes[index]
-            if (cube) bone.cubes.splice(index + 1, 0, cloneModelElement(cube))
+            if (cube) editCubes(bone).splice(index + 1, 0, cloneModelElement(cube))
           }
           // Each copy lands after its source, shifted by the copies inserted before it.
           const ascending = [...indexes].sort((a, b) => a - b)
@@ -280,7 +282,6 @@ export function createGeometryCommands(bindings: Context) {
     if (deleted.size === 0) return
     bindings.mutate(
       () => {
-        promoteGeometryBones(geometry)
         // Children of a deleted bone move up to its nearest surviving ancestor so
         // their world placement keeps the same parent chain where possible.
         const parentOf = new Map(geometry.bones.map(bone => [bone.name, bone.parent]))
@@ -293,13 +294,14 @@ export function createGeometryCommands(bindings: Context) {
           }
           return current && !deleted.has(current) ? current : undefined
         }
-        geometry.bones = geometry.bones.filter(bone => !deleted.has(bone.name))
+        editBones(
+          geometry,
+          geometry.bones.filter(bone => !deleted.has(bone.name))
+        )
         for (const bone of geometry.bones) {
           if (!bone.parent || !deleted.has(bone.parent)) continue
-          promoteBoneField(bone, 'parent')
           const parent = survivingParent(bone.parent)
-          if (parent) bone.parent = parent
-          else delete bone.parent
+          setGeometryField(bone, 'parent', parent)
         }
         const nextHidden = { ...bindings.hiddenBones() }
         const nextExpanded = { ...bindings.expandedBones() }
@@ -328,9 +330,8 @@ export function createGeometryCommands(bindings: Context) {
         for (const [boneName, indexes] of byBone) {
           const bone = bindings.boneByName().get(boneName)
           if (!bone) continue
-          promoteBoneField(bone, 'cubes')
           for (const index of [...new Set(indexes)].sort((a, b) => b - a))
-            bone.cubes.splice(index, 1)
+            editCubes(bone).splice(index, 1)
         }
       },
       editable.length > 1 ? `Delete ${editable.length} cubes` : 'Delete cube',
@@ -349,9 +350,9 @@ export function createGeometryCommands(bindings: Context) {
     if (!bone?.locators?.[name] || bindings.isElementLocked(boneName, null, name)) return
     bindings.mutate(
       () => {
-        promoteBoneField(bone, 'locators')
-        Reflect.deleteProperty(bone.locators!, name)
-        if (Object.keys(bone.locators!).length === 0) delete bone.locators
+        const locators = editLocators(bone)
+        Reflect.deleteProperty(locators, name)
+        if (!Object.keys(locators).length) setGeometryField(bone, 'locators', undefined)
       },
       'Delete locator',
       () => ({ kind: 'topology' })

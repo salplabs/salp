@@ -859,7 +859,7 @@ impl LoadGraph<'_> {
                     .prepare_load(self.source_fs, &loader.name, &path, &work.bytes, &context)
                     .await?;
                 if let Some(session) = session {
-                    session.finish(&path);
+                    session.publish_entry(&path);
                 }
                 prepared
             };
@@ -915,7 +915,21 @@ impl LoadGraph<'_> {
         let graph = &mut self.graph;
         let capture = &mut self.capture;
         for (dependency, read) in &reads.imports {
-            if graph.get(dependency).is_some() {
+            if let Some(node) = graph.get(dependency) {
+                // Generators can read the same external file independently.
+                // A single dependency node cannot describe two versions.
+                if node.dependency_only
+                    && read.as_ref().is_some_and(|read| {
+                        capture
+                            .view
+                            .content(dependency)
+                            .is_some_and(|known| !known.same(read) && known.bytes() != read.bytes())
+                    })
+                {
+                    return Err(BuildError::Other(format!(
+                        "`{dependency}` changed while loading imports. Build again."
+                    )));
+                }
                 continue;
             }
             let source = if let Some(known) = capture.view.content(dependency) {

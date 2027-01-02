@@ -6,7 +6,7 @@ import { createJsonFormTab } from '~/features/json-form/jsonFormContracts'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { createResourceCollection } from '~/workbench/resources/resourceCollection'
 import { TabHost } from './tabHost'
-import { useIdeWorkspace } from '../../../test/workspace'
+import { useWorkspace } from '../../../test/workspace'
 import {
   createFeatureCompositeProbe,
   type FeatureCompositeProbeTab
@@ -31,7 +31,7 @@ function setup() {
     })
   })
   const host = new TabHost(registry)
-  const workspace = useIdeWorkspace([], { tabHost: host })
+  const workspace = useWorkspace([], { tabHost: host })
   const saveText = vi.fn(async (path: string, source: string) => {
     files[path] = source
   })
@@ -152,7 +152,7 @@ describe('closing a tab', () => {
 })
 
 describe('deleting a file', () => {
-  it('keeps a studio open that has unsaved changes of another file', async () => {
+  it('opens the unsaved document of a deleted studio in a pinned tab', async () => {
     const { workspace, host, openStudio } = setup()
     const studio = openStudio()
     host.acquire(studio)
@@ -160,11 +160,13 @@ describe('deleting a file', () => {
     await walk.flush()
     await walk.commit('{"walk":1}')
     workspace.closeDeleted('scene.json')
-    expect(workspace.groupStore.listTabs()).toEqual([studio])
+    await host.whenClosed(studio.id)
+    const [remaining] = workspace.groupStore.listTabs()
+    expect(remaining).toMatchObject({ kind: 'file', path: 'walk.json', preview: false })
+    expect(workspace.getResource('walk.json')).toBe(walk)
     expect(walk.snapshot()).toMatchObject({ source: '{"walk":1}', dirty: true })
 
-    workspace.closeDeleted('scene.json', new DiscardedEdits([walk]))
-    await host.close(studio.id)
+    await workspace.closeTab(remaining!.id, new DiscardedEdits([walk]))
     expect(workspace.groupStore.listTabs()).toEqual([])
     expect(workspace.resources.list()).toEqual([])
   })

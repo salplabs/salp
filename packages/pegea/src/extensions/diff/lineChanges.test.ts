@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from 'vite-plus/test'
 import { EditorDocument } from '../../model/document'
-import { SLOWER } from '../../testSpeed'
 import { Text } from '../../text/text'
 import { diffLines } from './lines'
 import { LineChanges } from './lineChanges'
@@ -101,17 +100,41 @@ it('compares large changes when typing pauses', () => {
   vi.useRealTimers()
 })
 
-it('costs little per key', () => {
+it('only compares the two adjacent lines while typing among 10,000 changes', () => {
   const base = Array.from({ length: 100_000 }, (_, at) => `line ${at}`)
   const text = base.map((line, at) => (at % 10 ? line : `${line}!`)).join('\n')
   const { document, changes, edit } = create(base.join('\n'), text)
   expect(changes.length).toBe(10_000)
   const middle = document.text.lineStart(50_001) + 2
-  const start = performance.now()
-  for (let count = 0; count < 200; count++) edit(middle, middle, 'x')
-  const time = (performance.now() - start) / 200
-  console.log(`Type among 10,000 changes: ${time.toFixed(3)} ms`)
-  expect(time).toBeLessThan(0.5 * SLOWER)
+  const baseText = changes.base!
+  const starts = vi.spyOn(baseText, 'lineStart')
+  const slices = vi.spyOn(baseText, 'slice')
+  const comparisons = vi.spyOn(baseText, 'common')
+  try {
+    for (let count = 0; count < 200; count++) edit(middle, middle, 'x')
+    expect(changes.length).toBe(10_000)
+    expect(changes.at(5000)).toEqual({
+      kind: 'modified',
+      oldFrom: 50_000,
+      oldTo: 50_002,
+      from: 50_000,
+      to: 50_002
+    })
+    expect(starts.mock.calls.length).toBeLessThanOrEqual(200 * 6)
+    expect(comparisons.mock.calls.length).toBeLessThanOrEqual(200 * 2)
+    expect(slices.mock.calls.length).toBeLessThanOrEqual(200)
+    const first = baseText.lineStart(50_000)
+    const last = baseText.lineEnd(50_001)
+    for (const [from, to] of slices.mock.calls) {
+      expect(from).toBeGreaterThanOrEqual(first)
+      expect(to).toBeLessThanOrEqual(last)
+    }
+  } finally {
+    starts.mockRestore()
+    slices.mockRestore()
+    comparisons.mockRestore()
+    changes.dispose()
+  }
 })
 
 it('keeps the ruler stable while typing inside a changed hunk', () => {

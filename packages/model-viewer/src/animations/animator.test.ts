@@ -1,3 +1,4 @@
+import { collectEvents } from '../../test/collectEvents'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { ParticleRuntime } from '@salplabs/particle-renderer'
 
@@ -46,8 +47,9 @@ describe('Animator multi-play stack', () => {
     expect(animator.getPlayingAnimationIds()).toEqual(['run'])
   })
 
-  it('delivers sound, particle, and timeline events when the host reads recent events', () => {
+  it('reports sound, particle and timeline events once as the clip advances', () => {
     const { animator } = createAnimator()
+    const events = collectEvents(animator)
     animator.addAnimation('events', {
       animation_length: 1,
       bones: {},
@@ -57,12 +59,8 @@ describe('Animator multi-play stack', () => {
     })
     animator.play('events')
     animator.tick(0.05)
-    expect(animator.consumeRecentEvents()).toEqual({
-      sounds: ['step'],
-      particles: ['dust'],
-      timeline: ['marker']
-    })
-    expect(animator.consumeRecentEvents()).toEqual({ sounds: [], particles: [], timeline: [] })
+    animator.tick(0.05)
+    expect(events).toEqual({ sounds: ['step'], particles: ['dust'], timeline: ['marker'] })
   })
 
   it('owns clip audio through play, pause, seek, stop, reload, and disposal', () => {
@@ -467,6 +465,7 @@ describe('Animator multi-play stack', () => {
     'math.max(q.anim_time, q.modified_distance_moved)'
   ])('only fires newly crossed cycles with %s', clock => {
     const { animator } = createAnimator()
+    const events = collectEvents(animator)
     animator.addAnimation('loop', {
       loop: true,
       animation_length: 0.125,
@@ -476,21 +475,22 @@ describe('Animator multi-play stack', () => {
     animator.play('loop')
     for (let i = 0; i < 5; i++) {
       animator.tick(0.125)
-      expect(animator.consumeRecentEvents().sounds).toEqual(['end'])
+      expect(events.sounds.splice(0)).toEqual(['end'])
     }
     animator.tick(0.3125)
-    expect(animator.consumeRecentEvents().sounds).toEqual(['end', 'end'])
+    expect(events.sounds.splice(0)).toEqual(['end', 'end'])
     animator.tick(0.0625)
-    expect(animator.consumeRecentEvents().sounds).toEqual(['end'])
+    expect(events.sounds.splice(0)).toEqual(['end'])
     animator.seek('loop', 0)
     animator.tick(0.125)
-    expect(animator.consumeRecentEvents().sounds).toEqual(['end'])
+    expect(events.sounds.splice(0)).toEqual(['end'])
   })
 
   it.each(['query.modified_distance_moved', 'math.max(q.anim_time, q.modified_distance_moved)'])(
     'does not replay %s on the frame after suspension',
     clock => {
       const { animator } = createAnimator()
+      const events = collectEvents(animator)
       animator.addAnimation('loop', {
         loop: true,
         animation_length: 0.125,
@@ -500,12 +500,13 @@ describe('Animator multi-play stack', () => {
       animator.play('loop')
       animator.tick(8)
       animator.tick(0.01)
-      expect(animator.consumeRecentEvents().sounds).toEqual([])
+      expect(events.sounds.splice(0)).toEqual([])
     }
   )
 
   it('skips a suspended event even when its decimal timestamp matches the remainder', () => {
     const { animator } = createAnimator()
+    const events = collectEvents(animator)
     animator.addAnimation('loop', {
       loop: true,
       animation_length: 1,
@@ -514,11 +515,12 @@ describe('Animator multi-play stack', () => {
     animator.play('loop')
     animator.tick(4.1)
     animator.tick(0.01)
-    expect(animator.consumeRecentEvents().sounds).toEqual([])
+    expect(events.sounds.splice(0)).toEqual([])
   })
 
   it('collects a large batch of events without exceeding the argument limit', () => {
     const { animator } = createAnimator()
+    const events = collectEvents(animator)
     animator.addAnimation('loop', {
       loop: true,
       animation_length: 0.04,
@@ -526,11 +528,12 @@ describe('Animator multi-play stack', () => {
     })
     animator.play('loop')
     animator.tick(2.56)
-    expect(animator.consumeRecentEvents().timeline).toHaveLength(2100 * 64)
+    expect(events.timeline).toHaveLength(2100 * 64)
   })
 
   it('moves the pose without replaying missed events after a long frame gap', () => {
     const { animator, bones } = createAnimator()
+    const events = collectEvents(animator)
     animator.addAnimation('loop', {
       loop: true,
       animation_length: 1,
@@ -539,10 +542,10 @@ describe('Animator multi-play stack', () => {
     })
     animator.play('loop')
     animator.tick(30.25)
-    expect(animator.consumeRecentEvents().sounds).toEqual([])
+    expect(events.sounds.splice(0)).toEqual([])
     expect(bones.get('body')!._position[1]).toBeCloseTo(0.25)
     animator.tick(0.25)
-    expect(animator.consumeRecentEvents().sounds).toEqual(['next'])
+    expect(events.sounds.splice(0)).toEqual(['next'])
   })
 
   it('resets a finished once pose to the geometry default', () => {
@@ -621,6 +624,7 @@ describe('Animator rest layer', () => {
 
   it('skips entity time before a clip became active', () => {
     const { animator } = createAnimator()
+    const events = collectEvents(animator)
     const move = {
       loop: true,
       animation_length: 0.125,
@@ -630,9 +634,9 @@ describe('Animator rest layer', () => {
     animator.setEntity(entity({ move }, { animate: [{ move: 'q.life_time >= 8' }] }))
     for (let frame = 0; frame < 64; frame++) animator.tick(0.125)
     const clip = animator.getRestAnimation('move')!
-    expect(clip.consumeRecentSounds()).toEqual(['end'])
+    expect(events.sounds.splice(0)).toEqual(['end'])
     animator.tick(0.01)
-    expect(clip.consumeRecentSounds()).toEqual([])
+    expect(events.sounds.splice(0)).toEqual([])
     expect(clip.currentTime).toBeCloseTo(0.01)
   })
 
@@ -1143,6 +1147,7 @@ describe('Animator rest layer', () => {
 
     it('spawns and plays what the clips a controller picks fire, apart from editor clips', () => {
       const { animator } = createAnimator()
+      const events = collectEvents(animator)
       const editor = new ParticleRuntime({ maxSubSteps: 60 })
       const entity = new ParticleRuntime({ maxSubSteps: 60 })
       const editorSounds = player()
@@ -1177,10 +1182,7 @@ describe('Animator rest layer', () => {
       expect(editor.effects.size).toBe(0)
       expect(entitySounds.play).toHaveBeenCalledWith('hiss', puff)
       expect(editorSounds.play).not.toHaveBeenCalled()
-      expect(animator.consumeRecentEvents()).toMatchObject({
-        sounds: ['hiss'],
-        particles: ['smoke']
-      })
+      expect(events).toMatchObject({ sounds: ['hiss'], particles: ['smoke'] })
       // Stopping or reloading editor clips leaves the entity's effects playing.
       animator.stopAll()
       animator.clearAnimations()

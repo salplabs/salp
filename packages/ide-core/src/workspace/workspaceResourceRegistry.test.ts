@@ -124,6 +124,8 @@ function sharedFiles(count: number) {
       transactionEntries: entries,
       canStageTransaction: () => true,
       stageTransaction() {},
+      separateTransaction() {},
+      dropTransaction() {},
       publishSource: async () => {},
       reserveTransaction: () => ({ ready: Promise.resolve(), release() {} })
     }
@@ -151,7 +153,7 @@ it.each(['save', 'discard', 'revert'] as const)(
     closed.release()
     resource.dirty.value = true
     entries.mockReturnValue([])
-    registry.transactions.forget(step)
+    registry.transactions.leave(step, resource, 'undo')
     await Promise.resolve()
     expect(dispose).not.toHaveBeenCalled()
     expect(await registry[operation]([resource])).toBe(true)
@@ -169,7 +171,7 @@ it('collects only the closed files that Save All wrote successfully', async () =
     handle.resource.dirty.value = true
   }
   entries.mockReturnValue([])
-  registry.transactions.forget(step)
+  registry.transactions.leave(step, first!.resource, 'undo')
   vi.spyOn(second!.resource, 'save').mockRejectedValueOnce(new Error('disk full'))
   await expect(registry.saveAll()).rejects.toThrow('Could not save all')
   expect(registry.list()).toEqual([second!.resource, handles[2]!.resource])

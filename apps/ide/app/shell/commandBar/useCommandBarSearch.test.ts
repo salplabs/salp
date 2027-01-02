@@ -2,7 +2,7 @@ import { createSignal } from '@solidjs/signals'
 import { expect, it, vi } from 'vite-plus/test'
 import { requestDocumentSymbols, requestWorkspaceSymbols } from '@salplabs/ide-runtime/browser'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
-import { createIdeDocuments } from '../../../test/workspace'
+import { createWorkspaceDocuments } from '../../../test/workspace'
 import { createLifetime } from '~/shared/owner'
 import { whenSettled } from '~/shared/settled'
 import { createProjectLifetime } from '~/project/projectOperation'
@@ -15,7 +15,7 @@ vi.mock('@salplabs/ide-runtime/browser', () => ({
 }))
 
 function setup() {
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   const opened = createTestProjectWorkspace(
     { id: 'project', name: 'demo', origin: 'native', locationKey: '/tmp/demo' },
     documents
@@ -181,6 +181,30 @@ it('does not repeat a retired symbol query on reconnect', async () => {
     expect(f.commands.workspaceSymbolsLoading()).toBe(false)
     expect(request.mock.calls[0]![3]?.aborted).toBe(true)
   } finally {
+    request.mockReset()
+    f.scope.dispose()
+  }
+})
+
+it('cancels the document request on a file change and when the command bar closes', async () => {
+  const f = setup()
+  const request = vi.mocked(requestDocumentSymbols)
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof requestDocumentSymbols>>>()
+  request.mockReturnValue(pending.promise)
+  try {
+    f.setConnection({ toFileUri: path => 'file:///' + path })
+    f.setActiveFilePath('first.json')
+    f.setCommandBarOpen(true)
+    await whenSettled()
+    f.setActiveFilePath('next.json')
+    await whenSettled()
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(request.mock.calls[0]![3]?.aborted).toBe(true)
+    f.setCommandBarOpen(false)
+    await whenSettled()
+    expect(request.mock.calls[1]![3]?.aborted).toBe(true)
+  } finally {
+    pending.resolve([])
     request.mockReset()
     f.scope.dispose()
   }

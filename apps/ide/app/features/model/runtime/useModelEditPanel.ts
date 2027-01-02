@@ -65,6 +65,8 @@ export function useModelEditPanel(
     ...state,
     ...selection,
     ...openAnimation,
+    initialTime: state.storedModelView.animateTime,
+    openMotion: () => state.setStudioFocus('motion'),
     persistModelEditLayout: state.persistLayout,
     emitState,
     getPreviewPanel: previewRef,
@@ -96,7 +98,7 @@ export function useModelEditPanel(
     maybeApplyInitialAnimateMode: animation.applyInitialTool,
     preloadAnimationData: animation.preload,
     applyPreviewChange: preview.change,
-    persistViewState: selection.writeModelViewState,
+    persistViewState: state.writeModelViewState,
     invalidateAnimationRequests: animation.invalidateRequests,
     getAnimatePlaying: transport.animatePlaying,
     getActiveGeometryIdentifier: () => selection.activeGeometry()?.description.identifier
@@ -110,7 +112,6 @@ export function useModelEditPanel(
     ...state,
     bones: selection.bones,
     mutateMetadata: session.mutateMetadata,
-    persistModelViewState: selection.persistModelViewState,
     emitState
   })
   const report = createStateReport(props, callbacks, runtime, {
@@ -215,7 +216,7 @@ export function useModelEditPanel(
     // Panel toggles are independent from transform tools.
     if (next === 'animate' || next === 'texture') {
       const focus = next === 'animate' ? 'motion' : 'look'
-      state.setStudioFocus(current => (current === focus ? 'model' : focus))
+      state.setStudioFocus(untrack(state.studioFocus) === focus ? 'model' : focus)
       return
     }
     endGesture()
@@ -245,7 +246,7 @@ export function useModelEditPanel(
     runtime.isShown,
     isShown => {
       if (!isShown) transport.stopAnimateTransport()
-      else if (untrack(clock.playingAnimationIds).length) transport.startAnimateTransport()
+      else if (untrack(transport.playingIds).length) transport.startAnimateTransport()
     },
     { defer: true }
   )
@@ -288,7 +289,7 @@ export function useModelEditPanel(
     reload: session.loadDocument,
     flush: session.flush,
     hasPendingEdits: session.hasPendingEdits,
-    heldBytes: () => previewRef()?.heldBytes() ?? 0,
+    park: () => previewRef()?.park() ?? 0,
     undo: history.undo,
     redo: history.redo,
     canUndo: history.canUndo,

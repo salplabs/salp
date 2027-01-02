@@ -22,7 +22,7 @@ type ResolvedCurveNode = {
  * A curve resolved once per configuration: interpretation of the authored
  * type/input/node shapes happens here instead of per particle per frame.
  */
-export type ResolvedCurve = {
+type ResolvedCurve = {
   readonly key: string
   /** Pre-resolved slot index in `PARTICLE_MOLANG_SLOTS`, or `-1` for custom variables. */
   readonly slot: number

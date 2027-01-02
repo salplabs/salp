@@ -17,10 +17,7 @@ impl BedrockCatalog {
         typed: &str,
         limit: usize,
     ) -> Option<ValuePage> {
-        let catalog = Self {
-            schemas: self.schemas.with_context(Arc::clone(context)),
-            ..self.clone()
-        };
+        let catalog = self.with_schemas(self.schemas.with_context(Arc::clone(context)));
         others.sort_unstable();
         let mut menu = ValueMenu::default();
         if let Some((path, schema)) =

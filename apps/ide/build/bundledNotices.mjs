@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { createRequire } from 'node:module'
-import { fullLicenseText, sha256 } from '../../desktop/scripts/license-notices.mjs'
+import { fullLicenseText, noticeName, sha256 } from '../../desktop/scripts/license-notices.mjs'
 import {
   githubNotices,
   npmNotices,
@@ -9,7 +9,6 @@ import {
 } from '../../desktop/scripts/discover-notices.mjs'
 import { prepareWasmNotices } from '../../desktop/scripts/native-notices.mjs'
 
-const noticeName = /^(?:licen[sc]e|notice|copying|copyright|unlicense)(?:[._-].*)?$/i
 /** Repository notice files every bundle carries. */
 export const KNOWN_NOTICES = [
   'LICENSE',

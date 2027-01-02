@@ -45,6 +45,7 @@ it('retains unrelated guide uploads across insertions, removals and changed draw
     return order
   }
   expect(draw()).toEqual([0, 1, 2])
+  expect(guides.heldBytes()).toBe(3 * 2 * 20 * 2)
   a.visible = false
   expect(draw()).toEqual([1, 2])
   expect(release).toHaveBeenCalledWith(0)
@@ -59,6 +60,7 @@ it('retains unrelated guide uploads across insertions, removals and changed draw
   expect(update).toHaveBeenCalledTimes(3)
   guides.dispose()
   expect(release).toHaveBeenCalledTimes(4)
+  expect(guides.heldBytes()).toBe(0)
   expect(draw()).toEqual([4, 5, 6])
   guides.dispose()
 })

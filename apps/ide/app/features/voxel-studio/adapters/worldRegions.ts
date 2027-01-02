@@ -1,3 +1,4 @@
+import { createDormantRegions, type RegionMeshes } from './dormantRegions'
 import { createSignal, onCleanup } from '@solidjs/signals'
 import { mapConcurrent } from '@salplabs/task-queue'
 import { isCancellation } from '@salplabs/ide-runtime/protocol'
@@ -37,22 +38,11 @@ const MAX_LINGERING_REGIONS = 8
 /** Region lists are fetched in pages snapped to this grid, in regions. */
 export const OCCUPANCY_PAGE = 4
 export const MAX_PAGED_FAR_RADIUS = MAX_WORLD_OCCUPANCY_RADIUS - OCCUPANCY_PAGE / 2
-const DORMANT_BUDGET_BYTES = 192 * 1024 * 1024
-
 /** Section refreshes in flight for one edit. */
 const EDIT_CONCURRENCY = 8
 
-type RegionMeshes = Map<number | undefined, WorldRegionMesh>
 function regionKey(x: number, z: number): string {
   return `${x},${z}`
-}
-
-function meshBytes(mesh: WorldRegionMesh): number {
-  return (
-    mesh.quads.byteLength +
-    (mesh.modelInstances?.runs.byteLength ?? 0) +
-    (mesh.modelInstances?.cells.byteLength ?? 0)
-  )
 }
 
 /** Exact 64×32×64 sections whose one-voxel face/AO halo reads an edit. */
@@ -83,12 +73,6 @@ export function sectionsForCells(
 
 function uploadKey(key: string, sectionY: number | undefined) {
   return sectionY === undefined ? key : `${key},${sectionY}`
-}
-
-function regionBytes(meshes: RegionMeshes) {
-  let bytes = 0
-  for (const mesh of meshes.values()) bytes += meshBytes(mesh)
-  return bytes
 }
 
 export function createWorldRegions(options: {
@@ -122,8 +106,7 @@ export function createWorldRegions(options: {
   /** Wanted regions whose full-detail load failed; they keep their coarse level. */
   const detailFailed = new Set<string>()
   let detailBatches = 0
-  const dormant = new Map<string, RegionMeshes>()
-  let dormantBytes = 0
+  const dormant = createDormantRegions()
   let sink: RegionSink | null = null
   let wantedRegions = new Map<string, [number, number]>()
 
@@ -206,15 +189,6 @@ export function createWorldRegions(options: {
     sink?.remove(coarseKey(key), { fade })
   }
 
-  function takeDormant(key: string) {
-    const meshes = dormant.get(key)
-    if (meshes) {
-      dormant.delete(key)
-      dormantBytes -= regionBytes(meshes)
-    }
-    return meshes
-  }
-
   function uninstallRegion(key: string, keepDormant: boolean, fade = keepDormant) {
     const meshes = loaded.get(key)
     loaded.delete(key)
@@ -224,15 +198,7 @@ export function createWorldRegions(options: {
       sink?.remove(uploadKey(key, mesh.sectionY), { fade })
       picks.remove(mesh)
     }
-    if (keepDormant) {
-      dormant.set(key, meshes)
-      dormantBytes += regionBytes(meshes)
-      while (dormantBytes > DORMANT_BUDGET_BYTES) {
-        const oldest = dormant.keys().next().value as string | undefined
-        if (oldest === undefined) break
-        takeDormant(oldest)
-      }
-    }
+    if (keepDormant) dormant.keep(key, meshes)
   }
 
   function register(outcomes: WorldRegionOutcome[], visibleOnly = false) {
@@ -249,7 +215,7 @@ export function createWorldRegions(options: {
         if (edited && (section === undefined || edited.has(section))) continue
       }
       if (outcome.error) setLoadError(outcome.error)
-      takeDormant(key)
+      dormant.take(key)
       // Streamed regions fade in over the coarse level they replace.
       if (outcome.mesh) installRegion(key, outcome.mesh, visibleOnly)
       else if (outcome.sectionY !== undefined) {
@@ -311,7 +277,7 @@ export function createWorldRegions(options: {
       regions: loaded.size,
       coarse: coarse.size,
       loading: loading.size + coarseLoading.size,
-      dormantMegabytes: Math.round(dormantBytes / 1024 / 1024)
+      dormantMegabytes: dormant.megabytes
     })
   }
 
@@ -506,7 +472,7 @@ export function createWorldRegions(options: {
           ((b[0] - centerRegionX) ** 2 + (b[1] - centerRegionZ) ** 2)
       )
     for (const [key] of pending) {
-      const cached = takeDormant(key)
+      const cached = dormant.take(key)
       if (!cached) continue
       if (!cached.size) loaded.set(key, new Map())
       for (const mesh of cached.values()) installRegion(key, mesh, true)
@@ -555,7 +521,6 @@ export function createWorldRegions(options: {
     wantedCoarse.clear()
     detailBatches = 0
     dormant.clear()
-    dormantBytes = 0
     picks.clear()
     wantedRegions.clear()
     updateStats()
@@ -591,7 +556,7 @@ export function createWorldRegions(options: {
       if (!wantedRegions.has(key)) removeCoarse(key, false)
       coarseMissing.delete(key)
       // An off-screen neighbor can be affected by the face/AO halo as well.
-      takeDormant(key)
+      dormant.take(key)
     }
     if (rebuildCoarse) schedule()
     const batches: Array<typeof sections> = []

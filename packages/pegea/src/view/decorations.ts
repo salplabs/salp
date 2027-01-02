@@ -30,13 +30,20 @@ export const SOUGHT_AHEAD = 16_384
 /** Paints the layers around the text using the same buffers for every frame. */
 export class Decorations {
   readonly marks = new MarkBuffer()
-  hoveredLine = -1
+  #hoveredLine = -1
 
   constructor(private readonly view: EditorView) {}
 
   open(): void {
-    this.hoveredLine = this.#pairedAt = -1
+    this.#hoveredLine = this.#pairedAt = -1
     this.#pairedText = this.#pair = undefined
+  }
+
+  hoverGutter(line: number): void {
+    const hoveredLine = this.#hoveredLine
+    if (line === hoveredLine) return
+    this.#hoveredLine = line
+    if (this.view.gutterHint || line < 0 !== hoveredLine < 0) this.view.requestRender()
   }
 
   /** Everything but the text: selections, marks, guides, icons and carets. */
@@ -60,7 +67,7 @@ export class Decorations {
       this.#placeBracketPair(from, to)
       this.#placeUnusual()
       this.#placeFolds()
-      const hinted = view.gutterHint && view.rows.get(this.hoveredLine)
+      const hinted = view.gutterHint && view.rows.get(this.#hoveredLine)
       if (hinted) this.#placeIcon(view.gutterHint!.paint, view.gutterHint!.icon, hinted)
       const composed = view.input.composed
       if (composed && !view.nativeSelection)
@@ -274,7 +281,7 @@ export class Decorations {
     if (view.options.folding === false) return
     const { layout, plan, icons, lineHeight } = view
     const { all } = view.rows
-    const hoversGutter = this.hoveredLine >= 0
+    const hoversGutter = this.#hoveredLine >= 0
     if (!hoversGutter && !layout.isFolded) return
     const hasBrackets = view.colorsBrackets
     for (let index = plan.firstVisible; index <= plan.lastVisible; index++) {

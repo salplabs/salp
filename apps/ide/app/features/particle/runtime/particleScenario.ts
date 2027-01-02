@@ -1,5 +1,5 @@
 import { particleBuiltins } from '@salplabs/particle-renderer/core'
-import { createMemo, type StoreSetter } from '@solidjs/signals'
+import { createMemo, createStore } from '@solidjs/signals'
 import {
   normalizeParticleVariableName,
   particleComponentPointer,
@@ -16,7 +16,11 @@ import {
 import type { ParticlePreviewContext } from '~/workbench/preview/previewContext'
 import type { ExpressionVariable } from '~/workbench/codeEditor/expressionVariableModel'
 import type { FeatureRuntime } from '~/workbench/studio/runtime/featureRuntime'
-import type { ParticlePreviewSettings } from '../types'
+import {
+  copyParticlePreviewSettings,
+  DEFAULT_PARTICLE_PREVIEW_SETTINGS,
+  type ParticlePreviewSettings
+} from '../types'
 import type { ParticleDocument } from './particleDocument'
 import { particleMovementSpeed, particleQueryValue } from './particleStageScene'
 
@@ -31,10 +35,33 @@ export function createParticleScenario(options: {
   document: ParticleDocument
   features: FeatureRuntime
   context(): ParticlePreviewContext | null
-  settings: ParticlePreviewSettings
-  setSettings: StoreSetter<ParticlePreviewSettings>
 }) {
-  const { settings } = options
+  const [settings, setSettings] = createStore(
+    copyParticlePreviewSettings(DEFAULT_PARTICLE_PREVIEW_SETTINGS)
+  )
+  function restore(saved?: ParticlePreviewSettings) {
+    setSettings(draft => {
+      Object.assign(
+        draft,
+        copyParticlePreviewSettings({ ...DEFAULT_PARTICLE_PREVIEW_SETTINGS, ...saved })
+      )
+    })
+  }
+  function testOn(next: ParticlePreviewSettings['entity']) {
+    setSettings(draft => {
+      draft.entity = next && { ...next }
+      draft.parentMode = !next ? 'world' : next.locator ? 'locator' : 'entity'
+    })
+  }
+  function updateSetting<K extends keyof ParticlePreviewSettings>(
+    key: K,
+    value: ParticlePreviewSettings[K]
+  ) {
+    setSettings(draft => {
+      draft[key] = value
+    })
+  }
+
   const report = createMemo(() => particleVariableReport(options.document.parsed()))
 
   /** What the effect reads but never sets, plus names added by hand. */
@@ -78,31 +105,26 @@ export function createParticleScenario(options: {
     if (!name) return false
     const next = Number.isFinite(value) ? value : 0
     if (settings.variables[name] !== next)
-      options.setSettings(draft => {
+      setSettings(draft => {
         draft.variables[name] = next
       })
     return true
   }
   function removeVariable(name: string) {
-    options.setSettings(draft => {
+    setSettings(draft => {
       Reflect.deleteProperty(draft.variables, name)
     })
   }
   function setQuery(name: string, value: number) {
-    options.setSettings(draft => {
+    setSettings(draft => {
       draft.queries[name] = value
     })
   }
   /** Let a query follow keys over effect time, or stop. */
   function setTrack(name: string, track: DriveTrack | null) {
-    options.setSettings(draft => {
+    setSettings(draft => {
       if (track) draft.tracks[name] = track
       else Reflect.deleteProperty(draft.tracks, name)
-    })
-  }
-  function setMovement(movement: Movement) {
-    options.setSettings(draft => {
-      draft.movement = movement
     })
   }
   /** Back to an emitter at rest that gets nothing from the game. */
@@ -130,7 +152,7 @@ export function createParticleScenario(options: {
     const preset = SCENARIO_PRESETS.find(entry => entry.id === movement)?.values ?? {}
     for (const [name, value] of Object.entries(preset))
       if (queries[name] === value) Reflect.deleteProperty(queries, name)
-    options.setSettings(draft => {
+    setSettings(draft => {
       draft.movement = movement
       draft.variables = { ...saved.variables }
       draft.queries = queries
@@ -148,7 +170,10 @@ export function createParticleScenario(options: {
     removeVariable,
     setQuery,
     setTrack,
-    setMovement,
+    settings,
+    restore,
+    testOn,
+    updateSetting,
     reset,
     current,
     apply,

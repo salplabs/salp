@@ -1,4 +1,4 @@
-import type { ActionKeybind, IdeAction } from './actions'
+import type { ActionKeybind, AppAction } from './actions'
 import type { EditorTabCommand } from '~/workbench/editor/tabCommands'
 import { editorAvailable, type ActiveEditorOptions } from './activeEditor'
 
@@ -26,10 +26,10 @@ const tabCommandAction = (
   id: string,
   command: EditorTabCommand,
   action: Pick<
-    IdeAction,
+    AppAction,
     'title' | 'icon' | 'defaultKeybind' | 'category' | 'menuGroup' | 'menuSection' | 'keywords'
   >
-): IdeAction => ({
+): AppAction => ({
   ...action,
   id,
   when: editorAvailable(options),
@@ -42,7 +42,7 @@ const tabCommandAction = (
 export const closeTabActions = (
   options: ActiveEditorOptions,
   browserReservesTabKeys: boolean
-): IdeAction[] =>
+): AppAction[] =>
   (
     [
       [
@@ -76,7 +76,7 @@ export const closeTabActions = (
 export const switchTabActions = (
   options: ActiveEditorOptions,
   browserReservesTabKeys: boolean
-): IdeAction[] =>
+): AppAction[] =>
   (
     [
       ['work.nextTab', 'next', 'Next Tab', 'i-lucide-chevron-right', 'PageDown'],

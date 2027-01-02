@@ -1,4 +1,4 @@
-import type { IdeDocuments } from '~/files/useIdeDocuments'
+import type { WorkspaceDocuments } from '~/files/useWorkspaceDocuments'
 import type { FeatureBase, FeatureKind, FeatureSource } from '~/project/featurePlanning'
 import type {
   CreatedFeature,
@@ -40,7 +40,7 @@ export type AgentFeatureHost = {
 export function createAgentFeatureHost(
   planner: FeaturePlanner,
   options: {
-    documents: Pick<IdeDocuments, 'resources'>
+    documents: Pick<WorkspaceDocuments, 'resources'>
     captureOperation(ownsRequest?: () => boolean): ProjectOperation | null
   }
 ): AgentFeatureHost {

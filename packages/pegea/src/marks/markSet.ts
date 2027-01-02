@@ -141,8 +141,12 @@ export class MarkSet {
       marks[at + 2] = value ? value[index]! : index
       if (markEnd > reach) reach = markEnd
     }
+    this.#recordChunk(chunk, base, end - first, reach)
+  }
+
+  #recordChunk(chunk: number, base: number, count: number, reach: number): void {
     this.#base[chunk] = base
-    this.counts[chunk] = end - first
+    this.counts[chunk] = count
     this.#reach[chunk] = reach
     if (reach > this.#longestReach) this.#longestReach = reach
   }
@@ -320,8 +324,7 @@ export class MarkSet {
 
   #rewrite(chunk: number, changes: readonly ChangeRange[], first: number, shift: number): void {
     const { marks } = this
-    const base = this.#base
-    const oldBase = base[chunk]!
+    const oldBase = this.#base[chunk]!
     let next = first
     let offset = shift
     const begin = chunk * CHUNK * FIELDS
@@ -351,11 +354,9 @@ export class MarkSet {
     }
     const left = (kept - begin) / FIELDS
     this.#total += left - count
-    this.counts[chunk] = left
-    this.#reach[chunk] = reach
-    if (reach > this.#longestReach) this.#longestReach = reach
     // An empty chunk still has to be in order.
-    base[chunk] = newBase < 0 ? mapPositionFrom(oldBase, changes, 1, first, shift) : newBase
+    if (newBase < 0) newBase = mapPositionFrom(oldBase, changes, 1, first, shift)
+    this.#recordChunk(chunk, newBase, left, reach)
   }
 }
 

@@ -1,7 +1,8 @@
+import { restoreModelView } from './runtime/modelViewSettings'
 // @vitest-environment jsdom
 import { whenSettled } from '~/shared/settled'
 import { describe, expect, it, vi } from 'vitest'
-import { createSignal as createCell } from '@solidjs/signals'
+import { createSignal } from '@solidjs/signals'
 import { createGeometryCommands } from './runtime/geometryCommands'
 import { useModelSelectionState } from './runtime/useModelSelectionState'
 import { useModelOutlinerDnd } from './runtime/useModelOutlinerDnd'
@@ -10,7 +11,6 @@ import type {
   ModelClipboardPayload,
   EditableBone,
   EditableGeometry,
-  GeometryDocument,
   OutlinerPoint
 } from '@salplabs/editor-model'
 import { makeBone } from '../../../test/modelBone'
@@ -21,25 +21,18 @@ function createHarness(boneList: EditableBone[] = [makeBone('body')]) {
     bones: boneList
   }
   const selection = useModelSelectionState({
-    document: createCell<GeometryDocument | null>({
+    document: () => ({
       formatVersion: '1.21.0',
       legacy: false,
       extras: {},
       geometries: [geometry]
-    })[0],
-    storedModelView: {},
+    }),
+    restored: restoreModelView({}),
     sidePanel: () => 'none',
     isElementLocked: () => false,
     emitState: vi.fn(),
     getPreview: () => null,
-    getViewPersistExtras: () => ({
-      texturePath: null,
-      uvPxPerTexel: 4,
-      layout: { open: {}, collapsed: {}, sizes: {}, activeMobileTab: null },
-      selectedAnimation: null,
-      animateTime: 0
-    }),
-    writeSessionModelView: vi.fn()
+    persistModelViewState: vi.fn()
   })
   const { selectedBoneName, selectedCubeIndex, selectedLocatorName } = selection
   const mutateLabels: string[] = []
@@ -70,8 +63,8 @@ function createHarness(boneList: EditableBone[] = [makeBone('body')]) {
 }
 
 function geometryCommands(h: ReturnType<typeof createHarness>) {
-  const [modelClipboard, setModelClipboard] = createCell<ModelClipboardPayload | null>(null)
-  const [, setAnimateStatus] = createCell<string | null>(null)
+  const [modelClipboard, setModelClipboard] = createSignal<ModelClipboardPayload | null>(null)
+  const [, setAnimateStatus] = createSignal<string | null>(null)
   return createGeometryCommands({
     ...h.selection,
     isElementLocked: () => false,

@@ -15,8 +15,8 @@ import { PROTOCOL_VERSION } from '@salplabs/ide-runtime/protocol'
 import { decodeFrame, encodeFrame } from '@salplabs/protocol'
 import { prebootNativeWorkspace } from '@salplabs/ide-runtime/desktop/startup'
 import { useProjectWorkspace } from './useProjectWorkspace'
-import { createIdeDocuments } from '../../test/workspace'
-import type { ActiveProject } from './activeProject'
+import { createWorkspaceDocuments } from '../../test/workspace'
+import type { ProjectCommands, ProjectClosing } from './activeProject'
 import { captureProjectOperation } from './projectOperation'
 
 const ports = vi.hoisted(() => ({
@@ -120,20 +120,30 @@ afterEach(() => {
   for (const wrapper of mounted.splice(0)) wrapper.unmount()
 })
 
-type Workspace = ReturnType<typeof useProjectWorkspace>
-const openProjects = new WeakMap<Workspace, ActiveProject>()
+type Workspace = ReturnType<ReturnType<typeof useProjectWorkspace>['activate']>
+const openProjects = new WeakMap<Workspace, ProjectCommands>()
 
 function setup({
-  openProject = createIdeDocuments().activeProject,
+  openProject = createWorkspaceDocuments().activeProject,
+  guard = (_, __, select) => select((_, commit) => commit()),
   ...options
-}: Partial<Parameters<typeof useProjectWorkspace>[0]> = {}) {
+}: Partial<Parameters<typeof useProjectWorkspace>[0]> & { guard?: ProjectClosing['guard'] } = {}) {
   let workspace!: Workspace
   mounted.push(
     mountOwner(() => {
-      workspace = useProjectWorkspace({ openProject, ...options })
+      workspace = useProjectWorkspace({ openProject, ...options }).activate({
+        guard,
+        reportCleanup: vi.fn()
+      })
     })
   )
-  openProjects.set(workspace, openProject)
+  openProjects.set(
+    workspace,
+    openProject.activate({
+      guard: (_, __, select) => select((_, commit) => commit()),
+      reportCleanup: vi.fn()
+    })
+  )
   return workspace
 }
 
@@ -684,13 +694,10 @@ it('keeps a project open when the user declines closing it and does not ask agai
   const session = { dispose: vi.fn(async () => {}), configure: vi.fn(async () => {}) }
   ports.openSession.mockResolvedValueOnce(session)
   const closeMissingProject = vi.fn(async () => false)
-  const workspace = setup()
-  workspace.setClosing(() => ({
-    before: () => true,
-    confirm: (target, commit) => (target === 'missing' ? closeMissingProject() : commit()),
-    reportCleanup: vi.fn(),
-    release: async () => {}
-  }))
+  const workspace = setup({
+    guard: (_, __, select) =>
+      select((target, commit) => (target === 'missing' ? closeMissingProject() : commit()))
+  })
   await flushPromises()
   await workspace.openProject('native')
   ports.exists.mockResolvedValue(false)
@@ -762,7 +769,7 @@ it('switches the build mode in place without replacing the project or its docume
   nativeCatalog()
   const session = { dispose: vi.fn(async () => {}), configure: vi.fn(async () => {}) }
   ports.openSession.mockResolvedValueOnce(session)
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   const workspace = setup({ openProject: documents.activeProject })
   await flushPromises()
   await workspace.openProject('native')
@@ -814,7 +821,7 @@ it('revokes project operations on unmount and drains canonical resources before 
   nativeCatalog()
   const session = { dispose: vi.fn(async () => {}) }
   ports.openSession.mockResolvedValue(session)
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   const workspace = setup({ openProject: documents.activeProject })
   await flushPromises()
   await workspace.openProject('native')
@@ -1362,13 +1369,9 @@ it('keeps the open project when the user wants to stay after the next one has lo
   const second = { dispose: vi.fn(async () => {}) }
   ports.openSession.mockResolvedValueOnce(first).mockResolvedValueOnce(second)
   const confirmReplace = vi.fn(async () => true)
-  const workspace = setup()
-  workspace.setClosing(() => ({
-    before: () => true,
-    confirm: async (_, commit) => (await confirmReplace()) && commit(),
-    reportCleanup: vi.fn(),
-    release: async () => {}
-  }))
+  const workspace = setup({
+    guard: (_, __, select) => select(async (_, commit) => (await confirmReplace()) && commit())
+  })
   await flushPromises()
   await workspace.openProject('native')
   const opened = workspace.projectNow()
@@ -1451,15 +1454,11 @@ it('shows only the profile applied to the newly opened project', async () => {
 
 it('asks before reading an archive or showing a folder picker', async () => {
   nativeCatalog()
-  const workspace = setup()
   const read = vi.fn(async () => new Uint8Array())
   const before = vi.fn(async () => false)
-  workspace.setClosing(() => ({
-    before,
-    confirm: vi.fn(),
-    reportCleanup: vi.fn(),
-    release: async () => {}
-  }))
+  const workspace = setup({
+    guard: before
+  })
   await workspace.openFolder()
   await workspace.importArchive('example.mcaddon', read)
   expect(before).toHaveBeenCalledTimes(2)
@@ -1469,23 +1468,19 @@ it('asks before reading an archive or showing a folder picker', async () => {
 })
 it('cancels removing an open project before its files leave the catalog', async () => {
   ports.projects.mockResolvedValue({ projects: [entry('saved')], libraries: [] })
-  const workspace = setup()
-  await flushPromises()
   const opened = preparedProject('saved')
+  const workspace = setup({
+    guard: (_, __, select) => select(async () => false)
+  })
+  await flushPromises()
   await activate(workspace, opened)
-  workspace.setClosing(() => ({
-    before: () => true,
-    confirm: async () => false,
-    reportCleanup: vi.fn(),
-    release: async () => {}
-  }))
   await workspace.removeFromCatalog('saved', true)
   expect(ports.removeCatalog).not.toHaveBeenCalled()
   expect(workspace.projectNow()).toBe(opened)
   expect(opened.session.dispose).not.toHaveBeenCalled()
 })
 
-it('blocks reopening during session disposal and deletion, then permits retry after failure', async () => {
+it('blocks reopening during disposal and deletion, then restores the project on failure', async () => {
   ports.projects.mockResolvedValue({ projects: [entry('saved')], libraries: [] })
   const workspace = setup()
   await flushPromises()
@@ -1504,10 +1499,11 @@ it('blocks reopening during session disposal and deletion, then permits retry af
   await Promise.all([reopening, workspace.openProject('saved')])
   removed.reject(new Error('File is open'))
   await removal
-  expect(ports.openCatalog).not.toHaveBeenCalled()
-  expect(workspace.projectNow()).toBeNull()
-  await workspace.openProject('saved')
+  expect(ports.openCatalog).toHaveBeenCalledOnce()
   expect(workspace.projectNow()?.id).toBe('saved')
+  expect(shown(workspace).error).toBe('File is open')
+  await workspace.openProject('saved')
+  expect(ports.openCatalog).toHaveBeenCalledTimes(2)
 })
 
 it('rejects a catalog candidate that finishes preparing after its files were deleted', async () => {
@@ -1521,4 +1517,19 @@ it('rejects a catalog candidate that finishes preparing after its files were del
   await opening
   expect(workspace.projectNow()).toBeNull()
   expect(stale.session.dispose).toHaveBeenCalledOnce()
+})
+
+it('keeps a newer selection when deletion of the previous project fails', async () => {
+  const workspace = setup()
+  const removed = Promise.withResolvers<void>()
+  ports.removeCatalog.mockReturnValue(removed.promise)
+  await activate(workspace, preparedProject('saved'))
+  const removal = workspace.removeFromCatalog('saved', true)
+  await vi.waitFor(() => expect(ports.removeCatalog).toHaveBeenCalledOnce())
+  const next = preparedProject('other')
+  await activate(workspace, next)
+  removed.reject(new Error('File is open'))
+  await removal
+  expect(ports.openCatalog).not.toHaveBeenCalled()
+  expect(workspace.projectNow()).toBe(next)
 })

@@ -4,7 +4,7 @@ import { screen, waitFor } from '@testing-library/dom'
 import { createSignal, flush } from 'solid-js'
 import { expect, it, vi } from 'vitest'
 import { ModelLook } from './ModelLook'
-import type { LookController } from './ModelLookShared'
+import { TextureThumb, type LookController } from './ModelLookShared'
 import { renderControllerRules, ruleReach } from './ModelLookRules'
 import { colorHex, hexColor } from './ModelLookTints'
 import type { ModelPreviewController } from './useModelRuntime'
@@ -541,4 +541,17 @@ it('converts tints between channels and hex', () => {
   expect(colorHex({ r: 'v.red', g: '0', b: '0', a: '1' })).toBeNull()
   expect(hexColor('#ff8000', 'q.hurt')).toEqual({ r: '1', g: '0.502', b: '0', a: 'q.hurt' })
   expect(hexColor('nope', '1')).toBeNull()
+})
+
+it('loads a missing thumbnail when the project index becomes ready', async () => {
+  const [ready, setReady] = createSignal(false)
+  const textureThumbnail = vi.fn(async () => (ready() ? { url: 'blob:ready', release() {} } : null))
+  const preview = {
+    exposed: { projectIndexReady: ready, textureThumbnail }
+  } as unknown as ModelPreviewController
+  const view = render(() => <TextureThumb preview={preview} path="textures/entity/pig" />)
+  await waitFor(() => expect(textureThumbnail).toHaveBeenCalledOnce())
+  setReady(true)
+  flush()
+  await waitFor(() => expect(view.container.querySelector('img')?.src).toBe('blob:ready'))
 })

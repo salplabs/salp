@@ -37,7 +37,5 @@ export function documentPathSuffix(path: string, ancestor: string): string | nul
   if (normalizedPath === normalizedAncestor) return ''
   if (!normalizedPath.startsWith(`${normalizedAncestor}/`)) return null
 
-  const pathParts = normalizeDocumentPath(path).split('/')
-  const ancestorParts = normalizeDocumentPath(ancestor).split('/')
-  return `/${pathParts.slice(ancestorParts.length).join('/')}`
+  return normalizedPath.slice(normalizedAncestor.length)
 }

@@ -4,14 +4,14 @@ import { NONE } from '@salplabs/json-source/tape'
 import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
 import { JsonForm } from '~/features/json-form/jsonForm'
 import { LocalText } from '~/features/json-form/localText'
-import type { IdeLanguageClient } from '~/language/client/ideLanguageClient'
+import type { AppLanguageClient } from '~/language/client/appLanguageClient'
 import { agentSchemaScratchPath } from '~/language/client/scratchDocuments'
 import { JsonFormSurface } from '~/features/json-form/ui/JsonFormSurface'
 import type { TextureMaterialSnapshot } from './contracts'
 
 export type TextureSetFieldCommands = {
   /** Project language service for catalog-backed fields, when connected. */
-  languageService(): { connection: LanguageServerConnection; client: IdeLanguageClient } | null
+  languageService(): { connection: LanguageServerConnection; client: AppLanguageClient } | null
   updateLayer(name: string, value: unknown): Promise<boolean>
 }
 

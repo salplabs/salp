@@ -609,7 +609,7 @@ export class FormView {
     if (!isShown) return
     this.toolsRow = row
     tools.style.transform = `translateY(${row * this.rowHeight}px)`
-    const canAdd = form.hasMembers(row) && form.canAdd(form.rows.entry[row]!, row)
+    const canAdd = form.hasMembers(row) && form.canAdd(form.rows.entry[row]!, 1, row)
     if (this.addButton.hidden === canAdd) this.addButton.hidden = !canAdd
     this.explain(row)
   }

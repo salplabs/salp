@@ -5,7 +5,7 @@ import { createAgentDraft } from '../changes/drafts'
 import { foldWork, formatElapsed, workSummary, type OutcomePart } from './outcomes'
 import { threadSection, threadStatus } from './threadStatus'
 import type { AgentTranscriptMessage } from './threads'
-import { executeIdeTool, type AgentWorkspace } from '../tools/tools'
+import { executeTool, type AgentWorkspace } from '../tools/tools'
 
 const explore: OutcomePart = {
   type: 'explore',
@@ -92,7 +92,7 @@ it('applies replacements in several files as one batch and reports only what the
       'thread'
     )
   })
-  const result = await executeIdeTool(draft.workspace, 'ApplyEdits', {
+  const result = await executeTool(draft.workspace, 'ApplyEdits', {
     edits: [
       { path: 'a.json', old_string: '1', new_string: '2' },
       { path: 'b.json', old_string: '1', new_string: '3' }
@@ -106,7 +106,7 @@ it('applies replacements in several files as one batch and reports only what the
     '{"speed": 3}'
   ])
   // One edit that does not fit leaves its file alone, and the others need not be sent again.
-  const partly = await executeIdeTool(draft.workspace, 'ApplyEdits', {
+  const partly = await executeTool(draft.workspace, 'ApplyEdits', {
     edits: [
       { path: 'a.json', old_string: '2', new_string: '4' },
       { path: 'b.json', old_string: '3', new_string: '5' },
@@ -118,7 +118,7 @@ it('applies replacements in several files as one batch and reports only what the
   expect(await draft.workspace.readText('a.json')).toBe('{"speed": 4}')
   expect(await draft.workspace.readText('b.json')).toBe('{"speed": 3}')
   expect(await draft.workspace.readText('new.json')).toBe('{}')
-  const missing = await executeIdeTool(draft.workspace, 'ApplyEdits', {
+  const missing = await executeTool(draft.workspace, 'ApplyEdits', {
     edits: [{ path: 'b.json', old_string: 'absent', new_string: '4' }]
   })
   expect(missing).toMatchObject({

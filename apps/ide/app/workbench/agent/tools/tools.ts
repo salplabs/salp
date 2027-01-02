@@ -22,9 +22,9 @@ import { editVisualSource } from './modelCommands'
 import { FileChangedError } from '@salplabs/ide-core/workspace'
 import { errorMessage } from '@salplabs/agent-host/protocol'
 import {
-  IDE_TOOLS,
-  isThreadTool,
-  type IdeToolName,
+  findTool,
+  type RegisteredTool,
+  type ToolName,
   type ThreadToolName
 } from '@salplabs/agent-host/tools'
 import {
@@ -56,7 +56,7 @@ import { verifyAgentChanges, verifyChangesTool } from '../changes/verification'
 
 import type { AgentDiagnostic, AgentWorkspace } from '../changes/workspace'
 
-export { isThreadTool, MUTATING_TOOLS } from '@salplabs/agent-host/tools'
+export { findTool } from '@salplabs/agent-host/tools'
 export {
   scopeAgentWorkspace,
   type AgentDiagnostic,
@@ -78,14 +78,18 @@ function formatDiagnostics(selected: readonly AgentDiagnostic[]): string {
   return lines.join('\n')
 }
 
-export async function executeIdeTool(
+export function unknownTool(name: string) {
+  return done(`Unknown tool ${name}.`, false, { version: 1, error: { code: 'UNKNOWN_TOOL' } })
+}
+
+export async function executeTool(
   workspace: AgentWorkspace,
-  name: string,
+  tool: string | RegisteredTool,
   input: Record<string, unknown>
 ): Promise<ToolResult> {
-  const spec = IDE_TOOLS.find(tool => tool.name === name)
-  if (!spec)
-    return done(`Unknown tool ${name}.`, false, { version: 1, error: { code: 'UNKNOWN_TOOL' } })
+  const spec = typeof tool === 'string' ? findTool(tool) : tool
+  if (!spec) return unknownTool(String(tool))
+  const { name } = spec
   const invalid = validateTextureToolInput(name, input) ?? validateStructureToolInput(name, input)
   if (invalid) return done(`${invalid} Nothing was read or written.`, false)
   let result: ToolResult
@@ -94,7 +98,7 @@ export async function executeIdeTool(
     const availability = toolAvailability(spec, capabilities, input)
     if (capabilities && availability.state !== 'ready')
       result = unavailableToolResult(name, availability)
-    else if (isThreadTool(spec.name) || spec.name === 'AskUser')
+    else if ('thread' in spec || spec.name === 'AskUser')
       result = done(`Unknown tool ${name}.`, false)
     else result = await dispatch(workspace, spec.name, input, capabilities)
   } catch (error) {
@@ -109,7 +113,7 @@ export async function executeIdeTool(
 
 async function dispatch(
   workspace: AgentWorkspace,
-  name: Exclude<IdeToolName, ThreadToolName | 'AskUser'>,
+  name: Exclude<ToolName, ThreadToolName | 'AskUser'>,
   input: Record<string, unknown>,
   capabilities?: AgentProjectCapabilities
 ): Promise<ToolResult> {
@@ -166,11 +170,11 @@ async function dispatch(
     case 'Grep':
       return grepFiles(workspace, input)
     case 'EditModel':
-      return editVisualSource(workspace, input, 'model', executeIdeTool)
+      return editVisualSource(workspace, input, 'model', executeTool)
     case 'EditAnimation':
-      return editVisualSource(workspace, input, 'animation', executeIdeTool)
+      return editVisualSource(workspace, input, 'animation', executeTool)
     case 'EditParticle':
-      return editVisualSource(workspace, input, 'particle', executeIdeTool)
+      return editVisualSource(workspace, input, 'particle', executeTool)
     case 'StrReplace':
       return replaceText(workspace, input)
     case 'Write':

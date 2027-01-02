@@ -208,6 +208,7 @@ describe('native Solid Explorer', () => {
         {
           version: 1,
           id: 'retained-id',
+          companions: [],
           path: 'BP/old.json',
           kind: 'file',
           deletedAt: '2026-10-28T12:00:00Z',
@@ -269,6 +270,7 @@ describe('native Solid Explorer', () => {
           return fs
         },
         projectKey: 'trash-workflow-qa',
+        unsavedPaths: {},
         openEditors: [],
         captureProjectOperation(): SidebarProjectOperation {
           const isCurrent = () => active

@@ -1,3 +1,4 @@
+import { FormTree } from './formTree'
 import { FormProblems, type Problem, isSameProblem } from './formProblems'
 import { FormEntries, MOST_GROUPS } from './formEntries'
 import {
@@ -29,8 +30,6 @@ import { notesIn } from './transformerComment'
 import { type Shape } from './shapes'
 import { FormMatches } from './textSearch'
 
-/** What opens by itself in a file that nobody has opened before: about as much as a screen shows. */
-const FIRST_ROWS = 60
 export interface FormOptions {
   /** Standalone JSONC editors show comments. Embedded property forms can omit them. */
   readonly comments?: boolean
@@ -94,30 +93,18 @@ export class FormDocument {
   /** Lists every setting that the file could have, not only those that it has. */
   showsAll: boolean
   isPaged: boolean
-  /** The form shows more than it has started with. */
-  isWide = false
   /** The value that somebody edits, which a search keeps showing until that is over. */
   held = NONE
 
+  private readonly tree: FormTree
   private readonly reader: TapeReader
   private readonly labels: string[] = []
-  /** Where rows go while a single group is listed, and the row that the first one will have. */
   private readonly part = new Rows()
-  private target = this.rows
-  private offset = 0
-  private base: string
-  private readonly outermost: string | undefined
-  private baseHandle = NONE
   private readonly isRootFixed: boolean
   private readonly rootLabel: string | undefined
-  /** The group that a paged form shows. */
-  private page: string
-  private pageHandle = NONE
   private place: Place | null = null
 
   private matches: FormMatches | null = null
-  /** Nothing has been opened yet, because there was nothing. */
-  private isFresh: boolean
   private wasBroken: boolean
   private readonly listeners = new Set<(isSameShape: boolean) => void>()
 
@@ -125,13 +112,10 @@ export class FormDocument {
     readonly document: EditorDocument,
     options: FormOptions = {}
   ) {
-    this.base = options.root ?? ''
-    this.outermost = options.outermost
     this.isRootFixed = !!options.isRootFixed
     this.rootLabel = options.rootLabel
     this.isPaged = !!options.isPaged
     this.showsAll = !!options.showsAll
-    this.page = options.page ?? this.base
     this.reader = new TapeReader(document, isWhole => this.follow(isWhole))
     const { shared, tags } = this.reader
     this.tape = shared.tape
@@ -139,10 +123,7 @@ export class FormDocument {
     this.diagnostics = new FormProblems(this.values)
     this.comments = options.comments ? shared.tape.comments : undefined
     this.wasBroken = this.isBroken
-    this.isFresh = !options.open
-    if (options.open) this.openAll(options.open)
-    else this.openFirst()
-    if (this.hasRootRow) this.openAll([this.base])
+    this.tree = new FormTree(this.values, options)
     this.list()
   }
 
@@ -204,7 +185,7 @@ export class FormDocument {
       return
     }
     // The file has loaded only now.
-    if (this.isFresh) this.openFirst()
+    this.tree.openFirst()
     const hasSameProblems = this.diagnostics.follow()
     if (this.matches) this.search()
     const isPart =
@@ -233,33 +214,6 @@ export class FormDocument {
   }
 
   // What is open
-
-  private openAll(pointers: readonly string[]): void {
-    this.tape.findAll(pointers, (entry, isThere) => {
-      if (isThere && this.tape.kind(entry) <= ARRAY) this.values.open(entry)
-    })
-  }
-
-  /** Opens groups level by level, as long as everything fits on a screen. */
-  private openFirst(): void {
-    const { tape } = this
-    const root = this.findBase()
-    if (root === NONE || tape.kind(root) > ARRAY) return
-    this.isFresh = false
-    let count = tape.childCount(root)
-    const waiting = [root]
-    for (let next = 0; next < waiting.length; next++) {
-      const group = waiting[next]!
-      for (let at = group + 1; at < tape.after(group); at = tape.after(at)) {
-        if (tape.kind(at) > ARRAY || tape.after(at) === at + 1) continue
-        const inner = tape.childCount(at)
-        if (count + inner > FIRST_ROWS) continue
-        count += inner
-        this.values.open(at)
-        waiting.push(at)
-      }
-    }
-  }
 
   setOpen(entry: number, isOpen: boolean, isDeep = false): void {
     if (entry === NONE || this.tape.kind(entry) > ARRAY) return
@@ -290,75 +244,52 @@ export class FormDocument {
   // Pages
 
   get pagePointer(): string {
-    return this.page
-  }
-
-  /** The value that the form is for, wherever it goes. */
-  private findBase(): number {
-    const { base, tape, baseHandle } = this
-    if (!base) return tape.count ? 0 : NONE
-    let entry = this.values.entryOf(baseHandle)
-    // Something with the same name takes its place, but the next item of a list is another value.
-    if (entry !== NONE || (baseHandle !== NONE && /\/\d+(\/|$)/.test(base))) return entry
-    entry = tape.find(base)
-    if (entry !== NONE) this.baseHandle = this.values.handleOf(entry)
-    return entry
+    return this.tree.page
   }
 
   /** The root is the first row, and not only what is around all rows. */
   private get hasRootRow(): boolean {
-    return this.outermost !== undefined && !this.isPaged
+    return this.tree.outermost !== undefined && !this.isPaged
   }
 
   /** Whether there is a group around the root that the form can show as well. */
   get canWiden(): boolean {
-    const { outermost, tape, root } = this
+    const { tape, root } = this
     if (!this.hasRootRow || this.isBroken || this.query || root === NONE) return false
-    const top = tape.find(outermost!)
+    const top = tape.find(this.tree.outermost!)
     return top !== NONE && isWithin(tape, root, top)
+  }
+
+  get isWide(): boolean {
+    return this.tree.isWide
   }
 
   /** Shows the group around the root as well, with everything else as it is. */
   widen(): boolean {
     if (!this.canWiden) return false
-    const { tape } = this
-    const around = tape.parent(this.root)
-    this.base = tape.pointer(around)
-    this.baseHandle = this.values.handleOf(around)
-    this.isFresh = false
-    this.isWide = true
-    this.values.open(around)
+    this.tree.widen(this.root)
     this.relist()
     return true
   }
 
   /** The page is the outermost one. */
   get isAtTop(): boolean {
-    return !this.isPaged || this.root === this.findBase()
+    return !this.isPaged || this.root === this.tree.findBase()
   }
 
   setPaged(isPaged: boolean): void {
     if (isPaged === this.isPaged) return
     this.isPaged = isPaged
     // The row that somebody looks at stays on the screen.
-    if (!isPaged) this.openAround(this.root)
-    else if (this.active !== NONE) {
-      this.page = this.tape.pointer(this.ownerOf(this.active))
-      this.pageHandle = NONE
-    }
+    if (!isPaged) this.tree.openAround(this.root)
+    else if (this.active !== NONE) this.tree.enter(this.ownerOf(this.active))
     this.relist()
-  }
-
-  /** Opens a group and everything around it. */
-  private openAround(entry: number): void {
-    for (let at = entry; at !== NONE; at = this.tape.parent(at)) this.values.open(at)
   }
 
   /** Shows a group as the page. */
   enter(entry: number): void {
     if (this.tape.kind(entry) > ARRAY) return
-    this.page = this.tape.pointer(entry)
-    this.pageHandle = NONE
+    this.tree.enter(entry)
     this.place = null
     this.query = ''
     this.search()
@@ -386,24 +317,8 @@ export class FormDocument {
    * unknown or belongs to an older text. Schemas can depend on values.
    */
   wanted(first: number, last: number): number[] {
-    const { rows, tape } = this
-    const { version } = this.document
     if (this.isBroken || this.root === NONE) return []
-    const { values } = this
-    const handles: number[] = []
-    for (let at = this.root; at !== NONE; at = tape.parent(at)) values.request(at, version, handles)
-    let parent = NONE
-    for (let row = Math.max(0, first); row <= last && row < rows.count; row++) {
-      if (rows.kind[row] === FIELD && this.showsMembers(row))
-        values.request(rows.entry[row]!, version, handles)
-      if (rows.parent[row] === parent) continue
-      parent = rows.parent[row]!
-      for (let up = parent; up !== NONE; up = rows.parent[up]!) {
-        if (!values.request(rows.entry[up]!, version, handles)) break
-      }
-    }
-    values.finishRequests(handles)
-    return handles
+    return this.values.wanted(this, this.document.version, first, last)
   }
 
   /**
@@ -561,7 +476,7 @@ export class FormDocument {
 
   /** Rows of a tree can be listed group by group. */
   private get canListPart(): boolean {
-    return !this.isPaged && !this.matches && !this.base && this.root === 0 && this.canEdit
+    return !this.isPaged && !this.matches && this.root === 0 && this.canEdit
   }
 
   private relistGroup(group: number): void {
@@ -587,22 +502,13 @@ export class FormDocument {
       // Nobody sees it, but its place is known from the last row before it.
       end = 0
     } else {
-      const first = row + 1
-      end = rows.after(row)
-      part.clear()
+      part.clear(row + 1)
       const isListed = tape.kind(group) <= ARRAY && this.values.isOpen(group)
       if (isListed && !this.isVector(group, rows.shape[row]!)) {
         this.comment = this.comments?.lowerBound(tape.start(group)) ?? 0
-        this.target = part
-        this.offset = first
-        const depth = rows.depth[row]! + 1
-        this.listMembers(group, this.shapeOfRow(row), depth, row, false)
-        this.target = rows
-        this.offset = 0
+        this.listMembers(part, group, this.shapeOfRow(row), rows.depth[row]! + 1, row, false)
       }
-      rows.splice(first, end, part)
-      end = first + part.count
-      part.shape.fill(null, 0, part.count)
+      end = rows.splice(part, rows.after(row))
     }
     if (addedComments) {
       const after = tape.end(group)
@@ -629,60 +535,39 @@ export class FormDocument {
     const before = rows.count
     rows.clear()
     const { isPaged, query } = this
-    this.root = this.findBase()
+    const isSearch = !!this.matches
+    this.root = this.tree.root(isPaged && !isSearch)
     if (this.root === NONE) {
       rows.release(before)
       this.active = NONE
       return
     }
-    const isSearch = !!this.matches
-    if (isPaged && !isSearch) this.root = this.findPage()
     const isGroup = tape.kind(this.root) <= ARRAY
     const declared = this.values.declaredAt(this.root)
     this.comment = this.root ? (this.comments?.lowerBound(tape.start(this.root)) ?? 0) : 0
     this.readHead()
-    if (!query && !this.root) this.commentsBefore(tape.start(0), 0, 0, NONE)
+    if (!query && !this.root) this.commentsBefore(rows, tape.start(0), 0, 0, NONE)
     if (this.hasRootRow) this.listRoot(declared)
-    else if (!isGroup) this.add(this.root, 0, NONE, 0, declared)
+    else if (!isGroup) rows.add(FIELD, this.root, 0, NONE, 0, declared)
     else {
       const first = this.diagnostics.first(this.root)
       for (let at = 0; at < this.listedProblems; at++)
         rows.add(PROBLEM, this.root, 0, NONE, first + at, null)
       if (isPaged && isSearch) this.listMatches(this.root, declared)
-      else this.listMembers(this.root, this.values.shapeOf(this.root, declared), 0, NONE, false)
+      else
+        this.listMembers(rows, this.root, this.values.shapeOf(this.root, declared), 0, NONE, false)
     }
-    if (!query && !this.root) this.commentsBefore(Infinity, 0, 0, NONE)
+    if (!query && !this.root) this.commentsBefore(rows, Infinity, 0, 0, NONE)
     rows.release(before)
     this.active = this.findPlace()
   }
 
   private listRoot(declared: Shape | null): void {
     const { tape, root } = this
-    const row = this.add(root, 0, NONE, root ? tape.indexOf(root) : 0, declared)
+    const row = this.rows.add(FIELD, root, 0, NONE, root ? tape.indexOf(root) : 0, declared)
     if (tape.kind(root) > ARRAY || this.isVector(root, declared)) return
     if (this.matches || this.values.isOpen(root))
-      this.listMembers(root, this.values.shapeOf(root, declared), 1, row, false)
-  }
-
-  private findPage(): number {
-    const { tape } = this
-    const top = this.root
-    const base = tape.pointer(top)
-    let entry = this.values.entryOf(this.pageHandle)
-    // A page that is gone leads to what was around it.
-    while (entry === NONE) {
-      entry = tape.find(this.page)
-      if (entry !== NONE && tape.kind(entry) > ARRAY && this.page !== base) entry = NONE
-      if (entry === NONE) this.page = this.page.slice(0, this.page.lastIndexOf('/'))
-      if (!this.page.startsWith(base)) {
-        this.page = base
-        entry = top
-        break
-      }
-    }
-    this.pageHandle = this.values.handleOf(entry)
-    this.page = tape.pointer(entry)
-    return entry
+      this.listMembers(this.rows, root, this.values.shapeOf(root, declared), 1, row, false)
   }
 
   /** A single forward merge with the tape. Jump past folded subtrees without walking their comments. */
@@ -705,11 +590,16 @@ export class FormDocument {
     }
   }
 
-  private commentsBefore(until: number, owner: number, depth: number, parent: number): void {
-    const { tape, target } = this
+  private commentsBefore(
+    target: Rows,
+    until: number,
+    owner: number,
+    depth: number,
+    parent: number
+  ): void {
     const ranges = this.comments
     if (!ranges) return
-    const { text } = tape
+    const { text } = this.tape
     while (this.comment < ranges.count && ranges.start(this.comment) < until) {
       const i = this.comment++
       const notes = this.head?.index === i ? this.head.notes : null
@@ -745,6 +635,7 @@ export class FormDocument {
   }
 
   private listMembers(
+    target: Rows,
     owner: number,
     shape: Shape | null,
     depth: number,
@@ -763,9 +654,9 @@ export class FormDocument {
         this.comment < comments.count &&
         comments.start(this.comment) < tape.start(at)
       )
-        this.commentsBefore(tape.start(at), owner, depth, parent)
+        this.commentsBefore(target, tape.start(at), owner, depth, parent)
       const member = shape && shape.member(tape.key(at))
-      const row = this.add(at, depth, parent, index, member)
+      const row = target.add(FIELD, at, depth, parent, index, member)
       if (
         tape.kind(at) <= ARRAY &&
         !isPaged &&
@@ -773,7 +664,14 @@ export class FormDocument {
         ((matches && matches.inside(at)) || this.values.isOpen(at))
       ) {
         const isAll = isWhole || (!!matches && matches.own(at))
-        this.listMembers(at, this.values.shapeOf(at, member), depth + 1, row, isAll)
+        this.listMembers(
+          target,
+          at,
+          this.values.shapeOf(at, member),
+          depth + 1,
+          target.offset + row,
+          isAll
+        )
       }
       if (!comments || this.comment >= comments.count) continue
       const stop = tape.end(at)
@@ -788,15 +686,21 @@ export class FormDocument {
       const next = tape.after(at)
       const start = comments.start(this.comment)
       if (start < (next < end ? tape.memberStart(next) : tape.end(owner) - 1))
-        this.target.detail[row - this.offset] = ~this.comment++
+        target.detail[row] = ~this.comment++
     }
     if (comments && this.comment < comments.count && comments.start(this.comment) < tape.end(owner))
-      this.commentsBefore(tape.end(owner), owner, depth, parent)
-    if (tape.kind(owner) === OBJECT) this.listAbsent(owner, shape, depth, parent)
+      this.commentsBefore(target, tape.end(owner), owner, depth, parent)
+    if (tape.kind(owner) === OBJECT) this.listAbsent(target, owner, shape, depth, parent)
   }
 
   /** Settings that have to be there, and those that somebody is looking for. */
-  private listAbsent(owner: number, shape: Shape | null, depth: number, parent: number): void {
+  private listAbsent(
+    target: Rows,
+    owner: number,
+    shape: Shape | null,
+    depth: number,
+    parent: number
+  ): void {
     if (!shape?.schema.properties.length || !this.canEdit || shape.schema.readOnly) return
     const { matches } = this
     if (matches && !matches.offers(owner)) return
@@ -810,7 +714,7 @@ export class FormDocument {
         !this.tape.has(members.keys[place]!) &&
         (!matches || members.matches(place, matches.namePattern, matches.titlePattern))
       )
-        this.target.add(ABSENT, owner, depth, parent, place, shape)
+        target.add(ABSENT, owner, depth, parent, place, shape)
     }
   }
 
@@ -823,20 +727,10 @@ export class FormDocument {
     for (let at = owner + 1; at < end; at = tape.after(at), index++) {
       if (!matches!.includes(at)) continue
       const member = shape && shape.member(tape.key(at))
-      if (matches!.own(at)) this.add(at, 0, NONE, index, member)
+      if (matches!.own(at)) this.rows.add(FIELD, at, 0, NONE, index, member)
       if (tape.kind(at) <= ARRAY) this.listMatches(at, member)
     }
-    if (tape.kind(owner) === OBJECT) this.listAbsent(owner, shape, 0, NONE)
-  }
-
-  private add(
-    entry: number,
-    depth: number,
-    parent: number,
-    index: number,
-    shape: Shape | null
-  ): number {
-    return this.offset + this.target.add(FIELD, entry, depth, parent, index, shape)
+    if (tape.kind(owner) === OBJECT) this.listAbsent(this.rows, owner, shape, 0, NONE)
   }
 
   // The active row and the selection
@@ -972,7 +866,7 @@ export class FormDocument {
     const outer = key < 0 ? NONE : tape.key(tape.parent(entry))
     this.values.clearSelection()
     if (key < 0) return 0
-    const base = this.findBase()
+    const base = this.tree.findBase()
     for (let at = base; at < tape.after(base); at++) {
       if (tape.key(at) !== key || tape.kind(at) !== tape.kind(entry)) continue
       // `value` alone means nothing. The one in `minecraft:health` does.
@@ -986,14 +880,7 @@ export class FormDocument {
     const { rows, active } = this
     const isField = active !== NONE && rows.kind[active] === FIELD
     if (!this.values.selectedCount) return isField ? [rows.entry[active]!] : []
-    return this.values.chosen(() => true)
-  }
-
-  /** The values that an edit of one is for: all of its kind that are selected along with it. */
-  private alongWith(entry: number, isLike: (entry: number) => boolean): number[] {
-    if (!this.values.isMarked(entry)) return [entry]
-    // A group around it would take it along.
-    return this.values.chosen(at => at === entry || (isLike(at) && !isWithin(this.tape, entry, at)))
+    return this.values.chosen()
   }
 
   /** Opens everything around a value and makes it active. Returns its row. */
@@ -1006,7 +893,7 @@ export class FormDocument {
       else {
         this.query = ''
         this.search()
-        this.openAround(tape.parent(entry))
+        this.tree.openAround(tape.parent(entry))
         this.relist()
       }
     }
@@ -1146,7 +1033,7 @@ export class FormDocument {
 
   /** Whether a value can go away, be renamed or change places. */
   isRemovable(entry: number): boolean {
-    const isFixed = this.isRootFixed && this.tape.parent(entry) === this.findBase()
+    const isFixed = this.isRootFixed && this.tape.parent(entry) === this.tree.findBase()
     return this.canEdit && entry > 0 && entry !== this.root && !isFixed
   }
 
@@ -1177,13 +1064,17 @@ export class FormDocument {
     return (text: string) => validateDynamicKey(text, shape?.dynamic ?? null, exists)
   }
 
-  canAdd(owner: number, row?: number): boolean {
+  canAdd(owner: number, count = 1, row?: number): boolean {
     if (!this.canEdit || owner === NONE || this.tape.kind(owner) > ARRAY) return false
-    if (this.isRootFixed && owner === this.findBase()) return false
+    if (this.isRootFixed && owner === this.tree.findBase()) return false
     const schema = row === undefined ? this.values.schemaAt(owner) : this.schemaOf(row)
-    if (this.tape.kind(owner) === ARRAY)
-      return this.tape.childCount(owner) < (schema?.constraints.max_items ?? Infinity)
-    return !schema?.readOnly
+    if (schema?.readOnly) return false
+    const limit = schema?.constraints.max_items
+    return (
+      limit === undefined ||
+      this.tape.kind(owner) !== ARRAY ||
+      this.tape.childCount(owner) + count <= limit
+    )
   }
 
   // Edits
@@ -1321,9 +1212,10 @@ export class FormDocument {
       return this.addMember(rows.entry[row]!, this.nameOf(row), value, group)
     const entry = rows.entry[row]!
     const edits = new Edits(tape)
-    const written = JSON.stringify(value)
-    for (const at of this.alongWith(entry, at => tape.kind(at) === tape.kind(entry)))
-      if (tape.source(at) !== written) edits.replace(at, value)
+    // Edits compares scalars itself. Preserve compact containers before it formats them.
+    const compact = value && typeof value === 'object' ? JSON.stringify(value) : undefined
+    for (const at of this.values.chosen(entry))
+      if (compact === undefined || tape.source(at) !== compact) edits.replace(at, value)
     return edits.isEmpty || this.apply(edits.finish(), group)
   }
 
@@ -1332,14 +1224,12 @@ export class FormDocument {
     const { rows, tape } = this
     if (!this.isEditable(row) || rows.kind[row] !== FIELD) return false
     const entry = rows.entry[row]!
-    const edits = new Edits(tape)
     const place = 1 + part
-    const isLike = (at: number) =>
-      tape.kind(at) === ARRAY &&
-      tape.after(at) - at === tape.after(entry) - entry &&
-      tape.kind(at + place) === tape.kind(entry + place)
-    for (const at of this.alongWith(entry, isLike))
-      if (tape.source(at + place) !== String(value)) edits.replace(at + place, value)
+    const size = tape.after(entry) - entry - 1
+    if (part < 0 || part >= size || !isVector(tape, entry, size, this.comments)) return false
+    const edits = new Edits(tape)
+    for (const at of this.values.chosen(entry, size, this.comments))
+      edits.replace(at + place, value)
     return edits.isEmpty || this.apply(edits.finish(), group)
   }
 
@@ -1393,10 +1283,12 @@ export class FormDocument {
 
   duplicate(entries = this.targets()): boolean {
     const { tape } = this
+    const copies = entries.filter(entry => this.isRemovable(entry))
+    for (const [owner, items] of Map.groupBy(copies, entry => tape.parent(entry)))
+      if (!this.canAdd(owner, items.length)) return false
     const edits = new Edits(tape)
     const taken = new Set<string>()
-    for (const entry of entries) {
-      if (!this.isRemovable(entry)) continue
+    for (const entry of copies) {
       const isItem = tape.key(entry) < 0
       edits.insertAfter(entry, isItem ? null : this.freeName(entry, taken), edits.copy(entry))
     }
@@ -1426,17 +1318,7 @@ export class FormDocument {
 
   /** Moves a value to another place among its siblings, with everything that is open in it. */
   moveTo(entry: number, to: number): boolean {
-    const { tape } = this
-    if (!this.isRemovable(entry)) return false
-    const parent = tape.parent(entry)
-    const from = tape.indexOf(entry)
-    const edits = new Edits(tape)
-    const move = edits.move(parent, from, to)
-    if (!move) return false
-    this.values.moved = this.values.tags.reordered(move)
-    if (this.apply(edits.finish())) return true
-    this.values.moved = null
-    return false
+    return this.isRemovable(entry) && this.values.move(this, entry, to)
   }
 
   move(delta: number): boolean {
@@ -1512,17 +1394,13 @@ export class FormDocument {
     const owner = isGroup ? entry : tape.parent(entry)
     if (owner === NONE || !this.canEdit) return false
     const edits = new Edits(tape)
+    const fresh: [string | null, unknown][] = []
     if (tape.kind(owner) === ARRAY) {
-      if (!this.canAdd(owner)) return false
-      const items: [null, unknown][] = []
-      if (!isJson) items.push([null, source])
-      else if (pasted.kind(0) !== ARRAY) items.push([null, valueOf(0)])
+      if (!isJson || pasted.kind(0) !== ARRAY) fresh.push([null, isJson ? valueOf(0) : source])
       else
-        for (let at = 1; at < pasted.count; at = pasted.after(at)) items.push([null, valueOf(at)])
-      if (items.length) edits.appendAll(owner, items)
+        for (let at = 1; at < pasted.count; at = pasted.after(at)) fresh.push([null, valueOf(at)])
     } else {
-      if (!isObject || !this.canAdd(owner)) return false
-      const fresh: [string, unknown][] = []
+      if (!isObject) return false
       for (let at = 1; at < pasted.count; at = pasted.after(at)) {
         const name = pasted.keyText(at)
         // The last one of two members with the same name counts.
@@ -1531,8 +1409,9 @@ export class FormDocument {
         if (existing === NONE) fresh.push([name, valueOf(at)])
         else edits.replace(existing, valueOf(at))
       }
-      if (fresh.length) edits.appendAll(owner, fresh)
     }
+    if (!this.canAdd(owner, fresh.length)) return false
+    if (fresh.length) edits.appendAll(owner, fresh)
     return !edits.isEmpty && this.apply(edits.finish())
   }
 

@@ -113,10 +113,18 @@ export class FlowFiles {
     this.nudged = nudged
   }
 
+  get hasPendingPlaces(): boolean {
+    return (
+      this.canEdit &&
+      this.hasPlaces &&
+      this.layoutFile.write(this.key, this.flow.layout.positions()).length > 0
+    )
+  }
+
   /** Brings the layout file up to date with cards that were added, renamed or removed. */
   async flush(): Promise<void> {
     const { flow, layout, layoutFile, key } = this
-    if (this.isReadonly.now || this.isClosing || !this.hasPlaces || flow.isBroken) return
+    if (!this.canEdit || !this.hasPlaces) return
     let places = flow.layout.positions()
     let error: string | null = null
     // Other panes write their entries too, so this one looks at the file when it is its turn.
@@ -161,11 +169,8 @@ export class FlowFiles {
   latest(direction: 'undo' | 'redo'): DocumentResource | null {
     if (this.isReadonly.now) return null
     const { source, layout } = this
-    const next = (resource: DocumentResource) => {
-      const step = resource.transactionEntries(direction).at(direction === 'undo' ? -1 : 0)
-      // Another file has dropped this step, so it can't be moved and blocks those behind it.
-      return step?.isForgotten ? undefined : step
-    }
+    const next = (resource: DocumentResource) =>
+      resource.transactionEntries(direction).at(direction === 'undo' ? -1 : 0)
     const mine = next(source)
     const other = next(layout)
     if (!other || layoutOwners.get(other) !== this.key) return mine ? source : null
@@ -175,12 +180,12 @@ export class FlowFiles {
   }
 
   /** Goes back to the saved entity and the saved places of its cards. */
-  async revert(): Promise<boolean> {
+  async revert(view: { readonly isDragging: boolean }): Promise<boolean> {
     const { source, layout } = this
     const places = this.layoutFile.sourceOf(this.key)
     if (this.isReadonly.now || !(await source.revert())) return false
-    // Somebody moved a card in the meantime, which is a newer edit.
-    if (this.layoutFile.sourceOf(this.key) !== places) return false
+    // The layout file sees a drag only when the pointer is released.
+    if (view.isDragging || this.layoutFile.sourceOf(this.key) !== places) return false
     // Other files keep the places that nobody has saved yet.
     const disk = layout.observedDisk() ?? ''
     const saved = new FlowLayoutFile(new EditorDocument(disk.replace(/\r\n?/g, '\n')))

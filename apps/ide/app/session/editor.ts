@@ -1,10 +1,10 @@
+import { isOpenedFilePath } from '~/files/openedFiles'
+import type { EditingFiles, FileWorkspace } from '~/files/fileWorkspace'
+import { createExtensionFiles } from './files'
 import type { useEditorPrefs } from '~/settings/useEditorPrefs'
-import type { useIdeExtensions } from '~/extensions/useIdeExtensions'
-import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
+import type { useExtensions } from '~/extensions/useExtensions'
 import type { useProjectDocumentServices } from '~/files/useProjectDocumentServices'
-import type { useExtensionProjectFiles } from '~/files/useExtensionProjectFiles'
-import type { createFileCommands } from './files'
-import type { createFeatures } from './features'
+import type { Features } from './features'
 import { createExtensionTabs } from '~/extensions/uiExtensionTabs'
 import { createMemo, setContext } from '@solidjs/signals'
 import { openMcstructureSession, parseJsonc, parseTextureSet } from '@salplabs/ide-runtime/browser'
@@ -13,9 +13,9 @@ import { featureContexts } from '~/features/featureComposition'
 import { projectFormatter } from '~/files/projectFormatting'
 import type { GitEditorContext } from '~/workbench/editor/gitDiffSelection'
 import type { EditorServices, FileServices } from '~/workbench/resources/editorServices'
-import type { PreviewServices } from '~/files/useIdePreviewServices'
+import type { PreviewServices } from '~/files/usePreviewServices'
 import type { ProjectFiles } from '~/files/useProjectFiles'
-import type { useIdeGitStatus } from '~/workbench/sourceControl/useIdeGitStatus'
+import type { useGitStatus } from '~/workbench/sourceControl/useGitStatus'
 import type { useLanguageService } from '~/language/useLanguageService'
 import type { ProjectConfig } from '~/project/useProjectConfig'
 import { useTexturePreviews } from '~/files/useTexturePreviews'
@@ -24,9 +24,7 @@ import { GitChangesKey } from '~/workbench/codeEditor/gitChangesKey'
 import { useGitChangesSource } from '~/workbench/sourceControl/useGitChangesSource'
 import type { TextureSetupRequest } from '~/workbench/creation/textureCreation'
 import type { Closing } from '~/files/closing'
-import type { ProjectServices } from './project'
-
-const STRUCTURE_PATH = /\.mcstructure$/i
+import type { EditorProject, ProjectServices } from './project'
 
 /** The Git commands of a comparison. They stop once the project ends. */
 function createGitContext(
@@ -73,18 +71,17 @@ function createGitContext(
 
 /** Gives every project what its editors need, and the files that are open without one as well. */
 export function createEditorServices(options: {
-  project: ProjectServices
+  project: EditorProject
   config: ProjectConfig
   projectFiles: ProjectFiles
   projectDocuments: ReturnType<typeof useProjectDocumentServices>
   previewServices: PreviewServices
   deleteFile: FileServices['deleteFile']
-  fileCreated(): void
   importExternalFile(path: string): Promise<void>
   webProjectRoot: EditorServices['webProjectRoot']
   requestSetup(payload: TextureSetupRequest): void
   withDirtyGuard: Closing['withDirtyGuard']
-  refreshGitStatusQuietly: ReturnType<typeof useIdeGitStatus>['refreshGitStatusQuietly']
+  refreshGitStatusQuietly: ReturnType<typeof useGitStatus>['refreshGitStatusQuietly']
   onGitWorktreeChanged(): Promise<void>
   openSource(path: string): Promise<void>
 }) {
@@ -104,8 +101,7 @@ export function createEditorServices(options: {
         publish: projectDocuments.publish,
         saves: projectDocuments.saves,
         packRoots: options.config.packRoots,
-        deleteFile: options.deleteFile,
-        fileCreated: options.fileCreated
+        deleteFile: options.deleteFile
       }),
       listFiles: () => run(() => (project ? projectFiles.list(project) : []))
     }
@@ -149,23 +145,15 @@ export function createEditorServices(options: {
         assertCurrent()
         return session
       },
-      // The language session reads saved structures from its index. Unsaved ones are sent along.
       assembleJigsawPreview: input =>
-        run(() =>
-          options.previewServices.queries.waitForIndex(controller, connection => {
-            if (!connection.assembleJigsaw)
-              throw new Error('This language host cannot assemble jigsaw previews.')
-            const overlays = sources.capture(path => STRUCTURE_PATH.test(path))
-            return connection.assembleJigsaw({ ...input, overlays })
-          })
-        )
+        run(() => options.previewServices.queries.assembleJigsaw(controller, input))
     }
   })
 }
 
-export function provideEditorPreviews(
-  { workspace, documents }: ProjectServices,
-  git: ReturnType<typeof useIdeGitStatus>,
+function provideEditorPreviews(
+  { workspace, documents }: Pick<ProjectServices, 'workspace' | 'documents'>,
+  git: ReturnType<typeof useGitStatus>,
   { packRoots }: ProjectConfig
 ) {
   const { gitStatus, gitStatusByPath, refreshGitStatus } = git
@@ -192,34 +180,70 @@ export function provideEditorPreviews(
   )
 }
 
-/** The getters keep the inputs of the editor workspace reactive. */
-export function createEditor(options: {
-  project: ProjectServices
-  editorPrefs: ReturnType<typeof useEditorPrefs>
-  extensions: ReturnType<typeof useIdeExtensions>
-  previewServices: PreviewServices
-  config: ProjectConfig
-  projectDocuments: ReturnType<typeof useProjectDocumentServices>
-  languageService: ReturnType<typeof useLanguageService>
-  fileOpeners: ReturnType<typeof useIdeFileOpeners>
-  files: ReturnType<typeof createFileCommands>
-  vanillaResources: ReturnType<typeof createFeatures>['vanillaResources']
-  extensionProjectFiles: ReturnType<typeof useExtensionProjectFiles>
-  revealPath(path: string): void
-}) {
-  const { project, extensions, previewServices, fileOpeners, files, languageService } = options
-  const { closing } = options.projectDocuments
+export function createEditor(
+  project: EditorProject & Pick<ProjectServices, 'config'>,
+  access: EditingFiles & Pick<FileWorkspace, 'git'>,
+  { vanillaResources, creation }: Pick<Features, 'vanillaResources' | 'creation'>,
+  options: {
+    editorPrefs: ReturnType<typeof useEditorPrefs>
+    extensions: ReturnType<typeof useExtensions>
+    languageService: ReturnType<typeof useLanguageService>
+    revealPath(path: string): void
+  }
+) {
+  const { config } = project
+  const { extensions, languageService } = options
+  const { git } = access
+  const {
+    projectFiles,
+    projectDocuments,
+    previewServices,
+    fileOpeners,
+    files,
+    fileIntake,
+    mutations
+  } = access
+  const { refreshGitStatusQuietly } = git
+  const { publisher } = projectFiles
+  const { applyExplorerMutation } = mutations
+  const { closing } = projectDocuments
+  const extensionProjectFiles = createExtensionFiles({
+    project,
+    icon: config.resolveProjectFileIcon,
+    publisher,
+    files,
+    fileOpeners,
+    remove: (path, isCurrent) => applyExplorerMutation({ kind: 'delete', path, isCurrent })
+  })
+
+  provideEditorPreviews(project, git, config)
+  createEditorServices({
+    project,
+    config,
+    projectFiles,
+    projectDocuments,
+    previewServices,
+    refreshGitStatusQuietly,
+    deleteFile: (path, discarded) => applyExplorerMutation({ kind: 'delete', path, discarded }),
+    webProjectRoot: files.webProjectRoot,
+    importExternalFile: path =>
+      isOpenedFilePath(path) ? fileIntake.importOpened(path) : vanillaResources.importFile(path),
+    requestSetup: creation.textureSetup.show,
+    withDirtyGuard: closing.withDirtyGuard,
+    onGitWorktreeChanged: files.onGitWorktreeChanged,
+    openSource: path => fileOpeners.openExplorerFileAsText(path, { preview: false })
+  })
   const toFileUri = createMemo(() =>
     languageService.connection() ? (path: string) => languageService.toFileUri(path) ?? path : null
   )
   const colorMode = createMemo(() => extensions.resolvedTheme().mode)
   return {
-    readonlyResources: options.vanillaResources.host,
-    projectFiles: options.extensionProjectFiles,
+    readonlyResources: vanillaResources.host,
+    projectFiles: extensionProjectFiles,
     extensionTabs: createExtensionTabs(project.documents, project.workspace.hasProject),
     featureGroups: previewServices.extensionFeatureGroups,
     references: previewServices.extensionReferences,
-    prefs: { ...options.editorPrefs, indentSpaces: options.config.indentSpaces },
+    prefs: { ...options.editorPrefs, indentSpaces: config.indentSpaces },
     documents: project.documents,
     get colorMode() {
       return colorMode()

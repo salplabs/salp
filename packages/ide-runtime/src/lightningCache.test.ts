@@ -271,6 +271,18 @@ describe('oneShotRequest lifecycle', () => {
     })
   })
 
+  it('does not send a request cancelled as the transport becomes ready', async () => {
+    const ready = Promise.withResolvers<void>()
+    const connection = { ...connect(), ready: ready.promise }
+    const controller = new AbortController()
+    const request = oneShotRequest(connection, 'salp/test', {}, value => value, controller.signal)
+    ready.resolve()
+    controller.abort()
+    await expect(request).rejects.toMatchObject({ name: 'AbortError' })
+    expect(connection.send).not.toHaveBeenCalled()
+    expect(connection.answers.size).toBe(0)
+  })
+
   it('cancels while the transport is still becoming ready', async () => {
     const connection = { ...connect(), ready: new Promise<void>(() => {}) }
     const controller = new AbortController()

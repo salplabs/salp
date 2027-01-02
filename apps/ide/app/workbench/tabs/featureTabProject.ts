@@ -23,7 +23,7 @@ import {
   type FeaturesByPath
 } from './featureGroups'
 import type { FeatureTabEditorChoice } from '~/workbench/editor/featureTabMenuTypes'
-import type { IdeTab } from './ideTabs'
+import type { EditorTab } from './editorTabs'
 
 export type FeatureTabOpenScope = {
   /** Omit while admitting the first view of a new group. */
@@ -56,9 +56,9 @@ type FeatureTabProjectOptions = {
     scope?: FeatureTabOpenScope
   ): Promise<string | null>
   /** Workspace-wide views are only focused through an explicit picker action. */
-  tabs?(): readonly IdeTab[]
+  tabs?(): readonly EditorTab[]
   /** Navigation representation can include read-only assembly children without save ownership. */
-  representedPaths?(tab: IdeTab): readonly string[]
+  representedPaths?(tab: EditorTab): readonly string[]
   /** Synchronous cold catalog projection; must never read per-file source here. */
   editors?(path: string): readonly FeatureTabEditorChoice[]
   files?(): readonly string[]

@@ -6,8 +6,10 @@ type AgentModelChoice = {
   description: string
 }
 
+type ModelList = readonly [AgentModelChoice, ...AgentModelChoice[]]
+
 /** Aliases Claude Code resolves. Full model ids still work through the custom field. */
-const CLAUDE_MODELS: readonly AgentModelChoice[] = [
+const CLAUDE_MODELS: ModelList = [
   { id: 'sonnet', label: 'Sonnet', description: 'Daily coding' },
   { id: 'opus', label: 'Opus', description: 'Complex reasoning' },
   { id: 'fable', label: 'Fable', description: 'Longest tasks' },
@@ -16,38 +18,54 @@ const CLAUDE_MODELS: readonly AgentModelChoice[] = [
 ]
 
 /** Models Codex currently recommends. A custom id is passed through with `--model`. */
-const CODEX_MODELS: readonly AgentModelChoice[] = [
+const CODEX_MODELS: ModelList = [
   { id: 'gpt-6.1-sol', label: 'GPT-6.1 Sol', description: 'Complex coding' },
   { id: 'gpt-6-sol', label: 'GPT-6 Sol', description: 'Previous Sol' },
   { id: 'gpt-6-astra', label: 'GPT-6 Astra', description: 'Hardest multi-step work' },
   { id: 'gpt-6-luna', label: 'GPT-6 Luna', description: 'Focused, repeatable tasks' }
 ]
 
-const CLAUDE_EFFORTS: readonly AgentEffort[] = ['low', 'medium', 'high', 'xhigh', 'max']
-const CODEX_EFFORTS: readonly AgentEffort[] = ['low', 'medium', 'high', 'xhigh', 'max']
+export const DEFAULT_EFFORT: AgentEffort = 'medium'
 
-export function modelsFor(provider: AgentProviderId): readonly AgentModelChoice[] {
-  return provider === 'claude' ? CLAUDE_MODELS : CODEX_MODELS
-}
+export const PROGRAMS = {
+  claude: {
+    models: CLAUDE_MODELS,
+    fast: 'haiku',
+    login: 'claude auth login',
+    account: 'Claude',
+    suggestions: true
+  },
+  codex: {
+    models: CODEX_MODELS,
+    fast: 'gpt-6-luna',
+    login: 'codex login',
+    account: 'ChatGPT',
+    suggestions: false
+  }
+} satisfies Record<
+  AgentProviderId,
+  {
+    models: ModelList
+    fast: string
+    login: string
+    account: string
+    suggestions: boolean
+  }
+>
 
 export function defaultModel(provider: AgentProviderId): string {
-  return modelsFor(provider)[0]?.id ?? 'sonnet'
+  return PROGRAMS[provider].models[0].id
 }
 
 /** What reads a request and hands it on needs speed more than depth. */
 export function deskModel(provider: AgentProviderId, available: readonly { id: string }[]): string {
-  const fast = provider === 'claude' ? 'haiku' : 'gpt-6-luna'
+  const { fast } = PROGRAMS[provider]
   return available.some(model => model.id === fast)
     ? fast
     : (available[0]?.id ?? defaultModel(provider))
 }
 
-export function effortsFor(provider: AgentProviderId): readonly AgentEffort[] {
-  return provider === 'claude' ? CLAUDE_EFFORTS : CODEX_EFFORTS
-}
-
 const EFFORT_LABELS: Record<AgentEffort, string> = {
-  minimal: 'Minimal',
   low: 'Low',
   medium: 'Medium',
   high: 'High',
@@ -59,14 +77,6 @@ export function effortLabel(effort: AgentEffort): string {
   return EFFORT_LABELS[effort]
 }
 
-export function defaultEffort(provider: AgentProviderId): AgentEffort {
-  return provider === 'claude' ? 'medium' : 'medium'
-}
-
-export function providerLabel(provider: AgentProviderId): string {
-  return provider === 'claude' ? 'Claude Code' : 'Codex'
-}
-
 export function modelLabel(provider: AgentProviderId, model: string): string {
-  return modelsFor(provider).find(entry => entry.id === model)?.label ?? model
+  return PROGRAMS[provider].models.find(entry => entry.id === model)?.label ?? model
 }

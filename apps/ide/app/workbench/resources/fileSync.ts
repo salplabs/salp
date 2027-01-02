@@ -1,4 +1,4 @@
-import { isOperationRetired } from '@salplabs/ide-core/workspace'
+import { isOperationRetired, OperationRetiredError } from '@salplabs/ide-core/workspace'
 import { untrack } from '@solidjs/signals'
 import type { SaveResult } from '~/files/documentWriter'
 import type { ReversibleHistory } from '~/workbench/editor/history'
@@ -28,7 +28,11 @@ type FileContents<C> = {
   read(): Promise<DiskRead<C>>
   /** Like `read`, but also reverts the files that belong to this one. */
   revert?(kept?: KeptFiles): Promise<DiskRead<C>>
-  write?(contents: C, hasNewerEdits: () => boolean): SaveResult<C>
+  write?(
+    contents: C,
+    authorizeWrite: (found: DiskRead<C>) => boolean,
+    hasNewerEdits: () => boolean
+  ): SaveResult<C>
   /** The file holds the draft, encoded as `contents`. */
   saved?(contents: C): void
   publishOverlay(contents: C, dirty: boolean): Promise<void>
@@ -63,7 +67,7 @@ export function createFileSync<C>(
   let holdsSaved = true
   let compared: { revision: number; isSame: boolean } | undefined
   /** What saves have tried to write since the last that succeeded. Each can be on disk. */
-  let attempts: C[] = []
+  let attempts: { draft: C }[] = []
   // Compared by identity, so that resolving an old conflict doesn't affect a newer one.
   let conflict: { external: C | null } | null = null
   let isRecovered = false
@@ -72,7 +76,7 @@ export function createFileSync<C>(
 
   const isSame = (left: DiskRead<C>, right: DiskRead<C>) =>
     left === right || (left != null && right != null && contents.equals(left, right))
-  const isAttempt = (found: C | null) => attempts.some(attempt => isSame(attempt, found))
+  const isAttempt = (found: C | null) => attempts.some(attempt => isSame(attempt.draft, found))
 
   function setDisk(next: DiskRead<C>, isSaved: boolean): void {
     disk = next
@@ -243,7 +247,11 @@ export function createFileSync<C>(
         }
         if (useDisk && resolved.external !== null)
           return loadAndPublish(resolved.external, isCurrent)
-        if (!useDisk && !isSame(disk, resolved.external)) setDisk(resolved.external, false)
+        if (!useDisk) {
+          // The user chose this baseline. Earlier attempts no longer authorize a replacement.
+          attempts = []
+          if (!isSame(disk, resolved.external)) setDisk(resolved.external, false)
+        }
         conflict = null
         return true
       }, false)
@@ -257,12 +265,25 @@ export function createFileSync<C>(
     const hasNewerEdits = () => contents.revision() !== revision
     const draft = await contents.encode()
     if (draft === null || !lifecycle.isOpen() || hasNewerEdits()) return false
-    attempts.push(draft)
+    const attempt = { draft }
+    attempts.push(attempt)
+    function authorizeWrite(found: DiskRead<C>): boolean {
+      if (lifecycle.isDisposed()) throw new OperationRetiredError('disposed')
+      if (
+        found !== undefined &&
+        (found === null ? disk == null : isSame(disk, found) || isAttempt(found))
+      )
+        return true
+      // Only a write that could have reached storage can explain a later watcher event.
+      const index = attempts.indexOf(attempt)
+      if (index >= 0) attempts.splice(index, 1)
+      return false
+    }
     const markSaved = history.startSave()
     isSaving = true
     contents.publish()
     try {
-      const save = contents.write(draft, hasNewerEdits)
+      const save = contents.write(draft, authorizeWrite, hasNewerEdits)
       const result = await save.onDisk
       if (lifecycle.isDisposed()) {
         if (result.kind === 'written') await save.published
@@ -386,9 +407,6 @@ export function createFileSync<C>(
     },
     isChanged,
     isUnsaved,
-    /** Whether a save may replace these contents of the file. */
-    isExpected: (found: C | null) =>
-      found === null ? disk == null : isSame(disk, found) || isAttempt(found),
     loaded,
     markClean,
     report,

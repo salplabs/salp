@@ -5,10 +5,10 @@ Connects `@salplabs/pegea` to a language server.
 ```ts
 const client = new LanguageClient({ rootUri }, host)
 await client.connect(transport)
-const features = client.attach(view, uri, languageId)
+const features = client.attach(view, uri, languageId, { openLocations })
 ```
 
-`host` opens files and links and can add icons and triggers. `features` provides commands such as format, rename, references and code actions. `client.open` opens a file on the server that no editor shows.
+`host` opens files and links and can add icons and triggers. `features` provides commands such as format, rename, references and code actions. Call `features.dispose()` when the editor closes. `client.open` opens a file without a view and returns a function that releases it.
 
 ## Rules
 
@@ -17,8 +17,8 @@ const features = client.attach(view, uri, languageId)
 - Completion sends one request per word and filters the list locally. Colors and hints move with the text and are requested again after a pause. Links are only requested while the command key is held.
 - Request only visible ranges where the protocol allows it. Hint requests cover the visible rows and some lines around them, are split at folds and run one at a time. The results are shown together, up to 512.
 - Popups only render visible rows and are positioned in the frame that shows the text.
-- Requests without a response resolve to `null`. Only commands started by the user report an error.
-- Files over four million UTF-16 units aren't sent to the server.
+- `call.answer` rejects on failure. `call.orUndefined()` returns `undefined` on cancellation or failure and reports non-transient errors to `onError`. A server can return `null` for an empty result.
+- Files over four million UTF-16 units still sync with the server. The client skips requests for folding ranges, colors, hints and document links in those files.
 - Snippet variables don't read the clipboard.
 
 ## Limits

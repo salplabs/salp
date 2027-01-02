@@ -1,10 +1,11 @@
+import { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { editorServices } from '../../../test/editorServices'
 import { savesText } from '../../../test/savedFiles'
 import { describe, expect, it } from 'vitest'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { createProjectDocumentResource } from '~/workbench/resources/editorResources'
 import { acquireFlowResource, type FlowResource } from './flowEditorResource'
-import { createFlowSession } from './flowSessionDefinition'
+import { createFlowSession } from './ui/parts'
 import { createFlowTab } from './flowContracts'
 import { FLOW_LAYOUT_FILE } from '@salplabs/editor-flow'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
@@ -76,7 +77,7 @@ describe('flowEditorResource', () => {
       const source = flow.sourceDocuments.value.source!
       sources.set(renamed, savedSource)
       sources.delete(original)
-      store.moveFiles(original, renamed)
+      store.moveFiles(new WorkspaceMove(original, renamed))
       await source.commit('{"minecraft:entity":{"edited":true}}', { allowInvalid: true })
 
       expect(await source.revert()).toBe(true)
@@ -103,7 +104,7 @@ describe('flowEditorResource', () => {
       const first = open(path)
       await first.flush()
       const document = first.sourceDocuments.value.source!
-      store.moveFiles(path, renamed)
+      store.moveFiles(new WorkspaceMove(path, renamed))
       expect(first.sourcePaths).toEqual([renamed, FLOW_LAYOUT_FILE])
       expect(store.forPath(path)).toEqual([])
       sources.set(path, '{"from":"new"}')

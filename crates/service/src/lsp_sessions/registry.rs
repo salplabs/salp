@@ -11,6 +11,7 @@ use std::sync::Mutex;
 use futures_channel::oneshot;
 use futures_util::future::{AbortHandle, Abortable, Shared};
 use futures_util::FutureExt;
+#[cfg(feature = "lint")]
 use salp_analysis::SweepFingerprint;
 use salp_lsp::{capture, capture_config_only, CapturePolicy, Dispatcher};
 use salp_protocol::HostError;
@@ -23,7 +24,7 @@ use crate::host::Host;
 use crate::runtime::{Actor, Turn};
 use crate::session_registry::SessionRegistry;
 
-use super::session::LspSessionState;
+use super::session::{LspSessionState, WorkspaceChange};
 #[cfg(not(target_arch = "wasm32"))]
 use super::LSP_SESSION_REPLY_TIMEOUT;
 use super::{closed_lsp_session, LspMessageBatch, LSP_AWAIT_LIMIT_MILLIS};
@@ -147,12 +148,12 @@ impl Drop for WorkerReservation {
 
 impl WorkerReservation {
     fn reserve_types(actor: Actor<LspSessionState>, state: &mut LspSessionState) -> Option<Self> {
-        if !state.reserve_type_acquisition() {
+        if state.is_closed() || !state.types.reserve() {
             return None;
         }
         Some(Self {
             actor,
-            cleanup: Some(LspSessionState::abandon_type_acquisition),
+            cleanup: Some(|state| state.types.abandon(&mut state.server)),
         })
     }
 
@@ -164,7 +165,7 @@ impl WorkerReservation {
         self,
         state: &mut LspSessionState,
     ) -> Option<(Self, u64, Arc<salp_typescript::Sources>)> {
-        let Some((generation, sources)) = state.capture_reserved_type_sources() else {
+        let Some((generation, sources)) = state.types.capture(&mut state.server) else {
             self.complete();
             return None;
         };
@@ -407,7 +408,7 @@ impl LanguageSessions {
                         .map_err(crate::error::lsp)?;
                     server.share_artifacts(artifacts, id.clone());
                     let mut state = LspSessionState::new(server, root_uri_for_init.clone());
-                    state.bind_sources(sources_for_init, id.clone());
+                    state.files.bind_sources(sources_for_init, id.clone());
                     let progress = state.track_seed();
                     Ok((state, (root_uri_for_init, config_source, progress)))
                 })
@@ -588,7 +589,7 @@ impl LanguageSessions {
         for (id, actor) in candidates {
             // Explicit snapshots can change the root after opening.
             let current = actor
-                .call(|state| Box::pin(async move { state.root_uri.clone() }))
+                .call(|state| Box::pin(async move { state.files.root_uri.clone() }))
                 .await
                 .ok()?;
             if current.trim_end_matches('/') == root && found.replace(id).is_some() {
@@ -625,7 +626,7 @@ impl LanguageSessions {
             .call(move |state: &mut LspSessionState| {
                 Box::pin(async move {
                     let _operation = lease;
-                    if state.root_uri.trim_end_matches('/') != root
+                    if state.files.root_uri.trim_end_matches('/') != root
                         || !matches!(state.seed, super::session::SeedPhase::Settled)
                     {
                         return None;
@@ -913,7 +914,7 @@ impl LanguageSessions {
                                     {
                                         return reservation.capture_types(state);
                                     }
-                                    state.finish_type_acquisition();
+
                                     reservation.complete();
                                     None
                                 })
@@ -958,7 +959,8 @@ impl LanguageSessions {
                             // is already accounted for by this turn.
                             let cursor = state.server.background_wake().subscribe();
                             let start = web_time::Instant::now();
-                            let reservation = if state.check_script_imports() {
+                            let reservation = if state.types.check_script_imports(&mut state.server)
+                            {
                                 WorkerReservation::reserve_types(owner, state)
                             } else {
                                 None
@@ -1001,59 +1003,16 @@ impl LanguageSessions {
             return;
         };
         let fs = Arc::clone(&handles.fs);
-        let Ok(Some((snapshot, previous, done))) = handles
+        let Ok(Some(write)) = handles
             .actor
-            .call(|state| {
-                Box::pin(async move {
-                    let snapshot = state.take_snapshot_to_persist()?;
-                    let previous = state.partial_save.take();
-                    // Set the order of the writes here on the actor, so that
-                    // only the workers wait for I/O. Another snapshot can only
-                    // follow a partial one.
-                    let done = matches!(
-                        state.server.startup_diagnostics(),
-                        salp_lsp::StartupDiagnostics::Collecting { .. }
-                    )
-                    .then(|| {
-                        let (done, wait) = oneshot::channel();
-                        state.partial_save = Some(wait);
-                        done
-                    });
-                    Some((snapshot, previous, done))
-                })
-            })
+            .call(|state| Box::pin(async move { state.startup_write() }))
             .await
         else {
             return;
         };
         let _ = host.spawn_worker(
             "salp-lsp-snapshot-save",
-            Box::new(move || {
-                Box::pin(async move {
-                    if let Some(previous) = previous {
-                        let _ = previous.await;
-                    }
-                    let paths: Vec<camino::Utf8PathBuf> = snapshot
-                        .files
-                        .iter()
-                        .map(|stamp| camino::Utf8PathBuf::from(&stamp.path))
-                        .collect();
-                    let Some(post_stamps) =
-                        WorkspaceStartupSnapshot::collect_stamps(fs.as_ref(), &paths).await
-                    else {
-                        return;
-                    };
-                    // Abort persistence if any file changed on disk between seed
-                    // capture and diagnostics settling.
-                    if post_stamps != snapshot.files {
-                        return;
-                    }
-                    let _ = snapshot
-                        .save_to(&WorkspaceStartupSnapshot::db_store(), fs.as_ref())
-                        .await;
-                    drop(done);
-                })
-            }),
+            Box::new(move || Box::pin(async move { write.persist(fs.as_ref()).await })),
         );
     }
 
@@ -1070,6 +1029,7 @@ impl LanguageSessions {
     /// The session's pack layer and the filesystem its files read through
     /// (unsaved text buffers over the project), for work that runs off the
     /// session actor.
+    #[cfg(feature = "vanilla")]
     pub(crate) async fn texture_layer(
         &self,
         session_id: &str,
@@ -1194,15 +1154,21 @@ impl LanguageSessions {
         let saved = crate::speculation::SavedChanges::files(&changes);
         #[cfg(feature = "build")]
         self.outdate_outputs(&session_id, &saved);
-        let (changes, binaries) = self.load_binary_changes(&session_id, changes).await?;
+        let changes = self.load_workspace_changes(&session_id, changes).await?;
         #[cfg(not(target_arch = "wasm32"))]
         self.note_own_saves(&session_id, &changes).await;
-        let reload = changes.iter().any(|change| is_extension_path(&change.path));
+        let reload = changes
+            .iter()
+            .filter_map(WorkspaceChange::text)
+            .any(|change| is_extension_path(&change.path));
         let (mut batch, retry) = self
             .call_session(&session_id, "workspace batch update", move |state| {
                 Box::pin(async move {
-                    let retry = changes.iter().any(|change| state.needs_reload(change));
-                    let batch = state.apply_workspace_changes(changes, binaries)?;
+                    let retry = changes
+                        .iter()
+                        .filter_map(WorkspaceChange::text)
+                        .any(|change| state.needs_reload(change));
+                    let batch = state.apply_workspace_changes(changes)?;
                     Ok::<_, HostError>((batch, retry))
                 })
             })
@@ -1216,28 +1182,21 @@ impl LanguageSessions {
         Ok(batch)
     }
 
-    /// Split off changes to binary files the index reads and load their
-    /// bytes from the session's project files: hosts report only that such
-    /// a file changed. A file that cannot be read counts as deleted.
-    async fn load_binary_changes(
+    /// Hosts report binary changes without their contents. Load them in
+    /// place so a folder deletion stays on the correct side of each write.
+    /// A file that cannot be read counts as deleted.
+    async fn load_workspace_changes(
         &self,
         session_id: &str,
         changes: Vec<WorkspaceFileChangeDto>,
-    ) -> Result<
-        (
-            Vec<WorkspaceFileChangeDto>,
-            Vec<super::session::BinaryChange>,
-        ),
-        HostError,
-    > {
+    ) -> Result<Vec<WorkspaceChange>, HostError> {
         let is_binary = |change: &WorkspaceFileChangeDto| {
             salp_analysis::WorkspaceInput::builtin(change.path.as_str().into())
                 == salp_analysis::WorkspaceInput::Bytes
         };
         if !changes.iter().any(is_binary) {
-            return Ok((changes, Vec::new()));
+            return Ok(changes.into_iter().map(WorkspaceChange::Text).collect());
         }
-        let (binary, text): (Vec<_>, Vec<_>) = changes.into_iter().partition(is_binary);
         let fs = {
             let handles = self
                 .sessions
@@ -1245,8 +1204,12 @@ impl LanguageSessions {
                 .ok_or_else(closed_lsp_session)?;
             Arc::clone(&handles.fs)
         };
-        let mut loaded = Vec::with_capacity(binary.len());
-        for change in binary {
+        let mut loaded = Vec::with_capacity(changes.len());
+        for change in changes {
+            if !is_binary(&change) {
+                loaded.push(WorkspaceChange::Text(change));
+                continue;
+            }
             let path = salp_fs::normalize_slashes(change.path.trim_start_matches('/'));
             let bytes = match change.source {
                 None => None,
@@ -1256,9 +1219,13 @@ impl LanguageSessions {
                     .ok()
                     .map(Arc::<[u8]>::from),
             };
-            loaded.push((path, bytes, change.revision));
+            loaded.push(WorkspaceChange::Binary {
+                path,
+                bytes,
+                revision: change.revision,
+            });
         }
-        Ok((text, loaded))
+        Ok(loaded)
     }
 
     #[cfg(test)]

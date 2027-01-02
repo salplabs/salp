@@ -29,7 +29,9 @@ mod registry;
 mod session;
 
 pub(crate) use queries::answer_without_session;
-pub(crate) use registry::{is_extension_path, LanguageSessions};
+#[cfg(feature = "build")]
+pub(crate) use registry::is_extension_path;
+pub(crate) use registry::LanguageSessions;
 pub use salp_protocol::LspMessageBatch;
 
 pub(crate) enum MessagePoll {

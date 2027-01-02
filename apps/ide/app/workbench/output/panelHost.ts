@@ -18,7 +18,7 @@ import type { BdsServerController } from '~/minecraft/useBdsServer'
  * Plain getters
  * keep reads reactive without proxying sessions.
  */
-export function useIdePanelHost(deps: {
+export function usePanelHost(deps: {
   projectOpen: Accessor<boolean>
   terminalAvailable: Accessor<boolean>
   dirtyCount: Accessor<number>
@@ -217,4 +217,4 @@ export function useIdePanelHost(deps: {
     }
   }
 }
-export type PanelHost = ReturnType<typeof useIdePanelHost>
+export type PanelHost = ReturnType<typeof usePanelHost>

@@ -1,14 +1,14 @@
 import { createMemo, createSignal, getContext, getOwner } from '@solidjs/signals'
 import { useToast } from '~/shell/notifications/useToast'
-import { menuSectionsFromActions, type IdeMenuSections } from '~/shell/menus/contextMenu'
-import type { ActionContext, IdeAction, IdeActionGroup } from '~/shell/actions/actions'
+import { menuSectionsFromActions, type AppMenuSections } from '~/shell/menus/contextMenu'
+import type { ActionContext, AppAction, AppActionGroup } from '~/shell/actions/actions'
 import { FeatureTabProjectKey } from './featureTabProject'
 import { SavedTabGroupsKey } from './useSavedTabGroups'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 import type { SerializedTabGroup } from './tabGroups'
 import type { FeatureTabMenuMember } from '~/workbench/editor/featureTabMenuTypes'
 import { createFileSearch } from '~/shell/commandBar/fileSearch'
-import type { IdeTab } from './ideTabs'
+import type { EditorTab } from './editorTabs'
 import type { TabLabels } from './tabLabels'
 import type { EditorGroupActions, EditorGroupInput } from '~/workbench/editor/groupInput'
 
@@ -23,9 +23,9 @@ export function createTabMenu(
     moveTabBy
   }: {
     groupActionContext: () => ActionContext
-    toggleTabGroup: (tab: IdeTab) => void
-    reloadPreviewForTab: (tab: IdeTab) => void
-    moveTabBy: (tab: IdeTab, delta: -1 | 1) => boolean
+    toggleTabGroup: (tab: EditorTab) => void
+    reloadPreviewForTab: (tab: EditorTab) => void
+    moveTabBy: (tab: EditorTab, delta: -1 | 1) => boolean
   }
 ) {
   const { featureNavigation, groupTabs, tabGroup, tabPath, tabIcon } = labels
@@ -40,15 +40,15 @@ export function createTabMenu(
   })
   const addFilesLoading = () => featureProject?.filesLoading?.() ?? false
   const addFilesError = () => featureProject?.filesError?.() ?? null
-  function retryHeaderMenu(tab: IdeTab) {
+  function retryHeaderMenu(tab: EditorTab) {
     void featureNavigation.retry()
     if (!tabGroup(tab)?.featureKey) void featureProject?.refreshFiles?.()
   }
-  function tabMenuMode(tab: IdeTab): 'connected' | 'add-files' {
+  function tabMenuMode(tab: EditorTab): 'connected' | 'add-files' {
     const record = tabGroup(tab)
     return record && record.featureKey === null ? 'add-files' : 'connected'
   }
-  function setTabMenuOpen(tab: IdeTab, value: boolean) {
+  function setTabMenuOpen(tab: EditorTab, value: boolean) {
     const browseFeatures = tabMenuMode(tab) !== 'add-files'
     if (value) {
       setHeaderMenuGroupId(() => null)
@@ -59,7 +59,7 @@ export function createTabMenu(
     }
     featureNavigation.setOpen(tab, value, browseFeatures)
   }
-  function openGroupMenu(tab: IdeTab) {
+  function openGroupMenu(tab: EditorTab) {
     const record = tabGroup(tab)
     if (!record) return
     setHeaderMenuGroupId(() => record.id)
@@ -171,7 +171,7 @@ export function createTabMenu(
     }
     return [...retained, ...projectFiles]
   })
-  function toggleGroup(tab: IdeTab, { expanded }: SerializedTabGroup): IdeAction {
+  function toggleGroup(tab: EditorTab, { expanded }: SerializedTabGroup): AppAction {
     return {
       id: 'group.toggle',
       title: expanded ? 'Collapse Tab Group' : 'Expand Tab Group',
@@ -180,8 +180,8 @@ export function createTabMenu(
     }
   }
 
-  function nameAndSaveGroup(record: SerializedTabGroup): IdeAction[] {
-    const items: IdeAction[] = []
+  function nameAndSaveGroup(record: SerializedTabGroup): AppAction[] {
+    const items: AppAction[] = []
     if (record.featureKey === null)
       items.push({
         id: 'group.rename',
@@ -201,7 +201,7 @@ export function createTabMenu(
   }
 
   /** The menu of a tab, or of its whole tab group, for the tabs that are open now. */
-  function tabMenuItems(tab: IdeTab, forGroup = false): IdeMenuSections {
+  function tabMenuItems(tab: EditorTab, forGroup = false): AppMenuSections {
     const record = tabGroup(tab)
     const group = forGroup ? record : null
     const shown = groupTabs()
@@ -210,8 +210,8 @@ export function createTabMenu(
     const others = shown.filter(item => !own.has(item.id))
     const last = shown.findLastIndex(item => own.has(item.id))
     const toRight = last < 0 ? [] : shown.slice(last + 1)
-    const close = (tabs: IdeTab[]) => actions.requestCloseMany(tabs.map(item => item.id))
-    const sections: IdeActionGroup[] = [
+    const close = (tabs: EditorTab[]) => actions.requestCloseMany(tabs.map(item => item.id))
+    const sections: AppActionGroup[] = [
       {
         id: 'tab-close',
         actions: [
@@ -268,12 +268,12 @@ export function createTabMenu(
   }
 
   function tabSections(
-    tab: IdeTab,
+    tab: EditorTab,
     record: SerializedTabGroup | null,
     index: number
-  ): IdeActionGroup[] {
+  ): AppActionGroup[] {
     const { id } = tab
-    const state: IdeAction[] = [
+    const state: AppAction[] = [
       {
         id: 'tab.pin',
         title: tab.preview ? 'Pin' : 'Unpin',
@@ -297,7 +297,7 @@ export function createTabMenu(
         icon: 'i-lucide-ungroup',
         run: () => void featureNavigation.state?.().detach(id)
       })
-    const layout: IdeAction[] = []
+    const layout: AppAction[] = []
     if (props.canSplitTab(id))
       layout.push(
         {
@@ -344,7 +344,7 @@ export function createTabMenu(
     ]
   }
 
-  function requestClose(tab: IdeTab) {
+  function requestClose(tab: EditorTab) {
     actions.requestClose(tab.id)
   }
 

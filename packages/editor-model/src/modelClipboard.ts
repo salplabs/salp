@@ -1,6 +1,7 @@
 import {
-  promoteBoneField,
-  promoteGeometryBones,
+  editBones,
+  editCubes,
+  setGeometryField,
   type EditableBone,
   type EditableCube,
   type EditableGeometry,
@@ -110,32 +111,33 @@ export function pasteModelElements(
     locatorNames.add(next)
     return next
   }
-  if (payload.bones.length > 0) promoteGeometryBones(geometry)
+  const bones = payload.bones.length ? editBones(geometry) : geometry.bones
   for (const source of payload.bones) {
     const bone = clone(source)
     const name = uniqueElementName(source.name, candidate => existing.has(candidate))
     existing.add(name)
     renamed.set(source.name, name)
-    promoteBoneField(bone, 'name')
-    promoteBoneField(bone, 'parent')
-    bone.name = name
+    setGeometryField(bone, 'name', name)
     if (bone.locators && Object.keys(bone.locators).length > 0) {
-      promoteBoneField(bone, 'locators')
-      bone.locators = Object.fromEntries(
-        Object.entries(bone.locators).map(([key, value]) => [uniqueLocator(key), value])
+      setGeometryField(
+        bone,
+        'locators',
+        Object.fromEntries(
+          Object.entries(bone.locators).map(([key, value]) => [uniqueLocator(key), value])
+        )
       )
     }
     result.bones.push(name)
-    geometry.bones.push(bone)
+    bones.push(bone)
   }
   for (const [index, source] of payload.bones.entries()) {
-    const bone = geometry.bones[geometry.bones.length - payload.bones.length + index]!
+    const bone = bones[bones.length - payload.bones.length + index]!
     if (source.parent && copiedNames.has(source.parent)) {
-      bone.parent = renamed.get(source.parent)
+      setGeometryField(bone, 'parent', renamed.get(source.parent))
     } else if (targetBone) {
-      bone.parent = targetBone.name
+      setGeometryField(bone, 'parent', targetBone.name)
     } else if (!source.parent || !existing.has(source.parent)) {
-      delete bone.parent
+      setGeometryField(bone, 'parent', undefined)
     }
   }
 
@@ -144,21 +146,20 @@ export function pasteModelElements(
     (result.bones[0] ? (geometry.bones.find(bone => bone.name === result.bones[0]) ?? null) : null)
   if (!host) return result
   if (payload.cubes.length > 0) {
-    promoteBoneField(host, 'cubes')
+    const cubes = editCubes(host)
     for (const cube of payload.cubes) {
-      host.cubes.push(clone(cube))
-      result.cubes.push({ bone: host.name, index: host.cubes.length - 1 })
+      cubes.push(clone(cube))
+      result.cubes.push({ bone: host.name, index: cubes.length - 1 })
     }
   }
   if (payload.locators.length > 0) {
-    promoteBoneField(host, 'locators')
     const locators = Object.entries(host.locators ?? {})
     for (const [sourceName, locator] of payload.locators) {
       const name = uniqueLocator(sourceName)
       locators.push([name, clone(locator)])
       result.locators.push({ bone: host.name, name })
     }
-    host.locators = Object.fromEntries(locators)
+    setGeometryField(host, 'locators', Object.fromEntries(locators))
   }
   return result
 }

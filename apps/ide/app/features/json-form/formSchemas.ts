@@ -17,11 +17,11 @@ import {
 import { ARRAY, NONE, OBJECT, STRING } from '@salplabs/json-source/tape'
 import type { Text } from '@salplabs/pegea/document'
 import type * as lsp from 'vscode-languageserver-protocol'
-import type { IdeLanguageClient } from '~/language/client/ideLanguageClient'
+import type { AppLanguageClient } from '~/language/client/appLanguageClient'
 
 export interface FormServer {
   readonly connection?: LanguageServerConnection | null
-  readonly client?: IdeLanguageClient | null
+  readonly client?: AppLanguageClient | null
   readonly uri?: string | null
 }
 
@@ -299,7 +299,7 @@ export class FormSchemas {
         pointers,
         formSchemaFromEditorModel,
         signal,
-        { recursive: false, skipValidation: !!client, beforeIndexed: true }
+        { recursive: false, skipValidation: !!client }
       )
     } catch (error) {
       if (signal.aborted || !isJsonEditorBudgetError(error)) throw error

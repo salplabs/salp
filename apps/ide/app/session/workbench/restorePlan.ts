@@ -1,9 +1,10 @@
 import { createSignal } from '@solidjs/signals'
+import { browserStorage } from '~/shared/persistentStorage'
 import { toolbarRows } from '~/workbench/editor/toolbarRows'
 import type {
   EditorGroup,
   EditorSection,
-  EditorTab,
+  ShownTab,
   EditorWorkspace
 } from '~/workbench/editor/group'
 
@@ -66,14 +67,6 @@ export type WorkbenchRestorePlan = Omit<WorkbenchRestoreLayout, 'groups'> & {
 }
 
 type PlanStorage = Pick<Storage, 'getItem' | 'setItem'>
-
-function defaultStorage(): PlanStorage | null {
-  try {
-    return typeof localStorage === 'undefined' ? null : localStorage
-  } catch {
-    return null
-  }
-}
 
 const text = (value: unknown, max: number): string | null =>
   typeof value === 'string' ? value.slice(0, max) : null
@@ -173,7 +166,7 @@ export function parseRestorePlan(
 /** The saved plan for the project the workspace is about to restore, if any. */
 export function loadRestorePlan(
   projectId: string | null,
-  storage: PlanStorage | null = defaultStorage()
+  storage: PlanStorage | null = browserStorage()
 ): WorkbenchRestorePlan | null {
   if (!projectId || !storage) return null
   try {
@@ -194,12 +187,15 @@ function write(storage: PlanStorage | null, change: (storage: PlanStorage) => vo
     // Quota and private-storage failures only lose the restoring placeholder.
   }
 }
-export function saveRestoreLayout(layout: WorkbenchRestoreLayout, storage = defaultStorage()) {
+export function saveRestoreLayout(
+  layout: WorkbenchRestoreLayout,
+  storage: PlanStorage | null = browserStorage()
+) {
   write(storage, target => target.setItem(RESTORE_PLAN_KEY, JSON.stringify(layout)))
 }
 export function saveRestoreSelection(
   selection: WorkbenchRestoreSelection,
-  storage = defaultStorage()
+  storage: PlanStorage | null = browserStorage()
 ) {
   write(storage, target => target.setItem(RESTORE_SELECTION_KEY, JSON.stringify(selection)))
 }
@@ -321,7 +317,7 @@ const RESTORING: Omit<
 export function restoringEditor(plan: WorkbenchRestorePlan): EditorWorkspace {
   const groups = plan.groups.map((group): EditorGroup => {
     const sections = group.sections.map(({ id, group: header, tabs }): EditorSection => {
-      const shown = tabs.map((tab): EditorTab => ({
+      const shown = tabs.map((tab): ShownTab => ({
         id: tab.id,
         label: () => tab.label,
         kind: () => tab.kind,

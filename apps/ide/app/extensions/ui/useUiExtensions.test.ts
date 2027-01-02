@@ -36,7 +36,7 @@ it('adapts live extension commands into canonical search/keybindings and release
     shell: {
       dialogs: { showSettings: vi.fn() },
       hasProject: () => true,
-      ideActions: { registry },
+      appActions: { registry },
       panels: { hideSidebar: vi.fn() }
     },
     sidebar: { host: { showPane } }

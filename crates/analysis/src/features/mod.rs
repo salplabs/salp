@@ -6,7 +6,6 @@
 //! definition, references and rename agree on what is under the cursor.
 
 pub(crate) mod json;
-pub(crate) use json::json_completion_list;
 mod lang;
 mod mcfunction;
 mod molang;
@@ -16,14 +15,14 @@ mod script;
 use std::ops::Range;
 
 use lsp_types::{
-    CodeActionOrCommand, CompletionContext, CompletionItem, Diagnostic, DocumentLink, Hover,
-    Location, Position, SignatureHelp,
+    CodeActionOrCommand, CompletionContext, Diagnostic, DocumentLink, Hover, Location, Position,
+    SignatureHelp,
 };
 use salp_mcfunction::{McfunctionLanguageService, ParsedEmbeddedMcfunction};
 use salp_text::LineIndex;
 
 use crate::analysis::Analysis;
-use crate::completion::{json_completions, JsonCompletionOptions, JsonCompletionResult};
+use crate::completion::{json_completions, CompletionResult, JsonCompletionOptions};
 use crate::documents::{scan_embedded_json_near, Document, EmbeddedJsonDocument, Language};
 use crate::json_document::json_hover;
 
@@ -96,14 +95,12 @@ pub(crate) enum Symbol {
 }
 
 pub(crate) trait LanguageFeatures: Sync {
-    /// JSON answers through [`json_completion_list`] instead, whose uniform
-    /// menus never become protocol items.
     fn completion(
         &self,
         _analysis: &Analysis,
         _request: &CompletionRequest<'_>,
-    ) -> (Vec<CompletionItem>, bool) {
-        (Vec::new(), false)
+    ) -> CompletionResult {
+        CompletionResult::default()
     }
 
     fn hover(
@@ -209,13 +206,38 @@ fn embedded_json_at(
         })
 }
 
+/// Commands in JSON strings and script calls use the same host coordinates.
+fn embedded_command_completion(
+    service: &McfunctionLanguageService,
+    analysis: &Analysis,
+    request: &CompletionRequest<'_>,
+    snapshot: &crate::documents::DocumentSnapshot,
+) -> CompletionResult {
+    let provider = crate::mcfunction::LspSchemaValueProvider::new(
+        analysis.bedrock.as_ref(),
+        analysis.project_index_handle(request.uri),
+    )
+    .with_only_name(request.only_label);
+    let commands = salp_mcfunction::McfunctionSource::JsoncParsed {
+        source: &request.document.text,
+        lines: &snapshot.line_index,
+        entries: snapshot.embedded_mcfunction(),
+    };
+    let list = if request.include_documentation {
+        service.document_completions_with_documentation(commands, request.position, &provider)
+    } else {
+        service.document_completions(commands, request.position, &provider)
+    };
+    CompletionResult::new(list.items, list.is_incomplete)
+}
+
 /// Completion inside embedded JSON, mapped back to host positions.
 fn embedded_json_completion(
     analysis: &Analysis,
     request: &CompletionRequest<'_>,
     embedded: &EmbeddedJsonDocument,
     inner_position: Position,
-) -> JsonCompletionResult {
+) -> CompletionResult {
     let text = &request.document.text;
     let items = json_completions(
         &embedded.snapshot(),
@@ -228,7 +250,7 @@ fn embedded_json_completion(
             validation_context: None,
         },
     );
-    JsonCompletionResult {
+    CompletionResult {
         items: crate::completion::CompletionItems::Items(embedded.map_completion_items(
             text,
             &request.document.effective_snapshot().line_index,

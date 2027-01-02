@@ -1,11 +1,10 @@
+import { option, withPreviews } from './preview.mjs'
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { gzipSync } from 'node:zlib'
-import { availableParallelism, tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { availableParallelism } from 'node:os'
+import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
-import { build, preview } from 'vite-plus'
 import { median, openBrowser, pause } from '../../../packages/pegea/bench/chromium.mjs'
 import { openWebKit } from '../../../packages/pegea/bench/webkit.mjs'
 import { countCalls, measureAllocations, measureHeap, traceFrames, traceWork } from './frames.mjs'
@@ -13,7 +12,6 @@ import { round, report } from './report.mjs'
 import { createProject } from './project.mjs'
 import { studioEditors, studioFiles } from './studioFiles.mjs'
 import { measureStudios, STUDIO_ACTIONS } from './studios.mjs'
-import { webWasmPreview } from '../build/webWasm.ts'
 
 /**
  * Measures the whole app in a real browser, for one click, key or scroll step:
@@ -49,9 +47,6 @@ import { webWasmPreview } from '../build/webWasm.ts'
  * `CHROME_PATH` picks a browser based on Chromium. The other cores stay busy meanwhile, as they are
  * while Minecraft runs, and because a processor that waits for clicks runs at half its speed.
  */
-const root = fileURLToPath(new URL('..', import.meta.url))
-const option = name =>
-  process.argv.find(argument => argument.startsWith(`--${name}=`))?.slice(name.length + 3)
 const quick = process.argv.includes('--quick')
 const isWebKit = option('browser') === 'webkit'
 /** WebKit rounds the clock of a page, so the fixed work can't be timed there. */
@@ -295,7 +290,7 @@ async function measure(browser, url, progress) {
       300,
       async () => {
         await press('"', 222, '"')
-        await wait(`${visible('.salp-completion')}.length`, 'the suggestions')
+        await wait(`${visible('.pegea-completion')}.length`, 'the suggestions')
       },
       async () => {
         await escape()
@@ -378,27 +373,6 @@ async function measure(browser, url, progress) {
   return { heap, idle, results }
 }
 
-async function buildApp() {
-  const outDir = await mkdtemp(join(tmpdir(), 'salp-ui-bench-'))
-  await build({
-    root,
-    configFile: join(root, 'vite.config.ts'),
-    logLevel: 'error',
-    build: { outDir, emptyOutDir: true }
-  })
-  return outDir
-}
-
-const serve = outDir =>
-  preview({
-    root,
-    configFile: false,
-    logLevel: 'error',
-    plugins: [webWasmPreview()],
-    build: { outDir },
-    preview: { host: '127.0.0.1', port: 0 }
-  })
-
 async function measureOnce(server) {
   const open = isWebKit ? openWebKit : openBrowser
   const progress = { step: 'the start' }
@@ -413,34 +387,33 @@ async function measureOnce(server) {
   }
 }
 
-const given = option('dist')
 const against = option('against')
-const outDir = given ? resolve(given) : await buildApp()
-const folders = against ? [resolve(against), outDir] : [outDir]
-const servers = await Promise.all(folders.map(serve))
-const others = Array.from(
-  { length: quick ? 0 : Math.max(1, availableParallelism() - 2) },
-  () => new Worker('for (;;);', { eval: true })
-)
-const downloads = await Promise.all(folders.map(startupSize))
-/** For each build, what every round measured. */
-const measured = folders.map(() => [])
-try {
-  for (let round = 1; round <= rounds; round++) {
-    const results = await Promise.allSettled(servers.map(measureOnce))
-    const failed = results.find(result => result.status === 'rejected')
-    if (!failed) results.forEach(({ value }, index) => measured[index].push(value))
-    else {
-      // The other rounds took minutes and still count.
-      console.error(`Round ${round} of ${rounds} failed ${failed.reason.message}`)
-      process.exitCode = 1
+const { downloads, measured } = await withPreviews(
+  { dist: option('dist'), against },
+  async (servers, folders) => {
+    const others = []
+    try {
+      if (!quick)
+        for (let count = Math.max(1, availableParallelism() - 2); count > 0; count--)
+          others.push(new Worker('for (;;);', { eval: true }))
+      const downloads = await Promise.all(folders.map(startupSize))
+      const measured = folders.map(() => [])
+      for (let round = 1; round <= rounds; round++) {
+        const results = await Promise.allSettled(servers.map(measureOnce))
+        const failed = results.find(result => result.status === 'rejected')
+        if (!failed) results.forEach(({ value }, index) => measured[index].push(value))
+        else {
+          // The other rounds took minutes and still count.
+          console.error(`Round ${round} of ${rounds} failed ${failed.reason.message}`)
+          process.exitCode = 1
+        }
+      }
+      return { downloads, measured }
+    } finally {
+      await Promise.all(others.map(other => other.terminate()))
     }
   }
-} finally {
-  await Promise.all(others.map(other => other.terminate()))
-  await Promise.all(servers.map(server => server.close()))
-  if (!given) await rm(outDir, { recursive: true, force: true })
-}
+)
 
 const UNITS = {
   response: 'ms',

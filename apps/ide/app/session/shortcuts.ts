@@ -1,5 +1,5 @@
-import type { useIdeAppActions } from '~/shell/actions/useIdeAppActions'
-import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
+import type { useAppActions } from '~/shell/actions/useAppActions'
+import type { useFileOpeners } from '~/files/useFileOpeners'
 import type { KeybindTarget } from '~/shell/actions/actions'
 import { onKeybindChange } from '~/shell/actions/keybinds'
 import { createKeybindChords } from '~/shell/actions/keybindChords'
@@ -8,12 +8,12 @@ import { locationMouseNavigation } from '~/workbench/editor/locationHistory'
 import { editorKeybindTargets } from '~/workbench/codeEditor/editorKeymapMetadata'
 
 export function createShortcuts({
-  ideActions,
+  appActions,
   navigation,
   focusedGroupId
 }: {
-  ideActions: ReturnType<typeof useIdeAppActions>['ideActions']
-  navigation: ReturnType<typeof useIdeFileOpeners>['navigation']
+  appActions: ReturnType<typeof useAppActions>['appActions']
+  navigation: ReturnType<typeof useFileOpeners>['navigation']
   focusedGroupId(): string
 }) {
   function isEditableTarget(target: EventTarget | null): boolean {
@@ -67,7 +67,7 @@ export function createShortcuts({
       : []
     // App shortcuts can't start with a key that types text.
     if (!pressed.first && !acceptsAppShortcut(event)) return inEditor
-    const inApp = ideActions.keybindTargets(event, pressed, {
+    const inApp = appActions.keybindTargets(event, pressed, {
       editorFocused: isFocusedEditorTarget(target)
     })
     return inApp.length ? [...inEditor, ...inApp] : inEditor
@@ -76,7 +76,7 @@ export function createShortcuts({
   async function onKeydown(event: KeyboardEvent) {
     // The code editor handles its own shortcuts first and calls `preventDefault`.
     if (event.defaultPrevented || !acceptsAppShortcut(event)) return
-    await ideActions.handleKeydown(event, {
+    await appActions.handleKeydown(event, {
       editorFocused: isFocusedEditorTarget(event.target)
     })
   }
@@ -110,7 +110,7 @@ export function createShortcuts({
     pending: chords.pending,
     runMenuAction(id: string) {
       chords.cancel()
-      void ideActions.run(id, { editorFocused: isFocusedEditorTarget() })
+      void appActions.run(id, { editorFocused: isFocusedEditorTarget() })
     }
   }
 }

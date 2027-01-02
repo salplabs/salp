@@ -1,25 +1,77 @@
+import {
+  type ServerPreviewTab,
+  type ServerBlockPreviewTab,
+  type ServerEntityPreviewTab
+} from '../serverPreviewContracts'
+import {
+  type EditorSessionFactoryContext,
+  type SessionDefinition
+} from '~/workbench/editor/editorDefinitions'
+import { createSessionTools } from '~/workbench/editor/editorSessionFactories'
+import {
+  modelPreviewControls,
+  modelPreviewActionAdapter
+} from '~/features/model/modelPreviewControls'
+import {
+  createRuntimeLocalActionGroups,
+  markGroupsRequiresEditorFocus
+} from '~/workbench/editor/localActionSources'
+import { serverPreviewActions, serverPreviewSettingsActions } from '../serverPreviewActions'
 import { extractServerBlockOverlays } from '../serverBlockPreview'
 import { extractServerEntityOverlays } from '../serverEntityPreview'
-import type { IdeServerPreviewTab } from '../serverPreviewContracts'
-import {
-  serverBlockSessionDefinition,
-  serverEntitySessionDefinition
-} from '../serverPreviewSessionDefinitions'
-import type { SessionDefinition } from '~/workbench/editor/editorDefinitions'
 import { previewResourceFor } from '~/workbench/editor/editorBindings'
-import { editorSessionContext } from '~/workbench/editor/editorDefinitions'
 import { documentParts } from '~/workbench/studio/ui/documentEditor'
 import { ServerCoordinateEditor, type ServerCoordinateProps } from './ServerCoordinateEditor'
 
-function serverParts<Tab extends IdeServerPreviewTab>(
-  session: SessionDefinition<Tab>,
+export function createServerPreviewSession(context: EditorSessionFactoryContext<ServerPreviewTab>) {
+  const { previewResource, services } = createSessionTools(context)
+  return {
+    resources: [
+      previewResource(context.tab.kind, context.tab.path, 'data'),
+      previewResource(context.tab.kind, context.tab.path, 'viewer')
+    ],
+    context: services.contexts.model
+  }
+}
+
+function serverPreviewDefinition<Tab extends ServerPreviewTab>(
+  kind: Tab['kind']
+): SessionDefinition<Tab, ReturnType<typeof createServerPreviewSession>> {
+  return {
+    kind,
+    createViewState: () => ({
+      cameraView: 'perspective',
+      selectedGeometry: null,
+      selectedTexture: null
+    }),
+    createSession: createServerPreviewSession,
+    actionAdapter: {
+      ...modelPreviewActionAdapter,
+      createGroups: context => [
+        ...markGroupsRequiresEditorFocus(serverPreviewActions(kind, context.onReloadPreview)),
+        ...createRuntimeLocalActionGroups(context)
+      ],
+      createSettingsGroups: () => serverPreviewSettingsActions(kind)
+    },
+    toolbarControls: modelPreviewControls
+  }
+}
+
+export const serverEntitySessionDefinition =
+  serverPreviewDefinition<ServerEntityPreviewTab>('server-entity-preview')
+
+export const serverBlockSessionDefinition =
+  serverPreviewDefinition<ServerBlockPreviewTab>('server-block-preview')
+
+function serverParts<Tab extends ServerPreviewTab>(
+  session: SessionDefinition<Tab, ReturnType<typeof createServerPreviewSession>>,
   shown: Pick<ServerCoordinateProps, 'extractor' | 'title' | 'description'>
 ) {
   return documentParts(session, {
     component: ServerCoordinateEditor,
     props: ({ tab, session }, emit): ServerCoordinateProps => ({
       path: tab.path,
-      context: editorSessionContext(session),
+      context: session.context,
       previewResource: previewResourceFor(session, ':data:'),
       viewerResource: previewResourceFor(session, ':viewer:'),
       ...shown,

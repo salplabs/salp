@@ -1,41 +1,28 @@
+import type { FileWorkspace } from '~/files/fileWorkspace'
+import { createDiagnostics } from '~/language/projectDiagnostics'
+import type { useLanguageService } from '~/language/useLanguageService'
+import type { useToast } from '~/shell/notifications/useToast'
+import type { useAppPrefs } from '~/settings/useAppPrefs'
+import { useTerminalSessions } from '~/workbench/terminal/useTerminalSessions'
 import { outputTabs } from './workbench/outputTabs'
 import { createEffect, createMemo, runWithOwner, untrack } from '@solidjs/signals'
 import { openExternalUri } from '@salplabs/ide-runtime/browser/shell'
-import { useIdePanelHost } from '~/workbench/output/panelHost'
-import type { ProjectFiles } from '~/files/useProjectFiles'
-import type { SidebarRequests } from '~/shell/sidebar/useSidebarRequests'
-import type { ProjectConfig } from '~/project/useProjectConfig'
-import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
+import { usePanelHost } from '~/workbench/output/panelHost'
 import { scriptDebugging } from '#host/debugger'
 import { debuggerPath } from '~/workbench/debugger/scriptModules'
 import { StaleProjectOperation } from '~/project/projectOperation'
 import type { BottomPanelDescriptor } from '~/workbench/output/bottomPanels'
 import type { NotificationSink } from '~/shell/notifications/notifications'
-import type { ProjectServices } from './project'
-import type { createPanelLayout } from './layout'
-import type { Build, Builds, BuildTargets } from './build'
-import type { createFileCommands } from './files'
+import type { ProjectScope, ProjectServices } from './project'
+import type { Layout } from './layout'
+import { createBuildTargets, type Build, type Builds } from '~/builds/projectBuild'
 
-type PanelLayout = ReturnType<typeof createPanelLayout>
-type OpenProblem = ReturnType<typeof createFileCommands>['openProblem']
-
-export function createDebugger(options: {
-  project: ProjectServices
-  projectFiles: ProjectFiles
-  bottomPanel: PanelLayout['bottomPanel']
-  files: ReturnType<typeof createFileCommands>
-  builds: Builds
-}) {
-  const {
-    project: { workspace, lifetime },
-    projectFiles,
-    bottomPanel,
-    files: { openProblem },
-    builds: {
-      build,
-      profile: { ensureDevelopmentProfile }
-    }
-  } = options
+function createDebugger(
+  { workspace, lifetime }: Pick<ProjectServices, 'workspace' | 'lifetime'>,
+  { projectFiles, files: { openProblem } }: Pick<FileWorkspace, 'projectFiles' | 'files'>,
+  { build, profile: { ensureDevelopmentProfile } }: Pick<Builds, 'build' | 'profile'>,
+  bottomPanel: Layout['panelLayout']['bottomPanel']
+) {
   const scriptDebugger = scriptDebugging?.provide(
     createMemo(() => workspace.runtimeKind() === 'tauri'),
     workspace.project,
@@ -107,55 +94,63 @@ export function createDebugger(options: {
   return { scriptDebugger, showDebugger }
 }
 
-type PanelOptions = Parameters<typeof useIdePanelHost>[0]
+export type ProjectTools = ReturnType<typeof createProjectTools>
 
-export function createOutputPanel(
-  options: Pick<
-    PanelOptions,
-    | 'dirtyCount'
-    | 'terminal'
-    | 'languageService'
-    | 'projectDiagnostics'
-    | 'contentLog'
-    | 'openServerSettings'
-    | 'applyLintFix'
+/** Builds, the debugger and diagnostics share a build session and its output panel. */
+export function createProjectTools(
+  project: ProjectScope & Pick<ProjectServices, 'native' | 'config'>,
+  layout: Pick<Layout, 'requests' | 'panelLayout' | 'dialogs'>,
+  access: Pick<
+    FileWorkspace,
+    | 'files'
+    | 'fileOpeners'
+    | 'projectFiles'
+    | 'projectDocuments'
+    | 'mutations'
     | 'restartLanguageServer'
-    | 'copyLanguageServerReport'
-  > & {
-    workspace: ProjectServices['workspace']
-    builds: Builds
-    targets: BuildTargets
-    build: PanelOptions['build']
-    config: ProjectConfig
-    fileOpeners: ReturnType<typeof useIdeFileOpeners>
-    openProblem: OpenProblem
-    sidebarRequests: SidebarRequests
-    panelLayout: PanelLayout
-    scriptDebugger: ReturnType<typeof createDebugger>['scriptDebugger']
+  >,
+  builds: Builds,
+  options: {
+    languageService: ReturnType<typeof useLanguageService>
+    startupSettled(): boolean
+    appPrefs: ReturnType<typeof useAppPrefs>
+    toast: ReturnType<typeof useToast>
   }
 ) {
+  const { workspace, native, config, documents } = project
   const {
-    workspace,
-    targets,
-    config,
-    fileOpeners,
-    sidebarRequests,
     panelLayout,
-    dirtyCount,
+    requests: sidebarRequests,
+    dialogs: { openServerSettings }
+  } = layout
+  const { files, fileOpeners, projectDocuments } = access
+  const { openProblem } = files
+  const {
     build,
-    terminal,
-    languageService,
-    projectDiagnostics,
-    contentLog,
-    openServerSettings,
-    openProblem,
-    scriptDebugger,
-    restartLanguageServer,
-    copyLanguageServerReport
-  } = options
+    server: { bdsServer },
+    profile: { selectProfile }
+  } = builds
+  const { languageService, startupSettled, appPrefs, toast } = options
   const { bottomPanel, openConsole, toggleConsole, panelMaximized, setPanelMaximized } = panelLayout
-  const { bdsServer } = options.builds.server
-  const { selectProfile } = options.builds.profile
+  const debugging = createDebugger(project, access, builds, bottomPanel)
+  const { scriptDebugger } = debugging
+  const diagnostics = createDiagnostics(project, access, panelLayout, {
+    build,
+    languageService,
+    startupSettled,
+    toast
+  })
+  const { projectDiagnostics, contentLog, lint, restartLanguageServer, copyLanguageServerReport } =
+    diagnostics
+  const targets = createBuildTargets(project, builds, panelLayout, {
+    appPrefs,
+    scriptDebugger,
+    toast,
+    markBuild: contentLog.markBuild,
+    saveAll: projectDocuments.closing.saveAll
+  })
+  reportBuilds(build, toast)
+  const terminal = useTerminalSessions(workspace)
   const { buildMethod, userBuild } = targets
   const { openExplorerFile, openDiagnostic } = fileOpeners
   const manageServerWorlds = () => sidebarRequests.showPane('worlds', 'server')
@@ -168,12 +163,10 @@ export function createOutputPanel(
       'x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork'
     )
   }
-  const panelHost = useIdePanelHost({
+  const panelHost = usePanelHost({
     projectOpen: workspace.hasProject,
-    terminalAvailable: createMemo(
-      () => workspace.runtimeKind() === 'tauri' && workspace.project()?.origin === 'native'
-    ),
-    dirtyCount,
+    terminalAvailable: native,
+    dirtyCount: documents.dirtyCount,
     buildProfile: workspace.buildProfile,
     buildProfiles: config.buildProfiles,
     buildDownloads: buildMethod.exports,
@@ -194,7 +187,7 @@ export function createOutputPanel(
         ? openExplorerFile(path, { preview: false })
         : openProblem(path, line, column ?? 1),
     revealInExplorer: sidebarRequests.revealInExplorer,
-    applyLintFix: options.applyLintFix,
+    applyLintFix: lint.applyLintFix,
     openDiagnostic,
     restartLanguageServer,
     copyLanguageServerReport,
@@ -221,7 +214,7 @@ export function createOutputPanel(
     bottomPanel.selectTab(id)
     outputTabs.find(tab => tab.id === id)?.select?.(terminal)
   }
-  return {
+  const output = {
     host: panelHost,
     debugger: scriptDebugger ?? null,
     tabs: panelTabs,
@@ -233,9 +226,10 @@ export function createOutputPanel(
     toggle: toggleConsole,
     open: openConsole
   }
+  return { debugging, diagnostics, targets, output }
 }
 
-export function reportBuilds(build: Build['build'], toast: NotificationSink) {
+function reportBuilds(build: Build['build'], toast: NotificationSink) {
   createEffect(
     () => build.state().phase,
     phase => {

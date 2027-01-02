@@ -1,11 +1,11 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import { createIdeDocuments } from '../../../test/workspace'
+import { createWorkspaceDocuments } from '../../../test/workspace'
 import { captureProjectOperation } from '~/project/projectOperation'
 import { projectSavedTabGroupIo } from './projectSavedTabGroups'
 import { SAVED_TAB_GROUPS_FILE } from '~/workbench/tabs/savedTabGroups'
 
-const workspaces: ReturnType<typeof createIdeDocuments>[] = []
+const workspaces: ReturnType<typeof createWorkspaceDocuments>[] = []
 afterEach(async () => {
   await Promise.all(workspaces.splice(0).map(documents => documents.dispose()))
   vi.restoreAllMocks()
@@ -14,7 +14,7 @@ afterEach(async () => {
 it.each([false, true])(
   'keeps an admitted saved-group write pending through retirement and preserves its result (failure: %s)',
   async fails => {
-    const documents = createIdeDocuments()
+    const documents = createWorkspaceDocuments()
     workspaces.push(documents)
     let resolve!: () => void, reject!: (error: Error) => void
     const writeText = vi.fn(
@@ -66,7 +66,7 @@ it.each([false, true])(
 )
 
 it('rejects saved-group preflight retirement before creating directories or writing metadata', async () => {
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   workspaces.push(documents)
   const report = vi.spyOn(console, 'error').mockImplementation(() => {})
   const exists = vi.fn(() => new Promise<boolean>(() => {}))

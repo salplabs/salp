@@ -23,12 +23,7 @@ import type { ParticleEditorActionState } from '../particleActions'
 import { particleEditorFooterHints } from '../particleFooterHints'
 import type { LinkedFiles } from '~/workbench/editor/linkedFiles'
 import { particlePanelDescriptors } from '../particlePanels'
-import {
-  copyParticlePreviewSettings,
-  DEFAULT_PARTICLE_PREVIEW_SETTINGS,
-  PARTICLE_PREVIEW_SETTINGS_VERSION,
-  type ParticlePreviewSettings
-} from '../types'
+import { copyParticlePreviewSettings, type ParticlePreviewSettings } from '../types'
 import { isParticleView, particleOpenSections, type ParticleView } from '../particleViews'
 import { createParticleAssets } from './particleAssets'
 import { createParticleDocument } from './particleDocument'
@@ -42,7 +37,7 @@ import { particleDuplicate } from '../particleDuplicate'
 import type { EffectFiring, ParticleUser } from '~/features/shared/effectFirings'
 import { createParticleParts } from './particleParts'
 import { createParticleTraces, type ParticleTraces } from './particleTraces'
-import { createParticleTransport } from './particleTransport'
+import { createParticleTransport, savedParticlePlayback } from './particleTransport'
 import { createParticleProblems } from './particleProblems'
 import { createParticleFraming, type FramedStage } from './particleFraming'
 import { createQuietRevision } from './quietRevision'
@@ -56,7 +51,7 @@ export type ParticleStudioProps = {
   previewResource: PreviewResource<ParticleRuntime>
   /** Opens the files of effects this one starts. */
   links?: Pick<LinkedFiles, 'open' | 'opened' | 'flush'> | null
-  actionState?: unknown
+  actionState?: ParticleEditorActionState | null
   lspConnection?: LanguageServerConnection | null
   lspUri?: string | null
   footerHints?: FooterHintApi | null
@@ -74,7 +69,6 @@ type ViewState = {
   playing?: boolean
   time?: number
   previewSettings?: ParticlePreviewSettings
-  previewSettingsVersion?: number
   camera?: { path: string }
   framed?: FramedStage
 }
@@ -90,15 +84,13 @@ export function createParticleStudio(
   callbacks: () => ParticleStudioProps | undefined,
   features: FeatureRuntime
 ) {
-  const actionState = createMemo(
-    () => props.actionState as ParticleEditorActionState | null | undefined
-  )
+  const actionState = createMemo(() => props.actionState)
   // A session that never recorded playback is a fresh open: play right away.
   const stored = (features.viewState() ?? null) as ViewState | null
-  const savedPlayback = stored && ('playing' in stored || 'time' in stored) ? stored : null
-  const initialPlayback = savedPlayback
-    ? { playing: savedPlayback.playing === true, time: Number(savedPlayback.time ?? 0) }
-    : { playing: actionState()?.playing ?? true, time: actionState()?.time ?? 0 }
+  const initialPlayback = savedParticlePlayback(stored) ?? {
+    playing: actionState()?.playing ?? true,
+    time: actionState()?.time ?? 0
+  }
 
   const [view, setView] = createSignal<ParticleView>(
     isParticleView(stored?.view) ? stored.view : 'recipe'
@@ -111,9 +103,6 @@ export function createParticleStudio(
   /** The particle picked on the stage, by birth order. */
   const [picked, setPicked] = createSignal<number | null>(null)
   const [loading, setLoading] = createSignal(true)
-  const [previewSettings, setPreviewSettings] = createStore<ParticlePreviewSettings>(
-    copyParticlePreviewSettings(DEFAULT_PARTICLE_PREVIEW_SETTINGS)
-  )
 
   /** The linked effect whose recipe is shown; `null` for the open file. */
   const [part, setPart] = createSignal<string | null>(null)
@@ -121,17 +110,6 @@ export function createParticleStudio(
   const readOnly = () => {
     const path = part()
     return path === null ? !!props.readonly : isVanillaResourcePath(path)
-  }
-  /** Linked effects left out on the stage; a solo leaves out everything else. */
-  const [muted, setMuted] = createStore<Record<string, boolean>>({})
-  const [solo, setSolo] = createSignal<string | null>(null)
-  const isShown = (path: string) => {
-    // An edit can unlink the soloed or muted effect, and with it the button to undo that.
-    if (!parts.linked()) return true
-    const alone = solo()
-    return alone !== null && parts.list().some(entry => entry.path === alone)
-      ? alone === path
-      : !muted[path]
   }
 
   // The open file keeps playing whichever recipe is shown.
@@ -148,6 +126,8 @@ export function createParticleStudio(
       emitState()
     }
   })
+  const scenario = createParticleScenario({ document, features, context: () => props.context })
+  const { settings: previewSettings, testOn } = scenario
   const entity = createParticleStageEntity({
     context: () => props.context,
     settings: previewSettings
@@ -169,8 +149,7 @@ export function createParticleStudio(
     locator: entity.locator,
     trace: rootTraces.effect
   })
-  const panelDescriptors = createMemo(() => particlePanelDescriptors(parts.linked()))
-  const layout = features.panels(panelDescriptors)
+  const layout = features.panels(createMemo(() => particlePanelDescriptors(parts.linked())))
   const partRun = () => {
     const path = part()
     return path === null ? null : parts.run(path)
@@ -198,39 +177,23 @@ export function createParticleStudio(
     return end === null ? null : Math.max(end, parts.lastEnd())
   })
   const transport = createParticleTransport({
-    previewSettings,
-    setPreviewSettings,
     life: traces.life,
     picked: () => picked() !== null,
     part: partRun,
     initial: initialPlayback,
-    emitState: patch => emitState(patch),
-    saveSession: () => saveSession()
+    emitState: () => emitState()
   })
   const assets = createParticleAssets({
     path: partPath,
     context: () => props.context,
     document,
-    transport
-  })
-  const scenario = createParticleScenario({
-    document,
-    features,
-    context: () => props.context,
-    settings: previewSettings,
-    setSettings: setPreviewSettings
+    transport,
+    updateSetting: scenario.updateSetting
   })
   const users = createParticleUsers({
     context: () => props.context,
     identifier: () => document.effect()?.identifier ?? null
   })
-  /** Test the effect on an entity, where the entity fires it; null takes the entity away. */
-  function testOn(next: ParticleOnEntity | null) {
-    setPreviewSettings(draft => {
-      draft.entity = next && { ...next }
-      draft.parentMode = !next ? 'world' : next.locator ? 'locator' : 'entity'
-    })
-  }
   const stage = createParticleStage({
     document,
     open: openSections,
@@ -281,21 +244,22 @@ export function createParticleStudio(
   const problems = createParticleProblems(document, transport.diagnostics, partPath)
 
   createEffect(
-    () => [loading(), view(), { ...openSections }] as const,
-    () =>
+    () => ({
+      loading: loading(),
+      view: view(),
+      sections: { ...openSections },
+      settings: copyParticlePreviewSettings(previewSettings)
+    }),
+    ({ settings }) =>
       untrack(() => {
-        saveSession()
-        emitState()
+        saveSession(settings)
+        emitState(settings)
       }),
     { defer: true }
   )
-  function showPanel(id: 'recipe' | 'timeline') {
-    layout.setOpen(id, true)
-    layout.setCollapsed(id, false)
-  }
   function show(next: ParticleView) {
     setView(next)
-    showPanel('recipe')
+    layout.open('recipe')
   }
   function setSectionOpen(section: ParticleSectionId, open: boolean) {
     setOpenSections(draft => {
@@ -313,7 +277,7 @@ export function createParticleStudio(
   function showCurve(key: string) {
     if (curves.reveal({ curve: key }) && curves.graph.keys.length) {
       curves.writeOpen(true)
-      return showPanel('timeline')
+      return layout.open('timeline')
     }
     setCurvesOpen(true)
     show('recipe')
@@ -352,7 +316,6 @@ export function createParticleStudio(
     await assets.refreshTexturePath()
     if (token === selection) emitState()
   }
-  createEffect(panelDescriptors, () => untrack(layout.refreshDescriptors), { defer: true })
   // An event may stop starting the effect that is being looked at.
   createEffect(
     () => [parts.list(), part()] as const,
@@ -369,14 +332,12 @@ export function createParticleStudio(
     if (id !== null && transport.playing()) void transport.toggle()
   }
 
-  const settingsSnapshot = () => copyParticlePreviewSettings(previewSettings)
-
   // Until the file is read, the view and playback are placeholders. Recording
   // them would pass for a choice this tab made, and an empty file would then
   // open in the Recipe instead of the template gallery.
   const loadingNow = () => untrack(loading)
 
-  function saveSession() {
+  function saveSession(settings?: ParticlePreviewSettings) {
     if (loadingNow()) return
     // Every update copies the state of the tab, so this is a single one.
     const camera = transport.preview()?.getCamera?.()
@@ -390,14 +351,13 @@ export function createParticleStudio(
         playing: transport.playing(),
         ready: transport.ready(),
         time: transport.time(),
-        previewSettings: settingsSnapshot(),
-        previewSettingsVersion: PARTICLE_PREVIEW_SETTINGS_VERSION,
+        previewSettings: settings ?? copyParticlePreviewSettings(previewSettings),
         ...framing.snapshot()
       })
     )
   }
 
-  function emitState(patch: Partial<ParticleEditorActionState> = {}) {
+  function emitState(settings?: ParticlePreviewSettings) {
     if (loadingNow()) return
     callbacks()?.onStateChange?.({
       view: view(),
@@ -408,8 +368,7 @@ export function createParticleStudio(
       projection: transport.projection(),
       texturePath: transport.texturePath(),
       diagnostics: transport.diagnostics(),
-      previewSettings: settingsSnapshot(),
-      ...patch
+      previewSettings: settings ?? copyParticlePreviewSettings(previewSettings)
     })
     footerHints.invalidate()
   }
@@ -435,18 +394,18 @@ export function createParticleStudio(
     document.invalidate()
     selection++
     setPart(null)
-    setSolo(null)
+    parts.setSolo(null)
     setLoading(true)
     try {
       const resource = features.document()
       if (!resource?.parsed.value) await resource?.flushEdits()
       // Panel transitions save view state synchronously; snapshot it first.
       const session = features.viewState() ? ({ ...features.viewState() } as ViewState) : null
-      const restorePlayback = !!session && ('playing' in session || 'time' in session)
-      if (session && restorePlayback) {
-        transport.writePlaying(session.playing === true)
-        transport.writeTime(session.time ?? 0)
-      }
+      const restorePreview = transport.prepareRestore(
+        savedParticlePlayback(session),
+        session?.cameraView ?? actionState()?.cameraView ?? 'perspective',
+        session?.projection
+      )
       // A file without components starts in the template gallery.
       const empty = !Object.keys(
         (
@@ -460,33 +419,14 @@ export function createParticleStudio(
       const requested = session?.view
       setView(isParticleView(requested) ? requested : empty ? 'start' : 'recipe')
       setPicked(null)
-      const cameraView = session?.cameraView ?? actionState()?.cameraView ?? 'perspective'
-      transport.writeCameraView(cameraView)
-      const settings =
-        (session?.previewSettingsVersion === PARTICLE_PREVIEW_SETTINGS_VERSION
-          ? session.previewSettings
-          : null) ??
-        actionState()?.previewSettings ??
-        DEFAULT_PARTICLE_PREVIEW_SETTINGS
-      setPreviewSettings(draft => {
-        Object.assign(
-          draft,
-          copyParticlePreviewSettings({ ...DEFAULT_PARTICLE_PREVIEW_SETTINGS, ...settings })
-        )
-      })
+      scenario.restore(session?.previewSettings ?? actionState()?.previewSettings)
       openOnEntity()
       setLoading(false)
       // Pack-wide texture discovery must not hold the first editable view.
       void assets.refreshCandidates()
       await assets.refreshTexturePath()
       await whenSettled()
-      const preview = transport.preview()
-      if (!framing.hasCamera()) {
-        preview?.setCameraView?.(cameraView)
-        if (session?.projection) preview?.setProjection?.(session.projection)
-      }
-      if (session && restorePlayback)
-        await preview?.restoreParticlePlayback?.(session.time ?? 0, session.playing === true)
+      await restorePreview(framing.hasCamera())
     } catch (error) {
       document.setEditError(error instanceof Error ? error.message : String(error))
     } finally {
@@ -588,7 +528,7 @@ export function createParticleStudio(
   const exposed = {
     panels: layout,
     persistTransientState: saveSession,
-    heldBytes: () => 0,
+    park: () => transport.preview()?.park() ?? 0,
     flush: async () => {
       await features.document()?.flush()
       await props.links?.flush()
@@ -646,14 +586,6 @@ export function createParticleStudio(
     part,
     partPath,
     selectPart,
-    muted: (path: string) => !!muted[path],
-    setMuted: (path: string, value: boolean) =>
-      setMuted(draft => {
-        draft[path] = value
-      }),
-    solo,
-    setSolo,
-    isShown,
     readOnly,
     curves,
     scenario,

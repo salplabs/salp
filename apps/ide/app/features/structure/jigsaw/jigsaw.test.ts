@@ -1,3 +1,4 @@
+import { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { EditorDocument } from '@salplabs/pegea/document'
 import { flushResourceWork, hasRunningWorkNow } from '~/workbench/resources/resourcePendingWork'
 import { describe, expect, it, vi } from 'vitest'
@@ -269,7 +270,7 @@ describe('jigsaw edits', () => {
     const project = linkedFilesFixture(contents, { openMcstructureSession: sessions.open })
     const [state, writeState] = createSignal<unknown>({ jigsaw: { graph: snapshot } })
     const notify = vi.fn()
-    let remap: (from: string, to: string) => void = () => {}
+    let remap: (move: WorkspaceMove) => void = () => {}
     const resource = {
       value: {
         get value() {
@@ -296,7 +297,7 @@ describe('jigsaw edits', () => {
       notify,
       make,
       setState: writeState,
-      remap: (from: string, to: string) => remap(from, to)
+      remap: (from: string, to: string) => remap(new WorkspaceMove(from, to))
     }
   }
 
@@ -673,7 +674,7 @@ describe('jigsaw edits', () => {
     const moved = PATH.replace('BP/', 'Behavior/')
     disk.set(moved, disk.get(PATH)!)
     disk.delete(PATH)
-    resources.moveFiles(PATH, moved)
+    resources.moveFiles(new WorkspaceMove(PATH, moved))
     await editor.undo()
     await editor.redo()
     await files.save()

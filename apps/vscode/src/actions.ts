@@ -16,7 +16,7 @@ export class ProjectActions {
   private readonly changes = vscode.languages.onDidChangeDiagnostics(({ uris }) => {
     for (const uri of uris) this.publish(uri)
   })
-  private checkRun?: AbortController
+  private checkRun?: { controller: AbortController; invalidated: Set<string> }
   private launching = false
 
   constructor(
@@ -41,7 +41,7 @@ export class ProjectActions {
   }
 
   dispose() {
-    this.checkRun?.abort()
+    this.checkRun?.controller.abort()
     this.changes.dispose()
     this.problems.dispose()
   }
@@ -93,7 +93,9 @@ export class ProjectActions {
   }
 
   invalidate(uri: vscode.Uri) {
-    if (this.report.delete(uri.toString())) this.problems.delete(uri)
+    const key = uri.toString()
+    this.checkRun?.invalidated.add(key)
+    if (this.report.delete(key)) this.problems.delete(uri)
   }
 
   // Keep the live server's quick fixes when the saved report has the same finding.
@@ -116,8 +118,10 @@ export class ProjectActions {
   }
 
   async check() {
-    this.checkRun?.abort()
-    const run = (this.checkRun = new AbortController())
+    this.checkRun?.controller.abort()
+    const controller = new AbortController()
+    const invalidated = new Set<string>()
+    this.checkRun = { controller, invalidated }
     await vscode.window.withProgress(
       {
         location: vscode.ProgressLocation.Notification,
@@ -125,7 +129,7 @@ export class ProjectActions {
         cancellable: true
       },
       async (_, token) => {
-        const cancel = token.onCancellationRequested(() => run.abort())
+        const cancel = token.onCancellationRequested(() => controller.abort())
         try {
           const stdout = await new Promise<string>((resolve, reject) => {
             execFile(
@@ -134,7 +138,7 @@ export class ProjectActions {
               {
                 cwd: this.folder.uri.fsPath,
                 env: { ...process.env, ...dataEnvironment() },
-                signal: run.signal,
+                signal: controller.signal,
                 maxBuffer: 64 * 1024 * 1024
               },
               (error, stdout, stderr) => {
@@ -145,7 +149,7 @@ export class ProjectActions {
               }
             )
           })
-          if (run.signal.aborted) return
+          if (controller.signal.aborted) return
           const dirty = new Set(
             vscode.workspace.textDocuments
               .filter(
@@ -162,7 +166,8 @@ export class ProjectActions {
           const groups = this.report
           for (const item of items) {
             const uri = vscode.Uri.joinPath(this.folder.uri, item.path || 'config.json')
-            if (dirty.has(uri.toString())) continue
+            const key = uri.toString()
+            if (invalidated.has(key) || dirty.has(key)) continue
             const { start, end } = item.range ?? {
               start: { line: 0, character: 0 },
               end: { line: 0, character: 0 }
@@ -174,7 +179,6 @@ export class ProjectActions {
             )
             diagnostic.code = item.rule
             diagnostic.source = 'Salp Check'
-            const key = uri.toString()
             const group = groups.get(key) ?? []
             group.push(diagnostic)
             groups.set(key, group)
@@ -199,11 +203,12 @@ export class ProjectActions {
             )
           }
         } catch (error) {
-          if (!run.signal.aborted)
+          if (!controller.signal.aborted)
             void vscode.window.showErrorMessage(
               `Salp check failed: ${error instanceof Error ? error.message : error}`
             )
         } finally {
+          if (this.checkRun?.controller === controller) this.checkRun = undefined
           cancel.dispose()
         }
       }

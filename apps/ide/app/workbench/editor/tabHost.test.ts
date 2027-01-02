@@ -13,7 +13,7 @@ import {
 import { createLifetime } from '~/shared/owner'
 import { whenSettled } from '~/shared/settled'
 
-import { createFileTab } from '~/workbench/tabs/ideTabs'
+import { createFileTab } from '~/workbench/tabs/editorTabs'
 import { createEditorDefinitionRegistry, fileEditorStub } from '../../../test/editorRegistry'
 import { TabHost } from './tabHost'
 import { TabStateStore } from '~/workbench/tabs/tabState'

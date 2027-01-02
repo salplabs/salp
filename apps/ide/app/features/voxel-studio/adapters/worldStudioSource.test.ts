@@ -204,6 +204,49 @@ describe('batched world streaming', () => {
     source.dispose?.()
   })
 
+  it('cancels the queued frame and invalidates in-flight reads on disposal', async () => {
+    const { source, frames, frame, resource } = fixture()
+    resource.value.value.occupancy.get.mockReturnValue(0xffff)
+    const occupancy = Promise.withResolvers<undefined>()
+    resource.loadRegionOccupancy.mockImplementationOnce(() => occupancy.promise)
+    await settledTick()
+    source.update?.(CELL)
+    source.update?.({ ...CELL, x: 32 })
+    expect(frames.size).toBe(1)
+    await frame()
+    expect(resource.loadRegionOccupancy).toHaveBeenCalledOnce()
+    source.update?.({ ...CELL, x: 64 })
+    source.dispose?.()
+    expect(frames.size).toBe(0)
+    occupancy.resolve(undefined)
+    await frame()
+    expect(resource.loadRegions).not.toHaveBeenCalled()
+    expect(frames.size).toBe(0)
+    expect(resource.loadRegionOccupancy).toHaveBeenCalledOnce()
+  })
+
+  it('runs one more pass when an occupancy read fails after a camera update', async () => {
+    const { source, resource, frame, frames } = fixture()
+    const occupancy = Promise.withResolvers<undefined>()
+    resource.loadRegionOccupancy.mockImplementationOnce(() => occupancy.promise)
+    await settledTick()
+    source.update?.(CELL)
+    await frame()
+    source.update?.({ ...CELL, x: 64 })
+    await frame()
+    source.update?.({ ...CELL, x: 128 })
+    await frame()
+    expect(resource.loadRegionOccupancy).toHaveBeenCalledOnce()
+    occupancy.reject(new Error('interrupted'))
+    await settledTick()
+    expect(source.error()).toContain('interrupted')
+    expect(frames.size).toBe(1)
+    await frame()
+    expect(resource.loadRegionOccupancy).toHaveBeenCalledTimes(2)
+    expect(resource.loadRegionOccupancy).toHaveBeenLastCalledWith(2, 0, 2, 'overworld')
+    source.dispose?.()
+  })
+
   it('keeps the latest camera pass queued while an occupancy read is pending', async () => {
     const { source, resource, frame } = fixture()
     resource.value.value.occupancy.get.mockReturnValue(0xffff)
@@ -1042,12 +1085,18 @@ describe('world edit history', () => {
   it.each(['undo', 'redo'] as const)('splits history after partial %s', async direction => {
     const { source, applyEdits } = fixture()
     await settledTick()
-    await source.apply(twoBatches())
+    await source.apply(twoBatches(), undefined, 'Delete')
     if (direction === 'redo') await source.undo()
     applyEdits
       .mockResolvedValueOnce({ voxelsChanged: MAX_WORLD_EDITS_PER_REQUEST })
       .mockRejectedValueOnce(new Error('batch failed'))
     await expect(source[direction]()).rejects.toThrow('batch failed')
+    const counts = [1, MAX_WORLD_EDITS_PER_REQUEST]
+    if (direction === 'redo') counts.reverse()
+    expect(source.history()).toEqual({
+      index: 1,
+      entries: counts.map(count => ({ label: 'Delete', count }))
+    })
     expect(source.canUndo()).toBe(true)
     expect(source.canRedo()).toBe(true)
     applyEdits.mockClear()
@@ -1183,7 +1232,10 @@ describe('world edit history', () => {
     applyEdits
       .mockResolvedValueOnce({ voxelsChanged: MAX_WORLD_EDITS_PER_REQUEST })
       .mockRejectedValueOnce(new Error('second batch failed'))
-    await expect(source.apply(edits)).rejects.toThrow('second batch failed')
+    await expect(source.apply(edits, undefined, 'Delete')).rejects.toThrow('second batch failed')
+    expect(source.history().entries).toEqual([
+      { label: 'Delete', count: MAX_WORLD_EDITS_PER_REQUEST }
+    ])
     expect(source.canUndo()).toBe(true)
     expect(resource.loadRegions).toHaveBeenCalled()
     applyEdits.mockClear()
@@ -1219,6 +1271,7 @@ describe('world edit history', () => {
     expect(applyEdits).toHaveBeenCalledTimes(2)
     expect(applyEdits.mock.calls.map(call => call[1])).toEqual(['overworld', 'overworld'])
     expect(source.canUndo()).toBe(false)
+    expect(source.history()).toEqual({ index: 0, entries: [] })
     source.dispose?.()
   })
 
@@ -1231,9 +1284,10 @@ describe('world edit history', () => {
     await source.undo()
     expect(source.canUndo()).toBe(true)
     expect(source.canRedo()).toBe(true)
-    const historyGeneration = source.historyGeneration!()
+    const historyGeneration = source.historyGeneration!.value
     await source.reset()
-    expect(source.historyGeneration!()).toBe(historyGeneration + 1)
+    expect(source.historyGeneration!.value).toBe(historyGeneration + 1)
+    expect(source.history()).toEqual({ index: 0, entries: [] })
     expect(source.canUndo()).toBe(false)
     expect(source.canRedo()).toBe(false)
     applyEdits.mockClear()
@@ -1275,14 +1329,14 @@ it('updates streaming distance for a stationary camera without resetting metadat
     f.source.update?.({ x: 0, y: 64, z: 0 })
     await f.frame()
     expect(f.resource.loadRegionOccupancy).toHaveBeenLastCalledWith(0, 0, 2, 'overworld')
-    const epoch = f.source.historyEpoch?.()
+    const epoch = f.source.historyGeneration?.now
     f.setRenderDistance(12)
     await settledTick()
     await f.frame()
     expect(f.resource.loadRegionOccupancy).toHaveBeenLastCalledWith(0, 0, 4, 'overworld')
     expect(f.resource.reloadSummaries).toHaveBeenCalledOnce()
     expect(f.resource.admitLoads).toHaveBeenCalledOnce()
-    expect(f.source.historyEpoch?.()).toBe(epoch)
+    expect(f.source.historyGeneration?.now).toBe(epoch)
   } finally {
     f.source.dispose?.()
   }

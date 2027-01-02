@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, untrack, type Accessor } from '@solidjs/signals'
 import type { EditorSession } from './editorDefinitions'
-import type { IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorTab } from '~/workbench/tabs/editorTabs'
 import type { TabHost } from './tabHost'
 
 /** The session of a tab, or why there is none yet. */
@@ -14,9 +14,9 @@ export type TabSession = {
 
 /** Acquires the session of the tab that shows, once its editor has loaded. */
 export function useTabSession(
-  tab: () => IdeTab | null,
+  tab: () => EditorTab | null,
   host: TabHost,
-  resolveTab?: (published: IdeTab) => IdeTab | null
+  resolveTab?: (published: EditorTab) => EditorTab | null
 ): TabSession {
   const [acquired, setAcquired] = createSignal<EditorSession | null>(null)
   const [error, setError] = createSignal<string | null>(null)

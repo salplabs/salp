@@ -1,7 +1,7 @@
 import { colorHistogram, parsePalette, rgbaHex } from './agentTextureColors'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { makeImageData } from '@salplabs/asset-source/imageData'
-import { parseGeometryDocument } from '@salplabs/editor-model'
+import { setGeometryField, parseGeometryDocument } from '@salplabs/editor-model'
 import type { TextureOperation } from '~/workbench/agent/tools/textureToolkit'
 import {
   describeLayout,
@@ -9,7 +9,7 @@ import {
   type PreviewScene
 } from '~/workbench/agent/tools/textureTools'
 import {
-  executeIdeTool,
+  executeTool,
   scopeAgentWorkspace,
   type AgentWorkspace
 } from '~/workbench/agent/tools/tools'
@@ -179,7 +179,9 @@ describe('texture operations', () => {
     'does not erase painted texels when $op uses a face that rounds to zero pixels',
     operation => {
       const model = geometry()
-      model.bones[2]!.cubes[0]!.uv = { north: { uv: [4, 3], uv_size: [0.25, 2] } }
+      setGeometryField(model.bones[2]!.cubes[0]!, 'uv', {
+        north: { uv: [4, 3], uv_size: [0.25, 2] }
+      })
       const image = blank(16, 16)
       image.data.fill(255)
       const result = applyOperations({
@@ -346,21 +348,21 @@ describe('texture tools', () => {
       bytes: Record<string, Uint8Array> = {}
     const workspace = workspaceWith({}, bytes, scenes),
       path = 'RP/a.png'
-    await executeIdeTool(workspace, 'EditTexture', {
+    await executeTool(workspace, 'EditTexture', {
       path,
       create: { width: 16, height: 16 },
       preview: 'none',
       operations: [{ op: 'fill', color: '#ffffff' }]
     })
     expect(scenes).toHaveLength(0)
-    const edited = await executeIdeTool(workspace, 'EditTexture', {
+    const edited = await executeTool(workspace, 'EditTexture', {
       path,
       operations: [{ op: 'pixels', points: [[3, 4]], color: '#000000' }]
     })
     expect(scenes).toHaveLength(1)
     expect(scenes[0]!.tiles[0]!.image.width).toBe(1)
     expect(edited.output).toContain('Preview region: {"x":3,"y":4,"w":1,"h":1}')
-    const grid = await executeIdeTool(workspace, 'ViewTexture', {
+    const grid = await executeTool(workspace, 'ViewTexture', {
       path,
       detail: 'grid',
       region: { x: 2, y: 4, w: 2, h: 1 }
@@ -371,7 +373,7 @@ describe('texture tools', () => {
     const previous = bytes[path]
     expect(
       (
-        await executeIdeTool(workspace, 'EditTexture', {
+        await executeTool(workspace, 'EditTexture', {
           path,
           preview: 'region',
           preview_region: { x: 15, y: 0, w: 2, h: 1 },
@@ -380,7 +382,7 @@ describe('texture tools', () => {
       ).ok
     ).toBe(false)
     expect(bytes[path]).toBe(previous)
-    await executeIdeTool(workspace, 'EditTexture', {
+    await executeTool(workspace, 'EditTexture', {
       path,
       preview: 'full',
       operations: [{ op: 'fill', color: '#ff0000' }]
@@ -393,7 +395,7 @@ describe('texture tools', () => {
       bytes: Record<string, Uint8Array> = {}
     const workspace = workspaceWith({}, bytes, scenes),
       path = 'RP/a.png'
-    await executeIdeTool(workspace, 'EditTexture', {
+    await executeTool(workspace, 'EditTexture', {
       path,
       create: { width: 2, height: 2 },
       preview: 'none',
@@ -402,7 +404,7 @@ describe('texture tools', () => {
     const previous = bytes[path]
     expect(
       (
-        await executeIdeTool(workspace, 'EditTexture', {
+        await executeTool(workspace, 'EditTexture', {
           path,
           operations: [{ op: 'fill', color: '#ffffff' }]
         })
@@ -414,7 +416,7 @@ describe('texture tools', () => {
       throw new Error('No canvas')
     }
     workspace.textures = async () => host
-    const result = await executeIdeTool(workspace, 'EditTexture', {
+    const result = await executeTool(workspace, 'EditTexture', {
       path,
       operations: [{ op: 'fill', color: '#ff0000' }]
     })
@@ -438,7 +440,7 @@ describe('texture tools', () => {
       {},
       []
     )
-    const result = await executeIdeTool(workspace, 'TextureLayout', {
+    const result = await executeTool(workspace, 'TextureLayout', {
       geometry: 'geometry.test.critter'
     })
     expect(result.output).toContain(`geometry.test.critter (${model})`)
@@ -454,7 +456,7 @@ describe('texture tools', () => {
     }
     workspace.textures = async () => host
     const path = 'RP/textures/entity/critter.png'
-    const result = await executeIdeTool(workspace, 'CreateModelTexture', { geometry: model, path })
+    const result = await executeTool(workspace, 'CreateModelTexture', { geometry: model, path })
     expect(bytes[path]?.length).toBeGreaterThan(0)
     expect(result).toMatchObject({
       ok: true,
@@ -467,7 +469,7 @@ describe('texture tools', () => {
     const scenes: PreviewScene[] = []
     const bytes: Record<string, Uint8Array> = {}
     const workspace = workspaceWith({ [model]: JSON.stringify(GEOMETRY) }, bytes, scenes)
-    const result = await executeIdeTool(workspace, 'CreateModelTexture', {
+    const result = await executeTool(workspace, 'CreateModelTexture', {
       path: 'RP/textures/entity/critter.png',
       geometry: 'geometry.test.critter',
       resolution: 2
@@ -478,7 +480,7 @@ describe('texture tools', () => {
     )
     expect(result.images).toEqual([{ mimeType: 'image/png', data: 'iVBORw0KGgo=' }])
     expect(scenes[0]!.overlays!.some(overlay => overlay.label === 'body/N')).toBe(true)
-    const again = await executeIdeTool(workspace, 'CreateModelTexture', {
+    const again = await executeTool(workspace, 'CreateModelTexture', {
       path: 'RP/textures/entity/critter.png',
       geometry: model
     })
@@ -489,11 +491,11 @@ describe('texture tools', () => {
     const scenes: PreviewScene[] = []
     const bytes: Record<string, Uint8Array> = {}
     const workspace = workspaceWith({ [model]: JSON.stringify(GEOMETRY) }, bytes, scenes)
-    await executeIdeTool(workspace, 'CreateModelTexture', {
+    await executeTool(workspace, 'CreateModelTexture', {
       path: 'RP/textures/entity/critter.png',
       geometry: model
     })
-    const result = await executeIdeTool(workspace, 'EditTexture', {
+    const result = await executeTool(workspace, 'EditTexture', {
       path: 'RP/textures/entity/critter.png',
       geometry: model,
       palette: { eye: '#000000' },
@@ -515,20 +517,20 @@ describe('texture tools', () => {
     const bytes: Record<string, Uint8Array> = {}
     const workspace = workspaceWith({}, bytes, [])
     expect(
-      await executeIdeTool(workspace, 'EditTexture', {
+      await executeTool(workspace, 'EditTexture', {
         path: 'RP/textures/blocks/lamp.png',
         operations: [{ op: 'fill', color: '#ffffff' }]
       })
     ).toMatchObject({ ok: false, output: expect.stringContaining('create: { width, height }') })
     expect(
-      await executeIdeTool(workspace, 'EditTexture', {
+      await executeTool(workspace, 'EditTexture', {
         path: 'RP/textures/blocks/lamp.png',
         create: { width: 16, height: 16 },
         operations: [{ op: 'nope' }]
       })
     ).toMatchObject({ ok: false, output: expect.stringContaining('Nothing was read or written.') })
     expect(bytes).toEqual({})
-    const created = await executeIdeTool(workspace, 'EditTexture', {
+    const created = await executeTool(workspace, 'EditTexture', {
       path: 'RP/textures/blocks/lamp.png',
       create: { width: 16, height: 16 },
       operations: [{ op: 'fill', color: '#ffcc00' }]
@@ -542,12 +544,12 @@ describe('texture tools', () => {
     const scenes: PreviewScene[] = []
     const bytes: Record<string, Uint8Array> = {}
     const workspace = workspaceWith({ [model]: JSON.stringify(GEOMETRY) }, bytes, scenes)
-    await executeIdeTool(workspace, 'CreateModelTexture', {
+    await executeTool(workspace, 'CreateModelTexture', {
       path: 'RP/textures/entity/critter.png',
       geometry: model
     })
     scenes.length = 0
-    const view = await executeIdeTool(workspace, 'ViewTexture', {
+    const view = await executeTool(workspace, 'ViewTexture', {
       path: 'RP/textures/entity/critter.png',
       geometry: model,
       grid: true
@@ -555,10 +557,10 @@ describe('texture tools', () => {
     expect(view.output).toContain('RP/textures/entity/critter.png: 32×16')
     expect(view.output).toContain('UV faces:\nbody: north 2,2 4×3')
     expect(scenes[0]).toMatchObject({ grid: true, scale: 24 })
-    const references = await executeIdeTool(workspace, 'TextureReferences', {})
+    const references = await executeTool(workspace, 'TextureReferences', {})
     expect(references.output).toContain('1. RP/textures/entity/critter.png — 32×16')
     expect(scenes.at(-1)!.cell).toBe(96)
-    const layout = await executeIdeTool(workspace, 'TextureLayout', {
+    const layout = await executeTool(workspace, 'TextureLayout', {
       geometry: model,
       texture: 'RP/textures/entity/critter.png'
     })
@@ -581,10 +583,10 @@ it('does not load a toolkit for unrelated tools or publish after a cancelled pro
   )
   let current = true
   const scoped = scopeAgentWorkspace(workspace, () => current)
-  const read = await executeIdeTool(scoped, 'Read', { path: 'BP/test.json' })
+  const read = await executeTool(scoped, 'Read', { path: 'BP/test.json' })
   expect(read.ok).toBe(true)
   expect(workspace.textures).not.toHaveBeenCalled()
-  const pending = executeIdeTool(scoped, 'EditTexture', {
+  const pending = executeTool(scoped, 'EditTexture', {
     path: 'RP/textures/new.png',
     create: { width: 4, height: 4 },
     operations: [{ op: 'fill', color: '#ff0000' }]

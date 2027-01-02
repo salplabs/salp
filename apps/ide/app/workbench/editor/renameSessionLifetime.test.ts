@@ -1,18 +1,18 @@
 import { expect, it } from 'vitest'
-import type { IdeTabBase } from '~/workbench/tabs/ideTabs'
+import type { EditorTabBase } from '~/workbench/tabs/editorTabs'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { installEditor } from '../../../test/editors'
 import { TabHost } from './tabHost'
-import { useIdeWorkspace } from '../../../test/workspace'
+import { useWorkspace } from '../../../test/workspace'
 import { createBinaryResource } from '~/workbench/resources/binaryResource'
 import type { BinaryResource } from '~/workbench/resources/editorResources'
 
-interface RenameProbeTab extends IdeTabBase {
+interface RenameProbeTab extends EditorTabBase {
   kind: 'rename-probe'
   path: string
 }
 
-declare module '~/workbench/tabs/ideTabs' {
+declare module '~/workbench/tabs/editorTabs' {
   interface ContributedEditorTabs {
     'rename-probe'?: RenameProbeTab
   }
@@ -49,7 +49,7 @@ it('recreates a session with captured source paths when its resource has not opt
     }
   })
   const host = new TabHost(registry)
-  const workspace = useIdeWorkspace([], { tabHost: host })
+  const workspace = useWorkspace([], { tabHost: host })
   const tab = workspace.openEditorTab({
     kind: 'rename-probe',
     id: 'rename-probe',

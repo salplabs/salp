@@ -1,3 +1,4 @@
+import { PROVIDER_LABELS } from '@salplabs/agent-host/protocol'
 import { createSignal, onSettled, Show, untrack } from 'solid-js'
 import {
   AgentThreadHeader,
@@ -9,7 +10,7 @@ import {
   ToolbarButton,
   type MenuItem
 } from '@salplabs/ui'
-import { modelLabel, providerLabel } from '../models'
+import { modelLabel } from '../models'
 import { quoted } from '../threads/references'
 import type { ToolActivity } from '../threads/outcomes'
 import { panelMenuItems } from '~/shell/sidebar/ui/PanelTree'
@@ -44,7 +45,7 @@ export function AgentConversation(props: { threadId: string }) {
     if (ui.agent.providers.error.value) return 'Host unavailable'
     if (!ui.connected(thread()?.settings.provider)) return 'Not connected'
     return thread()
-      ? `${providerLabel(thread()!.settings.provider)} · ${modelLabel(thread()!.settings.provider, thread()!.settings.model) || thread()!.settings.model}`
+      ? `${PROVIDER_LABELS[thread()!.settings.provider]} · ${modelLabel(thread()!.settings.provider, thread()!.settings.model) || thread()!.settings.model}`
       : ''
   }
   const menuItems = (): MenuItem[][] => [

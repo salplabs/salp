@@ -1,11 +1,15 @@
 import { expect, it, vi } from 'vitest'
-import { useIdeWorkspace } from '../../test/workspace'
+import { useWorkspace } from '../../test/workspace'
 import { saveDocument } from './documentWriter'
 
 it('keeps the path reserved after disk success through a failed publication', async () => {
-  const { controller } = useIdeWorkspace()
+  const { controller } = useWorkspace()
   const publish = Promise.withResolvers<void>()
-  const document = { path: 'a.json', isExpected: () => true, snapshot: () => ({ source: 'new' }) }
+  const document = {
+    path: 'a.json',
+    authorizeWrite: () => true,
+    snapshot: () => ({ source: 'new' })
+  }
   const result = saveDocument(document, 'new', {
     controller,
     read: async () => null,

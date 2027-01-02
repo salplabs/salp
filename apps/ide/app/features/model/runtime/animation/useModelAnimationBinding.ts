@@ -87,7 +87,6 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
   const layout = createTimelineLayout(options.persistModelEditLayout)
   const panel = createAnimatePanel(options, {
     viewer,
-    clock,
     onion,
     transport,
     requests,

@@ -2,6 +2,8 @@ import { createEffect, createSignal, onCleanup, untrack, type Accessor } from '@
 import type { BuildStats, DeviceBuild, DeviceLinkStatus, DeviceProject } from '@salplabs/protocol'
 import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
+import { createGenerationGate, createLatestValueQueue } from '@salplabs/task-queue'
+import { Cell } from '~/shared/cell'
 import type { BuildTrigger } from '~/builds/useBuildSession'
 
 const STATUS_POLL_MS = 2_000
@@ -58,7 +60,7 @@ export function useDeviceLink(options: {
   /** The current Development Export's archives and their version. */
   developmentExport: () => Promise<{ label: string; version: string; files: DeviceFile[] }>
 }) {
-  const [status, setStatus] = createSignal<DeviceLinkStatus>({ running: false, requested: false })
+  const status = new Cell<DeviceLinkStatus>({ running: false, requested: false })
   const [open, setOpen] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string | null>(null)
@@ -66,195 +68,177 @@ export function useDeviceLink(options: {
 
   /** The last build that changed something; exports name the build they package. */
   let changedBuild = 0
-  /** The build reported as running, until it finishes. */
-  let running: number | null = null
-  let building = false
   let lastFailure: string | null = null
-  /** A device asked while a build ran; it gets that build. The polled status lags. */
-  let pendingRequest = false
+  // Requests arrive before the next status poll.
+  let building: { requested: boolean } | undefined
+  function finishBuild() {
+    const requested = status.now.requested || !!building?.requested
+    building = undefined
+    return requested
+  }
 
-  let poll: ReturnType<typeof setInterval> | undefined
-  const stopPolling = () => {
-    if (poll) clearInterval(poll)
-    poll = undefined
-  }
-  let stopListening: (() => void) | undefined
-  /** Callers that overlap share one listener, so a request is answered once. */
-  let listening: Promise<void> | undefined
-  let listenGeneration = 0
-  const listen = () => {
-    listening ??= (async () => {
-      const generation = listenGeneration
-      const module = await runtime()
-      const stop = await module.listenDeviceRequests(() => void answerRequest())
-      // Stopped meanwhile: don't keep a listener for a page that's gone.
-      if (generation !== listenGeneration || !untrack(status).running) {
-        stop()
-        if (generation === listenGeneration) listening = undefined
-        return
-      }
-      stopListening = stop
-    })().catch(cause => {
-      listening = undefined
-      throw cause
-    })
-    return listening
-  }
-  const unlisten = () => {
-    listenGeneration += 1
-    listening = undefined
-    stopListening?.()
-    stopListening = undefined
-  }
-  onCleanup(() => {
-    stopPolling()
-    unlisten()
+  // Builds of the project before say nothing about this one. A device that asked gets this one.
+  createEffect(options.project, (_, before) => {
+    if (!before) return
+    lastFailure = null
+    changedBuild += 1
+    if (building && finishBuild()) answerRequest()
   })
-  const startPolling = () => {
-    stopPolling()
-    poll = setInterval(() => void refresh(), STATUS_POLL_MS)
-  }
-  const refresh = async () => {
-    try {
-      const next = await (await runtime()).deviceLinkStatus()
-      if (next) setStatus(next)
-    } catch {
-      // Status polls are best effort; the next one tries again.
-    }
-  }
-  // The desktop app may still serve the page after this view was recreated.
-  createEffect(
-    () => options.native(),
-    native => {
-      if (!native || untrack(status).running) return
-      void refresh().then(() => {
-        if (!untrack(status).running) return
-        if (!poll) startPolling()
-        void listen()
-        // A device may have asked while no view listened.
-        if (untrack(status).requested) void answerRequest()
-      })
-    }
-  )
 
-  const report = (build: DeviceBuild) => {
-    if (!untrack(status).running) return
-    void runtime()
-      .then(module => module.reportDeviceBuild({ project: options.describe(), build }))
-      .catch(() => {
-        // The page catches up with the next build.
-      })
-  }
+  type Desktop = Awaited<ReturnType<typeof runtime>>
+  let page: ReturnType<typeof observe> | undefined
+  const lifetime = createGenerationGate()
+  onCleanup(() => {
+    lifetime.dispose()
+    page?.close()
+  })
 
-  /** Export the development build and offer it on the page. One at a time. */
-  let publishing: Promise<void> | null = null
-  let again = false
-  function publish(): Promise<void> {
-    if (publishing) {
-      again = true
-      return publishing
-    }
-    publishing = (async () => {
-      let failure: unknown
-      do {
-        again = false
-        failure = undefined
-        try {
-          const build = changedBuild
-          const latest = await options.developmentExport()
-          setStatus(
-            await (
-              await runtime()
-            ).publishToDevices(latest.label, latest.files, { version: latest.version, build })
-          )
-        } catch (cause) {
-          // A build that finished meanwhile is offered still; only the last
-          // attempt's failure counts.
-          failure = cause
-        }
-      } while (again)
-      if (failure !== undefined) throw failure
-    })().finally(() => {
-      publishing = null
+  /** Each desktop page has one listener, poll and queue of exports. */
+  function observe(desktop: Desktop) {
+    const current = () => page === self
+    const poll = setInterval(async () => {
+      const previous = status.now
+      const next = await desktop.deviceLinkStatus().catch(() => null)
+      if (next && current() && previous === status.now) status.set(next)
+    }, STATUS_POLL_MS)
+    let unlisten: (() => void) | undefined
+    const ready = desktop
+      .listenDeviceRequests(() => {
+        if (current()) void answerRequest()
+      })
+      .then(stop => {
+        if (current()) unlisten = stop
+        else stop()
+      })
+      .catch(cause => {
+        if (current()) self.close()
+        throw cause
+      })
+
+    const exports = createLatestValueQueue<number>(async build => {
+      const latest = await options.developmentExport()
+      if (!current()) return
+      const next = await desktop.publishToDevices(latest.label, latest.files, {
+        version: latest.version,
+        build
+      })
+      if (current()) status.set(next)
     })
-    return publishing
+    async function publish() {
+      try {
+        await exports.push(changedBuild)
+      } catch (cause) {
+        if (current()) throw cause
+      }
+    }
+    const self = {
+      ready,
+      publish,
+      async publishReporting() {
+        try {
+          await publish()
+          if (current()) setError(null)
+        } catch (cause) {
+          if (!current()) return
+          const message = hostErrorFromUnknown(cause).message
+          setError(message)
+          await desktop.failDeviceRequest(message).catch(() => {})
+        }
+      },
+      fail: (message: string) => desktop.failDeviceRequest(message).catch(() => {}),
+      report(build: DeviceBuild) {
+        void desktop.reportDeviceBuild({ project: options.describe(), build }).catch(() => {})
+      },
+      close() {
+        page = undefined
+        exports.dispose()
+        clearInterval(poll)
+        unlisten?.()
+      }
+    }
+    return self
   }
 
-  function publishReporting() {
-    return publish().then(
-      () => setError(null),
-      async cause => {
-        const message = hostErrorFromUnknown(cause).message
-        setError(message)
-        // The page stops waiting and says why.
-        await (await runtime()).failDeviceRequest(message).catch(() => {})
-      }
-    )
+  // The desktop app may still serve the page after this view was recreated.
+  async function restore() {
+    const epoch = lifetime.generation
+    const previous = status.now
+    try {
+      const desktop = await runtime()
+      const next = await desktop.deviceLinkStatus().catch(() => null)
+      if (!lifetime.isCurrent(epoch) || page || previous !== status.now) return
+      if (next) status.set(next)
+      if (!status.now.running) return
+      page = observe(desktop)
+      if (status.now.requested) void answerRequest()
+      await page.ready
+    } catch (cause) {
+      if (lifetime.isCurrent(epoch) && !page) setError(hostErrorFromUnknown(cause).message)
+    }
+  }
+  createEffect(options.native, native => {
+    if (native && !page) void restore()
+  })
+
+  function report(build: DeviceBuild) {
+    if (status.now.running) page?.report(build)
   }
 
   /** A device asked for the latest build: export it now, or once the running build is done. */
-  async function answerRequest() {
-    if (!untrack(status).running) return
-    if (building) {
-      pendingRequest = true
-      return
-    }
-    if (lastFailure !== null) {
-      await (
-        await runtime()
-      )
-        .failDeviceRequest(`The last build failed: ${lastFailure}`)
-        .catch(() => {})
-      return
-    }
-    await publishReporting()
+  function answerRequest() {
+    if (!status.now.running || !page) return
+    if (building) building.requested = true
+    else if (lastFailure !== null) void page.fail(`The last build failed: ${lastFailure}`)
+    else void page.publishReporting()
   }
 
   async function show() {
-    if (!options.native() || !options.project()) return
+    if (lifetime.disposed || !options.native() || !options.project()) return
     setOpen(true)
     setError(null)
     setBusy(true)
+    const epoch = lifetime.generation
     try {
-      setStatus(await (await runtime()).startDeviceLink())
-      startPolling()
-      await listen()
-      // The page names the project and the last build before the first one here.
+      const desktop = await runtime()
+      const next = await desktop.startDeviceLink()
+      if (!lifetime.isCurrent(epoch)) return
+      status.set(next)
+      const started = (page ??= observe(desktop))
+      await started.ready
+      if (page !== started) return
       report({
         sequence: changedBuild,
         phase: lastFailure === null ? 'succeeded' : 'failed',
         at: Date.now(),
         ...(lastFailure === null ? {} : { message: lastFailure })
       })
-      await publish()
+      await started.publish()
     } catch (cause) {
-      setError(hostErrorFromUnknown(cause).message)
+      if (lifetime.isCurrent(epoch)) setError(hostErrorFromUnknown(cause).message)
     } finally {
-      setBusy(false)
+      if (lifetime.isCurrent(epoch)) setBusy(false)
     }
   }
 
   async function stop() {
-    stopPolling()
-    unlisten()
+    const epoch = lifetime.bump()
+    page?.close()
+    setBusy(false)
     try {
       await (await runtime()).stopDeviceLink()
-      setStatus({ running: false, requested: false })
+      if (!lifetime.isCurrent(epoch) || page) return
+      status.set({ running: false, requested: false })
       setOpen(false)
     } catch (cause) {
+      if (!lifetime.isCurrent(epoch) || page) return
       setError(hostErrorFromUnknown(cause).message)
-      // Show what is really running, and keep it current while it runs.
-      await refresh()
-      if (untrack(status).running) {
-        if (!poll) startPolling()
-        void listen()
-      }
+      await restore()
     }
   }
 
   return {
     available: options.native,
-    status,
+    status: () => status.value,
     open,
     busy,
     error,
@@ -265,9 +249,8 @@ export function useDeviceLink(options: {
     stop,
     /** A build started. */
     beforeBuild() {
-      building = true
-      running = changedBuild + 1
-      report({ sequence: running, phase: 'building', at: Date.now() })
+      building ??= { requested: false }
+      report({ sequence: changedBuild + 1, phase: 'building', at: Date.now() })
     },
     /**
      * A build was cancelled or dropped unfinished, as when sources changed
@@ -276,54 +259,39 @@ export function useDeviceLink(options: {
      */
     afterCancel() {
       if (!building) return
-      building = false
-      running = null
+      const asked = finishBuild()
       report(
         lastFailure === null
           ? { sequence: changedBuild, phase: 'succeeded', at: Date.now() }
           : { sequence: changedBuild + 1, phase: 'failed', at: Date.now(), message: lastFailure }
       )
-      const asked = pendingRequest || untrack(status).requested
-      pendingRequest = false
-      if (asked) void answerRequest()
+      if (asked) answerRequest()
     },
     /** A build failed. */
     afterFailure(message: string) {
-      building = false
+      const requested = finishBuild()
       lastFailure = message
-      const sequence = running ?? changedBuild + 1
-      running = null
-      report({ sequence, phase: 'failed', at: Date.now(), message })
-      const current = untrack(status)
-      const asked = pendingRequest || current.requested
-      pendingRequest = false
-      if (current.running && asked)
-        void runtime()
-          .then(module => module.failDeviceRequest(`The build failed: ${message}`))
-          .catch(() => {})
+      report({ sequence: changedBuild + 1, phase: 'failed', at: Date.now(), message })
+      if (status.now.running && requested) void page?.fail(`The build failed: ${message}`)
     },
     /** After a successful build. */
     afterBuild(stats: BuildStats, trigger: BuildTrigger) {
-      building = false
+      const requested = finishBuild()
       lastFailure = null
-      running = null
       const changed = buildChanged(stats)
       if (changed) changedBuild += 1
-      const current = untrack(status)
+      const current = status.now
       if (!current.running) return
       report({ sequence: changedBuild, phase: 'succeeded', at: Date.now() })
       const offered = current.export?.build
-      const requested = current.requested || pendingRequest
-      pendingRequest = false
       if (offered === changedBuild) return
       // A device that asked gets this build with any profile; otherwise only
       // a profile that builds for devices updates the page.
       if (
-        requested ||
-        (untrack(options.followsBuilds) &&
-          exportAfterBuild({ trigger, changed, empty: !current.export, requested }))
+        (requested || untrack(options.followsBuilds)) &&
+        exportAfterBuild({ trigger, changed, empty: !current.export, requested })
       )
-        void publishReporting()
+        void page?.publishReporting()
     }
   }
 }

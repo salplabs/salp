@@ -14,4 +14,4 @@ mod script_output;
 pub use capture::{SourceCapture, SourcesCheckpoint};
 pub use error::BuildQueryError;
 pub(crate) use modules::{load_text, LoaderOptions};
-pub use script::{ScriptCheckpoint, ScriptSession};
+pub(crate) use script::ScriptSession;

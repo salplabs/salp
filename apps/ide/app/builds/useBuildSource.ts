@@ -1,4 +1,5 @@
 import { SerialQueue } from '@salplabs/task-queue'
+import { StaleProjectOperation } from '~/project/projectOperation'
 import { Cell } from '~/shared/cell'
 import { onCleanup } from '@solidjs/signals'
 import type {
@@ -13,6 +14,12 @@ export type TestedDraft = {
   title: string
   /** Where the draft's files are now. */
   root(): Promise<string>
+}
+
+export type BuildSelection = {
+  draft: TestedDraft | null
+  session: ProjectSession
+  isCurrent(): boolean
 }
 
 async function openDraftSession(
@@ -71,37 +78,41 @@ export function useBuildSource(options: {
     configure({ profile, overwrite }: SessionConfiguration) {
       if (selected.now) once = { profile, overwrite }
     },
-    /** The session to build or export with; the one of `project` unless a draft is selected. */
-    session: (project: OpenedProject): Promise<ProjectSession> =>
-      turns.enqueue(async () => {
-        let draft: TestedDraft | null
-        let root = ''
-        // Another choice may arrive while the draft is looked up.
-        do {
-          draft = selected.now
-          if (!draft) return project.session
-          root = await draft.root()
-        } while (selected.now !== draft)
-        const configuration = options.configuration()
-        // Whatever becomes of this build, a later one doesn't repeat what was asked for it.
-        const asked = once?.profile === configuration.profile ? once : null
-        once = null
-        const wanted = asked?.overwrite
-          ? { ...configuration, overwrite: asked.overwrite }
-          : configuration
-        const key = JSON.stringify([configuration.profile, configuration.targets])
-        if (opened?.root === root) {
-          if (asked || opened.key !== key) {
-            // Tried again by the next build if it fails.
-            opened.key = ''
-            await opened.session.configure(wanted)
-            opened.key = key
+    async resolve(project: OpenedProject): Promise<BuildSelection> {
+      // Retry root lookup behind any close queued by a change of draft.
+      for (;;) {
+        const draft = selected.now
+        const isCurrent = () => selected.now === draft
+        const selection = await turns.enqueue(async () => {
+          if (!isCurrent()) return null
+          if (!draft) return { draft, session: project.session, isCurrent }
+          const root = await draft.root()
+          if (!isCurrent()) return null
+          const configuration = options.configuration()
+          // Whatever becomes of this build, a later one doesn't repeat what was asked for it.
+          const asked = once?.profile === configuration.profile ? once : null
+          once = null
+          const wanted = asked?.overwrite
+            ? { ...configuration, overwrite: asked.overwrite }
+            : configuration
+          const key = JSON.stringify([configuration.profile, configuration.targets])
+          if (opened?.root === root) {
+            if (asked || opened.key !== key) {
+              // Tried again by the next build if it fails.
+              opened.key = ''
+              await opened.session.configure(wanted)
+              opened.key = key
+            }
+          } else {
+            await close()
+            if (!isCurrent()) throw new StaleProjectOperation()
+            opened = { root, key, session: await open(root, wanted) }
           }
-        } else {
-          await close()
-          opened = { root, key, session: await open(root, wanted) }
-        }
-        return opened.session
-      })
+          if (!isCurrent()) throw new StaleProjectOperation()
+          return { draft, session: opened.session, isCurrent }
+        })
+        if (selection) return selection
+      }
+    }
   }
 }

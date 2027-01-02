@@ -37,7 +37,6 @@ export function useExplorerNaming(
     | 'expandAncestors'
     | 'findEntry'
     | 'pendingCreate'
-    | 'remapExpanded'
     | 'renamingPath'
     | 'setFilterInput'
     | 'setPendingCreate'
@@ -208,7 +207,6 @@ export function useExplorerNaming(
       'error'
     )
       return
-    const entry = tree.findEntry(from)
     const finish = beginPending()
     try {
       // The name can lead into another folder. Only the case may differ where that is the same file.
@@ -217,7 +215,6 @@ export function useExplorerNaming(
       operation.assertCurrent()
       await operation.runWrite(() => host.applyMutation({ kind: 'rename', path: from, to }))
       operation.assertCurrent()
-      if (entry?.kind === 'directory') tree.remapExpanded(from, to)
       await operation.run(() => tree.refreshDirectories([parentPath(from), parentPath(to)]))
       reveal(to, true)
     } catch (err) {

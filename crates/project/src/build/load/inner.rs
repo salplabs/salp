@@ -578,7 +578,7 @@ async fn discover_and_load_modules(
     .await;
     for (input, prepared) in load_inputs.iter().zip(&prepared) {
         if prepared.is_ok() {
-            script_session.finish(&input.path);
+            script_session.publish_entry(&input.path);
         }
     }
     drop(script_session);

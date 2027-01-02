@@ -1,3 +1,4 @@
+import type { ToolName } from '@salplabs/agent-host/tools'
 import type { ToolCheck, ToolResultData, ToolResultImage } from '@salplabs/agent-host/toolResults'
 import type { AgentTranscriptMessage, AgentFileSummary } from './threads'
 import { attachmentName } from './attachmentPaths'
@@ -81,108 +82,160 @@ export type OutcomePart =
       failed: number
     }
 
-const EXPLORE_FILES = new Set([
-  'Read',
-  'ListDirectory',
-  'read',
-  'Read file',
-  'InspectModel',
-  'InspectStructure'
-])
-const EXPLORE_SEARCH = new Set([
-  'Glob',
-  'Grep',
-  'FindReferences',
-  'FindSymbolReferences',
-  'InspectFeature',
-  'ListCodeActions',
-  'PlanRename',
-  'ListFeatures',
-  'GitStatus',
-  'GitDiff',
-  'web_search',
-  'WebSearch',
-  'WebFetch'
-])
-/** Schemas, docs and vanilla samples: the agent checking Bedrock instead of guessing. */
-const EXPLORE_REFERENCES = new Set(['LookupSchema', 'BedrockDocs', 'VanillaExample', 'ArtGuide'])
-/** Subagents, which work inside the turn: Claude Code names the tool Agent, before that Task. */
-const AGENT_TOOLS = new Set(['Agent', 'Task'])
-const HIDDEN = new Set(['GenerateUUID', 'GetCapabilities', 'DraftFolder', 'ToolSearch'])
-const CHANGE: Record<string, 'created' | 'edited' | 'deleted' | 'feature'> = {
-  StrReplace: 'edited',
-  Write: 'edited',
-  Delete: 'deleted',
-  ApplyEdits: 'edited',
-  ApplySemanticPlan: 'edited',
-  EditModel: 'edited',
-  EditAnimation: 'edited',
-  EditParticle: 'edited',
-  CreateModelTexture: 'created',
-  EditTexture: 'edited',
-  EditStructure: 'edited',
-  CreateFeature: 'feature',
-  Edit: 'edited',
-  MultiEdit: 'edited',
-  NotebookEdit: 'edited',
-  edit: 'edited'
+type ActionLabel = {
+  icon: string
+  title: (target: string, running: boolean) => string
+  viewed?: true
 }
-/** Rows for changes whose files are not known yet, e.g. a semantic plan that is still being applied. */
-const CHANGE_TITLES: Record<string, (running: boolean) => string> = {
-  ApplySemanticPlan: running => (running ? 'Applying a rename or fix' : 'Applied a rename or fix'),
-  ApplyEdits: running => (running ? 'Editing files' : 'Edited files'),
-  StrReplace: running => (running ? 'Editing a file' : 'Edited a file'),
-  Write: running => (running ? 'Writing a file' : 'Wrote a file'),
-  edit: running => (running ? 'Editing files' : 'Edited files')
+type ToolRow =
+  | 'files'
+  | 'searches'
+  | 'references'
+  | 'agent'
+  | 'hidden'
+  | 'command'
+  | 'action'
+  | {
+      action: Extract<OutcomePart, { type: 'change' }>['action']
+      fallback?: (running: boolean) => string
+      texture?: true
+    }
+  | { check: Extract<OutcomePart, { type: 'check' }>['kind'] }
+  | ActionLabel
+
+/** Every IDE tool has a row. Providers can also report their own tools by name. */
+const TOOL_ROWS: Record<string, ToolRow> = {
+  Read: 'files',
+  ListDirectory: 'files',
+  read: 'files',
+  'Read file': 'files',
+  InspectModel: 'files',
+  InspectStructure: 'files',
+  Glob: 'searches',
+  Grep: 'searches',
+  FindReferences: 'searches',
+  FindSymbolReferences: 'searches',
+  InspectFeature: 'searches',
+  ListCodeActions: 'searches',
+  PlanRename: 'searches',
+  ListFeatures: 'searches',
+  GitStatus: 'searches',
+  GitDiff: 'searches',
+  web_search: 'searches',
+  WebSearch: 'searches',
+  WebFetch: 'searches',
+  LookupSchema: 'references',
+  BedrockDocs: 'references',
+  VanillaExample: 'references',
+  ArtGuide: 'references',
+  Agent: 'agent',
+  Task: 'agent',
+  GenerateUUID: 'hidden',
+  GetCapabilities: 'hidden',
+  DraftFolder: 'hidden',
+  ToolSearch: 'hidden',
+  StrReplace: {
+    action: 'edited',
+    fallback: running => (running ? 'Editing a file' : 'Edited a file')
+  },
+  Write: { action: 'edited', fallback: running => (running ? 'Writing a file' : 'Wrote a file') },
+  Delete: { action: 'deleted' },
+  ApplyEdits: {
+    action: 'edited',
+    fallback: running => (running ? 'Editing files' : 'Edited files')
+  },
+  ApplySemanticPlan: {
+    action: 'edited',
+    fallback: running => (running ? 'Applying a rename or fix' : 'Applied a rename or fix')
+  },
+  EditModel: { action: 'edited' },
+  EditAnimation: { action: 'edited' },
+  EditParticle: { action: 'edited' },
+  CreateModelTexture: { action: 'created', texture: true },
+  EditTexture: { action: 'edited', texture: true },
+  EditStructure: { action: 'edited' },
+  CreateFeature: { action: 'feature' },
+  Edit: { action: 'edited' },
+  MultiEdit: { action: 'edited' },
+  NotebookEdit: { action: 'edited' },
+  edit: { action: 'edited', fallback: running => (running ? 'Editing files' : 'Edited files') },
+  ReadLints: { check: 'lint' },
+  Build: { check: 'build' },
+  VerifyChanges: { check: 'verify' },
+  ViewImage: {
+    icon: 'image',
+    title: (target, running) => `${running ? 'Viewing' : 'Viewed'} ${target || 'an image'}`,
+    viewed: true
+  },
+  ViewTexture: {
+    icon: 'palette',
+    title: (target, running) => `${running ? 'Viewing' : 'Viewed'} ${target || 'a texture'}`,
+    viewed: true
+  },
+  ViewModel: {
+    icon: 'box',
+    title: (target, running) => `${running ? 'Rendering' : 'Rendered'} ${target || 'a model'}`
+  },
+  ViewStructure: {
+    icon: 'boxes',
+    title: (target, running) => `${running ? 'Rendering' : 'Rendered'} ${target || 'a structure'}`
+  },
+  PreviewParticle: {
+    icon: 'sparkles',
+    title: (target, running) => `${running ? 'Previewing' : 'Previewed'} ${target || 'a particle'}`
+  },
+  TextureLayout: {
+    icon: 'layout-grid',
+    title: (target, running) =>
+      `${running ? 'Mapping' : 'Mapped'} UVs${target ? ` of ${target}` : ''}`
+  },
+  TextureReferences: {
+    icon: 'images',
+    title: (_, running) => `${running ? 'Comparing' : 'Compared'} project textures`
+  },
+  AskUser: {
+    icon: 'message-circle-question-mark',
+    title: (target, running) => (running ? 'Asking you' : target ? `Asked: ${target}` : 'Asked you')
+  },
+  TodoWrite: {
+    icon: 'list-checks',
+    title: (_, running) => (running ? 'Updating the plan' : 'Updated the plan')
+  },
+  Skill: {
+    icon: 'graduation-cap',
+    title: (target, running) =>
+      `${running ? 'Using' : 'Used'} a skill${target ? `: ${target}` : ''}`
+  },
+  StartAgent: {
+    icon: 'bot',
+    title: (target, running) =>
+      `${running ? 'Starting' : 'Started'} an agent${target ? `: ${target}` : ''}`
+  },
+  MessageAgent: {
+    icon: 'bot-message-square',
+    title: (_, running) => `${running ? 'Messaging' : 'Messaged'} a thread`
+  },
+  ReadAgents: {
+    icon: 'bot',
+    title: (_, running) => (running ? 'Reading other threads' : 'Read other threads')
+  },
+  ReadToolResult: 'action',
+  StopAgent: 'action',
+  command: 'command',
+  Bash: 'command',
+  PowerShell: 'command'
+} satisfies Record<ToolName, ToolRow> & Record<string, ToolRow>
+
+function toolRow(name: string): ToolRow {
+  return Object.hasOwn(TOOL_ROWS, name) ? TOOL_ROWS[name]! : 'action'
 }
-const CHECKS: Record<string, 'lint' | 'build' | 'verify'> = {
-  ReadLints: 'lint',
-  Build: 'build',
-  VerifyChanges: 'verify'
-}
+
 const CHECK_RUNNING = {
   lint: 'Checking diagnostics',
   build: 'Building',
   verify: 'Verifying changes'
 } as const
 
-/** Present tense while running, past tense when done; `target` is the file name or the tool's main input. */
-const ACTION_TITLES: Record<string, (target: string, running: boolean) => string> = {
-  ViewImage: (target, running) => `${running ? 'Viewing' : 'Viewed'} ${target || 'an image'}`,
-  ViewTexture: (target, running) => `${running ? 'Viewing' : 'Viewed'} ${target || 'a texture'}`,
-  ViewModel: (target, running) => `${running ? 'Rendering' : 'Rendered'} ${target || 'a model'}`,
-  ViewStructure: (target, running) =>
-    `${running ? 'Rendering' : 'Rendered'} ${target || 'a structure'}`,
-  PreviewParticle: (target, running) =>
-    `${running ? 'Previewing' : 'Previewed'} ${target || 'a particle'}`,
-  TextureLayout: (target, running) =>
-    `${running ? 'Mapping' : 'Mapped'} UVs${target ? ` of ${target}` : ''}`,
-  TextureReferences: (_, running) => `${running ? 'Comparing' : 'Compared'} project textures`,
-  AskUser: (target, running) =>
-    running ? 'Asking you' : target ? `Asked: ${target}` : 'Asked you',
-  TodoWrite: (_, running) => (running ? 'Updating the plan' : 'Updated the plan'),
-  Skill: (target, running) => `${running ? 'Using' : 'Used'} a skill${target ? `: ${target}` : ''}`,
-  StartAgent: (target, running) =>
-    `${running ? 'Starting' : 'Started'} an agent${target ? `: ${target}` : ''}`,
-  MessageAgent: (_, running) => `${running ? 'Messaging' : 'Messaged'} a thread`,
-  ReadAgents: (_, running) => (running ? 'Reading other threads' : 'Read other threads')
-}
-const ACTION_ICONS: Record<string, string> = {
-  ViewImage: 'image',
-  ViewTexture: 'palette',
-  ViewModel: 'box',
-  ViewStructure: 'boxes',
-  PreviewParticle: 'sparkles',
-  TextureLayout: 'layout-grid',
-  TextureReferences: 'images',
-  AskUser: 'message-circle-question-mark',
-  TodoWrite: 'list-checks',
-  Skill: 'graduation-cap',
-  StartAgent: 'bot',
-  MessageAgent: 'bot-message-square',
-  ReadAgents: 'bot',
-  Read: 'file-image'
-}
 /** Row icons by change; texture tools paint. */
 const CHANGE_ICONS = {
   created: 'file-plus',
@@ -191,18 +244,18 @@ const CHANGE_ICONS = {
   feature: 'package-plus',
   texture: 'paintbrush'
 } as const
-const TEXTURE_CHANGES = new Set(['CreateModelTexture', 'EditTexture'])
 const FILE_PATH = /^\S+\.[A-Za-z0-9]+$/
 
 /** Provider tools that run shell commands. */
-export const isCommandTool = (name: string) =>
-  name === 'command' || name === 'Bash' || name === 'PowerShell'
+export const isCommandTool = (name: string) => toolRow(name) === 'command'
+
+/** Only Salp tools share their identity with the unqualified name. */
+function toolName(name: string): string {
+  return name.replace(/^(?:mcp__salp__|salp\.)/, '')
+}
 
 export function toolBaseName(name: string): string {
-  return name
-    .replace(/^mcp__salp__/, '')
-    .replace(/^salp\./, '')
-    .replace(/^mcp__[^_]+(?:_[^_]+)*__/, '')
+  return name.replace(/^(?:salp\.|mcp__[^_]+(?:_[^_]+)*__)/, '')
 }
 
 /** `ListCodeActions` → `List code actions`, for tools without a written title. */
@@ -218,9 +271,6 @@ function humanize(name: string): string {
 function clipTitle(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text
 }
-
-/** Looking at images: consecutive views share one row that names what was viewed. */
-const IMAGE_VIEWS = new Set(['ViewImage', 'ViewTexture', 'Read'])
 
 /** "Viewed a.png", "Viewed a.png, b.png and c.png", then "Viewed 5 images". */
 function viewedTitle(names: readonly string[], running: boolean): string {
@@ -262,24 +312,27 @@ function actionPart(
   name: string,
   part: AgentTranscriptMessage,
   head: string,
-  body: string
-): Extract<OutcomePart, { type: 'action' }> {
+  body: string,
+  label?: ActionLabel
+): Action {
   const target = head.trim()
   // Vanilla references are not project files.
   const path = FILE_PATH.test(target) && !body.startsWith('vanilla ') ? target : null
   const short =
     attachmentName(target) ?? (FILE_PATH.test(target) ? target.split('/').pop()! : target)
   const title =
-    ACTION_TITLES[name]?.(clipTitle(short, 80), part.status === 'running') ??
+    label?.title(clipTitle(short, 80), part.status === 'running') ??
     (name === 'Read'
       ? `Viewed ${short || 'an image'}`
-      : `${humanize(name)}${short ? ` · ${clipTitle(short, 60)}` : ''}`)
-  const viewed = IMAGE_VIEWS.has(name) ? { viewed: [clipTitle(short, 60) || 'an image'] } : {}
+      : `${humanize(toolBaseName(name))}${short ? ` · ${clipTitle(short, 60)}` : ''}`)
+  const viewed =
+    label?.viewed || name === 'Read' ? { viewed: [clipTitle(short, 60) || 'an image'] } : {}
   return {
     type: 'action',
     name,
     title,
-    icon: ACTION_ICONS[name] ?? (part.images?.length ? 'image' : 'wrench'),
+    icon:
+      label?.icon ?? (name === 'Read' ? 'file-image' : part.images?.length ? 'image' : 'wrench'),
     path,
     images: part.images ?? [],
     status: part.status ?? 'done',
@@ -289,9 +342,22 @@ function actionPart(
   }
 }
 
+type ChangeAction = Extract<OutcomePart, { type: 'change' }>['action']
+
+function foldAction(previous: ChangeAction, next: ChangeAction, status: Status): ChangeAction {
+  if (status !== 'done') return previous
+  if (next === 'deleted') return next
+  if (previous === 'deleted' || previous === 'created') return 'created'
+  return next
+}
+
 /** Icon for a change row: texture tools paint, everything else follows the file action. */
 export function changeIcon(part: Extract<OutcomePart, { type: 'change' }>): string {
-  return part.raw.some(raw => TEXTURE_CHANGES.has(toolBaseName(raw.toolName ?? 'tool')))
+  if (part.action === 'deleted') return CHANGE_ICONS.deleted
+  return part.raw.some(raw => {
+    const row = toolRow(toolName(raw.toolName ?? 'tool'))
+    return typeof row === 'object' && 'texture' in row && row.texture
+  })
     ? CHANGE_ICONS.texture
     : CHANGE_ICONS[part.action]
 }
@@ -444,15 +510,18 @@ export function toOutcomeParts(
       else done.push({ type: 'text', text: part.text })
       continue
     }
-    const name = toolBaseName(part.toolName ?? 'tool')
+    const name = toolName(part.toolName ?? 'tool')
     const status = part.status ?? 'done'
-    if (HIDDEN.has(name) && status !== 'error') continue
+    const row = toolRow(name)
+    if (row === 'hidden' && status !== 'error') continue
     const { head, body } = split(part.text)
-    if (ACTION_TITLES[name] || (part.images?.length && !CHANGE[name])) {
-      pushAction(out, actionPart(name, part, head, body))
+    const actionLabel = typeof row === 'object' && 'icon' in row ? row : undefined
+    const change = typeof row === 'object' && 'action' in row ? row : undefined
+    if (actionLabel || (part.images?.length && !change)) {
+      pushAction(out, actionPart(name, part, head, body, actionLabel))
       continue
     }
-    if (AGENT_TOOLS.has(name)) {
+    if (row === 'agent') {
       out.push({
         type: 'agent',
         title: clipTitle(head.trim(), 80) || 'Subagent',
@@ -463,7 +532,7 @@ export function toOutcomeParts(
       })
       continue
     }
-    if (EXPLORE_FILES.has(name) || EXPLORE_SEARCH.has(name) || EXPLORE_REFERENCES.has(name)) {
+    if (row === 'files' || row === 'searches' || row === 'references') {
       const known = out.find(entry => entry.type === 'explore')
       const target = known ?? {
         type: 'explore' as const,
@@ -476,19 +545,15 @@ export function toOutcomeParts(
       }
       if (!known) out.push(target)
       const label = head.trim()
-      const bucket = EXPLORE_FILES.has(name)
-        ? target.files
-        : EXPLORE_REFERENCES.has(name)
-          ? target.references
-          : target.searches
+      const bucket = target[row]
       if (label && !bucket.includes(label)) bucket.push(label)
       target.status = target.raw.length ? mergeStatus(target.status, status) : status
       if (status === 'error') target.failed += 1
       target.raw.push(part)
       continue
     }
-    const checkKind = CHECKS[name]
-    if (checkKind) {
+    if (typeof row === 'object' && 'check' in row) {
+      const checkKind = row.check
       const check = checkSummary(part.data, checkKind === 'build' ? 'build' : 'text')
       // Only the latest result still says something.
       const known = out.findIndex(entry => entry.type === 'check' && entry.kind === checkKind)
@@ -510,8 +575,8 @@ export function toOutcomeParts(
       else out[known] = next
       continue
     }
-    const action = CHANGE[name]
-    if (action) {
+    if (change) {
+      const action = change.action
       if (action === 'feature') {
         const created = /^Created (.+?) with (\d+) files?/m.exec(body)
         out.push({
@@ -547,18 +612,16 @@ export function toOutcomeParts(
       const kind = action === 'edited' && /^Created /.test(body) ? 'created' : action
       for (const path of paths.length ? paths : [null]) {
         // Repeated edits to one file collapse into its latest row.
-        const previous = [...out]
-          .reverse()
-          .find(
-            entry => entry.type === 'change' && entry.path === path && entry.action !== 'feature'
-          )
+        const previous = out.findLast(
+          entry => entry.type === 'change' && entry.path === path && entry.action !== 'feature'
+        )
         if (previous?.type === 'change') {
           previous.status = status
           previous.diagnostics = diagnosticsVerdict(part.data)
           previous.detail = body
           previous.writing = part.writing ?? null
           if (part.images?.length) previous.images = part.images
-          if (action === 'deleted') previous.action = 'deleted'
+          previous.action = foldAction(previous.action, kind, status)
           if (!previous.raw.includes(part)) previous.raw.push(part)
           continue
         }
@@ -566,7 +629,7 @@ export function toOutcomeParts(
           type: 'change',
           action: kind,
           path,
-          title: path ?? CHANGE_TITLES[name]?.(status === 'running') ?? humanize(name),
+          title: path ?? change.fallback?.(status === 'running') ?? humanize(name),
           status,
           diagnostics: diagnosticsVerdict(part.data),
           detail: body,
@@ -577,7 +640,7 @@ export function toOutcomeParts(
       }
       continue
     }
-    if (isCommandTool(name)) {
+    if (row === 'command') {
       const entry = { command: head, output: body, status }
       const failed = status === 'error' ? 1 : 0
       const known = out.find(entry => entry.type === 'command')
@@ -641,7 +704,7 @@ export function activityLine(parts: readonly OutcomePart[]): string | null {
     case 'explore': {
       if (last.status !== 'running') return null
       const latest = last.raw.at(-1)
-      if (latest && EXPLORE_REFERENCES.has(toolBaseName(latest.toolName ?? 'tool')))
+      if (latest && toolRow(toolName(latest.toolName ?? 'tool')) === 'references')
         return 'Checking Bedrock references'
       const target = last.files.at(-1) ?? last.searches.at(-1)
       return `Reading ${target ? (attachmentName(target) ?? target.split('/').pop()) : 'the project'}`

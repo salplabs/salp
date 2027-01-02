@@ -21,25 +21,33 @@ type ProjectAssetWriterOptions = {
   content: string | Uint8Array
   kind?: AssetKind
   beforeWrite?(): void
-  written?(source: string | Uint8Array, created: boolean): void
+  written?(source: string | Uint8Array): void
   notifyWorkspaceFileChange: FileChangeNotifications
   emitAssetChange?: (change: { path: string; kind: AssetKind; content?: Uint8Array }) => void
   scheduleWatchBuild?: (path?: string) => void
-  markProjectIndexDirty?: () => void
+  fileListChanged?: () => void
   refreshGitStatus?: () => Promise<unknown>
+}
+
+export function changesFileList(path: string, created: boolean) {
+  return created || path === '.gitignore' || path.endsWith('/.gitignore')
 }
 
 /** Create every missing parent directory before writing a project asset. */
 export async function ensureProjectParentDirectories(
   fs: ProjectFileSystem,
-  path: string
+  path: string,
+  created?: (folder: string) => void
 ): Promise<void> {
   const parts = path.split('/').filter(Boolean)
   parts.pop()
   let current = ''
   for (const part of parts) {
     current = current ? `${current}/${part}` : part
-    if (!(await fs.exists(current))) await fs.createDirectory(current)
+    if (!(await fs.exists(current))) {
+      await fs.createDirectory(current)
+      created?.(current)
+    }
   }
 }
 
@@ -65,7 +73,7 @@ export async function writeProjectAsset(options: ProjectAssetWriterOptions): Pro
   if (typeof content === 'string') await fs.writeText(path, content)
   else await fs.writeBytes(path, content)
   if (!current()) return
-  options.written?.(content, created)
+  options.written?.(content)
   const text = typeof content === 'string' ? content : null
   const bytes = typeof content === 'string' ? new TextEncoder().encode(content) : content
   sources.setDocument(path, bytes, false)
@@ -88,6 +96,6 @@ export async function writeProjectAsset(options: ProjectAssetWriterOptions): Pro
     if (current()) throw error
   }
   if (!current()) return
-  options.markProjectIndexDirty?.()
+  if (changesFileList(path, created)) options.fileListChanged?.()
   void options.refreshGitStatus?.()
 }

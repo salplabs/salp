@@ -19,24 +19,34 @@ it('reads how lines start, wherever the text was cut', () => {
     const lines = text.toString().split('\n')
     const indents = lines.map(line => line.slice(0, 256).search(/\S/))
     const reader = new LineReader(text)
+    const actual: (number | boolean)[] = []
+    const expected: (number | boolean)[] = []
     for (let count = 0; count < 200; count++) {
       const line = next(lines.length)
-      expect(reader.indentOf(line)).toBe(indents[line])
-      expect(reader.startsWith(line, '# b')).toBe(
-        indents[line]! >= 0 && lines[line]!.startsWith('# b', indents[line])
+      const indent = indents[line]!
+      let outer = indent > 0 ? line - 1 : -1
+      while (outer >= 0 && (indents[outer]! < 0 || indents[outer]! >= indent)) outer--
+      let last = line
+      if (indent >= 0)
+        for (let at = line + 1; at < lines.length; at++) {
+          if (indents[at]! < 0) continue
+          if (indents[at]! <= indent) break
+          last = at
+        }
+      expected.push(
+        indent,
+        indent >= 0 && lines[line]!.startsWith('# b', indent),
+        outer,
+        last - line
       )
-      const outer = indents.findLastIndex(
-        (indent, at) => at < line && indent >= 0 && indent < indents[line]!
-      )
-      expect(reader.around(line, Infinity)).toBe(outer)
-      const ends = indents.findIndex(
-        (indent, at) => at > line && indent >= 0 && indent <= indents[line]!
-      )
-      const inside = indents.slice(line, ends < 0 ? undefined : ends)
-      expect(reader.below(line, Infinity)).toBe(
-        indents[line]! < 0 ? 0 : inside.findLastIndex(indent => indent >= 0)
+      actual.push(
+        reader.indentOf(line),
+        reader.startsWith(line, '# b'),
+        reader.around(line, Infinity),
+        reader.below(line, Infinity)
       )
     }
+    expect(actual).toEqual(expected)
     expect(reader.indentOf(-1)).toBe(-1)
     expect(reader.indentOf(lines.length)).toBe(-1)
   }

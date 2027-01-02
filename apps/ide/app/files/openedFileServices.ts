@@ -1,4 +1,4 @@
-import type { ProjectController } from '~/workbench/editor/useIdeWorkspace'
+import type { ProjectController } from '~/workbench/editor/useWorkspace'
 import { withoutProject, type FileServices } from '~/workbench/resources/editorServices'
 import { saveDocument } from './documentWriter'
 import { nullIfMissing } from './notFound'

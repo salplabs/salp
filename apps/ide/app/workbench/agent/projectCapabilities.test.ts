@@ -4,7 +4,7 @@ import {
   GIT_CAPABILITY_TIMEOUT,
   probeAgentRendering
 } from './projectCapabilities'
-import { executeIdeTool, scopeAgentWorkspace, type AgentWorkspace } from './tools/tools'
+import { executeTool, scopeAgentWorkspace, type AgentWorkspace } from './tools/tools'
 
 const ready = { state: 'ready' as const }
 afterEach(() => {
@@ -114,11 +114,11 @@ it('caches one scoped admission snapshot and rejects unavailable tools before pr
   let current = true
   const scoped = scopeAgentWorkspace(workspace, () => current)
   await scoped.capabilities!()
-  const denied = await executeIdeTool(scoped, 'ReadLints', {})
+  const denied = await executeTool(scoped, 'ReadLints', {})
   expect(denied).toMatchObject({ ok: false, output: expect.stringContaining('pending') })
   expect(workspace.capabilities).toHaveBeenCalledOnce()
   expect(workspace.diagnostics).not.toHaveBeenCalled()
-  const report = await executeIdeTool(scoped, 'GetCapabilities', {})
+  const report = await executeTool(scoped, 'GetCapabilities', {})
   expect(JSON.parse(report.output).captured).toBe(true)
   current = false
   await expect(scoped.capabilities!()).rejects.toThrow('project changed')

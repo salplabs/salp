@@ -1,6 +1,6 @@
 import { Cell } from '~/shared/cell'
 import { createSignal } from '@solidjs/signals'
-import type { LspWorkDoneProgress } from './client/ideLanguageClient'
+import type { LspWorkDoneProgress } from './client/appLanguageClient'
 import type { LanguageLog } from './languageLog'
 
 /** Initial project scan, while the server reports it. */

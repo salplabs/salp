@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { orderArguments, orderReport } from './cli-order.mjs'
-import { isMain, run } from './commands.mjs'
+import { run } from './commands.mjs'
 
 // Apple Silicon, pinned Rust release profile. Thin LTO attributes inlined code
 // to the caller. The file and section caps cover code moved between crates.
@@ -125,4 +125,4 @@ export function buildCli(flags = []) {
   }
 }
 
-if (isMain(import.meta.url)) buildCli(process.argv.slice(2))
+if (import.meta.main) buildCli(process.argv.slice(2))

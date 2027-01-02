@@ -7,8 +7,6 @@ import { AnimationEffect } from './animationEffect'
  * the IDE/runtime rather than pretending that console logging is audio output.
  */
 export class SoundEffect extends AnimationEffect<ISoundEffect> {
-  protected recent: string[] = []
-
   tick() {
     const timestampEntry = super.consumeCurrentEffects()
     if (timestampEntry.length > 0) {
@@ -19,16 +17,11 @@ export class SoundEffect extends AnimationEffect<ISoundEffect> {
         const name = (entry as ISoundEffect).effect
         return typeof name === 'string' && name ? [name] : []
       })
-      // Several effect timestamps can be crossed between host polls. Keep all
-      // events until the host explicitly consumes them.
-      this.recent.push(...names)
-      for (const name of names) this.animation.getAnimator().emitSound?.(name, this.animation)
+      const animator = this.animation.getAnimator()
+      for (const name of names) {
+        animator.onEvent?.('sounds', name)
+        animator.emitSound?.(name, this.animation)
+      }
     }
-  }
-
-  consumeRecent(): string[] {
-    const out = this.recent
-    this.recent = []
-    return out
   }
 }

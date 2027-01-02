@@ -1,5 +1,5 @@
 import { createSignal } from '@solidjs/signals'
-import type { ActionKeybind, IdeAction, KeybindStroke } from './actions'
+import type { ActionKeybind, AppAction, KeybindStroke } from './actions'
 import { CHORD_SEPARATOR, keyboardCombo, keyboardKey } from '@salplabs/ui'
 import { isMacPlatform, normalizeKeyboardShortcut } from './keyboard'
 import { browserStorage, readStored, removeStored, writeStored } from '~/shared/persistentStorage'
@@ -9,7 +9,7 @@ const KEYBIND_STORAGE_PREFIX = 'salp-ide-keybind:'
 
 const keybindStorageKey = (actionId: string) => KEYBIND_STORAGE_PREFIX + actionId
 
-type KeybindOwner = Pick<IdeAction, 'id' | 'keybindId' | 'defaultKeybind'>
+type KeybindOwner = Pick<AppAction, 'id' | 'keybindId' | 'defaultKeybind'>
 
 /** The user's shortcuts by storage id. Each key press asks for many, so they stay out of storage. */
 const keybindOverrides = new Map<string, ActionKeybind[] | undefined>()

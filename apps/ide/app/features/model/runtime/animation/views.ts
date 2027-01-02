@@ -304,7 +304,7 @@ export function playbackView({
   return {
     /** The clips the timeline plays, paused ones included. */
     get playingAnimationIds() {
-      return clock.playingAnimationIds()
+      return transport.playingIds()
     },
     get animatePlaying() {
       return transport.animatePlaying()

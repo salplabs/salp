@@ -248,7 +248,16 @@ export function createVoxelAtlas(
     heldEntries.length = 0
   }
 
+  function heldBytes() {
+    // Both backends allocate every mip level for the full array, including unused layers.
+    let bytes =
+      pixels.byteLength + state.byteLength + 2 * (tableData.byteLength + colorData.byteLength)
+    for (let size = TILE_SIZE; size >= 1; size /= 2) bytes += size * size * 4 * capacity
+    return bytes
+  }
+
   return {
+    heldBytes,
     data,
     fog,
     tints,

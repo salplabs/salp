@@ -44,7 +44,7 @@ export function problemElement(
 ): HTMLElement {
   const { message, severity = 1, source, code, codeDescription, relatedInformation } = diagnostic
   const element = document.createElement('div')
-  element.className = 'salp-popup-problem'
+  element.className = 'pegea-popup-problem'
   const add = (tag: string, text: string, className = '') => {
     const part = document.createElement(tag)
     part.textContent = text
@@ -63,7 +63,7 @@ export function problemElement(
     typeof message === 'string' ? message : (message as { value: string }).value
   )
   const { help } = (diagnostic.data ?? {}) as { help?: unknown }
-  if (typeof help === 'string' && help.trim()) addWithCode(add('p', '', 'salp-popup-help'), help)
+  if (typeof help === 'string' && help.trim()) addWithCode(add('p', '', 'pegea-popup-help'), help)
   for (const { location, message: text } of relatedInformation ?? []) {
     const { uri, range } = location
     const name = decodeURIComponent(uri.slice(uri.lastIndexOf('/') + 1))
@@ -73,7 +73,7 @@ export function problemElement(
     button.onclick = () => host.openLocations?.([location])
     line.append(button, ` ${text}`)
   }
-  const footer = add('div', '', 'salp-popup-footer')
+  const footer = add('div', '', 'pegea-popup-footer')
   const addButton = ({ label, run }: ProblemAction) => {
     const button = document.createElement('button')
     button.textContent = label
@@ -89,7 +89,7 @@ export function problemElement(
   const origin = isRule ? code : [source, code].filter(part => part !== undefined).join(' ')
   if (origin) {
     const name = document.createElement('span')
-    name.className = 'salp-popup-source'
+    name.className = 'pegea-popup-source'
     name.textContent = origin
     footer.append(name)
   }

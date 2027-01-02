@@ -1,3 +1,4 @@
+import { sameBytes } from '~/shared/sameBytes'
 import { createSignal, getOwner, runWithOwner } from '@solidjs/signals'
 import { heldWhileHidden } from '@salplabs/ui/view-shown'
 import type { Changes, EditorDocument } from '@salplabs/pegea/document'
@@ -5,6 +6,7 @@ import {
   hasUnsavedResourceChangesNow,
   resourceHistory,
   ResourceTransactions,
+  separateStep,
   type HistoryDirection,
   type ResourceTransaction,
   type TransactionResource
@@ -62,7 +64,7 @@ export type CreatedFile = {
 
 function sameContent(left: CreatedContent, right: CreatedContent): boolean {
   if (typeof left === 'string' || typeof right === 'string') return left === right
-  return left.length === right.length && left.every((byte, index) => byte === right[index])
+  return sameBytes(left, right)
 }
 
 type LinkedTextEdit =
@@ -132,7 +134,7 @@ export function acquireLinkedFiles(
           if (typeof content !== 'string') return services.saveBytes({ path }, content)
           const file = {
             path,
-            isExpected: (disk: string | null) => disk === null,
+            authorizeWrite: (disk: string | null) => disk === null,
             snapshot: () => ({ source: content })
           }
           const result = await services.saveText(file, content).published
@@ -194,6 +196,7 @@ export function acquireLinkedFiles(
       transaction: ResourceTransaction
     ): Creation {
       const file = createdFile(path, content)
+      let step: ResourceTransaction | null = transaction
       let exists = true
       const setExists = (next: boolean) => {
         exists = next
@@ -202,9 +205,17 @@ export function acquireLinkedFiles(
       const resource: Creation = {
         path: file.path,
         exists: () => exists,
-        transactionEntries: direction => (exists === (direction === 'undo') ? [transaction] : []),
+        transactionEntries: direction => (step && exists === (direction === 'undo') ? [step] : []),
         canStageTransaction: (_, direction) => exists === (direction === 'undo'),
         stageTransaction: (_, direction) => setExists(direction === 'redo'),
+        separateTransaction(transaction) {
+          step = separateStep(transaction, resource)
+          creationsChanged()
+        },
+        dropTransaction() {
+          step = null
+          creationsChanged()
+        },
         async check(direction) {
           if (await file.changed(direction, createdIo(typeof content === 'string')))
             throw new Error(

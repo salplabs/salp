@@ -275,7 +275,7 @@ async function smoke(archive) {
     rmSync(root, { recursive: true, force: true })
   }
 }
-main(import.meta.url, () => {
+await main(import.meta.main, () => {
   const { values } = parseArgs({
     options: { archive: { type: 'string' }, help: { type: 'boolean' } }
   })

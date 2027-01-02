@@ -1,16 +1,20 @@
-import { createEffect, createMemo, createSignal, untrack, type StoreSetter } from '@solidjs/signals'
+import { createEffect, createMemo, createSignal, untrack } from '@solidjs/signals'
 import type { ParticleEditorActionState } from '../particleActions'
-import { copyParticlePreviewSettings, type ParticlePreviewSettings } from '../types'
 import type { createParticlePreviewPanel } from './createParticlePreviewPanel'
 import type { ParticleTraces } from './particleTraces'
 
 type ParticlePreviewHandle = ReturnType<typeof createParticlePreviewPanel>['exposed']
 type PlaybackState = ReturnType<ParticlePreviewHandle['getParticlePlaybackState']>
 
+type Playback = Pick<ParticleEditorActionState, 'playing' | 'time'>
+
+export function savedParticlePlayback(session: Partial<Playback> | null): Playback | null {
+  if (!session || !('playing' in session || 'time' in session)) return null
+  return { playing: session.playing === true, time: Number(session.time ?? 0) }
+}
+
 type Options = {
-  previewSettings: ParticlePreviewSettings
-  setPreviewSettings: StoreSetter<ParticlePreviewSettings>
-  initial: { playing: boolean; time: number }
+  initial: Playback
   /** One particle's life, which the second clock runs over. */
   life: ParticleTraces['life']
   /** Whether that life belongs to a particle picked on the stage. */
@@ -18,8 +22,7 @@ type Options = {
   /** The linked effect being looked at: its own clock starts when it does. */
   part(): { start: number; length: number } | null
   /** Publish transport state to the action bar. */
-  emitState(patch?: Partial<ParticleEditorActionState>): void
-  saveSession(): void
+  emitState(): void
 }
 
 /** One simulated frame: scrubbing finer than this shows the same picture. */
@@ -28,7 +31,7 @@ const FRAME = 1 / 60
 /**
  * Playback and its two clocks: effect time, and the age of one particle. The
  * preview panel owns the runtime; this follows its state for the transport,
- * timeline and action bar, and keeps preview-only settings out of the file.
+ * timeline and action bar.
  */
 export function createParticleTransport(options: Options) {
   const [preview, setPreview] = createSignal<ParticlePreviewHandle | null>(null)
@@ -38,8 +41,12 @@ export function createParticleTransport(options: Options) {
    * Follows a value of the preview once it is ready, and keeps the last one without it. Restoring
    * a session writes it before there is a preview, and a seek before the preview gets there.
    */
-  const follow = <T>(initial: T, read: (state: PlaybackState) => T | undefined | null) =>
-    createSignal<T>((last = initial) => (ready() ? (read(state()!) ?? last) : last))
+  const follow = <T>(initial: T, read: (state: PlaybackState) => T | undefined | null) => {
+    const [value, write] = createSignal<T>((last = initial) =>
+      ready() ? (read(state()!) ?? last) : last
+    )
+    return [value, write] as const
+  }
   const [playing, writePlaying] = follow(options.initial.playing, state => state.playing)
   const [time, writeTime] = follow(options.initial.time, state => state.time)
   /** Seconds since the effect started, which keeps counting across loops. */
@@ -59,20 +66,32 @@ export function createParticleTransport(options: Options) {
   let scrubWasPlaying = false
 
   createEffect(
-    () => copyParticlePreviewSettings(options.previewSettings),
-    previewSettings =>
-      untrack(() => {
-        options.saveSession()
-        options.emitState({ previewSettings })
-      }),
-    { defer: true }
-  )
-
-  createEffect(
     () => [ready(), playing()],
     () => untrack(() => options.emitState()),
     { defer: true }
   )
+
+  // The controls appear before the preview. Apply the same snapshot to the
+  // preview once it mounts, leaving a restored camera in place.
+  function prepareRestore(
+    saved: Playback | null,
+    view: ParticleEditorActionState['cameraView'],
+    projection?: PlaybackState['projection']
+  ) {
+    if (saved) {
+      writePlaying(saved.playing)
+      writeTime(saved.time)
+    }
+    writeCameraView(view)
+    return (hasCamera: boolean) => {
+      const handle = preview()
+      if (!hasCamera) {
+        handle?.setCameraView?.(view)
+        if (projection) handle?.setProjection?.(projection)
+      }
+      if (saved) return handle?.restoreParticlePlayback?.(saved.time, saved.playing)
+    }
+  }
 
   /** For actions that move the clock: the effect above only hears of playing and pausing. */
   async function run(action: (handle: ParticlePreviewHandle) => unknown) {
@@ -154,29 +173,18 @@ export function createParticleTransport(options: Options) {
     scrubWasPlaying = false
   }
 
-  function updateSetting<K extends keyof ParticlePreviewSettings>(
-    key: K,
-    value: ParticlePreviewSettings[K]
-  ) {
-    options.setPreviewSettings(draft => {
-      draft[key] = value
-    })
-  }
-
   return {
     preview,
     setPreview,
     ready,
     playing,
-    writePlaying,
+    prepareRestore,
     time,
-    writeTime,
     clock,
     age,
     duration,
     projection,
     cameraView,
-    writeCameraView,
     diagnostics,
     texturePath,
     setTexturePath: setIndexedTexture,
@@ -187,8 +195,7 @@ export function createParticleTransport(options: Options) {
     seek,
     seekAge,
     startScrub,
-    finishScrub,
-    updateSetting
+    finishScrub
   }
 }
 

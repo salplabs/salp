@@ -2767,3 +2767,34 @@ fn vanilla_properties_recover_after_installing_data() {
     let index = BedrockProjectIndex::build(Default::default(), vec![]);
     assert_eq!(index.declares_entity_property(name), Lookup::Found);
 }
+
+#[test]
+fn bone_parent_resolves_only_in_its_own_geometry() {
+    let path = "RP/models/entity/pair.geo.json";
+    let instance = json!({"format_version":"1.21.0","minecraft:geometry":[
+        {"description":{"identifier":"geometry.one"},"bones":[{"name":"root"}]},
+        {"description":{"identifier":"geometry.two"},"bones":[{"name":"root"},{"name":"child","parent":"root"}]}
+    ]});
+    let index = BedrockProjectIndex::build(
+        BedrockProjectSettings::default(),
+        vec![BedrockProjectFile {
+            path: path.into(),
+            source: instance.to_string().into(),
+        }],
+    );
+    let targets = definition_targets(
+        &index,
+        &instance,
+        path,
+        "/minecraft:geometry/1/bones/1/parent",
+    );
+    assert_eq!(
+        targets,
+        vec![DefinitionTargetPath {
+            path: path.into(),
+            direct: false,
+            pointer: Some("/minecraft:geometry/1/bones/0/name".into()),
+            span: None,
+        }]
+    );
+}

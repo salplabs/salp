@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { TabHost } from '~/workbench/editor/tabHost'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
-import { useIdeWorkspace } from '../../../test/workspace'
+import { useWorkspace } from '../../../test/workspace'
 import type { PreviewResource } from '~/workbench/resources/editorResources'
 import { createModelEditTab, createModelPreviewTab } from './modelContracts'
 
@@ -30,7 +30,7 @@ describe('renamed Model preview ownership', () => {
           })
         )
       })
-      const workspace = useIdeWorkspace([], { tabHost: host })
+      const workspace = useWorkspace([], { tabHost: host })
       const oldPath = 'RP/models/original.geo.json'
       const movedPath = 'RP/models/renamed.geo.json'
       const tab = workspace.openEditorTab(createTab({ path: oldPath, preview: false })).tab

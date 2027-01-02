@@ -19,6 +19,7 @@ import {
   type BuildStateSnapshot
 } from './buildState'
 import { Cell } from '~/shared/cell'
+import type { BuildSelection } from './useBuildSource'
 import type { ProjectSelection } from '~/project/projectOperation'
 
 export type BuildState = BuildStateSnapshot & {
@@ -60,7 +61,7 @@ export function useBuildSession(options: {
   /** Wait until editor commits and their host overlays have settled. */
   beforeBuild?: () => Promise<void>
   /** The session that builds, when not the project's own: that of a draft being tested. */
-  source?: (opened: OpenedProject) => Promise<ProjectSession>
+  source?: (opened: OpenedProject) => Promise<BuildSelection>
 }) {
   const build = new Cell(idleBuild('manual'))
   const watch = new Cell(false)
@@ -156,8 +157,13 @@ export function useBuildSession(options: {
         if (!isSessionCurrent()) return
       }
       revision = sourceRevision
-      const session = (await options.source?.(opened)) ?? opened.session
-      if (!isSessionCurrent()) return
+      const selection = await options.source?.(opened)
+      if (!isCurrent()) return
+      if (selection && !selection.isCurrent()) {
+        build.set(idleBuild(trigger))
+        return
+      }
+      const session = selection?.session ?? opened.session
       if (cancelled !== cancelledBefore)
         throw new HostFailure({
           code: 'cancelled',

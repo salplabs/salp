@@ -31,7 +31,7 @@ Implement the tool in `apps/ide/app/workbench/agent/tools/tools.ts`, or in `agen
 
 In `packages/agent-host/src`, `runners.ts` selects the program for warm starts and turns. `claude.ts` and `codex.ts` own their processes. Each emits `AgentEvent` values. A provider can return a function that reads a suggestion after the host emits `done`.
 
-In `apps/ide/app/workbench/agent`, `transcript.ts` applies events to the stored row format. `outcomes.ts` groups those rows into replies and folds repeated work. The Solid projection keeps finished replies stable while the last rows grow.
+In `apps/ide/app/workbench/agent/threads`, `transcript.ts` applies events to the stored row format. `outcomes.ts` groups those rows into replies and folds repeated work. The Solid projection keeps finished replies stable while the last rows grow.
 
 ## Development
 

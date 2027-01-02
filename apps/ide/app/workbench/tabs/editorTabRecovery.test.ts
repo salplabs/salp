@@ -2,16 +2,17 @@ import { editorCatalog } from '../../../test/editors'
 import { describe, expect, it } from 'vitest'
 import { installEditor } from '../../../test/editors'
 import { isRecoveryPath, needsFile } from './editorTabRecovery'
-import { createDiffTab, createFileTab, createMediaTab, type IdeTabBase } from './ideTabs'
+import { createDiffTab, createFileTab, createMediaTab, type EditorTabBase } from './editorTabs'
 
-interface RecoveryProbeTab extends IdeTabBase {
+interface RecoveryProbeTab extends EditorTabBase {
   kind: 'recovery-probe'
   path: string
+  extra?: number
   metadataPath: string
   mode: string
 }
 
-declare module './ideTabs' {
+declare module './editorTabs' {
   interface ContributedEditorTabs {
     'recovery-probe'?: RecoveryProbeTab
   }

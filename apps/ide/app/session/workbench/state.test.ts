@@ -44,9 +44,17 @@ function fixture(
     const catalog = vi.fn(() => [{ id: 'other', name: 'Other', lastOpenedAt: 1 }])
     const editorSnapshot = vi.fn(options.editor ?? (() => null))
     const session = {
-      layout: { windowChromeStyle: () => ({}), mobileViewport: () => false },
+      layout: {
+        sidebarLayout: {
+          desktopSidebarPaneId: () => null,
+          desktopSecondaryPaneId: () => null,
+          mobileSidebarPaneId: () => null
+        },
+        windowChromeStyle: () => ({}),
+        mobileViewport: () => false
+      },
       agent: () => null,
-      shortcuts: { pending: () => null },
+      pendingChord: () => null,
       shell: {
         panels: {
           primarySide: () => 'left',
@@ -54,7 +62,7 @@ function fixture(
           regionPanes: () => options.panes ?? { left: null, right: null }
         },
         actionContext: () => ({ hasProject: true, dirtyCount: dirty() }),
-        ideActions: {
+        appActions: {
           registry: { menuLabels: () => ['File'], menuEntries: menus, get: () => null },
           run: vi.fn()
         },
@@ -83,11 +91,6 @@ function fixture(
         sidebarFooterItems: () => [],
         mobileTabItems: () => []
       },
-      sidebarLayout: {
-        desktopSidebarPaneId: () => null,
-        desktopSecondaryPaneId: () => null,
-        mobileSidebarPaneId: () => null
-      },
       editor: {
         colorMode: 'dark',
         language: {
@@ -103,13 +106,13 @@ function fixture(
         tabs: () => [],
         maximized: () => false,
         build: {
-          state: createSignal({
+          state: () => ({
             phase: 'building',
             startedAt: 1000,
             finishedAt: null,
             progress: null,
             error: null
-          })[0],
+          }),
           elapsedMs: () => tick() - 1000,
           watchEnabled: () => true,
           exports: () => false,
@@ -126,8 +129,8 @@ function fixture(
         },
         hints: () => []
       },
-      git: { gitStatus: () => null },
-      projectDiagnostics: { counts: () => ({ errors: 0, warnings: 0, infos: 0 }) }
+      gitStatus: () => null,
+      problemCounts: () => ({ errors: 0, warnings: 0, infos: 0 })
     }
     const context = {
       session,

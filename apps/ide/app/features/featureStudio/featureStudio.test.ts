@@ -35,7 +35,6 @@ it('classifies vanilla resources as the project files they map to', async () => 
       creating: false,
       openFile: vi.fn(),
       studio: { kinds: () => [], namespace: () => 'demo', thumbnailRevision: () => 0 },
-      created: vi.fn(),
       indexRevision: () => 0,
       listFiles: async () => [],
       fileType,

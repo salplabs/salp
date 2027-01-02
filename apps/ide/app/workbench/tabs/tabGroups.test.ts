@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { useIdeWorkspace } from '../../../test/workspace'
-import { createFileTab, createMediaTab } from './ideTabs'
+import { useWorkspace } from '../../../test/workspace'
+import { createFileTab, createMediaTab } from './editorTabs'
 
-const workspaces: ReturnType<typeof useIdeWorkspace>[] = []
+const workspaces: ReturnType<typeof useWorkspace>[] = []
 afterEach(async () => {
   for (const workspace of workspaces.splice(0)) await workspace.disposeActivation()
 })
 function setup() {
-  const workspace = useIdeWorkspace()
+  const workspace = useWorkspace()
   workspaces.push(workspace)
   const open = (path: string) => workspace.open({ path, content: '{}', preview: false }).tab
   return { workspace, open, groups: workspace.tabGroups }

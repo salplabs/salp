@@ -1,3 +1,4 @@
+import { collectEvents } from '../../test/collectEvents'
 import { describe, expect, it, vi } from 'vite-plus/test'
 
 import { Animation } from './animation'
@@ -120,10 +121,11 @@ describe('Animation playback', () => {
       anim_time_update: 'q.anim_time + q.delta_time * 2',
       timeline: { '0.1': 'end' }
     })
+    const events = collectEvents(clip.getAnimator())
     clip.play()
     for (let frame = 0; frame < 10; frame++) {
       clip.tick({ deltaSeconds: 0.1 })
-      expect(clip.consumeRecentTimeline()).toEqual(['end'])
+      expect(events.timeline.splice(0)).toEqual(['end'])
     }
   })
 
@@ -265,15 +267,16 @@ describe('Animation playback', () => {
       bones: { body: { position: [0, 'q.anim_time', 0] } },
       sound_effects: { '0.05': { effect: 'start' }, '1': { effect: 'end' } }
     })
+    const events = collectEvents(clip.getAnimator())
     clip.seek(0.9)
     clip.play()
     clip.tick({ deltaSeconds: 0.2 })
     expect(clip.currentTime).toBeCloseTo(0.1)
     expect(animator._bones.get('body')!._position[1]).toBeCloseTo(0.1)
-    expect(clip.consumeRecentSounds()).toEqual(['end', 'start'])
+    expect(events.sounds.splice(0)).toEqual(['end', 'start'])
     clip.tick({ deltaSeconds: 2.2 })
     expect(clip.currentTime).toBeCloseTo(0.3)
-    expect(clip.consumeRecentSounds()).toEqual(['end', 'start', 'end', 'start'])
+    expect(events.sounds.splice(0)).toEqual(['end', 'start', 'end', 'start'])
   })
 
   it('does not repeat an absolute endpoint just short of an exact second', () => {
@@ -283,10 +286,11 @@ describe('Animation playback', () => {
       anim_time_update: '0.9999999999999999',
       timeline: { '1': 'end' }
     })
+    const events = collectEvents(clip.getAnimator())
     clip.play()
     clip.tick({ deltaSeconds: 0.1 })
     clip.tick({ deltaSeconds: 0.1 })
-    expect(clip.consumeRecentTimeline()).toEqual(['end'])
+    expect(events.timeline).toEqual(['end'])
   })
 
   it('fires events at an exact decimal remainder', () => {
@@ -296,10 +300,11 @@ describe('Animation playback', () => {
       timeline: { '0.1': 'mark' },
       particle_effects: { '0.1': { effect: 'dust' } }
     })
+    const events = collectEvents(clip.getAnimator())
     clip.play()
     clip.tick({ deltaSeconds: 0.3 })
-    expect(clip.consumeRecentTimeline()).toEqual(['mark', 'mark'])
-    expect(clip.consumeRecentParticles()).toEqual(['dust', 'dust'])
+    expect(events.timeline).toEqual(['mark', 'mark'])
+    expect(events.particles).toEqual(['dust', 'dust'])
   })
 
   it('reaches the endpoint after ten decimal steps', () => {
@@ -308,9 +313,10 @@ describe('Animation playback', () => {
       animation_length: 1,
       timeline: { '1': 'end' }
     })
+    const events = collectEvents(clip.getAnimator())
     clip.play()
     for (let frame = 0; frame < 10; frame++) clip.tick({ deltaSeconds: 0.1 })
-    expect(clip.consumeRecentTimeline()).toEqual(['end'])
+    expect(events.timeline.splice(0)).toEqual(['end'])
     expect(clip.currentTime).toBe(0)
   })
 
@@ -320,10 +326,11 @@ describe('Animation playback', () => {
       animation_length: 0.1,
       timeline: { '0.05': 'mid', '0.1': 'end' }
     })
+    const events = collectEvents(clip.getAnimator())
     clip.play()
     clip.tick({ deltaSeconds: 0.5 })
     clip.tick({ deltaSeconds: 0.01 })
-    expect(clip.consumeRecentTimeline()).toEqual(Array(5).fill(['mid', 'end']).flat())
+    expect(events.timeline).toEqual(Array(5).fill(['mid', 'end']).flat())
     expect(clip.currentTime).toBeCloseTo(0.01)
   })
 
@@ -345,11 +352,12 @@ describe('Animation playback', () => {
       animation_length: 1,
       timeline: { '0.5': 'mid', '1': 'end' }
     })
+    const events = collectEvents(clip.getAnimator())
     clip.seek(0.75)
     clip.play()
     clip.tick({ deltaSeconds: 100.5 })
     expect(clip.currentTime).toBeCloseTo(0.25)
-    expect(clip.consumeRecentTimeline()).toEqual(Array(64).fill(['mid', 'end']).flat())
+    expect(events.timeline).toEqual(Array(64).fill(['mid', 'end']).flat())
   })
 
   it.each([false, true])('emits exact off-grid endpoint events once (loop %s)', loop => {
@@ -360,13 +368,14 @@ describe('Animation playback', () => {
       particle_effects: { '0.12': { effect: 'dust' } },
       timeline: { '0.12': 'mark' }
     })
+    const events = collectEvents(clip.getAnimator())
     clip.play()
     clip.tick({ deltaSeconds: 0.12 })
-    expect(clip.consumeRecentSounds()).toEqual(['end'])
-    expect(clip.consumeRecentParticles()).toEqual(['dust'])
-    expect(clip.consumeRecentTimeline()).toEqual(['mark'])
+    expect(events.sounds.splice(0)).toEqual(['end'])
+    expect(events.particles).toEqual(['dust'])
+    expect(events.timeline).toEqual(['mark'])
     clip.tick({ deltaSeconds: 0 })
-    expect(clip.consumeRecentSounds()).toEqual([])
+    expect(events.sounds.splice(0)).toEqual([])
   })
 
   it('wraps currentTime for looping clips so the timeline can reset', () => {
@@ -421,12 +430,13 @@ describe('Animation playback', () => {
       particle_effects: { '0': { effect: 'smoke' } },
       timeline: { '0': ['marker.start', 'marker.visible'] }
     })
+    const events = collectEvents(animation.getAnimator())
 
     animation.sampleAt(0, { effects: true })
 
-    expect(animation.consumeRecentSounds()).toEqual(['step'])
-    expect(animation.consumeRecentParticles()).toEqual(['smoke'])
-    expect(animation.consumeRecentTimeline()).toEqual(['marker.start', 'marker.visible'])
+    expect(events.sounds).toEqual(['step'])
+    expect(events.particles).toEqual(['smoke'])
+    expect(events.timeline).toEqual(['marker.start', 'marker.visible'])
   })
 
   it('skips malformed effect entries without crashing the preview', () => {
@@ -437,11 +447,12 @@ describe('Animation playback', () => {
       particle_effects: { '0': [null as never, { effect: 'smoke' }] },
       timeline: { '0': ['marker', { unsupported: true } as never] }
     })
+    const events = collectEvents(animation.getAnimator())
 
     expect(() => animation.sampleAt(0, { effects: true })).not.toThrow()
-    expect(animation.consumeRecentSounds()).toEqual(['step'])
-    expect(animation.consumeRecentParticles()).toEqual(['smoke'])
-    expect(animation.consumeRecentTimeline()).toEqual(['marker', { unsupported: true }])
+    expect(events.sounds).toEqual(['step'])
+    expect(events.particles).toEqual(['smoke'])
+    expect(events.timeline).toEqual(['marker', { unsupported: true }])
   })
 
   it('emits every event crossed by a large playback step', () => {
@@ -450,8 +461,9 @@ describe('Animation playback', () => {
       bones: {},
       sound_effects: { '0.25': { effect: 'step' }, '0.5': { effect: 'land' } }
     })
+    const events = collectEvents(animation.getAnimator())
     animation.sampleAt(1, { effects: true })
-    expect(animation.consumeRecentSounds()).toEqual(['step', 'land'])
+    expect(events.sounds).toEqual(['step', 'land'])
   })
 
   it('does not skip events authored at the looping endpoint', () => {
@@ -461,10 +473,11 @@ describe('Animation playback', () => {
       bones: {},
       sound_effects: { '1': { effect: 'step' } }
     })
+    const events = collectEvents(animation.getAnimator())
     animation.play()
     animation.tick({ deltaSeconds: 1.1 })
 
-    expect(animation.consumeRecentSounds()).toEqual(['step'])
+    expect(events.sounds).toEqual(['step'])
   })
 
   it('rewinds event cursors when a clip is scrubbed back to its start', () => {
@@ -473,14 +486,15 @@ describe('Animation playback', () => {
       bones: {},
       sound_effects: { '0': { effect: 'step' } }
     })
+    const events = collectEvents(animation.getAnimator())
     animation.seek(0)
     animation.sampleAt(0, { effects: true })
-    expect(animation.consumeRecentSounds()).toEqual(['step'])
+    expect(events.sounds.splice(0)).toEqual(['step'])
 
     animation.seek(0)
     animation.play()
     animation.tick({ deltaSeconds: 0.1 })
-    expect(animation.consumeRecentSounds()).toEqual(['step'])
+    expect(events.sounds.splice(0)).toEqual(['step'])
   })
 
   it('honors start_delay before advancing a clip clock', () => {

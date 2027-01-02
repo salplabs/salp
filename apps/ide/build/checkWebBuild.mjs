@@ -3,7 +3,6 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { htmlModuleFiles } from './inlineStartupAssets.mjs'
 import { checkNoVanillaAssets } from './vanillaAssets.mjs'
 
@@ -160,7 +159,7 @@ function checkWebBuild(ide, site) {
   return studios.length
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   const count = checkWebBuild(
     resolve(process.argv[2] ?? 'apps/ide/dist'),
     resolve(process.argv[3] ?? 'apps/site/dist')

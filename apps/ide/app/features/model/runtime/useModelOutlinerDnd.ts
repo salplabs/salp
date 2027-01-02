@@ -1,8 +1,9 @@
 import type { Accessor } from '@solidjs/signals'
 import { createSignal } from '@solidjs/signals'
 import {
-  promoteBoneField,
-  promoteGeometryBones,
+  editBones,
+  editCubes,
+  setGeometryField,
   wouldCreateHierarchyCycle,
   type EditableBone,
   type EditableGeometry,
@@ -209,13 +210,11 @@ export function useModelOutlinerDnd(options: UseModelOutlinerDndOptions) {
     if (wouldCreateHierarchyCycle(fromName, siblingParent, parents)) return
     options.mutate(
       () => {
-        promoteGeometryBones(geometry)
-        const [bone] = geometry.bones.splice(from, 1)
+        const bones = editBones(geometry)
+        const [bone] = bones.splice(from, 1)
         if (!bone) return
-        geometry.bones.splice(Math.max(0, Math.min(insert, geometry.bones.length)), 0, bone)
-        if (!parentUnchanged) promoteBoneField(bone, 'parent')
-        if (siblingParent) bone.parent = siblingParent
-        else delete bone.parent
+        bones.splice(Math.max(0, Math.min(insert, bones.length)), 0, bone)
+        if (!parentUnchanged) setGeometryField(bone, 'parent', siblingParent || undefined)
         options.applyOutlinerSelection({ kind: 'bone', bone: bone.name })
       },
       parentUnchanged ? 'Reorder bone' : 'Reparent bone',
@@ -235,12 +234,10 @@ export function useModelOutlinerDnd(options: UseModelOutlinerDndOptions) {
     if (fromBone === toBone && insert === fromIndex) return
     options.mutate(
       () => {
-        promoteBoneField(source, 'cubes')
-        if (target !== source) promoteBoneField(target, 'cubes')
-        const [cube] = source.cubes.splice(fromIndex, 1)
+        const [cube] = editCubes(source).splice(fromIndex, 1)
         if (!cube) return
         const index = Math.max(0, Math.min(insert, target.cubes.length))
-        target.cubes.splice(index, 0, cube)
+        editCubes(target).splice(index, 0, cube)
         options.applyOutlinerSelection({ kind: 'cube', bone: toBone, index })
         options.setBoneExpanded(toBone, true)
       },
@@ -265,18 +262,19 @@ export function useModelOutlinerDnd(options: UseModelOutlinerDndOptions) {
     if (fromBone === toBone && insert === fromIndex) return
     options.mutate(
       () => {
-        promoteBoneField(source, 'locators')
-        if (target !== source) promoteBoneField(target, 'locators')
         const remaining = locatorEntries(source)
         const [moved] = remaining.splice(fromIndex, 1)
         if (!moved) return
         const destination = source === target ? remaining : locatorEntries(target)
         destination.splice(Math.max(0, insert), 0, moved)
         if (source !== target) {
-          if (remaining.length) source.locators = Object.fromEntries(remaining)
-          else delete source.locators
+          setGeometryField(
+            source,
+            'locators',
+            remaining.length ? Object.fromEntries(remaining) : undefined
+          )
         }
-        target.locators = Object.fromEntries(destination)
+        setGeometryField(target, 'locators', Object.fromEntries(destination))
         options.applyOutlinerSelection({ kind: 'locator', bone: toBone, name })
         options.setBoneExpanded(toBone, true)
       },

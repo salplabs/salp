@@ -7,7 +7,7 @@ import { validateEditorPanels } from '~/workbench/editorPanels/editorPanels'
 import { defineEditor, editorParts, type EditorParts } from './defineEditor'
 import { EditorCatalog } from './editorCatalog'
 import { fileSessionDefinition } from './builtinSessionDefinitions'
-import type { IdeFileTab } from '~/workbench/tabs/ideTabs'
+import type { FileTab } from '~/workbench/tabs/editorTabs'
 
 const host = {} as FileOpenerHost
 const partsOf = (kind: string) => ({ session: { kind } }) as EditorParts
@@ -174,6 +174,38 @@ describe('the editors of the app', () => {
 // Checked by the compiler. Each of these definitions has to be an error.
 export const wrongEditors = () => [
   defineEditor({
+    kind: 'model-edit',
+    paneLifetime: 'keep',
+    tab: {
+      icon: 'test',
+      // @ts-expect-error Only paths can move with the file.
+      paths: ['animateLaunchId'],
+      // @ts-expect-error Only fields of a model tab can be restored.
+      restore: (_input, { textureSetPath }) => textureSetPath
+    },
+    load: async () => {
+      throw new Error()
+    }
+  }),
+  editorParts({
+    session: {
+      ...fileSessionDefinition,
+      createSession: () => ({ resources: [], context: { size: 12 } })
+    },
+    createPane(pane) {
+      // @ts-expect-error The factory only supplies a size.
+      void pane.session.context.path
+      pane.updateViewState(view => {
+        // @ts-expect-error Cursor columns are numbers.
+        view.cursor.column = 'one'
+      })
+      // @ts-expect-error The text editor accepts no action state.
+      pane.emit({ type: 'state-change', state: 42 })
+      return { open: () => ({ size: pane.context().session.context.size }) }
+    },
+    component: (_props: { model: { size: number } }) => null
+  }),
+  defineEditor({
     // @ts-expect-error No tab has this kind.
     kind: 'missing',
     paneLifetime: 'shared',
@@ -187,7 +219,7 @@ export const wrongEditors = () => [
     paneLifetime: 'shared',
     tab,
     // @ts-expect-error These are the parts of another editor.
-    load: async () => ({}) as EditorParts<IdeFileTab>
+    load: async () => ({}) as EditorParts<FileTab>
   }),
   editorParts({
     session: fileSessionDefinition,

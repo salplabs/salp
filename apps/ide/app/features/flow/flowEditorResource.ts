@@ -1,5 +1,4 @@
 import type { ReadonlyPort } from '~/workbench/resources/ports'
-import type { EditorSession } from '~/workbench/editor/editorDefinitions'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import { createResourceCollection } from '~/workbench/resources/resourceCollection'
 import type {
@@ -39,10 +38,4 @@ export function acquireFlowResource(
       source.release()
     }
   }
-}
-
-/** The entity of a session, and where its cards are. */
-export function flowDocumentsOf({ resources }: EditorSession) {
-  const flow = resources.find(({ identity }) => identity.startsWith('flow:')) as FlowResource
-  return flow.sourceDocuments.value
 }

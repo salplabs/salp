@@ -2,7 +2,7 @@ import { createMemo } from '@solidjs/signals'
 import { isReadonlyTab } from '~/workbench/resources/resourceAccess'
 import { sectionsOf, type TabGroupSection } from './tabGroups'
 import { keepUnchanged } from '~/shared/publication'
-import type { IdeTab } from './ideTabs'
+import type { EditorTab } from './editorTabs'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 import { useFeatureTabNavigation } from './useFeatureTabNavigation'
 import type { EditorGroupInput } from '~/workbench/editor/groupInput'
@@ -28,7 +28,7 @@ export function createTabLabels(props: EditorGroupInput) {
     )
   })
   const groupTabs = createMemo(() => tabSections().flatMap(section => section.tabs))
-  const tabGroup = (tab: IdeTab) => groupsByTab().get(tab.id) ?? null
+  const tabGroup = (tab: EditorTab) => groupsByTab().get(tab.id) ?? null
 
   function tabGroupDirty(ids: readonly string[]): boolean {
     return ids.some(id => props.tabHost.isDirty(id))
@@ -45,7 +45,7 @@ export function createTabLabels(props: EditorGroupInput) {
   }
 
   /** The icon of a tab, from its file type or editor kind. */
-  function tabIcon(tab: IdeTab): { name: string; color?: string } {
+  function tabIcon(tab: EditorTab): { name: string; color?: string } {
     if (isReadonlyTab(tab)) return { name: 'i-lucide-lock-keyhole' }
     if (featureNavigation.available(tab)) {
       const { icon, color } =
@@ -55,7 +55,7 @@ export function createTabLabels(props: EditorGroupInput) {
     return { name: props.tabHost.editors.tabs.tabIcon(tab) }
   }
 
-  function tabLabel(tab: IdeTab) {
+  function tabLabel(tab: EditorTab) {
     const group = tabGroup(tab)
     if (group && !group.expanded) return group.label
     // The kind is shown as a separate label (see `tabKind`).
@@ -63,7 +63,7 @@ export function createTabLabels(props: EditorGroupInput) {
     return prefix ? tab.title.slice(prefix.length + 3) : tab.title
   }
 
-  function tabKind(tab: IdeTab): string | undefined {
+  function tabKind(tab: EditorTab): string | undefined {
     const group = tabGroup(tab)
     const prefix = props.tabHost.editors.tabs.tabTitlePrefix(tab)
     return (!group || group.expanded) && prefix && tab.title.startsWith(`${prefix} · `)
@@ -71,7 +71,7 @@ export function createTabLabels(props: EditorGroupInput) {
       : undefined
   }
 
-  function tabBackIcon(tab: IdeTab) {
+  function tabBackIcon(tab: EditorTab) {
     const group = tabGroup(tab)
     if (!group || group.expanded) return null
     const other = group.recentTabIds.find(id => id !== tab.id)
@@ -79,7 +79,7 @@ export function createTabLabels(props: EditorGroupInput) {
     return member ? tabIcon(member) : null
   }
 
-  function tabDirty(tab: IdeTab): boolean {
+  function tabDirty(tab: EditorTab): boolean {
     if (!props.tabHost.editors.tabs.isEditableTab(tab)) return false
     const group = tabGroup(tab)
     return (group && !group.expanded ? group.tabIds : [tab.id]).some(id =>
@@ -87,11 +87,11 @@ export function createTabLabels(props: EditorGroupInput) {
     )
   }
 
-  function tabSaving(tab: IdeTab): boolean {
+  function tabSaving(tab: EditorTab): boolean {
     return !!props.tabHost.resources.savingPaths[normalizeDocumentPath(tabPath(tab))]
   }
 
-  function tabPath(tab: IdeTab): string {
+  function tabPath(tab: EditorTab): string {
     return featureNavigation.path(tab)
   }
 

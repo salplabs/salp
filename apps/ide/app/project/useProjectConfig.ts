@@ -1,5 +1,5 @@
 import { createSignal, onCleanup, untrack } from '@solidjs/signals'
-import { parseIdeProjectConfig } from '@salplabs/ide-runtime/browser'
+import { parseProjectConfig } from '@salplabs/ide-runtime/browser'
 import { BUILT_IN_PROFILES, type ProfileSummary } from '~/builds/buildProfiles'
 import { bedrockFileType } from '~/files/bedrockFileTypes'
 import { resolveFileIcon } from './packAppearance'
@@ -42,7 +42,7 @@ export function useProjectConfig({
     if (!operation) return
     try {
       const source = savedSource ?? (await operation.readText('config.json'))
-      const config = await operation.run(() => parseIdeProjectConfig(source))
+      const config = await operation.run(() => parseProjectConfig(source))
       setProjectNamespace(() => config.namespace?.trim() || null)
       setIndentSpaces(() => config.indentSpaces ?? null)
       if (config.profiles?.length) {

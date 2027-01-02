@@ -14,10 +14,8 @@ use crate::{DirEntry, FileVersion, FsError, FsFuture, FsMetadata, ProjectFs, Wal
 #[derive(Debug, Clone)]
 pub struct NativeFs {
     root: PathBuf,
-    /// Absolute directories that may be written/read by emit paths.
+    /// Allowed output roots. Mutations refuse links below each root.
     emit_roots: Vec<PathBuf>,
-    /// Output folders whose writes and removals never pass through a link.
-    guarded: Vec<PathBuf>,
     /// `salp/.local/.gitignore` is known to exist, so writes below `salp/.local` skip
     /// the check. Shared by clones, which have the same root.
     internal_ignored: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -28,7 +26,6 @@ impl NativeFs {
         Self {
             root: root.into(),
             emit_roots: Vec::new(),
-            guarded: Vec::new(),
             internal_ignored: Default::default(),
         }
     }
@@ -38,7 +35,7 @@ impl NativeFs {
     /// writes and removals under any root refuse symlinks and junctions below
     /// it, so outputs never land in sources or outside their target.
     pub fn for_outputs(mut self, roots: impl IntoIterator<Item = PathBuf>) -> Self {
-        let roots = roots
+        self.emit_roots = roots
             .into_iter()
             .filter_map(|root| {
                 if root.is_absolute() {
@@ -49,9 +46,7 @@ impl NativeFs {
                     Some(self.root.join(root))
                 }
             })
-            .collect::<Vec<_>>();
-        self.emit_roots = roots.clone();
-        self.guarded = roots;
+            .collect();
         self
     }
 
@@ -163,7 +158,7 @@ impl NativeFs {
         missing_prefixes: &mut std::collections::HashSet<PathBuf>,
     ) -> Result<PathBuf, FsError> {
         let full = self.resolve(path)?;
-        let Some(root) = self.guarded.iter().find(|root| full.starts_with(root)) else {
+        let Some(root) = self.emit_roots.iter().find(|root| full.starts_with(root)) else {
             return Ok(full);
         };
         let rel = full.strip_prefix(root).expect("full path starts with root");

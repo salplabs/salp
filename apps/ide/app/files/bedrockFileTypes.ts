@@ -1,4 +1,4 @@
-import { createSignal, type Signal } from '@solidjs/signals'
+import { createSignal, type Accessor, type Setter } from '@solidjs/signals'
 import { classifyBedrockFile } from '@salplabs/ide-runtime/browser'
 import { normalizeAssetPath } from '~/workbench/editor/documentIdentity'
 
@@ -6,7 +6,9 @@ type Classification = {
   id?: string | null
   source?: string
   pending?: Promise<string | null>
-  reader?: Signal<number>
+  /** Set once a row reads this path, so that the row follows the answer. */
+  read?: Accessor<number>
+  setRead?: Setter<number>
 }
 
 let files = new Map<string, Classification>()
@@ -18,7 +20,7 @@ function entryFor(key: string): Classification {
   return entry
 }
 
-const wake = (entry: Classification) => entry.reader?.[1](previous => previous + 1)
+const wake = (entry: Classification) => entry.setRead?.(previous => previous + 1)
 
 export async function resolveBedrockFileType(path: string, source = ''): Promise<string | null> {
   const projectFiles = files
@@ -44,12 +46,12 @@ export async function resolveBedrockFileType(path: string, source = ''): Promise
     })
     .catch(error => {
       console.warn('Bedrock file classification failed', path, error)
-      if (projectFiles === files && entry.reader) failed.add(entry)
+      if (projectFiles === files && entry.read) failed.add(entry)
       return null
     })
     .finally(() => {
       entry.pending = undefined
-      if (!entry.reader && entry.id === undefined) projectFiles.delete(key)
+      if (!entry.read && entry.id === undefined) projectFiles.delete(key)
     })
   return entry.pending
 }
@@ -63,8 +65,12 @@ export function knownBedrockFileType(path: string): string | null | undefined {
 export function bedrockFileType(path: string): string | null {
   const entry = entryFor(normalizeAssetPath(path))
   if (entry.id === undefined && !entry.pending) void resolveBedrockFileType(path)
-  entry.reader ??= createSignal(0)
-  void entry.reader[0]()
+  if (!entry.read) {
+    const [read, setRead] = createSignal(0)
+    entry.read = read
+    entry.setRead = setRead
+  }
+  void entry.read()
   return entry.id ?? null
 }
 

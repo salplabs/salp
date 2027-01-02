@@ -14,7 +14,7 @@ import {
 } from '@solidjs/signals'
 import { createLifetime } from '~/shared/owner'
 import { heldWhileHidden } from '@salplabs/ui/view-shown'
-import type { SaveResult } from '~/files/documentWriter'
+import { checkDisk, type SaveResult } from '~/files/documentWriter'
 import { isNotFound } from '~/files/notFound'
 import { sameBytes } from '~/shared/sameBytes'
 import { History } from '~/workbench/editor/history'
@@ -23,7 +23,7 @@ import type {
   BinaryResourceOptions,
   ProjectBinaryResourceOptions
 } from './editorResourceTypes'
-import { createFileSync, type FileSync } from './fileSync'
+import { createFileSync, type FileSync, type DiskRead } from './fileSync'
 import { createResourceLifecycle } from './resourceLifecycle'
 import { isReadonlyResourcePath } from './resourceAccess'
 import { resourcePort } from './resourcePort'
@@ -509,28 +509,28 @@ function createOwnedBinaryResource<T>(
     writeOwnedValue(options.clone(direction === 'undo' ? item!.before : item!.after))
   }
 
-  /**
-   * Throws if the file is neither what these edits are based on nor what is being saved, or if they
-   * are discarded by now.
-   */
-  async function checkDisk(): Promise<void> {
-    let disk: Uint8Array | null = null
-    let failure: unknown = new Error('Resolve the external file conflict before saving.')
-    if (options.readExternal) {
-      try {
-        disk = await options.readExternal()
-      } catch (cause) {
-        failure = cause
+  function write(
+    bytes: Uint8Array,
+    authorizeWrite: (found: DiskRead<Uint8Array>) => boolean,
+    hasNewerEdits: () => boolean
+  ): SaveResult<Uint8Array> {
+    async function check(): Promise<void> {
+      if (!options.readExternal) {
+        if (lifecycle.isDisposed()) throw new OperationRetiredError('disposed')
+        return
       }
+      let conflict
+      try {
+        conflict = await checkDisk(options.readExternal, authorizeWrite, bytes)
+      } catch (cause) {
+        if (!lifecycle.isDisposed()) file.report(null)
+        throw cause
+      }
+      if (!conflict) return
+      file.report(conflict.disk)
+      throw new Error('Resolve the external file conflict before saving.')
     }
-    if (lifecycle.isDisposed()) throw new OperationRetiredError('disposed')
-    if (!options.readExternal || (file.isExpected(disk) && (disk || isNotFound(failure)))) return
-    file.report(disk)
-    throw failure
-  }
-
-  function write(bytes: Uint8Array, hasNewerEdits: () => boolean): SaveResult<Uint8Array> {
-    const onDisk = Promise.resolve(options.save!(bytes, { checkDisk, hasNewerEdits })).then(
+    const onDisk = Promise.resolve(options.save!(bytes, { checkDisk: check, hasNewerEdits })).then(
       () => ({ kind: 'written' }) as const
     )
     const published = onDisk.then(async result => {
@@ -583,7 +583,9 @@ function createOwnedBinaryResource<T>(
       transactionOwner = owner
     },
     createTransaction: scope => transactionOwner.create(scope),
-    transactionEntries: direction => history.transactionEntries?.(direction) ?? [],
+    transactionEntries: direction => history.transactionEntries(direction),
+    separateTransaction: transaction => history.separateTransaction(transaction),
+    dropTransaction: transaction => history.dropTransaction(transaction),
     reserveTransaction,
     canStageTransaction,
     stageTransaction,
@@ -654,5 +656,6 @@ function createOwnedBinaryResource<T>(
   }
   onCleanup(lifecycle.dispose)
   subscribeExternal()
+  history.member = resource
   return resource
 }

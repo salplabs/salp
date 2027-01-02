@@ -115,6 +115,14 @@ export class SpriteRenderer {
     return true
   }
 
+  /** Offscreen RGBA frames and the retained selection outline. */
+  heldBytes() {
+    let bytes = this.outline?.segments.buffer.byteLength ?? 0
+    for (const layer of [this.frame, this.onion.before, this.onion.after])
+      if (layer) bytes += layer.canvas.width * layer.canvas.height * 4
+    return bytes
+  }
+
   /** The current frame's pixels at 1:1, for previews. */
   get frameCanvas(): HTMLCanvasElement | null {
     return this.frame?.canvas ?? null

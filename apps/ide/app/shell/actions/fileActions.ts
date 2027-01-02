@@ -1,14 +1,14 @@
-import type { IdeAction } from './actions'
+import type { AppAction } from './actions'
 import { featureKinds } from '~/project/featurePlanning'
 import { projectAttentionLabel, selectRecentProjects } from '~/project/library/libraryCatalog'
 import type { NotificationSink } from '../notifications/notifications'
 import { reportSave } from '~/files/reportSave'
-import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
+import type { ProjectWorkspace } from '~/project/useProjectWorkspace'
 import { inProject, editorAvailable as availableIn, type ActiveEditorOptions } from './activeEditor'
 import { closeTabActions } from './tabActions'
 
 export interface FileActionOptions extends ActiveEditorOptions {
-  workspace: Pick<ReturnType<typeof useProjectWorkspace>, 'catalogProjects' | 'openFolder'>
+  workspace: Pick<ProjectWorkspace, 'catalogProjects' | 'openFolder'>
   openFiles: () => void | Promise<void>
   importFiles: () => void | Promise<void>
   toast: NotificationSink
@@ -28,7 +28,7 @@ export interface FileActionOptions extends ActiveEditorOptions {
 export function fileActions(
   options: FileActionOptions,
   browserReservesTabKeys: boolean
-): IdeAction[] {
+): AppAction[] {
   const {
     workspace,
     editor,
@@ -68,7 +68,7 @@ export function fileActions(
     }))
   }
 
-  function projectActions(favorites: boolean): IdeAction[] {
+  function projectActions(favorites: boolean): AppAction[] {
     const entries = workspace.catalogProjects().filter(project => !!project.favorite === favorites)
     return selectRecentProjects(entries, favorites ? Infinity : 5).map(project => ({
       // Keep the command stable when a project moves between the menus.

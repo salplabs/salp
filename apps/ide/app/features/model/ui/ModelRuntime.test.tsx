@@ -8,7 +8,7 @@ import { resolveGroupedPreviewAssets } from '../previewAssets'
 import { ModelStudioView } from './ModelEditor'
 import { createSignal, flush, Loading } from 'solid-js'
 import { ViewShown } from '@salplabs/ui'
-import { createEffect as observeEffect } from '@solidjs/signals'
+import { createEffect } from '@solidjs/signals'
 import { createLifetime as createOwnerScope } from '~/shared/owner'
 import { whenSettled as settledTick } from '~/shared/settled'
 import {
@@ -266,7 +266,7 @@ async function fixture(
     const observer = createOwnerScope(null)
     cleanups.push(observer.dispose)
     observer.run(() =>
-      observeEffect(
+      createEffect(
         () =>
           registry
             .read()
@@ -599,6 +599,19 @@ it('stores and reports the view as it is after a command', async () => {
   await settledTick()
   expect(stored().hiddenBones).toEqual({ root: true })
 })
+it('keeps the live action selection when saving the timeline view', async () => {
+  const f = await fixture()
+  const api = f.runtime().api!
+  f.viewState.modelView = { selectionKind: 'cube', selectionCount: 2, canPaste: true }
+  api.setTimelineView('graph')
+  await settledTick()
+  expect(f.viewState.modelView).toMatchObject({
+    timelineView: 'graph',
+    selectionKind: 'cube',
+    selectionCount: 2,
+    canPaste: true
+  })
+})
 it('keeps what it shows when the model is closed while a conflict is being resolved', async () => {
   const f = await fixture()
   const api = f.runtime().api!
@@ -697,7 +710,7 @@ it('reads the running entity along with drawn frames, and never while the model 
   cleanups.push(scope.dispose)
   const seen: Array<Record<string, string>> = []
   scope.run(() =>
-    observeEffect(exposed.controllerStates, states => {
+    createEffect(exposed.controllerStates, states => {
       seen.push(states)
     })
   )

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { requestVanillaCatalog, requestVanillaFile } from '@salplabs/ide-runtime/browser'
-import { resetPreference, updatePreference } from '~/settings/idePreferences'
+import { resetPreference, updatePreference } from '~/settings/preferences'
 import {
   forgetVanillaCatalogs,
   isVanillaSourcePath,

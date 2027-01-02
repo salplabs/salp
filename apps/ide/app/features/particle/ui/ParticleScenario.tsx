@@ -41,7 +41,7 @@ export function MovementControl() {
       label="Movement"
       value={studio.previewSettings.movement}
       options={MOVEMENTS}
-      onValueChange={studio.scenario.setMovement}
+      onValueChange={value => studio.scenario.updateSetting('movement', value)}
     />
   )
 }
@@ -49,13 +49,13 @@ export function MovementControl() {
 /** The test situation. Nothing here is written to the particle file. */
 export function ParticleScenarioPanel() {
   const studio = useParticle().studio
-  const { scenario, transport, previewSettings: settings } = studio
+  const { scenario, previewSettings: settings } = studio
   const [name, setName] = createSignal('')
   const [invalid, setInvalid] = createSignal(false)
   const lit = () =>
     studio.document.value(particleComponentPointer('particle_appearance_lighting')) !== undefined
   return (
-    <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
+    <>
       <InspectorSection
         label="Preset"
         icon="bookmark"
@@ -92,8 +92,8 @@ export function ParticleScenarioPanel() {
               min={1}
               step={1}
               class="min-w-0 flex-1"
-              onValueChange={value => transport.updateSetting('spawnCount', Math.round(value))}
-              onClear={() => transport.updateSetting('spawnCount', null)}
+              onValueChange={value => scenario.updateSetting('spawnCount', Math.round(value))}
+              onClear={() => scenario.updateSetting('spawnCount', null)}
             />
           </PropertyRow>
           <PropertyRow label="Every">
@@ -105,8 +105,8 @@ export function ParticleScenarioPanel() {
               step={0.1}
               unit="s"
               class="min-w-0 flex-1"
-              onValueChange={value => transport.updateSetting('spawnInterval', value)}
-              onClear={() => transport.updateSetting('spawnInterval', null)}
+              onValueChange={value => scenario.updateSetting('spawnInterval', value)}
+              onClear={() => scenario.updateSetting('spawnInterval', null)}
             />
           </PropertyRow>
         </InspectorSection>
@@ -203,7 +203,7 @@ export function ParticleScenarioPanel() {
             options={PARTICLE_PREVIEW_PARENT_MODES}
             onValueChange={next =>
               next &&
-              transport.updateSetting('parentMode', next as ParticlePreviewSettings['parentMode'])
+              scenario.updateSetting('parentMode', next as ParticlePreviewSettings['parentMode'])
             }
           />
         </PropertyRow>
@@ -226,7 +226,7 @@ export function ParticleScenarioPanel() {
           label="Solid ground"
           size="sm"
           checked={settings.groundCollision}
-          onCheckedChange={checked => transport.updateSetting('groundCollision', checked)}
+          onCheckedChange={checked => scenario.updateSetting('groundCollision', checked)}
         />
         <PropertyRow label="Inside">
           <Select
@@ -242,7 +242,7 @@ export function ParticleScenarioPanel() {
               }))
             ]}
             onValueChange={next =>
-              next && transport.updateSetting('block', next === ANY_BLOCK ? null : next)
+              next && scenario.updateSetting('block', next === ANY_BLOCK ? null : next)
             }
           />
         </PropertyRow>
@@ -254,13 +254,13 @@ export function ParticleScenarioPanel() {
             max={15}
             step={1}
             class="min-w-0 flex-1"
-            onValueChange={value => transport.updateSetting('light', Math.round(value))}
+            onValueChange={value => scenario.updateSetting('light', Math.round(value))}
           />
           <Button
             label={settings.light > NIGHT ? 'Night' : 'Day'}
             size="xs"
             variant="ghost"
-            onClick={() => transport.updateSetting('light', settings.light > NIGHT ? NIGHT : 15)}
+            onClick={() => scenario.updateSetting('light', settings.light > NIGHT ? NIGHT : 15)}
           />
         </PropertyRow>
         <Show when={settings.light < 15 && !lit()}>
@@ -277,20 +277,20 @@ export function ParticleScenarioPanel() {
             class="min-w-0 flex-1"
             value={String(settings.playbackSpeed)}
             options={SPEEDS}
-            onValueChange={next => next && transport.updateSetting('playbackSpeed', Number(next))}
+            onValueChange={next => next && scenario.updateSetting('playbackSpeed', Number(next))}
           />
         </PropertyRow>
         <Switch
           label="Show particle count"
           size="sm"
           checked={settings.showStats}
-          onCheckedChange={checked => transport.updateSetting('showStats', checked)}
+          onCheckedChange={checked => scenario.updateSetting('showStats', checked)}
         />
       </InspectorSection>
       <p class="px-3 py-2 text-3xs text-[var(--salp-text-dimmed)]">
         A preview, not a game: nothing here is saved to the effect.
       </p>
-    </div>
+    </>
   )
 }
 

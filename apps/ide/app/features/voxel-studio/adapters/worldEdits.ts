@@ -3,7 +3,7 @@ import { MAX_WORLD_EDITS_PER_REQUEST } from '@salplabs/protocol'
 import type { WorldBlockEditInput, WorldDimension } from '@salplabs/ide-runtime/protocol'
 import { readWorldColumns, worldVoxelData } from '~/features/world/worldColumns'
 import type { WorldLoadEpoch, WorldPreviewResource } from '~/features/world/worldResource'
-import { PartialVoxelEditError } from '../engine/studioSource'
+import { PartialVoxelEditError, type StudioHistoryEntry } from '../engine/studioSource'
 import {
   cloneBlock,
   isAirBlock,
@@ -15,6 +15,7 @@ import {
 const EDIT_BATCH = MAX_WORLD_EDITS_PER_REQUEST
 
 type HistoryEntry = {
+  row: StudioHistoryEntry & { count: number }
   dimension: WorldDimension
   forward: StudioEdit[]
   inverse: StudioEdit[]
@@ -71,6 +72,7 @@ export function createWorldEdits(options: {
         voxelData: edit.voxelData ?? {}
       })
       undoStack.push({
+        row: { label: 'Recovered edits', count: recovered.length },
         dimension: dimension,
         forward: recovered.map(cell => toEdit(cell.after)),
         inverse: recovered.map(cell => toEdit(cell.before))
@@ -110,7 +112,7 @@ export function createWorldEdits(options: {
     edits: StudioEdit[],
     context: EditContext,
     rollback: StudioEdit[] | undefined,
-    staged: (accepted: number) => void
+    staged: (accepted: number, changed: number) => void
   ): Promise<number> {
     const { resource, dimension } = context
     if (!edits.length) return 0
@@ -172,13 +174,17 @@ export function createWorldEdits(options: {
       return changed
     }
     // A mesh request cannot roll back a write the session has already accepted.
-    if (changed) staged(edits.length)
+    if (changed) staged(edits.length, changed)
     await options.refresh(edits, context)
     if (failure) throw failure
     return changed
   }
 
-  async function apply(edits: StudioEdit[], operation?: 'move' | 'place'): Promise<number> {
+  async function apply(
+    edits: StudioEdit[],
+    operation?: 'move' | 'place',
+    label = 'Edit'
+  ): Promise<number> {
     const context = editContext()
     if (!context || !edits.length) return 0
     const previous = await previousBlocks(edits, context)
@@ -228,9 +234,15 @@ export function createWorldEdits(options: {
       }
     }
     const move = operation === 'move' ? operation : undefined
-    const changed = await write(forward, context, move && inverse, accepted => {
+    const changed = await write(forward, context, move && inverse, (accepted, count) => {
       forward.length = inverse.length = accepted
-      undoStack.push({ dimension: context.dimension, forward, inverse, operation: move })
+      undoStack.push({
+        row: { label, count },
+        dimension: context.dimension,
+        forward,
+        inverse,
+        operation: move
+      })
       if (undoStack.length > 128) undoStack.shift()
       redoStack.length = 0
       notifyHistory()
@@ -250,10 +262,13 @@ export function createWorldEdits(options: {
     try {
       const undo = direction === 'undo'
       const rollback = entry.operation && (undo ? entry.forward : entry.inverse)
-      await write(undo ? entry.inverse : entry.forward, context, rollback, accepted => {
+      await write(undo ? entry.inverse : entry.forward, context, rollback, (accepted, count) => {
         if (accepted === entry.forward.length) return
         // Only the prefix crossed the history cursor. Leave the suffix for retry.
+        const { label } = entry.row
+        entry.row = { label, count: entry.row.count - count }
         to.push({
+          row: { label, count },
           dimension: entry.dimension,
           operation: entry.operation,
           forward: entry.forward.splice(0, accepted),
@@ -279,6 +294,12 @@ export function createWorldEdits(options: {
     apply,
     undo: () => replay(undoStack, redoStack, 'undo'),
     redo: () => replay(redoStack, undoStack, 'redo'),
+    history() {
+      void historyState()
+      const entries = undoStack.map(step => step.row)
+      for (let i = redoStack.length - 1; i >= 0; i--) entries.push(redoStack[i]!.row)
+      return { index: undoStack.length, entries }
+    },
     canUndo: () => {
       void historyState()
       return undoStack[undoStack.length - 1]?.dimension === options.dimension()

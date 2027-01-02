@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
-import { ROOT, isMain } from './commands.mjs'
+import { ROOT } from '../../../.github/scripts/commands.mjs'
 import { cachedText, githubNotices, declaredNotices, legalCacheDir } from './discover-notices.mjs'
 import { noticeFiles, sha256 } from './license-notices.mjs'
 
@@ -232,14 +232,10 @@ export function prepareWasmNotices({ root = ROOT } = {}) {
   const rustc = execFileSync('rustc', ['-vV'], { cwd: root, encoding: 'utf8' }).split('\n')[0]
   const { std, stdPackage } = standardLibrary(root, rustc)
   const packages = wasm.packages.concat(stdPackage)
-  const text =
-    'Source references for the bundled open-source WebAssembly dependencies:\n\n' +
-    packages
-      .filter(pkg => pkg.source !== 'Salp workspace')
-      .map(pkg => `${pkg.id}: ${sourceReference(pkg)}`)
-      .sort()
-      .join('\n')
-  const source = { id: 'SOURCE-AVAILABILITY.txt', text, sha256: sha256(text) }
+  const source = sourceNotice(
+    packages,
+    'Source references for the bundled open-source WebAssembly dependencies:'
+  )
   return {
     version: 1,
     target: 'wasm32-unknown-unknown',
@@ -254,22 +250,28 @@ export function prepareWasmNotices({ root = ROOT } = {}) {
   }
 }
 
-export function prepareNativeNotices({
-  root = ROOT,
-  target,
-  output = join(root, 'target/legal/native-notices.json'),
-  agentDirectory = join(root, 'target/agent-host')
-} = {}) {
-  const rustc = execFileSync('rustc', ['-vV'], { cwd: root, encoding: 'utf8' })
-  target ??= process.env.TAURI_ENV_TARGET_TRIPLE || rustc.match(/^host: (.+)$/m)?.[1]
+function sourceNotice(packages, header) {
+  const text =
+    header +
+    '\n\n' +
+    packages
+      .filter(pkg => pkg.source !== 'Salp workspace')
+      .map(pkg => `${pkg.id}: ${sourceReference(pkg)}`)
+      .sort()
+      .join('\n')
+  return { id: 'SOURCE-AVAILABILITY.txt', text, sha256: sha256(text) }
+}
+
+export function prepareNativeNotices(requested = process.env.TAURI_ENV_TARGET_TRIPLE) {
+  const rustc = execFileSync('rustc', ['-vV'], { cwd: ROOT, encoding: 'utf8' })
+  const target = requested || rustc.match(/^host: (.+)$/m)?.[1]
   if (!/^[a-z0-9_-]+$/.test(target ?? ''))
     throw new Error('A valid native notice target is required')
-  const native = collectCargoNotices(cargoMetadata(root, target), { root })
-  const wasm = collectCargoNotices(cargoMetadata(root, 'wasm32-unknown-unknown'), {
-    root,
+  const native = collectCargoNotices(cargoMetadata(ROOT, target))
+  const wasm = collectCargoNotices(cargoMetadata(ROOT, 'wasm32-unknown-unknown'), {
     roots: ['salp_wasm']
   })
-  const sidecarPath = join(agentDirectory, 'notices.json')
+  const sidecarPath = join(ROOT, 'target/agent-host/notices.json')
   if (!existsSync(sidecarPath))
     throw new Error('Agent host notice inventory is missing; stage agent resources first.')
   const sidecars = JSON.parse(readFileSync(sidecarPath, 'utf8'))
@@ -280,7 +282,7 @@ export function prepareNativeNotices({
     !Array.isArray(sidecars.binaries)
   )
     throw new Error('Agent host notices are incomplete')
-  const { std, stdPackage } = standardLibrary(root, rustc)
+  const { std, stdPackage } = standardLibrary(ROOT, rustc)
   const packages = [
     ...new Map(
       [...native.packages, ...wasm.packages, stdPackage, ...(sidecars.packages ?? [])].map(item => [
@@ -289,22 +291,13 @@ export function prepareNativeNotices({
       ])
     ).values()
   ]
-  const sourceText =
-    'Source references for bundled open-source dependency components. Versions and source revisions below are preserved from the locked build and pinned provider inventories. Provider service/account terms are separate from these notices.\n\n' +
-    packages
-      .filter(pkg => pkg.source !== 'Salp workspace')
-      .map(pkg => `${pkg.id}: ${sourceReference(pkg)}`)
-      .sort()
-      .join('\n')
-
-  const sourceNotice = {
-    id: 'SOURCE-AVAILABILITY.txt',
-    text: sourceText,
-    sha256: sha256(sourceText)
-  }
+  const source = sourceNotice(
+    packages,
+    'Source references for bundled open-source dependency components. Versions and source revisions below are preserved from the locked build and pinned provider inventories. Provider service/account terms are separate from these notices.'
+  )
   const notices = [
     ...new Map(
-      [...native.notices, ...wasm.notices, std, ...sidecars.notices, sourceNotice].map(item => [
+      [...native.notices, ...wasm.notices, std, ...sidecars.notices, source].map(item => [
         item.id,
         item
       ])
@@ -314,7 +307,7 @@ export function prepareNativeNotices({
     version: 1,
     target,
     rustc: rustc.split('\n')[0],
-    cargoLockSha256: sha256(readFileSync(join(root, 'Cargo.lock'))),
+    cargoLockSha256: sha256(readFileSync(join(ROOT, 'Cargo.lock'))),
     coverage:
       'Full publisher-provided license/copyright/NOTICE texts for the locked target-specific native and WebAssembly dependency graphs (including conservative build-tool dependencies), Rust standard library, bundled agent host modules. Node, Claude Code and Codex are user-installed and are not distributed with Salp. OS-provided system frameworks are not redistributed.',
     packages,
@@ -325,17 +318,16 @@ export function prepareNativeNotices({
   const bytes = JSON.stringify(result)
   if (Buffer.byteLength(bytes) > 12 * 1024 * 1024 || notices.length > 3000)
     throw new Error('Native notice inventory exceeds bounds')
-  mkdirSync(dirname(output), { recursive: true })
-  writeFileSync(output, bytes)
-  return result
+  const file = join(ROOT, 'target/legal/native-notices.json')
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, bytes)
+  return { file, count: notices.length, target }
 }
 
-if (isMain(import.meta.url)) {
+if (import.meta.main) {
   try {
-    const payload = prepareNativeNotices()
-    console.log(
-      `Staged ${payload.notices.length} native/WASM/agent host notices for ${payload.target}`
-    )
+    const { count, target } = prepareNativeNotices()
+    console.log(`Staged ${count} native/WASM/agent host notices for ${target}`)
   } catch (error) {
     console.error(error.message)
     process.exitCode = 1

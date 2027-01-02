@@ -30,7 +30,7 @@ export function ParticleRecipe() {
         </p>
       }
     >
-      <div role="group" aria-label="Particle recipe" class="min-h-0 flex-1 overflow-y-auto">
+      <div role="group" aria-label="Particle recipe">
         <For each={PARTICLE_SECTIONS}>{section => <RecipeSection definition={section} />}</For>
         <CurvesSection />
         <ParticleUsers />

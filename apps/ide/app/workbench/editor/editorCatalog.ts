@@ -2,14 +2,14 @@ import { describeTabs } from '~/workbench/tabs/tabs'
 import type { EditorFileCategory } from '~/files/editorDefaults'
 import type { FileOpenTarget } from '@salplabs/ide-core'
 import { canOpen, type FileOpenerDefinition } from '~/files/fileOpeners'
-import type { IdeActionGroup } from '~/shell/actions/actions'
+import type { AppActionGroup } from '~/shell/actions/actions'
 import type { EditorDefinition, EditorParts } from './defineEditor'
 import type { SessionDefinition } from './editorDefinitions'
 import type { EditorRecoveryDraft } from '~/workbench/tabs/editorTabRecovery'
-import type { IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorTab } from '~/workbench/tabs/editorTabs'
 
 /** An opener with the kind of the tabs that it opens. */
-type CatalogOpener = FileOpenerDefinition & { editorKind: IdeTab['kind'] }
+type CatalogOpener = FileOpenerDefinition & { editorKind: EditorTab['kind'] }
 
 /** All editors of the app. Those with `load` have their sessions and panes once they are loaded. */
 export class EditorCatalog {
@@ -57,7 +57,7 @@ export class EditorCatalog {
     return request
   }
 
-  get(kind: IdeTab['kind']): SessionDefinition {
+  get(kind: EditorTab['kind']): SessionDefinition {
     const parts = this.loaded.get(kind)
     if (!parts) throw new Error('No editor definition registered for ' + kind)
     return parts.session
@@ -73,7 +73,7 @@ export class EditorCatalog {
   }
 
   /** The editor that takes a draft without a stored tab. */
-  tabForDraft(draft: EditorRecoveryDraft): IdeTab | null {
+  tabForDraft(draft: EditorRecoveryDraft): EditorTab | null {
     for (const { tab } of this.definitions) {
       const opened = tab.openDraft?.(draft)
       if (opened) return opened
@@ -86,7 +86,7 @@ export class EditorCatalog {
   }
 
   /** The commands of all editors, as far as they are known without opening one. */
-  commands(): readonly IdeActionGroup[] {
+  commands(): readonly AppActionGroup[] {
     return this.definitions.flatMap(
       ({ kind, commands }) =>
         commands?.() ?? this.loaded.get(kind)?.session.actionAdapter.createSettingsGroups?.() ?? []

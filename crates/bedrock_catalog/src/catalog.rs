@@ -48,7 +48,6 @@ mod traversal;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::schema_ir::{self, bundle::SchemaBundle, Kind, Schema, SchemaArc};
@@ -73,10 +72,9 @@ use salp_json::JsonPathSegment;
 /// Shared projections and fragments outlive contexts; one component container
 /// alone resolves several hundred of them.
 const MAX_SHARED_FRAGMENT_CACHE_ENTRIES: usize = 8192;
-const MAX_SHARED_VALIDATOR_ENTRIES: usize = 128;
 pub use validation::CachedValidationResult;
+use validation::SharedValidators;
 
-const MAX_SHARED_VALIDATORS_PER_SELECTION: usize = 4;
 #[cfg(any(test, feature = "compile"))]
 /// Projection reads the semantic context only below these keywords.
 const CONTEXT_KEYWORDS: [&[u8]; 4] = [
@@ -390,131 +388,6 @@ pub(crate) type DescribedValueSet = (crate::Names, ReferenceDescriptions);
 /// overrides, so lookups compare an integer instead of building a key.
 type SchemaProjectionCache = Arc<std::sync::RwLock<HashMap<(usize, bool), Projection>>>;
 type SharedCache<K, T> = Arc<std::sync::RwLock<HashMap<K, Shared<T>>>>;
-/// Validators by (schema selection, `format_version`), newest first.
-type SharedValidators = Arc<std::sync::RwLock<SharedValidatorTable>>;
-
-/// Validators by schema selection, each with the `format_version` it was
-/// specialized for, newest first. At most [`MAX_SHARED_VALIDATOR_ENTRIES`];
-/// the least recently used goes first.
-#[derive(Debug, Default)]
-pub(super) struct SharedValidatorTable {
-    pub(super) by_selection: HashMap<Box<str>, Vec<SharedValidator>>,
-    len: usize,
-    tick: std::sync::atomic::AtomicU64,
-}
-
-#[derive(Debug)]
-pub(super) struct SharedValidator {
-    pub(super) version: Option<Box<str>>,
-    validator: Arc<validator::SchemaValidator>,
-    used: std::sync::atomic::AtomicU64,
-}
-
-impl SharedValidatorTable {
-    /// Up to [`MAX_SHARED_VALIDATORS_PER_SELECTION`] validators of
-    /// `selection` for `format_version`, newest first, marked used.
-    /// Runs under a shared read lock so parallel validation threads never serialize.
-    fn find(
-        &self,
-        selection: &str,
-        format_version: Option<&str>,
-    ) -> [Option<Arc<validator::SchemaValidator>>; MAX_SHARED_VALIDATORS_PER_SELECTION] {
-        use std::sync::atomic::Ordering;
-        let mut found: [Option<_>; MAX_SHARED_VALIDATORS_PER_SELECTION] = Default::default();
-        let Some(entries) = self.by_selection.get(selection) else {
-            return found;
-        };
-        let tick = self.tick.fetch_add(1, Ordering::Relaxed) + 1;
-        let candidates = entries
-            .iter()
-            .filter(|entry| entry.version.as_deref() == format_version);
-        for (slot, entry) in found.iter_mut().zip(candidates) {
-            entry.used.store(tick, Ordering::Relaxed);
-            *slot = Some(Arc::clone(&entry.validator));
-        }
-        found
-    }
-
-    /// Add `validator` as the newest for its selection and version.
-    fn insert(
-        &mut self,
-        selection: &str,
-        format_version: Option<&str>,
-        validator: &Arc<validator::SchemaValidator>,
-    ) {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        let used = self.tick.fetch_add(1, Ordering::Relaxed) + 1;
-        let slots = self.by_selection.entry(selection.into()).or_default();
-        let before = slots.len();
-        slots.retain(|entry| !Arc::ptr_eq(&entry.validator, validator));
-        slots.insert(
-            0,
-            SharedValidator {
-                version: format_version.map(Box::from),
-                validator: Arc::clone(validator),
-                used: AtomicU64::new(used),
-            },
-        );
-        // Keep the newest few per format version.
-        let mut kept = 0;
-        slots.retain(|entry| {
-            let same = entry.version.as_deref() == format_version;
-            kept += usize::from(same);
-            !same || kept <= MAX_SHARED_VALIDATORS_PER_SELECTION
-        });
-        self.len = self.len + slots.len() - before;
-        while self.len > MAX_SHARED_VALIDATOR_ENTRIES {
-            self.evict_oldest();
-        }
-    }
-
-    fn evict_oldest(&mut self) {
-        use std::sync::atomic::Ordering;
-        let Some((selection, at)) = self
-            .by_selection
-            .iter()
-            .flat_map(|(selection, slots)| {
-                slots
-                    .iter()
-                    .enumerate()
-                    .map(move |(at, entry)| (entry.used.load(Ordering::Relaxed), selection, at))
-            })
-            .min_by_key(|(used, ..)| *used)
-            .map(|(_, selection, at)| (selection.clone(), at))
-        else {
-            return;
-        };
-        let slots = self.by_selection.get_mut(&selection).expect("found above");
-        slots.remove(at);
-        if slots.is_empty() {
-            self.by_selection.remove(&selection);
-        }
-        self.len -= 1;
-    }
-}
-
-#[cfg(test)]
-mod shared_validator_tests {
-    use super::{validator::SchemaValidator, SharedValidatorTable, MAX_SHARED_VALIDATOR_ENTRIES};
-    use std::sync::Arc;
-
-    #[test]
-    fn shared_validators_evict_the_least_recently_used() {
-        let mut table = SharedValidatorTable::default();
-        let validator = || Arc::new(SchemaValidator::standalone(serde_json::json!({})));
-        let kept = validator();
-        table.insert("kept", None, &kept);
-        for index in 0..MAX_SHARED_VALIDATOR_ENTRIES * 2 {
-            table.insert(&format!("other{index}"), Some("1.20.0"), &validator());
-            // A selection in use is never the oldest.
-            assert!(table.find("kept", None)[0].is_some(), "{index}");
-        }
-        assert_eq!(table.len, MAX_SHARED_VALIDATOR_ENTRIES);
-        assert!(!table.by_selection.contains_key("other0"));
-        assert!(table.find("kept", Some("1.20.0"))[0].is_none());
-    }
-}
-
 /// A projection with the context answers it relied on, replayed on cache hits
 /// so results derived from it record the same dependencies.
 #[derive(Debug, Clone)]
@@ -919,6 +792,9 @@ mod metadata_values;
 use metadata_values::{EnumValues, MetadataValue, ValueIndex};
 mod model_projection;
 mod reference_places;
+mod reference_values;
+use reference_values::collect_enum_values;
+pub use reference_values::{MissingName, SchemaReferenceValues};
 mod schema_shape;
 mod value_menu;
 pub use value_menu::{ValuePage, MENU_PAGE};
@@ -1110,6 +986,16 @@ impl EmbeddedSchemas {
     }
 
     fn with_context(&self, context: Arc<crate::BedrockSchemaContext>) -> Self {
+        // This context uses the bundle alone. Keep validators and reachability
+        // computed with test overrides alongside those overrides.
+        #[cfg(test)]
+        if !self.overrides.is_empty() {
+            return Self {
+                base: context.projection_base(),
+                context,
+                ..Self::bundled().expect("the bundle is already loaded")
+            };
+        }
         Self {
             bundle: self.bundle,
             kept: Default::default(),
@@ -1117,13 +1003,8 @@ impl EmbeddedSchemas {
             context,
             projected: Default::default(),
             shared: Arc::clone(&self.shared),
-            // This context drops overrides, which the answers count.
             #[cfg(test)]
-            reach: if self.overrides.is_empty() {
-                Arc::clone(&self.reach)
-            } else {
-                Default::default()
-            },
+            reach: Arc::clone(&self.reach),
             shared_validators: Arc::clone(&self.shared_validators),
             overrides: Default::default(),
         }
@@ -1379,16 +1260,6 @@ impl EmbeddedSchemas {
         Ok((key, form.map_err(BedrockSchemaError::Data)?))
     }
 
-    fn context_hash(&self) -> u64 {
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        self.context.id.hash(&mut hasher);
-        for (key, value) in self.overrides.iter() {
-            key.hash(&mut hasher);
-            value.get().content_hash(&mut hasher);
-        }
-        hasher.finish()
-    }
-
     #[cfg(test)]
     fn with_isolated_parse_cache(&self) -> Self {
         // Shared caches would answer without projecting anything.
@@ -1407,17 +1278,8 @@ impl EmbeddedSchemas {
 }
 
 /// Schemas a validation context projects for its documents.
-#[derive(Debug, Clone)]
-struct ValidationSchemas(Arc<EmbeddedSchemas>);
-
-impl ValidationSchemas {
-    fn new(schemas: EmbeddedSchemas) -> Self {
-        Self(Arc::new(schemas))
-    }
-}
-
 /// Immutable catalog loaded from the pinned bridge-core editor package.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct BedrockCatalog {
     classification_roots: Option<Arc<(String, crate::PackRoots)>>,
     definitions: Arc<Vec<Definition>>,
@@ -1428,84 +1290,9 @@ pub struct BedrockCatalog {
     /// Feature-view presentation + docs URL per file-definition id.
     feature_presentation: Arc<BTreeMap<String, FeaturePresentation>>,
     schemas: EmbeddedSchemas,
-    /// A test catalog's validators, which its overrides keep from being
-    /// shared; bundled ones live in [`EmbeddedSchemas::shared_validators`].
-    validators: Arc<Mutex<ValidatorCache>>,
     /// A test catalog's embedded languages, compiled over its overrides.
     #[cfg(test)]
     embedded_overrides: Arc<Mutex<HashMap<String, EmbeddedLanguages>>>,
-}
-
-impl Clone for BedrockCatalog {
-    fn clone(&self) -> Self {
-        Self {
-            classification_roots: self.classification_roots.clone(),
-            definitions: Arc::clone(&self.definitions),
-            classification_candidates: Arc::clone(&self.classification_candidates),
-            file_type_meta: Arc::clone(&self.file_type_meta),
-            feature_presentation: Arc::clone(&self.feature_presentation),
-            schemas: self.schemas.clone(),
-            validators: Arc::clone(&self.validators),
-            #[cfg(test)]
-            embedded_overrides: Arc::clone(&self.embedded_overrides),
-        }
-    }
-}
-
-/// Validator cache key: schema id + project context hash + instance
-/// `format_version` (the specialization input). Avoids hashing the specialized
-/// schema tree on every validation.
-type ValidatorKey = (String, u64, Option<String>);
-/// A [`ValidatorKey`] borrowed, for lookups that allocate nothing.
-type ValidatorQuery<'k> = (&'k str, u64, Option<&'k str>);
-
-#[derive(Debug, Clone)]
-struct ValidatorEntry {
-    validator: Arc<validator::SchemaValidator>,
-    last_used: u64,
-}
-
-#[derive(Debug, Default)]
-struct ValidatorCache {
-    /// Few enough to scan; the context hash is compared before any text.
-    values: Vec<(ValidatorKey, ValidatorEntry)>,
-    next_tick: u64,
-}
-
-impl ValidatorCache {
-    const CAPACITY: usize = 128;
-
-    fn position(&self, (selection, hash, version): ValidatorQuery<'_>) -> Option<usize> {
-        self.values.iter().position(|(known, _)| {
-            known.1 == hash && known.0 == selection && known.2.as_deref() == version
-        })
-    }
-
-    fn get(&mut self, key: ValidatorQuery<'_>) -> Option<Arc<validator::SchemaValidator>> {
-        self.next_tick = self.next_tick.wrapping_add(1);
-        let position = self.position(key)?;
-        let entry = &mut self.values[position].1;
-        entry.last_used = self.next_tick;
-        Some(Arc::clone(&entry.validator))
-    }
-
-    fn insert(&mut self, key: ValidatorKey, validator: Arc<validator::SchemaValidator>) {
-        self.next_tick = self.next_tick.wrapping_add(1);
-        let entry = ValidatorEntry {
-            validator,
-            last_used: self.next_tick,
-        };
-        match self.position((&key.0, key.1, key.2.as_deref())) {
-            Some(position) => self.values[position].1 = entry,
-            None if self.values.len() < Self::CAPACITY => self.values.push((key, entry)),
-            None => {
-                let oldest = (0..self.values.len())
-                    .min_by_key(|&position| self.values[position].1.last_used)
-                    .expect("a full cache has entries");
-                self.values[oldest] = (key, entry);
-            }
-        }
-    }
 }
 
 /// Reusable project-specific schema documents for a validation pass.
@@ -1515,7 +1302,7 @@ impl ValidatorCache {
 /// for each file.
 #[derive(Debug, Clone)]
 pub struct BedrockValidationContext {
-    schemas: ValidationSchemas,
+    schemas: Arc<EmbeddedSchemas>,
 }
 
 /// A standalone Draft-07 schema with local references, compiled once and
@@ -1605,7 +1392,7 @@ impl BedrockResolvedSchema<'_> {
     /// String values from a reusable reference schema, including active overlays.
     pub fn string_values(&self) -> Result<Vec<String>, BedrockSchemaError> {
         let schema = self.root_schema(false)?;
-        Ok(collect_enum_values(&self.catalog, &self.key, schema, 0))
+        Ok(collect_enum_values(&self.catalog, &self.key, schema))
     }
 
     fn root_schema_arc(&self, validation: bool) -> Result<SchemaArc, BedrockSchemaError> {
@@ -1670,7 +1457,7 @@ impl BedrockCatalog {
             (Cow::Owned(key), pointer, false)
         };
         let catalog = context.map_or(Cow::Borrowed(self), |context| {
-            Cow::Owned(self.with_schema_context(context))
+            Cow::Owned(self.with_schemas((*context.schemas).clone()))
         });
         Ok(BedrockResolvedSchema {
             catalog,
@@ -1686,11 +1473,14 @@ static BUNDLED: OnceLock<Result<BedrockCatalog, BedrockSchemaError>> = OnceLock:
 impl BedrockCatalog {
     /// Load the pinned Bedrock catalog.
     ///
-    /// The external resource index and lazily parsed immutable schemas are
-    /// shared process-wide. Each call returns an independent catalog with its
-    /// own context-dependent projections, completion values, and validators.
+    /// Each catalog has its own context. Catalogs share immutable sources
+    /// and reuse projections and validators when their context reads agree.
     pub fn bundled() -> Result<Self, BedrockSchemaError> {
         Self::bundled_ref().map(Self::fresh)
+    }
+
+    fn fresh(&self) -> Self {
+        self.with_schemas(self.schemas.with_fresh_context_caches())
     }
 
     fn bundled_ref() -> Result<&'static Self, BedrockSchemaError> {
@@ -1719,15 +1509,14 @@ impl BedrockCatalog {
         Self::bundled().map(|_| ())
     }
 
-    fn fresh(&self) -> Self {
+    fn with_schemas(&self, schemas: EmbeddedSchemas) -> Self {
         Self {
             classification_roots: self.classification_roots.clone(),
             definitions: Arc::clone(&self.definitions),
             classification_candidates: Arc::clone(&self.classification_candidates),
             file_type_meta: Arc::clone(&self.file_type_meta),
             feature_presentation: Arc::clone(&self.feature_presentation),
-            schemas: self.schemas.with_fresh_context_caches(),
-            validators: Arc::new(Mutex::new(ValidatorCache::default())),
+            schemas,
             #[cfg(test)]
             embedded_overrides: Arc::clone(&self.embedded_overrides),
         }
@@ -1817,7 +1606,6 @@ impl BedrockCatalog {
             file_type_meta: Arc::new(inputs.file_type_meta),
             feature_presentation: Arc::new(inputs.feature_presentation),
             schemas,
-            validators: Arc::new(Mutex::new(ValidatorCache::default())),
             #[cfg(test)]
             embedded_overrides: Arc::new(Mutex::new(HashMap::new())),
         })
@@ -1953,20 +1741,6 @@ impl BedrockCatalog {
             return Some(!known);
         }
         schema_condition_matches(condition, instance)
-    }
-
-    fn with_schema_context(&self, context: &BedrockValidationContext) -> Self {
-        Self {
-            classification_roots: self.classification_roots.clone(),
-            definitions: Arc::clone(&self.definitions),
-            classification_candidates: Arc::clone(&self.classification_candidates),
-            file_type_meta: Arc::clone(&self.file_type_meta),
-            feature_presentation: Arc::clone(&self.feature_presentation),
-            schemas: (*context.schemas.0).clone(),
-            validators: Arc::clone(&self.validators),
-            #[cfg(test)]
-            embedded_overrides: Arc::clone(&self.embedded_overrides),
-        }
     }
 
     /// The stored key of the document `document` names from `base`.
@@ -2616,83 +2390,6 @@ fn merge_schema_property_value(
     }
 }
 
-/// Root schemas that dispatch on literal `format_version` values (the entity
-/// `beta` branch) carry `allOf` branches that cannot apply to a document of
-/// another version. Keep the shared constraints and the matching branches so
-/// the validator compiles only those. Numeric ranges use `x-salp-requires`
-/// `formatVersion` instead, which the validator checks itself.
-/// Editor-package conditional references are predicates for sibling branches,
-/// rather than unconditional constraints on the containing instance.
-fn specialize_format_version_schema(
-    schema: &SchemaArc,
-    instance: salp_json::JsonNode<'_>,
-) -> SchemaArc {
-    let Some(version) = instance
-        .get("format_version")
-        .and_then(salp_json::JsonNode::as_str)
-    else {
-        return schema.clone();
-    };
-    let root = schema.get();
-    let (Some(object), Some(branches)) = (
-        root.as_object(),
-        root.get("allOf").and_then(Schema::as_array),
-    ) else {
-        return schema.clone();
-    };
-    let applies = |branch: Schema<'_>| {
-        let Some(condition) = branch.get("if") else {
-            return true;
-        };
-        let Some(constraint) = condition.pointer("/properties/format_version") else {
-            return true;
-        };
-        if let Some(expected) = constraint.get("const").and_then(Schema::as_str) {
-            return expected == version;
-        }
-        if let Some(expected) = constraint.get("enum").and_then(Schema::as_array) {
-            return expected.contains_str(version);
-        }
-        true
-    };
-    if branches.iter().all(applies) {
-        return schema.clone();
-    }
-    let mut links = vec![Arc::clone(schema.chunk())];
-    links.extend(schema.chunk().links().iter().take(2).cloned());
-    let mut builder = schema_ir::Builder::new(links);
-    let kept: Vec<_> = branches
-        .iter()
-        .filter(|branch| applies(*branch))
-        .map(|branch| builder.import(branch))
-        .collect();
-    let mut members: Vec<(schema_ir::Word, schema_ir::Word)> = (0..object.len())
-        .map(|member| {
-            let (key, value) = object.member(member).expect("in range");
-            let key_word = builder.import(object.key_node(member));
-            (
-                key_word,
-                if key == "allOf" {
-                    schema_ir::NULL
-                } else {
-                    builder.import(value)
-                },
-            )
-        })
-        .collect();
-    let position = object.position("allOf").expect("allOf is a member");
-    // JSON Schema requires allOf to contain at least one schema. An unmatched
-    // version should produce instance diagnostics, not a schema compilation
-    // error. As `serde_json::Map::remove`, the last member takes its place.
-    if kept.is_empty() {
-        members.swap_remove(position);
-    } else {
-        members[position].1 = builder.array(kept);
-    }
-    let word = builder.object(members, false);
-    SchemaArc::new(Arc::new(builder.finish()), word)
-}
-
 use salp_json::JsonRead;
 
 fn schema_condition_matches<'v, I: JsonRead<'v>>(
@@ -2940,41 +2637,6 @@ impl<'s> SchemaMetadataSink<'s> for CompletionDocumentationBuilder {
 }
 
 impl BedrockCatalog {
-    /// Completion choices from an inline schema, using the active workspace's existing keywords.
-    pub fn inline_schema_values(
-        &self,
-        schema: &Value,
-        context: Option<&BedrockValidationContext>,
-    ) -> Vec<String> {
-        let catalog = context.map_or(Cow::Borrowed(self), |context| {
-            Cow::Owned(self.with_schema_context(context))
-        });
-        let mut schema = schema.clone();
-        if crate::schema_keywords::project_schema(&mut schema, &catalog.schemas.context, false)
-            .is_err()
-        {
-            return Vec::new();
-        }
-        let schema = SchemaArc::from_value(&schema);
-        collect_enum_values(&catalog, "", schema.get(), 0)
-    }
-
-    /// Navigation targets for reference annotations on an inline schema.
-    pub fn inline_schema_reference_paths(
-        &self,
-        schema: &Value,
-        value: &str,
-        context: Option<&BedrockValidationContext>,
-    ) -> Vec<String> {
-        let schemas = context.map_or(&self.schemas, |context| &*context.schemas.0);
-        schema
-            .get("x-salp-reference")
-            .and_then(|reference| crate::IndexQuery::deserialize(reference).ok())
-            .into_iter()
-            .flat_map(|query| schemas.context.defining_paths(&query, value))
-            .collect()
-    }
-
     /// The sorted project values a [`REFERENCE_SET_KEYWORD`] node allows, read
     /// from this catalog's context instead of an `enum` copied into the schema.
     /// An empty set constrains nothing, as the projected `{}` it replaces did.
@@ -3027,29 +2689,6 @@ impl BedrockCatalog {
             &|kind| self.feature_label(kind).to_owned(),
             &|kind| self.feature_unit(kind).to_ascii_lowercase(),
         )
-    }
-
-    /// [`Self::value_names_at`] as the owner's list itself,
-    /// for callers that only test or scan values.
-    fn value_list_at(&self, schema: Schema<'_>) -> Option<SchemaValueList> {
-        use serde::Deserialize;
-        let query = schema
-            .get(REFERENCE_SET_KEYWORD)
-            .and_then(|marker| crate::schema_keywords::IndexQuery::deserialize(marker).ok());
-        if let Some(query) = query {
-            let context = &self.schemas.context;
-            let values = context.recorded_reference_set(&query);
-            let checked = query.check.is_some();
-            if checked || !values.is_empty() {
-                return Some(SchemaValueList::Names {
-                    open: checked && context.may_miss(&query, values.is_empty(), None),
-                    values,
-                    outside: checked.then(|| Box::new(context.outside_names(&query))),
-                });
-            }
-        }
-        self.completion_names_at(schema)
-            .map(SchemaValueList::Sorted)
     }
 }
 
@@ -3463,20 +3102,20 @@ fn resolve_schema_reference(base: &str, reference: &str) -> Option<String> {
     (!key.is_empty()).then_some(key)
 }
 
+/// An empty URI fragment names the root. A slash names the empty key.
+fn split_schema_reference(reference: &str) -> (&str, Option<String>) {
+    match reference.split_once('#') {
+        None => (reference, None),
+        Some((path, "")) => (path, None),
+        Some((path, fragment)) => (path, Some(format!("/{}", fragment.trim_start_matches('/')))),
+    }
+}
+
 fn resolve_schema_reference_with_pointer(
     base: &str,
     reference: &str,
 ) -> Option<(String, Option<String>)> {
-    let (path, fragment) =
-        reference
-            .split_once('#')
-            .map_or((reference, None), |(path, fragment)| {
-                (
-                    path,
-                    (!fragment.is_empty())
-                        .then(|| format!("/{}", fragment.trim_start_matches('/'))),
-                )
-            });
+    let (path, fragment) = split_schema_reference(reference);
     let target = if path.is_empty() {
         base.to_owned()
     } else {
@@ -3490,275 +3129,12 @@ fn normalize_schema_reference(reference: &str) -> Option<(String, Option<String>
         .strip_prefix("/data/")
         .or_else(|| reference.strip_prefix(BUNDLED_SCHEMA_URL))
         .unwrap_or(reference);
-    let (path, fragment) = match reference.split_once('#') {
-        Some((path, fragment)) => (
-            path.trim_start_matches('/'),
-            Some(format!("/{}", fragment.trim_start_matches('/'))),
-        ),
-        None => (reference.trim_start_matches('/'), None),
-    };
+    let (path, fragment) = split_schema_reference(reference);
+    let path = path.trim_start_matches('/');
     if path.is_empty() {
         return None;
     }
     Some((path.to_owned(), fragment))
-}
-
-/// `x-salp-reference` queries in an unprojected schema, following the same
-/// composition keywords as [`collect_enum_values`].
-fn collect_reference_queries(
-    catalog: &BedrockCatalog,
-    schema_key: &str,
-    value: Schema<'_>,
-    depth: usize,
-    out: &mut Vec<crate::IndexQuery>,
-) {
-    if depth > 6 {
-        return;
-    }
-    if let Some(spec) = value.get("x-salp-reference") {
-        if let Ok(query) = crate::IndexQuery::deserialize(spec) {
-            // Lightning kind/key lookups and direct file path references both
-            // feed completion details and hover cards for schemaReference args.
-            if query.provider.is_none()
-                && (query.path.is_some() || (!query.kind.is_empty() && !query.key.is_empty()))
-            {
-                out.push(query);
-            }
-        }
-    }
-    if let Some(reference) = value.get("$ref").and_then(Schema::as_str) {
-        if let Some((target, pointer)) =
-            resolve_schema_reference_with_pointer(schema_key, reference)
-        {
-            if let Ok(schema) = catalog.schemas.raw(&target) {
-                let node = pointer
-                    .as_deref()
-                    .and_then(|pointer| schema.pointer(pointer))
-                    .unwrap_or(schema);
-                collect_reference_queries(catalog, &target, node, depth + 1, out);
-            }
-        }
-    }
-    for keyword in ["anyOf", "oneOf", "allOf"] {
-        for item in value
-            .get(keyword)
-            .and_then(Schema::as_array)
-            .into_iter()
-            .flatten()
-        {
-            collect_reference_queries(catalog, schema_key, item, depth + 1, out);
-        }
-    }
-}
-
-fn collect_enum_values(
-    catalog: &BedrockCatalog,
-    schema_key: &str,
-    value: Schema<'_>,
-    depth: usize,
-) -> Vec<String> {
-    if depth > 6 || !catalog.admits_format(value) {
-        return Vec::new();
-    }
-    if let Some(values) = value.get("enum").and_then(Schema::as_array) {
-        return values
-            .iter()
-            .filter_map(Schema::as_str)
-            .map(str::to_owned)
-            .collect();
-    }
-    if let Some(values) = catalog.value_names_at(value) {
-        return values.to_vec();
-    }
-    let mut values = BTreeSet::new();
-    if let Some(reference) = value.get("$ref").and_then(Schema::as_str) {
-        if let Some((target, pointer)) =
-            resolve_schema_reference_with_pointer(schema_key, reference)
-        {
-            if let Ok(schema) = catalog.schemas.get(&target) {
-                let node = pointer
-                    .as_deref()
-                    .and_then(|pointer| schema.pointer(pointer))
-                    .unwrap_or(schema);
-                values.extend(collect_enum_values(catalog, &target, node, depth + 1));
-            }
-        }
-    }
-    for keyword in ["anyOf", "oneOf", "allOf"] {
-        if let Some(items) = value.get(keyword).and_then(Schema::as_array) {
-            for item in items {
-                values.extend(collect_enum_values(catalog, schema_key, item, depth + 1));
-            }
-        }
-    }
-    values.into_iter().collect()
-}
-
-/// One list a schema reference unions, shared with its owner where possible.
-#[derive(Debug, Clone)]
-enum SchemaValueList {
-    /// The project's names, sorted and deduplicated. `open` when it may
-    /// define more; `outside` are the names from elsewhere, when a name
-    /// nothing defines is reported.
-    Names {
-        values: crate::Names,
-        open: bool,
-        outside: Option<Box<OutsideNames>>,
-    },
-    /// A reference or completion set: sorted and deduplicated.
-    Sorted(crate::Names),
-    /// A large all-string `enum` of a chunk, read in place.
-    Shared(SchemaArc),
-    /// An authored `enum`, in authored order.
-    Inline(Vec<String>),
-}
-
-impl SchemaValueList {
-    fn iter(&self) -> Box<dyn Iterator<Item = &str> + '_> {
-        match self {
-            Self::Names { values, .. } | Self::Sorted(values) => Box::new(values.iter()),
-            Self::Inline(values) => Box::new(values.iter().map(String::as_str)),
-            Self::Shared(set) => Box::new(
-                set.get()
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Schema::as_str),
-            ),
-        }
-    }
-
-    fn is_empty(&self) -> bool {
-        self.iter().next().is_none()
-    }
-
-    fn contains(&self, value: &str) -> bool {
-        match self {
-            Self::Names {
-                values, outside, ..
-            } => {
-                values.contains(value)
-                    || outside
-                        .as_ref()
-                        .is_some_and(|outside| outside.contains(value))
-            }
-            Self::Sorted(values) => values.contains(value),
-            Self::Shared(set) => set
-                .get()
-                .as_array()
-                .is_some_and(|options| options.contains_str(value)),
-            Self::Inline(values) => values.iter().any(|known| known == value),
-        }
-    }
-}
-
-/// A name nothing in the project defines.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct MissingName {
-    /// Something Salp cannot see, such as a script, may define it.
-    pub unseen: bool,
-    /// The list of `salp.check.definedElsewhere` for names of its kind.
-    pub list: Option<String>,
-}
-
-/// The values a schema reference accepts, as the lists it unions. Membership
-/// tests and scans read the shared lists in place; nothing is copied, merged
-/// or described. A value can appear in more than one list.
-#[derive(Debug, Clone, Default)]
-pub struct SchemaReferenceValues {
-    lists: Arc<[SchemaValueList]>,
-}
-
-impl SchemaReferenceValues {
-    pub fn is_empty(&self) -> bool {
-        self.lists.iter().all(SchemaValueList::is_empty)
-    }
-
-    pub fn contains(&self, value: &str) -> bool {
-        self.lists.iter().any(|list| list.contains(value))
-    }
-
-    /// What it means that `value` is missing: `None` when it isn't, when the
-    /// project may define more names, or when the reference lists nothing.
-    pub fn missing(&self, value: &str) -> Option<MissingName> {
-        let mut missing = MissingName::default();
-        let mut decided = false;
-        for list in self.lists.iter() {
-            match list {
-                SchemaValueList::Names { open: true, .. } => return None,
-                SchemaValueList::Names {
-                    outside: Some(outside),
-                    ..
-                } => {
-                    decided = true;
-                    if missing.list.is_none() || (outside.unseen && !missing.unseen) {
-                        missing.list.clone_from(&outside.list);
-                    }
-                    missing.unseen |= outside.unseen;
-                }
-                list => decided |= !list.is_empty(),
-            }
-        }
-        (decided && !self.contains(value)).then_some(missing)
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = &str> {
-        self.lists.iter().flat_map(SchemaValueList::iter)
-    }
-}
-
-/// [`collect_enum_values`] without the union: the same nodes contribute, but
-/// each one hands over its list instead of copying strings into a merged set.
-fn collect_value_lists(
-    catalog: &BedrockCatalog,
-    schema_key: &str,
-    value: Schema<'_>,
-    depth: usize,
-    out: &mut Vec<SchemaValueList>,
-) {
-    if depth > 6 || !catalog.admits_format(value) {
-        return;
-    }
-    if let Some(values) = value.get("enum").and_then(Schema::as_array) {
-        if values.is_sorted_strings() {
-            if let Some(shared) = catalog.schemas.own(values.node()) {
-                out.push(SchemaValueList::Shared(shared));
-                return;
-            }
-        }
-        out.push(SchemaValueList::Inline(
-            values
-                .iter()
-                .filter_map(Schema::as_str)
-                .map(str::to_owned)
-                .collect(),
-        ));
-        return;
-    }
-    if let Some(list) = catalog.value_list_at(value) {
-        out.push(list);
-        return;
-    }
-    if let Some(reference) = value.get("$ref").and_then(Schema::as_str) {
-        if let Some((target, pointer)) =
-            resolve_schema_reference_with_pointer(schema_key, reference)
-        {
-            if let Ok(schema) = catalog.schemas.get(&target) {
-                let node = pointer
-                    .as_deref()
-                    .and_then(|pointer| schema.pointer(pointer))
-                    .unwrap_or(schema);
-                collect_value_lists(catalog, &target, node, depth + 1, out);
-            }
-        }
-    }
-    for keyword in ["anyOf", "oneOf", "allOf"] {
-        if let Some(items) = value.get(keyword).and_then(Schema::as_array) {
-            for item in items {
-                collect_value_lists(catalog, schema_key, item, depth + 1, out);
-            }
-        }
-    }
 }
 
 #[cfg(test)]

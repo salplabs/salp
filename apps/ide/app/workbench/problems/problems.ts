@@ -2,13 +2,13 @@ import type { TreeRows } from '@salplabs/ui'
 import type { Diagnostic as LspDiagnostic } from 'vscode-languageserver-protocol'
 import type { LintDiagnostic } from '@salplabs/ide-runtime/protocol'
 
-export type ProblemProvider = 'language' | 'lint' | 'build' | 'minecraft'
 export const PROBLEM_SOURCES = [
   { id: 'language', label: 'Language' },
   { id: 'lint', label: 'Check' },
   { id: 'build', label: 'Build' },
   { id: 'minecraft', label: 'Minecraft' }
 ] as const
+export type ProblemProvider = (typeof PROBLEM_SOURCES)[number]['id']
 export type ProblemDiagnostic = Omit<LspDiagnostic, 'range'> & {
   range?: LspDiagnostic['range']
   /** Absent for the language server's own diagnostics. */

@@ -1,9 +1,3 @@
-/**
- * Explicit phase helpers for lifecycle state that used to hide in boolean flags.
- * Domains own their phase unions; these helpers keep transitions exhaustive and
- * generation-scoped async work cancelable without a second boolean soup.
- */
-
 export class IllegalPhaseTransition extends Error {
   readonly from: string
   readonly event: string
@@ -33,10 +27,7 @@ export function phaseAllows<P extends string>(current: P, allowed: readonly P[])
   return allowed.includes(current)
 }
 
-/**
- * Monotonic generation gate for “current request wins” async work.
- * Replaces scattered `generation` + `disposed` boolean pairs.
- */
+/** A token stays current until the next request or disposal. */
 export type GenerationGate = {
   readonly generation: number
   readonly disposed: boolean
@@ -45,8 +36,8 @@ export type GenerationGate = {
   dispose(): void
 }
 
-export function createGenerationGate(initial = 0): GenerationGate {
-  let generation = initial
+export function createGenerationGate(): GenerationGate {
+  let generation = 0
   let disposed = false
   return {
     get generation() {
@@ -73,7 +64,7 @@ export function createGenerationGate(initial = 0): GenerationGate {
 /** Shared open/close lifecycle for owned host sessions. */
 type OwnershipPhase = 'open' | 'closing' | 'closed'
 
-export type OwnershipState = {
+type OwnershipState = {
   readonly phase: OwnershipPhase
 }
 

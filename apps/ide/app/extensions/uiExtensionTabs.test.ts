@@ -1,7 +1,7 @@
 import { editorCatalog } from '../../test/editors'
 import { expect, it, vi } from 'vitest'
 import { createUiExtensionHost, useTabs } from '@salplabs/ide-extension-api'
-import { useIdeWorkspace } from '../../test/workspace'
+import { useWorkspace } from '../../test/workspace'
 import { TabHost } from '~/workbench/editor/tabHost'
 import { createEditorDefinitionRegistry } from '../../test/editorRegistry'
 import { createExtensionTabs, extensionSessionDefinition } from './uiExtensionTabs'
@@ -9,7 +9,7 @@ import { createExtensionTabs, extensionSessionDefinition } from './uiExtensionTa
 it('reuses a file view per contribution and closes only the owning extension’s tabs', async () => {
   const path = 'BP/entities/beetle.json'
   const tabHost = new TabHost(createEditorDefinitionRegistry([extensionSessionDefinition]))
-  const documents = useIdeWorkspace([], { tabHost })
+  const documents = useWorkspace([], { tabHost })
   const runtime = createUiExtensionHost()
   const unbind = runtime.bind({
     showSidebar: () => false,

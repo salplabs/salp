@@ -28,14 +28,9 @@ pub use link::LinkTemplate;
 pub use maps::SharedSourceMap;
 use oxc_sourcemap::{ConcatSourceMapBuilder, SourceMap};
 use salp_fs::{ProjectFs, SharedSource, SourceLookup};
-pub use script::{
-    bundle_script, bundle_script_with_program, RestrictedScriptPolicy, RestrictedScriptProgram,
-    ScriptBundle,
-};
+pub use script::{bundle_script, RestrictedScriptProgram, ScriptBundle};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    future::Future,
-    pin::Pin,
     sync::Arc,
 };
 pub use typescript::{transpile_typescript, SourceMapMode, TranspileResult, TypescriptError};
@@ -147,7 +142,6 @@ pub(crate) struct BundleContext<'a> {
     pub sources: Option<&'a dyn SourceLookup>,
     pub compiler: Option<&'a dyn Compiler>,
     pub entry: &'a Utf8Path,
-    pub restricted_program: Option<&'a RestrictedScriptProgram>,
 }
 
 impl BundleContext<'_> {
@@ -223,7 +217,6 @@ pub async fn bundle_with_compiler(
         sources,
         compiler,
         entry: path,
-        restricted_program: None,
     };
     let update = match compiler.and_then(|c| Some((c.entry_graph(path)?, c.changed_paths()?))) {
         Some((prev, changed)) => {
@@ -235,29 +228,33 @@ pub async fn bundle_with_compiler(
             dirty_nodes: Vec::new(),
         },
     };
-    if let Some(compiler) = compiler {
-        compiler.commit_entry_graph(path, Arc::clone(&update.graph), update.observations_changed);
-        if compiler.skips_output() {
-            // Links kept from an earlier build would fall behind the graph.
-            compiler.commit_flat_link(path, None);
-            return Ok(update.graph.to_empty_bundle(options));
+    let Some(compiler) = compiler else {
+        return emit_bundle(&update.graph.to_bundle_input(options, None)?);
+    };
+    // Linking can fail after resolution. Keep the probes for the next edit.
+    let failed = |_: &BundleError| {
+        if update.observations_changed {
+            for (file, subtree) in update.graph.observations() {
+                compiler.observe(path, &file, subtree);
+            }
         }
-        if compiler.supports_flat_link_cache() && !options.minify && !update.graph.is_native() {
-            return emit_flat_with_cache(
-                path,
-                &update.graph,
-                &update.dirty_nodes,
-                options,
-                compiler,
-            );
-        }
-        compiler.commit_flat_link(path, None);
-    }
-    let input = update.graph.to_bundle_input(options, compiler)?;
-    match compiler {
-        Some(compiler) => compiler.emit(&input),
-        None => emit_bundle(&input),
-    }
+    };
+    let input;
+    let output = if compiler.skips_output() {
+        EntryEmission::Skipped(update.graph.to_empty_bundle(options))
+    } else if compiler.supports_flat_link_cache() && !options.minify && !update.graph.is_native() {
+        let (bundle, links) =
+            emit_flat_with_cache(path, &update.graph, &update.dirty_nodes, options, compiler)
+                .inspect_err(failed)?;
+        EntryEmission::Flat(bundle, links)
+    } else {
+        input = update
+            .graph
+            .to_bundle_input(options, Some(compiler))
+            .inspect_err(failed)?;
+        EntryEmission::Emit(&input)
+    };
+    compiler.stage_entry(path, update.graph, update.observations_changed, output)
 }
 
 /// Retained per-entry linked flat bundle state for O(|edited|) body-edit
@@ -389,7 +386,7 @@ fn emit_flat_with_cache(
     dirty_nodes: &[usize],
     options: &BundleOptions,
     compiler: &dyn Compiler,
-) -> Result<Bundle, BundleError> {
+) -> Result<(Bundle, Arc<FlatLinkCache>), BundleError> {
     let map_lines = |code: &str| {
         if options.source_map == SourceMapMode::Off {
             0
@@ -414,7 +411,10 @@ fn emit_flat_with_cache(
             });
             if surface_preserved {
                 if dirty_nodes.is_empty() {
-                    return Ok(assemble_flat_bundle(entry_path, graph, prev, options));
+                    return Ok((
+                        assemble_flat_bundle(entry_path, graph, prev, options),
+                        Arc::clone(prev),
+                    ));
                 }
                 let requests: Vec<(ModuleInput, usize, ScopedLinkPlan)> = dirty_nodes
                     .iter()
@@ -447,8 +447,7 @@ fn emit_flat_with_cache(
                     footer: Arc::clone(&prev.footer),
                 });
                 let bundle = assemble_flat_bundle(entry_path, graph, &next, options);
-                compiler.commit_flat_link(entry_path, Some(next));
-                return Ok(bundle);
+                return Ok((bundle, next));
             }
         }
     }
@@ -538,8 +537,7 @@ fn emit_flat_with_cache(
         footer,
     });
     let bundle = assemble_flat_bundle(entry_path, graph, &next, options);
-    compiler.commit_flat_link(entry_path, Some(next));
-    Ok(bundle)
+    Ok((bundle, next))
 }
 
 /// An owned, deterministic graph. Graph discovery and filesystem effects precede emission.
@@ -816,119 +814,6 @@ fn bundle_prefix(modules: &[ModuleInput]) -> String {
     prefix
 }
 
-struct Graph {
-    policy: GraphPolicy,
-    resolver: resolve::Resolver,
-    modules: Vec<link::Module>,
-    ids: BTreeMap<Utf8PathBuf, usize>,
-    pending: BTreeSet<usize>,
-    order: Vec<usize>,
-    /// Every imported module with the source that was compiled.
-    imports: Vec<(Utf8PathBuf, SharedSource)>,
-    absent: BTreeSet<Utf8PathBuf>,
-    external: BTreeSet<String>,
-}
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum GraphPolicy {
-    RestrictedScript,
-}
-#[cfg(not(target_arch = "wasm32"))]
-type GraphFuture<'a> = Pin<Box<dyn Future<Output = Result<usize, BundleError>> + Send + 'a>>;
-#[cfg(target_arch = "wasm32")]
-type GraphFuture<'a> = Pin<Box<dyn Future<Output = Result<usize, BundleError>> + 'a>>;
-impl Graph {
-    fn visit<'a>(
-        &'a mut self,
-        fs: &'a dyn ProjectFs,
-        path: Utf8PathBuf,
-        entry: Option<&'a str>,
-        ctx: &'a BundleContext<'a>,
-    ) -> GraphFuture<'a> {
-        Box::pin(async move {
-            if let Some(id) = self.ids.get(&path) {
-                if self.policy == GraphPolicy::RestrictedScript && self.pending.contains(id) {
-                    return Err(script::import_error(
-                        &path,
-                        &self.modules[*id].code,
-                        "<cycle>",
-                        1,
-                        "cyclic JavaScript module import",
-                    ));
-                }
-                return Ok(*id);
-            }
-            let source = match entry {
-                Some(source) => source.into(),
-                None => {
-                    let (source, _) = graph::read_source_shared(fs, &path, None, ctx).await?;
-                    let read = SharedSource::Text(source.clone());
-                    self.imports.push((path.clone(), read));
-                    source
-                }
-            };
-            let compiled = match ctx.restricted_program {
-                Some(program) => program.compile(&path, &source, &self.external)?,
-                None => Arc::new(script::compile_restricted(&path, &source, &self.external)?),
-            };
-            let specifiers = compiled.dependencies.clone();
-            let id = self.modules.len();
-            self.ids.insert(path.clone(), id);
-            self.pending.insert(id);
-            self.modules.push(link::Module {
-                path: Arc::from(path.as_str()),
-                computed: compiled.computed,
-                has_default_export: compiled.has_default_export,
-                code: Arc::clone(&compiled.code),
-                map: compiled.map.clone(),
-                exports: compiled.exports.clone(),
-                link_template: compiled.link_template.clone(),
-                dependencies: Arc::new(BTreeMap::new()),
-            });
-            let mut deps = BTreeMap::new();
-            for specifier in specifiers.iter() {
-                let dep = if self.external.contains(specifier.as_ref()) {
-                    None
-                } else {
-                    if specifier.starts_with("@minecraft/") {
-                        return Err(BundleError::other(format!(
-                            "{path}: `{specifier}` must be configured as a runtime external"
-                        )));
-                    }
-                    // Hook-authored relatives keep resolve_script precedence.
-                    // Modules under node_modules use oxc_resolver so package
-                    // relative imports can follow exports and index files.
-                    let use_package_resolver = !script::is_relative_restricted_import(specifier)
-                        || path
-                            .components()
-                            .any(|component| component.as_str() == "node_modules");
-                    let resolved = if use_package_resolver {
-                        let (resolved, _) =
-                            self.resolver.resolve(fs, &path, specifier, ctx).await?;
-                        if !matches!(resolved.extension(), Some("js" | "mjs" | "ts" | "mts")) {
-                            return Err(script::import_error(
-                                &path,
-                                &self.modules[id].code,
-                                specifier,
-                                1,
-                                "only JavaScript/TypeScript hook modules are supported",
-                            ));
-                        }
-                        resolved
-                    } else {
-                        resolve::resolve_script(fs, &path, specifier, &mut self.absent, ctx).await?
-                    };
-                    Some(self.visit(fs, resolved, None, ctx).await?)
-                };
-                deps.insert(specifier.to_string(), dep);
-            }
-            self.modules[id].dependencies = Arc::new(deps);
-            self.pending.remove(&id);
-            self.order.push(id);
-            Ok(id)
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests;
 
@@ -951,6 +836,13 @@ pub struct CompiledModule {
 /// Keep the result of a single depth-first visit or edit inline.
 pub type CompiledBatch = smallvec::SmallVec<[Result<Arc<CompiledModule>, BundleError>; 1]>;
 
+/// The output of one entry graph. Only flat bundles can reuse flat links.
+pub enum EntryEmission<'a> {
+    Skipped(Bundle),
+    Flat(Bundle, Arc<FlatLinkCache>),
+    Emit(&'a BundleInput),
+}
+
 /// Host-provided query adapter. Observations are separate from load imports:
 /// missing probes and directory candidates must never become output modules.
 pub trait Compiler: Sync {
@@ -962,7 +854,6 @@ pub trait Compiler: Sync {
         external: &BTreeSet<String>,
         options: ModuleOptions,
     ) -> CompiledBatch;
-    fn emit(&self, input: &BundleInput) -> Result<Bundle, BundleError>;
     /// Whether to leave the files of bundles empty once their imports are
     /// followed, for a caller that only asks what they are made of.
     fn skips_output(&self) -> bool {
@@ -989,20 +880,15 @@ pub trait Compiler: Sync {
     fn changed_paths(&self) -> Option<&[Utf8PathBuf]> {
         None
     }
-    /// Commit an updated entry graph and (when `observations_changed`) replace
-    /// the entry's observation trace in one batch.
-    fn commit_entry_graph(
+    /// Stage the graph and its output together. Keep the observation trace
+    /// on failure so a change to an import can retry this entry.
+    fn stage_entry(
         &self,
         entry: &Utf8Path,
         graph: Arc<EntryGraph>,
         observations_changed: bool,
-    ) {
-        if observations_changed {
-            for (path, subtree) in graph.observations() {
-                self.observe(entry, &path, subtree);
-            }
-        }
-    }
+        output: EntryEmission<'_>,
+    ) -> Result<Bundle, BundleError>;
     /// Optional pure restricted-module projection owned by this prepare batch.
     fn restricted_program(&self) -> Option<&RestrictedScriptProgram> {
         None
@@ -1030,8 +916,6 @@ pub trait Compiler: Sync {
     fn flat_link(&self, _entry: &Utf8Path) -> Option<Arc<FlatLinkCache>> {
         None
     }
-    /// Commit or clear the retained flat link cache for `entry`.
-    fn commit_flat_link(&self, _entry: &Utf8Path, _cache: Option<Arc<FlatLinkCache>>) {}
 }
 
 /// Module compilation depends on whether the linker can use a template and

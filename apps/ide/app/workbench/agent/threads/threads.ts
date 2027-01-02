@@ -5,14 +5,14 @@ import {
 } from '@salplabs/agent-host/toolResults'
 import type { PersistentStorage } from '~/shared/persistentStorage'
 import { readStored, writeStored } from '~/shared/persistentStorage'
-import { AGENT_ACCESS } from '@salplabs/agent-host/protocol'
+import { AGENT_ACCESS, isProvider, isEffort } from '@salplabs/agent-host/protocol'
 import type {
   AgentAccess,
   AgentEffort,
   AgentProviderId,
   AgentWriting
 } from '@salplabs/agent-host/protocol'
-import { defaultEffort, defaultModel } from '../models'
+import { DEFAULT_EFFORT, defaultModel } from '../models'
 
 export type AgentFileSummary = {
   path: string
@@ -39,9 +39,11 @@ type AgentWait = {
 /** How much of the conversation the model can still take in. */
 type AgentContextUse = { tokens: number; window: number | null }
 
+const MESSAGE_ROLES = ['user', 'assistant', 'tool', 'thinking', 'status', 'error', 'files'] as const
+
 export type AgentTranscriptMessage = {
   id: string
-  role: 'user' | 'assistant' | 'tool' | 'thinking' | 'status' | 'error' | 'files'
+  role: (typeof MESSAGE_ROLES)[number]
   text: string
   toolName?: string
   data?: ToolResultData
@@ -77,8 +79,8 @@ export type AgentThread = {
   provider: AgentProviderId
   model: string
   effort: AgentEffort
-  providerSessionId: string | null
-  sessionReady: boolean
+  /** Only a resumed session belongs to this thread. A fork copies another on first use. */
+  session: { kind: 'resume' | 'fork'; id: string } | null
   createdAt: number
   updatedAt: number
   /** Unset threads follow the preference for running commands. */
@@ -117,8 +119,6 @@ export type AgentThread = {
   unattended?: boolean
   /** The threads that are woken when its work ends: the one that started it, the Desk, or both. */
   reports?: string[]
-  /** The provider session to copy when this thread's own starts. */
-  forkSession?: string
   context?: AgentContextUse
   messages: AgentTranscriptMessage[]
 }
@@ -152,8 +152,7 @@ export function createAgentThread(input: {
     provider: input.provider,
     model: input.model,
     effort: input.effort,
-    providerSessionId: null,
-    sessionReady: false,
+    session: null,
     createdAt: now,
     updatedAt: now,
     messages: []
@@ -173,25 +172,10 @@ function defaultUiPrefs(): AgentUiPrefs {
   return {
     provider: 'claude',
     model: defaultModel('claude'),
-    effort: defaultEffort('claude'),
+    effort: DEFAULT_EFFORT,
     includeActiveFile: true,
     webSearch: false
   }
-}
-
-function isProvider(value: unknown): value is AgentProviderId {
-  return value === 'claude' || value === 'codex'
-}
-
-function isEffort(value: unknown): value is AgentEffort {
-  return (
-    value === 'minimal' ||
-    value === 'low' ||
-    value === 'medium' ||
-    value === 'high' ||
-    value === 'xhigh' ||
-    value === 'max'
-  )
 }
 
 function sanitizeSummary(value: unknown): AgentFileSummary[] {
@@ -253,22 +237,14 @@ function sanitizeMessage(value: unknown): AgentTranscriptMessage | null {
   )
     return null
   const role = message.role
-  if (
-    role !== 'user' &&
-    role !== 'assistant' &&
-    role !== 'tool' &&
-    role !== 'thinking' &&
-    role !== 'status' &&
-    role !== 'error' &&
-    role !== 'files'
-  )
-    return null
+  if (!role || !MESSAGE_ROLES.includes(role)) return null
+  const data = sanitizeToolData(message.data)
   return {
     id: message.id,
     role,
     text: message.text.slice(0, TEXT_LIMIT),
     toolName: typeof message.toolName === 'string' ? message.toolName : undefined,
-    ...(sanitizeToolData(message.data) ? { data: sanitizeToolData(message.data) } : {}),
+    ...(data ? { data } : {}),
     ...(typeof message.imageCount === 'number' &&
     Number.isInteger(message.imageCount) &&
     message.imageCount > 0 &&
@@ -337,10 +313,14 @@ export function sanitizeThread(value: unknown): AgentThread | null {
     title: thread.title.slice(0, 80) || 'New thread',
     provider: thread.provider,
     model: thread.model.slice(0, 128),
-    effort: thread.effort === 'minimal' ? 'low' : thread.effort,
-    providerSessionId:
-      typeof thread.providerSessionId === 'string' ? thread.providerSessionId : null,
-    sessionReady: thread.sessionReady === true,
+    effort: thread.effort,
+    session:
+      thread.session &&
+      typeof thread.session.id === 'string' &&
+      thread.session.id &&
+      (thread.session.kind === 'resume' || thread.session.kind === 'fork')
+        ? { kind: thread.session.kind, id: thread.session.id }
+        : null,
     createdAt: typeof thread.createdAt === 'number' ? thread.createdAt : Date.now(),
     updatedAt: typeof thread.updatedAt === 'number' ? thread.updatedAt : Date.now(),
     ...(thread.mode && AGENT_ACCESS.includes(thread.mode) ? { mode: thread.mode } : {}),
@@ -368,7 +348,6 @@ export function sanitizeThread(value: unknown): AgentThread | null {
       reports: Array.isArray(thread.reports)
         ? thread.reports.filter(id => typeof id === 'string')
         : undefined,
-      forkSession: typeof thread.forkSession === 'string' ? thread.forkSession : undefined,
       context: sanitizeContextUse(thread.context)
     }),
     messages
@@ -388,12 +367,7 @@ export function loadUiPrefs(storage: PersistentStorage | null): AgentUiPrefs {
         typeof parsed.model === 'string' && parsed.model.trim()
           ? parsed.model
           : defaultModel(provider),
-      effort:
-        parsed.effort === 'minimal'
-          ? 'low'
-          : isEffort(parsed.effort)
-            ? parsed.effort
-            : defaultEffort(provider),
+      effort: isEffort(parsed.effort) ? parsed.effort : DEFAULT_EFFORT,
       includeActiveFile: parsed.includeActiveFile !== false,
       webSearch: parsed.webSearch === true
     }

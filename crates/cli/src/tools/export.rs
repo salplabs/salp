@@ -10,14 +10,13 @@ use miette::{IntoDiagnostic, Result};
 use salp_fs::ProjectFsExt;
 use salp_project::BuildStats;
 use salp_project_config::{parse_project_config, BuildMode, ProjectConfig};
-use salp_protocol::{ExportChannel, ExportRequest};
+use salp_protocol::{ExportChannel, ExportFormat, ExportRequest};
 use salp_service::ci::size;
 use salp_service::{ExportBuild, ExportFiles};
 
 use super::archive_reuse::{self, Archive, Previous, Records, Seen};
 use super::watch::{source_exclusions, ProjectWatcher};
 use super::{print_build_stats, project_root, ui, ProjectRoot};
-use crate::cli::ArchiveFormat;
 use crate::native_host::CliHost;
 
 const COMMAND: &str = "export";
@@ -53,7 +52,7 @@ pub struct ExportArgs {
     pub mode: Option<BuildMode>,
     pub config: String,
     /// Makes only the profile's export of this format, with this format.
-    pub format: Option<ArchiveFormat>,
+    pub format: Option<ExportFormat>,
     pub world: Option<String>,
     /// Overrides the profile's pack selection.
     pub packs: Option<Vec<String>>,
@@ -221,7 +220,7 @@ impl Setup {
             config_path: Some(project.config_file.to_string()),
             profile: Some(args.profile.clone()),
             mode: args.mode.map(Into::into),
-            format: args.format.map(Into::into),
+            format: args.format,
             packs: args.packs.clone(),
             world_path: None,
             channel: match args.versions {
@@ -287,8 +286,8 @@ impl Setup {
         let all = settings;
         let mut plans = Vec::with_capacity(all.len());
         for (index, settings) in all.iter().cloned().enumerate() {
-            let format = settings.format.into();
-            let mcpack_file = format == ArchiveFormat::Mcpack
+            let format = settings.format;
+            let mcpack_file = format == ExportFormat::Mcpack
                 && args
                     .output
                     .as_deref()
@@ -308,7 +307,7 @@ impl Setup {
             // named after the packs.
             let folder = args.folder.as_deref().unwrap_or(FOLDER);
             let output = match (&args.output, format) {
-                (None, ArchiveFormat::Mcpack) if name != config.name => {
+                (None, ExportFormat::Mcpack) if name != config.name => {
                     Utf8Path::new(folder).join(&name)
                 }
                 _ => output_path(args.output.clone(), folder, &name, format),
@@ -324,7 +323,7 @@ impl Setup {
                 destination,
                 mcpack_file,
                 versioned: args.output.is_none()
-                    || (format == ArchiveFormat::Mcpack && !mcpack_file),
+                    || (format == ExportFormat::Mcpack && !mcpack_file),
             });
         }
         Ok(Self {
@@ -660,7 +659,7 @@ impl Setup {
                 .collect::<salp_export::ArchiveFiles>()
         });
         let world_packs = export.world_packs.take();
-        let mcpack = plan.settings.format == salp_protocol::ExportFormat::Mcpack;
+        let mcpack = plan.settings.format == ExportFormat::Mcpack;
         let contents = salp_service::export_contents(&export);
         let mut archives =
             salp_service::publish_archives(export, allocation.as_ref(), plan.versioned)
@@ -815,7 +814,7 @@ pub(super) struct WorldSummary {
 }
 
 pub(super) struct Summary {
-    pub format: salp_protocol::ExportFormat,
+    pub format: ExportFormat,
     outputs: Vec<Utf8PathBuf>,
     pub world: Option<WorldSummary>,
     /// The packs' version.
@@ -935,12 +934,12 @@ fn output_path(
     output: Option<String>,
     folder: &str,
     project_name: &str,
-    format: ArchiveFormat,
+    format: ExportFormat,
 ) -> Utf8PathBuf {
     output
         .map(Utf8PathBuf::from)
         .unwrap_or_else(|| match format {
-            ArchiveFormat::Mcpack => Utf8PathBuf::from(folder),
+            ExportFormat::Mcpack => Utf8PathBuf::from(folder),
             _ => Utf8Path::new(folder).join(format!("{project_name}.{}", format.extension())),
         })
 }
@@ -1013,9 +1012,9 @@ pub(super) mod tests {
         let mut previous_id = None;
         // A world has the packs of the add-on; a template is a new one beside them.
         for (format, patch) in [
-            (ArchiveFormat::Mcaddon, 1),
-            (ArchiveFormat::Mcworld, 1),
-            (ArchiveFormat::Mctemplate, 2),
+            (ExportFormat::Mcaddon, 1),
+            (ExportFormat::Mcworld, 1),
+            (ExportFormat::Mctemplate, 2),
         ] {
             let dir = fixture(&format!("identity-{}", format.extension()));
             let original = std::fs::read(dir.join("BP/manifest.json")).unwrap();
@@ -1026,7 +1025,7 @@ pub(super) mod tests {
                 config: dir.join("config.json").to_string_lossy().into_owned(),
                 format: Some(format),
                 packs: None,
-                world: (format != ArchiveFormat::Mcaddon).then(|| "demo".into()),
+                world: (format != ExportFormat::Mcaddon).then(|| "demo".into()),
                 output: Some(output.to_string_lossy().into_owned()),
                 channel: Some("pr-42".into()),
                 min_version: Some("1.0.7".into()),
@@ -1198,7 +1197,7 @@ pub(super) mod tests {
                 .join("config.json")
                 .to_string_lossy()
                 .into_owned(),
-            format: Some(ArchiveFormat::Mcaddon),
+            format: Some(ExportFormat::Mcaddon),
             packs: None,
             world: None,
             output: Some(output.to_string_lossy().into_owned()),
@@ -1329,7 +1328,7 @@ pub(super) mod tests {
 
     #[test]
     fn output_paths_follow_the_format_and_temporaries_sit_beside_them() {
-        let format = ArchiveFormat::Mcworld;
+        let format = ExportFormat::Mcworld;
         let output = output_path(None, "target", "demo-addon", format);
         assert_eq!(output, Utf8Path::new("target/demo-addon.mcworld"));
         let custom = output_path(
@@ -1340,7 +1339,7 @@ pub(super) mod tests {
         );
         assert_eq!(custom, Utf8Path::new("dist/custom.mcworld"));
         assert_eq!(
-            output_path(None, "target", "demo-addon", ArchiveFormat::Mcpack),
+            output_path(None, "target", "demo-addon", ExportFormat::Mcpack),
             Utf8Path::new("target")
         );
         assert_eq!(
@@ -1356,7 +1355,7 @@ pub(super) mod tests {
             profile: salp_project_config::RELEASE_PROFILE.into(),
             mode: None,
             config: dir.join("config.json").to_string_lossy().into_owned(),
-            format: Some(ArchiveFormat::Mcaddon),
+            format: Some(ExportFormat::Mcaddon),
             packs: None,
             world: Some("demo".into()),
             output: None,
@@ -1381,7 +1380,7 @@ pub(super) mod tests {
 
     #[tokio::test]
     async fn bundle_writes_each_world_format_with_built_packs_for_the_selected_world() {
-        for format in [ArchiveFormat::Mcworld, ArchiveFormat::Mctemplate] {
+        for format in [ExportFormat::Mcworld, ExportFormat::Mctemplate] {
             let dir = fixture(format.extension());
             let output = dir.join(format!("dist/demo.{}", format.extension()));
             run(ExportArgs {
@@ -1417,7 +1416,7 @@ pub(super) mod tests {
             assert_eq!(files[Utf8Path::new("level.dat")], b"level-bytes");
             assert_eq!(files[Utf8Path::new("db/CURRENT")], b"MANIFEST-1\n");
             assert_eq!(files[Utf8Path::new("levelname.txt")], b"Demo World\n");
-            let template = format == ArchiveFormat::Mctemplate;
+            let template = format == ExportFormat::Mctemplate;
             assert_eq!(files.contains_key(Utf8Path::new("manifest.json")), template);
             assert_eq!(
                 files.contains_key(Utf8Path::new("texts/en_US.lang")),

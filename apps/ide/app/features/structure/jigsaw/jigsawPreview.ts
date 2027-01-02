@@ -1,9 +1,10 @@
+import type { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { valueOf } from '@salplabs/json-source/tape'
 import { noServices, type EditorServices } from '~/workbench/resources/editorServices'
 import { hasRunningWorkNow } from '~/workbench/resources/resourcePendingWork'
 import { cloneState, equalState, type StructureResourceState } from '../structurePreviewState'
 import type { McStructurePreview } from '@salplabs/ide-runtime/protocol'
-import { documentPathSuffix, normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
+import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 import type { OpenFile } from '~/workbench/resources/openFiles'
 import type { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { createProjectBinaryResource } from '~/workbench/resources/binaryResource'
@@ -112,12 +113,9 @@ export function createJigsawPreview(
   const options: JigsawPreviewOptions = { seed: 0, maxDepth: null }
   let pathGeneration = 0
   let renderAbort: AbortController | undefined
-  const pathRemaps: Array<{ from: string; to: string }> = []
+  const pathRemaps: WorkspaceMove[] = []
   const resolvePath = (sourcePath: string) => {
-    for (const { from, to } of pathRemaps) {
-      const suffix = documentPathSuffix(sourcePath, from)
-      if (suffix !== null) sourcePath = `${to}${suffix}`
-    }
+    for (const move of pathRemaps) sourcePath = move.destination(sourcePath) ?? sourcePath
     return sourcePath
   }
   const resource = createProjectBinaryResource<StructureResourceState>({
@@ -230,7 +228,7 @@ export function createJigsawPreview(
     if (renaming)
       throw new Error('Wait for the file rename to finish before editing the Structure.')
   }
-  const pathRemapListeners = new Set<(from: string, to: string) => void>()
+  const pathRemapListeners = new Set<(move: WorkspaceMove) => void>()
   resource.subscribePathRemap = listener => {
     pathRemapListeners.add(listener)
     return () => {
@@ -263,10 +261,10 @@ export function createJigsawPreview(
     return resource.load(new Uint8Array())
   }
   // The assembly names files that aren't open, and Rust knows their new names only later.
-  resource.filesMoved = (from, to) => {
+  resource.filesMoved = move => {
     pathGeneration++
-    pathRemaps.push({ from, to })
-    for (const listener of pathRemapListeners) listener(from, to)
+    pathRemaps.push(move)
+    for (const listener of pathRemapListeners) listener(move)
     scheduleReload()
   }
   resource.jigsawOptions = () => ({ ...options })

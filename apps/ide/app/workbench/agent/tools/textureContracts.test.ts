@@ -4,7 +4,7 @@ import {
   TEXTURE_INPUT_SCHEMAS,
   validateTextureToolInput
 } from '@salplabs/agent-host/textureContracts'
-import { executeIdeTool, type AgentWorkspace } from './tools'
+import { executeTool, type AgentWorkspace } from './tools'
 
 it('rejects the full malformed batch before loading a studio, reading sources or admitting writes', async () => {
   const workspace = {
@@ -14,7 +14,7 @@ it('rejects the full malformed batch before loading a studio, reading sources or
     writeImage: vi.fn(),
     writeBytes: vi.fn()
   } as unknown as AgentWorkspace
-  const result = await executeIdeTool(workspace, 'EditTexture', {
+  const result = await executeTool(workspace, 'EditTexture', {
     path: 'RP/textures/a.png',
     create: { width: 16, height: 16 },
     operations: [

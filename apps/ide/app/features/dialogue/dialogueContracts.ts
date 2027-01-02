@@ -1,28 +1,7 @@
-import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/tabs/ideTabs'
+import { sourceTab } from '~/workbench/editor/tabDefinition'
 
-export interface IdeDialogueTab extends IdeTabBase {
-  kind: 'dialogue'
-  path: string
-  sourceDocument: true
-}
-
-type IdeDialogueTabInput = {
-  id?: string
-  path: string
-  title?: string
-  preview?: boolean
-}
-
-export function createDialogueTab(input: IdeDialogueTabInput): IdeDialogueTab {
-  return {
-    id: input.id ?? createTabId(),
-    kind: 'dialogue',
-    path: input.path,
-    sourceDocument: true,
-    title: input.title ?? `Dialogue Studio · ${titleFromPath(input.path)}`,
-    preview: input.preview ?? false
-  }
-}
+export const createDialogueTab = sourceTab('dialogue', 'Dialogue Studio')
+export type DialogueTab = ReturnType<typeof createDialogueTab>
 
 type DialogueEditorCapabilities = {
   addScene?: () => void
@@ -30,9 +9,9 @@ type DialogueEditorCapabilities = {
   deleteScene?: () => void
 }
 
-declare module '~/workbench/tabs/ideTabs' {
+declare module '~/workbench/tabs/editorTabs' {
   interface ContributedEditorTabs {
-    dialogue: IdeDialogueTab
+    dialogue: DialogueTab
   }
 }
 

@@ -5,7 +5,7 @@ import { downloadBytes, exportProject } from '@salplabs/ide-runtime/browser'
 import type { ExportFormat } from '@salplabs/ide-runtime/protocol'
 import { createNotifications } from '~/shell/notifications/toasts'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
-import { createIdeDocuments } from '../../test/workspace'
+import { createWorkspaceDocuments } from '../../test/workspace'
 import { useExportStatus } from './useExportStatus'
 import { useProjectConfig } from '~/project/useProjectConfig'
 import { createToastQueue } from '~/shell/notifications/useToast'
@@ -18,7 +18,7 @@ import { useProjectExport } from './useProjectExport'
 vi.mock('@salplabs/ide-runtime/browser', () => ({
   downloadBytes: vi.fn(),
   exportProject: vi.fn(),
-  parseIdeProjectConfig: vi.fn(async (source: string) => JSON.parse(source))
+  parseProjectConfig: vi.fn(async (source: string) => JSON.parse(source))
 }))
 vi.mock('@salplabs/ide-runtime/browser/hub', () => ({
   resolveWebProjectDirectoryHandle: vi.fn()
@@ -56,7 +56,7 @@ function deferExport(
 }
 
 function setup() {
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   const readText = vi.fn(async () => '{"old":true}')
   const writeText = vi.fn(async () => {})
   const publishOverlay = vi.fn()

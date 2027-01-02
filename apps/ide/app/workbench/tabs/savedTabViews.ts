@@ -1,6 +1,6 @@
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
-import type { EditorDocuments } from '~/workbench/editor/useIdeWorkspace'
-import { createTabId } from './ideTabs'
+import type { EditorDocuments } from '~/workbench/editor/useWorkspace'
+import { createTabId } from './editorTabs'
 import {
   isRecoveryPath,
   needsFile,
@@ -58,7 +58,7 @@ export async function prepareSavedTabView(
     () => host.isCurrent() && documents.controller === controller
   )
   const expected = savedTabViewIdentity({ memberPath: view.memberPath, descriptor })
-  const matchesMember = (tab: import('./ideTabs').IdeTab) =>
+  const matchesMember = (tab: import('./editorTabs').EditorTab) =>
     host.targetPaneId !== undefined
       ? documents.tabHost
           .representedPaths(tab)

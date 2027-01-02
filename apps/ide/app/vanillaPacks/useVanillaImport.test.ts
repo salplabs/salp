@@ -3,7 +3,7 @@ import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createRoot, createSignal, flush } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
 import type { ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
-import { createIdeDocuments } from '../../test/workspace'
+import { createWorkspaceDocuments } from '../../test/workspace'
 import { useVanillaImport, type VanillaImportOptions } from './useVanillaImport'
 import type { VanillaPacksState } from './index'
 import { trackLifetimes } from '../../test/lifetimes'
@@ -57,7 +57,7 @@ function harness(
     session: { applyChanges: vi.fn(async () => undefined) }
   }
   const workspace = createTestProjectWorkspace(project as never)
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   const source: NonNullable<VanillaImportOptions['source']> = {
     catalog: vi.fn(async () => ({
       version,
@@ -102,7 +102,7 @@ function harness(
     captureFileChangeNotifications: () => vi.fn(async () => undefined),
     emitAssetChange: vi.fn(),
     scheduleWatchBuild: vi.fn(),
-    markProjectIndexDirty: vi.fn(),
+    fileListChanged: vi.fn(),
     toast: { add: vi.fn() },
     imported: vi.fn(),
     source
@@ -183,7 +183,7 @@ describe('useVanillaImport', () => {
       '{"pools":[1]}'
     )
     expect(test.project.session.applyChanges).toHaveBeenCalled()
-    expect(test.options.markProjectIndexDirty).toHaveBeenCalled()
+    expect(test.options.fileListChanged).toHaveBeenCalled()
     expect(test.options.imported).toHaveBeenCalledWith([
       'BP/entities/pig.json',
       'RP/entity/pig.entity.json',

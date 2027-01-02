@@ -2,7 +2,8 @@
 //! command strings a script passes to `runCommand` / `runCommandAsync`, which
 //! mcfunction owns.
 
-use lsp_types::{CompletionItem, Hover, Position, SignatureHelp};
+use crate::completion::CompletionResult;
+use lsp_types::{Hover, Position, SignatureHelp};
 use salp_mcfunction::McfunctionSource;
 
 use super::{CompletionRequest, LanguageFeatures, Symbol};
@@ -36,11 +37,7 @@ fn command_function_at(document: &Document, offset: usize) -> Option<Symbol> {
 }
 
 impl LanguageFeatures for Script {
-    fn completion(
-        &self,
-        analysis: &Analysis,
-        request: &CompletionRequest<'_>,
-    ) -> (Vec<CompletionItem>, bool) {
+    fn completion(&self, analysis: &Analysis, request: &CompletionRequest<'_>) -> CompletionResult {
         let snapshot = request.document.effective_snapshot();
         let text = request.document.text.as_ref();
         let offset = snapshot.position_to_offset(text, request.position);
@@ -49,25 +46,14 @@ impl LanguageFeatures for Script {
             .iter()
             .any(|entry| entry.embedded.contains_host_offset(offset))
         {
-            return (Vec::new(), false);
+            return CompletionResult::default();
         }
-        let provider = LspSchemaValueProvider::new(
-            analysis.bedrock.as_ref(),
-            analysis.project_index_handle(request.uri),
+        super::embedded_command_completion(
+            &analysis.services(request.uri).mcfunction,
+            analysis,
+            request,
+            snapshot,
         )
-        .with_only_name(request.only_label);
-        let commands = McfunctionSource::JsoncParsed {
-            source: text,
-            lines: &snapshot.line_index,
-            entries: snapshot.embedded_mcfunction(),
-        };
-        let service = &analysis.services(request.uri).mcfunction;
-        let list = if request.include_documentation {
-            service.document_completions_with_documentation(commands, request.position, &provider)
-        } else {
-            service.document_completions(commands, request.position, &provider)
-        };
-        (list.items, list.is_incomplete)
     }
 
     fn hover(&self, analysis: &Analysis, document: &Document, position: Position) -> Option<Hover> {

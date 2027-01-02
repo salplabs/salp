@@ -1,7 +1,7 @@
 import { createSignal, flush } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
 import { createLifetime } from '~/shared/owner'
-import { startupGate } from './language'
+import { startupGate } from '~/language/projectDiagnostics'
 
 it('allows background work when diagnostics settle or after two seconds', () => {
   vi.useFakeTimers()

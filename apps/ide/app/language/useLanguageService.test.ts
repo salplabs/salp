@@ -20,9 +20,10 @@ function useLanguageService({
   workspace,
   ...requests
 }: LanguageRequests & { workspace: ProjectSelection }) {
-  const service = newLifetime().run(() => createService(workspace))
-  service.answerRequests(requests)
-  return service
+  return newLifetime().run(() => {
+    const service = createService(workspace)
+    return { ...service, ...service.activate(requests) }
+  })
 }
 
 type ConnectionEvents = {
@@ -80,8 +81,8 @@ vi.mock('@salplabs/ide-runtime/browser', () => ({
   })
 }))
 
-vi.mock('./client/ideLanguageClient', () => ({
-  IdeLanguageClient: class {
+vi.mock('./client/appLanguageClient', () => ({
+  AppLanguageClient: class {
     readonly disconnect = vi.fn()
     readonly stored = vi.fn()
     readonly storedOutside = vi.fn()
@@ -598,6 +599,7 @@ describe('useLanguageService recovery budget and diagnostics', () => {
     expect(report).toContain('Project: native (report)')
     expect(report).toContain('Connecting to the language server…')
     lsp.clearLog()
+    expect(lsp.diagnosticsReport()).not.toContain('Connecting to the language server…')
     await whenSettled()
     expect(lsp.log()).toEqual([])
     await lsp.disconnect()
@@ -840,4 +842,27 @@ it('releases index waiters on disconnect even when the server never finishes ind
   await vi.waitFor(() =>
     expect(rejected).toHaveBeenCalledWith(new Error('Workspace operation is stale'))
   )
+})
+
+it('waits for request handlers before connecting to an already open project', async () => {
+  const workspace = createTestProjectWorkspace({
+    id: 'one',
+    origin: 'native',
+    locationKey: '/one'
+  } as OpenedProject)
+  const owner = newLifetime()
+  const service = owner.run(() => createService(workspace))
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(service.status()).toBe('idle')
+  expect(openLanguageServer).not.toHaveBeenCalled()
+  owner.run(() =>
+    service.activate({
+      loadFile: async () => null,
+      documentOf: () => undefined,
+      workspaceDocuments: () => [],
+      openDocument: async () => null,
+      openLocation: vi.fn()
+    })
+  )
+  await vi.waitFor(() => expect(service.status()).toBe('ready'))
 })

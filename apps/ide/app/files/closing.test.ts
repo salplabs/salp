@@ -3,14 +3,12 @@ import { savesText } from '../../test/savedFiles'
 import { flush } from '@solidjs/signals'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '../../test/workspace'
+import { createWorkspaceDocuments } from '../../test/workspace'
 import { createLifetime } from '~/shared/owner'
 import type { EditorFiles } from './editorFiles'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
-import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
+import type { ConfirmProjectChange } from '~/project/activeProject'
 import { createClosing } from './closing'
-
-type Workspace = ReturnType<typeof useProjectWorkspace>
 
 const disposers: Array<() => Promise<void>> = []
 afterEach(async () => {
@@ -19,7 +17,7 @@ afterEach(async () => {
 
 function fixture() {
   const scope = createLifetime()
-  const documents = scope.run(createIdeDocuments)
+  const documents = scope.run(createWorkspaceDocuments)
   disposers.push(async () => {
     scope.dispose()
     await documents.dispose()
@@ -41,12 +39,10 @@ function fixture() {
     saveAll: vi.fn(),
     captureRevert: (): ReturnType<EditorFiles['captureRevert']> => null
   }
-  const setClosing = vi.fn<Workspace['setClosing']>()
   const toast = { add: vi.fn() }
   const closing = scope.run(() =>
     createClosing({
       lifetime: { onEnd: documents.subscribeActivation },
-      workspace: { setClosing },
       documents,
       editor,
       recovery,
@@ -54,23 +50,17 @@ function fixture() {
       toast
     })
   )
-  const createDecision = setClosing.mock.calls[0]![0]
-  const replaceWith = (next: Partial<OpenedProject>, decision = createDecision()) =>
-    decision.confirm({ ...opened, ...next }, async () => true)
-  async function switchProject(
-    load: (decision: ReturnType<typeof createDecision>) => Promise<void>
-  ) {
-    const decision = createDecision()
-    try {
-      const allowed = decision.before()
-      if (allowed !== true && !(await allowed)) return false
-      await load(decision)
+  const { protection } = closing
+  const confirm: ConfirmProjectChange = (target, commit) =>
+    protection.guard('close', new AbortController().signal, ask => ask(target, commit))
+  const replaceWith = (next: Partial<OpenedProject>, ask = confirm) =>
+    ask({ ...opened, ...next }, async () => true)
+  const switchProject = (load: (ask: ConfirmProjectChange) => Promise<void>) =>
+    protection.guard('open', new AbortController().signal, async ask => {
+      await load(ask)
       return true
-    } finally {
-      await decision.release()
-    }
-  }
-  return { documents, recovery, editor, toast, closing, createDecision, replaceWith, switchProject }
+    })
+  return { documents, recovery, editor, toast, closing, confirm, replaceWith, switchProject }
 }
 
 /** A file in a tab. */
@@ -104,12 +94,12 @@ it('opens a clean picker within the user gesture and blocks it if typing fails t
 })
 
 it('offers no save when the project folder is gone', async () => {
-  const { closing, documents, createDecision } = fixture()
+  const { closing, documents, confirm } = fixture()
   documents.openInBackground({ path: 'example.ts', content: 'saved' })
   await documents.getResource('example.ts')!.commit('unsaved')
   flush()
   const close = vi.fn(async () => true)
-  const asked = createDecision().confirm('missing', close)
+  const asked = confirm('missing', close)
   flush()
   expect(closing.question()).toMatchObject({ title: 'Project folder missing', allowSave: false })
   closing.answer('cancel')
@@ -674,9 +664,8 @@ it('waits for the last tab edit before saving and closing the batch', async () =
 })
 
 it('resumes recovery when a later open fails while the discarded project is still loading', async () => {
-  const { documents, closing, edit, recovery, createDecision } = await openFile()
-  const selection = documents.activeProject
-  selection.setClosing(createDecision)
+  const { documents, closing, edit, recovery } = await openFile()
+  const selection = documents.activeProject.activate(closing.protection)
   await edit('unsaved')
   const ready = Promise.withResolvers<OpenedProject>()
   const prepare = vi.fn(() => ready.promise)
@@ -699,9 +688,8 @@ it('resumes recovery when a later open fails while the discarded project is stil
 })
 
 it('dismisses the question when its catalog entry is removed during confirmation', async () => {
-  const { documents, closing, edit, createDecision, recovery } = await openFile()
-  const selection = documents.activeProject
-  selection.setClosing(createDecision)
+  const { documents, closing, edit, recovery } = await openFile()
+  const selection = documents.activeProject.activate(closing.protection)
   const dispose = vi.fn(async () => {})
   const ready = Promise.withResolvers<OpenedProject>()
   const opening = selection.change({ catalogId: 'other', prepare: () => ready.promise })
@@ -713,5 +701,46 @@ it('dismisses the question when its catalog entry is removed during confirmation
   expect(await opening).toBe(false)
   expect(dispose).toHaveBeenCalledOnce()
   expect(recovery.discard).not.toHaveBeenCalled()
-  expect(selection.projectNow()?.id).toBe('one')
+  expect(documents.activeProject.projectNow()?.id).toBe('one')
+})
+
+it('discards the pending pane edit once on restart', async () => {
+  const { closing, editor, resource, edit, tab, recovery } = await openFile()
+  let pending = true
+  editor.hasUnfinishedEditsNow = () => pending
+  editor.inputsNow = () => new Map(pending ? [[tab.id, 'typed']] : [])
+  editor.flushTab.mockImplementation(async () => {
+    if (!pending) return
+    pending = false
+    await edit('typed')
+  })
+  const install = vi.fn(async () => true)
+  const restart = closing.confirmLeave('Update', 'Save?', install, true)
+  expect(closing.questionNow()?.allowSave).toBe(true)
+  void closing.answer('discard')
+  await vi.waitFor(() => expect(install.mock.calls.length || closing.questionNow()).toBeTruthy())
+  expect(closing.questionNow()).toBeNull()
+  expect(await restart).toBe(true)
+  expect(recovery.discard.mock.calls[0]![0].includes(resource)).toBe(true)
+  expect(editor.saveAll).not.toHaveBeenCalled()
+})
+
+it('asks again about a later revision while a restart waits for panes', async () => {
+  const { closing, editor, edit, tab } = await openFile()
+  let pending = true
+  editor.hasUnfinishedEditsNow = () => pending
+  editor.inputsNow = () => new Map(pending ? [[tab.id, 'typed']] : [])
+  editor.flushTab.mockImplementation(async () => {
+    if (!pending) return
+    pending = false
+    await edit('typed')
+    await edit('newer')
+  })
+  const install = vi.fn(async () => true)
+  const restart = closing.confirmLeave('Update', 'Save?', install, true)
+  await closing.answer('discard')
+  expect(closing.questionNow()?.title).toBe('Update')
+  closing.answer('cancel')
+  expect(await restart).toBe(false)
+  expect(install).not.toHaveBeenCalled()
 })

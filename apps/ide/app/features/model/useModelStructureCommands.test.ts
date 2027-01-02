@@ -1,12 +1,10 @@
+import { restoreModelView } from './runtime/modelViewSettings'
 import { whenSettled } from '~/shared/settled'
-import {
-  createMemo as createDerived,
-  createSignal as createCell,
-  type Accessor
-} from '@solidjs/signals'
+import { type Accessor, createMemo, createSignal } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
 import { compileBedrockGeometry, type BedrockGeometry } from '@salplabs/model-viewer/core'
 import {
+  setGeometryField,
   serializeGeometryDocument,
   type GeometryDocument,
   type EditableGeometry,
@@ -20,7 +18,7 @@ import { useModelSelectionState } from './runtime/useModelSelectionState'
 import { useModelStructureCommands } from './runtime/useModelStructureCommands'
 
 function createContext() {
-  const [document] = createCell<GeometryDocument | null>({
+  const [document] = createSignal<GeometryDocument | null>({
     formatVersion: '1.21.0',
     legacy: false,
     extras: {},
@@ -46,25 +44,18 @@ function createContext() {
   })
   const selection = useModelSelectionState({
     document,
-    storedModelView: {},
+    restored: restoreModelView({}),
     sidePanel: () => 'none',
     isElementLocked: () => false,
     emitState: vi.fn(),
-    writeSessionModelView: vi.fn(),
-    getViewPersistExtras: () => ({
-      texturePath: null,
-      uvPxPerTexel: 4,
-      layout: { open: {}, collapsed: {}, sizes: {}, activeMobileTab: null },
-      selectedAnimation: null,
-      animateTime: 0
-    }),
+    persistModelViewState: vi.fn(),
     getPreview: () => null
   })
-  const [refs, setRefs] = createCell<ModelElementRef[]>([{ kind: 'bone', bone: 'root' }])
-  const [locked, setLocked] = createCell<ModelElementRef | null>(null)
+  const [refs, setRefs] = createSignal<ModelElementRef[]>([{ kind: 'bone', bone: 'root' }])
+  const [locked, setLocked] = createSignal<ModelElementRef | null>(null)
   let clipboard: ModelClipboardPayload | null = null
   const context = {
-    activeGeometry: createDerived(() => document()!.geometries[0]!),
+    activeGeometry: createMemo(() => document()!.geometries[0]!),
     boneByName: selection.boneByName,
     boneSubtree: selection.boneSubtree,
     selectionRefs: () => refs(),
@@ -141,9 +132,9 @@ describe('useModelStructureCommands', () => {
       const geometry = document()!.geometries[0]!
       geometry.bones = [geometry.bones[0]!]
       const bone = geometry.bones[0]!
-      if (!hasPivot) delete bone.pivot
-      bone.inflate = 0.5
-      bone.mirror = true
+      if (!hasPivot) setGeometryField(bone, 'pivot', undefined)
+      setGeometryField(bone, 'inflate', 0.5)
+      setGeometryField(bone, 'mirror', true)
       setRefs([{ kind: 'cube', bone: 'root', index: 0 }])
       await whenSettled()
       const before = compiled(document)
@@ -164,12 +155,12 @@ describe('useModelStructureCommands', () => {
     const geometry = document()!.geometries[0]!
     geometry.bones = [geometry.bones[0]!]
     const bone = geometry.bones[0]!
-    bone.inflate = 1
-    bone.mirror = true
+    setGeometryField(bone, 'inflate', 1)
+    setGeometryField(bone, 'mirror', true)
     const cube = bone.cubes[0]!
-    cube.pivot = [2, 3, 4]
-    cube.inflate = 0
-    cube.mirror = false
+    setGeometryField(cube, 'pivot', [2, 3, 4])
+    setGeometryField(cube, 'inflate', 0)
+    setGeometryField(cube, 'mirror', false)
     setRefs([{ kind: 'cube', bone: 'root', index: 0 }])
     await whenSettled()
     const before = compiled(document)

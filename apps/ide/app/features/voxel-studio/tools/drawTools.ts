@@ -50,11 +50,6 @@ function createStroke(host: ToolHost, accepts: (cell: Cell) => boolean = () => t
       if (!host.canEdit(cell) || !accepts(cell)) continue
       cells.set(cellKey(cell), cell)
     }
-    show()
-  }
-
-  function show() {
-    host.setPreview({ cells: [...cells.values()], block: mode === 'erase' ? null : strokeBlock() })
   }
 
   return {
@@ -74,6 +69,10 @@ function createStroke(host: ToolHost, accepts: (cell: Cell) => boolean = () => t
     moveTo(cell: Cell, footprint: (center: Cell) => Cell[]) {
       for (const point of strokeCells(last, cell)) add(footprint(point))
       last = cell
+      host.setPreview({
+        cells: [...cells.values()],
+        block: mode === 'erase' ? null : strokeBlock()
+      })
     },
     async commit(label: string) {
       const block = strokeBlock()

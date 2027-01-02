@@ -6,7 +6,7 @@ import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
 import { createPreviewResource } from '~/workbench/resources/editorResources'
 import { showSession } from '~/workbench/editor/pane.fixture'
 import type { ModelPaneModel } from './contracts'
-import { modelPane } from './modelPane'
+import { modelPane } from './parts'
 
 it('waits for its session, and stays the same while only its surroundings change', async () => {
   const preview = createPreviewResource('preview:model', () => {})

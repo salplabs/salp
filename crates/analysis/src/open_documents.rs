@@ -73,16 +73,23 @@ impl OpenDocuments {
         let documents = &self.bindings[from..];
         let documents = &documents[..documents.partition_point(|(held, _)| held == path)];
         let ((_, uri), others) = documents.split_last()?;
-        // A retired spelling can still have open URIs. Only the live input
-        // knows whether their edits still belong to this path.
-        let shared = match others {
-            [] => None,
-            _ => analysis.project_document_revision(uri),
-        };
-        match shared {
-            Some((_, text)) => Some(text.clone()),
-            None => analysis.document_revision(uri).cloned(),
+        if others.is_empty() {
+            return analysis.document_revision(uri).cloned();
         }
+        if analysis.project.is_some() {
+            // A case-only rename can retire an input. An editor left at its
+            // old spelling can only supply its own text.
+            return analysis
+                .project_document_revision(uri)
+                .map(|(_, text)| text.clone())
+                .or_else(|| analysis.document_revision(uri).cloned());
+        }
+        // Until the first snapshot, aliases have separate detached inputs.
+        documents
+            .iter()
+            .filter_map(|(_, uri)| analysis.documents.get(uri))
+            .max_by_key(|document| document.edited)
+            .map(|document| document.text.clone())
     }
 }
 
@@ -136,6 +143,19 @@ impl Analysis {
 pub struct DocumentChanges {
     pub saves: Vec<DocumentSave>,
     pub files: Vec<(PathKey, Option<Revision>)>,
+}
+
+impl DocumentChanges {
+    pub fn has_overlay(&self, path: &str) -> bool {
+        if self.files.is_empty() {
+            return false;
+        }
+        let path = salp_fs::canonical_path_str(path);
+        let key = salp_fs::PathStr::new(&path);
+        self.files
+            .binary_search_by(|(held, _)| held.as_path_str().cmp(key))
+            .is_ok_and(|at| self.files[at].1.is_some())
+    }
 }
 
 impl OpenDocuments {

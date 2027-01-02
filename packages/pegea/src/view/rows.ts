@@ -11,7 +11,7 @@ import {
 } from '../language/tokens'
 import { MarkBuffer, type MarkSet } from '../marks/markSet'
 import type { Update } from '../model/document'
-import { columnAt } from '../text/columns'
+import { columnAt, splitsPair } from '../text/columns'
 import { BracketList } from '../text/reading'
 import type { Text as DocumentText } from '../text/text'
 import type { Label, LabelSet } from './labels'
@@ -117,7 +117,7 @@ export class Rows {
       const row = live[index]!
       if (row.line === line && (row.start <= offset || row.segment === 0)) {
         // A row that is missing in between must not be mistaken for this one.
-        return offset <= row.end || !row.isWrapped || row.endsLine ? row : undefined
+        return offset <= row.end || !row.breaks || row.endsLine ? row : undefined
       }
       if (row.line < line) return undefined
     }
@@ -140,7 +140,7 @@ export class Rows {
   #fit(row: Row): void {
     const { length } = row.text
     // Of a long line only a part is known. The rest counts as one column per character.
-    if (!row.isWrapped)
+    if (!row.breaks)
       this.widen(row.length - length + row.columnOf(length, this.view.tabSize, true), row.line)
   }
 
@@ -207,7 +207,6 @@ export class Rows {
         isPlaced = false
       }
       live[index] = row
-      row.isWrapped = plan.ends[index]! >= 0
       row.breaks = plan.breaks[index]!
       if (this.painter.inPage || row.isDomDrawn) {
         const { element } = row
@@ -261,7 +260,7 @@ export class Rows {
       if (row.stale || isOutdated) {
         this.#fill(row, above, text, plan, index, isOutdated)
         recheck = isChanged
-      } else if (row.length > LONGEST_WHOLE_LINE && !row.isWrapped)
+      } else if (row.length > LONGEST_WHOLE_LINE && !row.breaks)
         this.#fill(row, above, text, plan, index, isOutdated)
       else if (recheck) recheck = this.#recolor(row, above, text)
       above = row
@@ -320,16 +319,8 @@ export class Rows {
         start = Math.min(first * PART_SIZE, Math.max(0, length - PART_SIZE))
         end = Math.min(length, last * PART_SIZE)
         // Keep both halves of a surrogate together at horizontal clipping boundaries.
-        if (
-          start &&
-          text.slice(lineStart + start - 1, lineStart + start + 1).codePointAt(0)! > 65535
-        )
-          start--
-        if (
-          end < length &&
-          text.slice(lineStart + end - 1, lineStart + end + 1).codePointAt(0)! > 65535
-        )
-          end++
+        if (start && splitsPair(text, lineStart + start)) start--
+        if (end < length && splitsPair(text, lineStart + end)) end++
       }
     }
     const isWhole = start === 0 && row.segment === 0

@@ -229,11 +229,6 @@ impl MolangDocument {
             ..Self::new(source)
         }
     }
-    pub fn number(source: &str, value: f64) -> Self {
-        let mut ast = Self::new(source.into());
-        ast.root = ast.push(Kind::Number(value), 0..source.len());
-        ast
-    }
     pub fn number_at(value: f64, span: crate::Span) -> Self {
         let mut ast = Self::new("".into());
         ast.root = ast.push(Kind::Number(value), span);

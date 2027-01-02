@@ -1,6 +1,6 @@
 import { normalizeProjectPath } from '@salplabs/ide-runtime/browser'
 import { DEFAULT_WORLD_DIRECTORY } from '@salplabs/ide-runtime/browser/shell'
-import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
+import type { useFileOpeners } from '~/files/useFileOpeners'
 import type { ProjectFiles } from '~/files/useProjectFiles'
 import type { ProjectConfig } from '~/project/useProjectConfig'
 import { createCreationDialog } from '~/workbench/creation/creationDialog'
@@ -17,8 +17,8 @@ import type {
   StructureCreateInput,
   WorldCreateInput
 } from '~/workbench/creation/voxelCreation'
-import type { ProjectServices } from './project'
-import type { createWorldFolders } from './worlds'
+import type { ProjectScope } from './project'
+import type { createWorldFolders } from '~/minecraft/worlds/worldDiscovery'
 
 const loadTextures = () => import('~/features/texture/createTextures')
 const loadVoxels = () => import('~/workbench/creation/voxelCreation')
@@ -35,14 +35,13 @@ type WorldRequest = { directory: string; target: 'project' | 'server' }
 
 /** The dialogs that create textures, structures and worlds. */
 export function createCreation(options: {
-  project: ProjectServices
+  project: ProjectScope
   config: ProjectConfig
   publisher: ProjectFiles['publisher']
-  fileOpeners: ReturnType<typeof useIdeFileOpeners>
+  fileOpeners: ReturnType<typeof useFileOpeners>
   worldFolders: ReturnType<typeof createWorldFolders>
   editProjectConfig: Parameters<typeof createProjectWorld>[1]['editProjectConfig']
   toast: NotificationSink
-  refreshExplorer(): void
   refreshServer(): Promise<unknown>
 }) {
   const { publisher, fileOpeners, worldFolders, toast } = options
@@ -51,8 +50,7 @@ export function createCreation(options: {
   const shared = {
     project: workspace.project,
     capture: lifetime.capture,
-    toast,
-    created: options.refreshExplorer
+    toast
   }
   const target = { documents, publisher }
   const packName = () => namespace()?.trim() || workspace.project()?.name.trim() || null

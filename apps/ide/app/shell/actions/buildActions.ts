@@ -4,7 +4,7 @@ import {
   profileExports,
   profileIcon
 } from '~/builds/buildProfiles'
-import type { IdeAction, IdeActionEntry } from './actions'
+import type { AppAction, AppActionEntry } from './actions'
 import {
   worldArchiveMenuAction,
   type TemplateExportTarget,
@@ -49,7 +49,7 @@ export interface BuildActionOptions extends BuildProfileOptions {
   exportWorldAction: (target: TemplateExportTarget) => Promise<void>
 }
 
-const whileProjectOpen = (entries: IdeActionEntry[]): IdeActionEntry[] =>
+const whileProjectOpen = (entries: AppActionEntry[]): AppActionEntry[] =>
   entries.map(entry => {
     if ('type' in entry) return entry
     const when = entry.when
@@ -57,7 +57,7 @@ const whileProjectOpen = (entries: IdeActionEntry[]): IdeActionEntry[] =>
   })
 
 /** Building, checking and exporting the project. */
-export function buildActions(options: BuildActionOptions): IdeAction[] {
+export function buildActions(options: BuildActionOptions): AppAction[] {
   const {
     workspace,
     openConsole,

@@ -1830,7 +1830,7 @@ describe('ParticleRuntime', () => {
     }
   )
 
-  it('keeps a completed root effect replayable for play, reset, and seek', async () => {
+  it('keeps a completed root effect replayable for reset and seek', async () => {
     const runtime = new ParticleRuntime({ maxSubSteps: 60 })
     const instance = await runtime.loadEffect(
       {
@@ -1853,7 +1853,7 @@ describe('ParticleRuntime', () => {
     expect(instance.finished).toBe(true)
     expect(runtime.effects.has(instance)).toBe(true)
 
-    await runtime.play()
+    await runtime.reset()
     expect(instance.finished).toBe(false)
     expect(instance.timeSeconds).toBe(0)
 
@@ -1897,6 +1897,27 @@ describe('ParticleRuntime', () => {
     runtime.advance(0.25)
     expect(instance.particles).toHaveLength(1)
     runtime.dispose()
+  })
+
+  it('forgets a retired clock before the next standalone forward seek', async () => {
+    const runtime = new ParticleRuntime()
+    try {
+      const clock = { id: Symbol() }
+      const rewind = vi.fn()
+      runtime.registerClock(clock, rewind)
+      runtime.advanceTo(clock, 1)
+      runtime.unregisterClock(clock)
+      const root = await runtime.loadEffect(document('standalone.json'))
+      runtime.advance(1 / 60)
+      const restart = vi.spyOn(root, 'seek')
+      await runtime.seek(0.5)
+      expect(restart).not.toHaveBeenCalled()
+      expect(root.elapsedTimeSeconds).toBeCloseTo(0.5)
+      runtime.advanceTo(clock, 0)
+      expect(rewind).not.toHaveBeenCalled()
+    } finally {
+      runtime.dispose()
+    }
   })
 
   it('keeps clock-scoped effects out of standalone playback and isolates clocks', async () => {
@@ -4707,7 +4728,7 @@ describe('ParticleRuntime', () => {
         }
       }
     })
-    expect(missing.textureStatus.missing).toBe(true)
+    expect(missing.textureStatus).toMatchObject({ state: 'fallback', missing: true })
     expect(missing.diagnostics.some(entry => entry.code === 'texture-missing')).toBe(true)
     expect(missing.billboardBatch).not.toBeNull()
     expect(missing.visible).toBe(true)
@@ -4732,7 +4753,7 @@ describe('ParticleRuntime', () => {
         }
       }
     })
-    expect(decode.textureStatus.missing).toBe(false)
+    expect(decode.textureStatus).toMatchObject({ state: 'fallback', missing: false })
     expect(decode.textureStatus.resolvedPath).toBe('textures/particle/invalid.png')
     expect(decode.diagnostics.some(entry => entry.code === 'texture-decode-failed')).toBe(true)
     decodeRuntime.advance(1 / 60)
@@ -5745,6 +5766,28 @@ describe('particle event playback', () => {
     }
   })
 
+  it('resumes the same child and keeps the fractional step after a scrub', async () => {
+    const runtime = new ParticleRuntime({ fixedStep: 0.25 })
+    try {
+      register(runtime)
+      const root = await runtime.loadEffect(parent)
+      await runtime.seek(0.5)
+      const child = [...runtime.effects][1]!
+      runtime.advance(0.125)
+      runtime.pause()
+      runtime.resume()
+      runtime.advance(0.125)
+      expect(runtime.effects.has(child)).toBe(true)
+      expect(child.elapsedTimeSeconds).toBe(0.75)
+      expect(root.elapsedTimeSeconds).toBe(0.75)
+      await runtime.reset(false)
+      expect(runtime.effects.size).toBe(2)
+      for (const effect of runtime.effects) expect(effect.active).toBe(false)
+    } finally {
+      runtime.dispose()
+    }
+  })
+
   it.each([parent, delayedParent])(
     'restarts from the parent without replaying old manual emissions',
     async source => {
@@ -5754,7 +5797,7 @@ describe('particle event playback', () => {
         const root = await runtime.loadEffect(source)
         runtime.advance(0.25)
         runtime.pause()
-        await runtime.play()
+        await runtime.reset()
         const children = [...runtime.effects].filter(effect => effect !== root)
         expect(children.reduce((count, effect) => count + effect.particles.length, 0)).toBe(
           source === parent ? 1 : 0

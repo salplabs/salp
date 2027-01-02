@@ -1,9 +1,9 @@
 import type { MenuItem } from '@salplabs/ui'
-import type { IdeMenuSections } from './contextMenu'
+import type { AppMenuSections } from './contextMenu'
 import { actionTone } from '../actions/actionTone'
 
 /** Menu sections as the UI shows them. An item is known by its action, or else by its place. */
-export function menuGroups(sections: IdeMenuSections, path = ''): MenuItem[][] {
+export function menuGroups(sections: AppMenuSections, path = ''): MenuItem[][] {
   return sections.map((section, sectionIndex) =>
     section.map((item, index) => {
       const id = item.actionId ?? `${path}${sectionIndex}:${index}`

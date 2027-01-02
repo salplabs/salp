@@ -3,11 +3,21 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import JSZip from 'jszip'
+import { serverVersionWarning } from '../src/server.ts'
+import config from '../vite.config.ts'
 import manifest from '../package.json' with { type: 'json' }
 import assert from 'node:assert/strict'
-import { onTestFinished, test } from 'vite-plus/test'
+import { onTestFinished, test, vi } from 'vite-plus/test'
 import { PLATFORMS } from '../../../.github/scripts/package-cli.mjs'
 import { binaryTarget, cliVersion, filename, isPreRelease, targets } from './artifact.mjs'
+
+test('the extension expects the CLI version shipped in its platform package', () => {
+  vi.stubGlobal('__SALP_CLI_VERSION__', JSON.parse(config.define.__SALP_CLI_VERSION__))
+  onTestFinished(() => vi.unstubAllGlobals())
+  assert.equal(serverVersionWarning(cliVersion), undefined)
+  assert.equal(serverVersionWarning(undefined), undefined)
+  assert.match(serverVersionWarning('0.0.0-custom'), /0\.0\.0-custom differs/)
+})
 
 test('a release builds the CLI of every published target exactly once', async () => {
   const workflow = await readFile(

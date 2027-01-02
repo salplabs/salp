@@ -1,8 +1,8 @@
 # VS Code releases
 
-The extension and CLI share a version. Use the same commit, lockfile and Rust
-toolchain for every native package. All steps below run locally from
-`apps/vscode`.
+Stable extensions use the CLI version. Prereleases use a [numeric version](cli-release.md#what-a-release-updates).
+Use the same commit, lockfile and Rust toolchain for every native package.
+Run the packaging commands from `apps/vscode`.
 
 ## Build and test
 
@@ -12,7 +12,7 @@ toolchain for every native package. All steps below run locally from
 | Linux x64 with glibc | `linux-x64` |
 | Apple Silicon Mac | `darwin-arm64` |
 
-1. Update the extension manifest version alongside the CLI version.
+1. Set the [release version](cli-release.md#release) from the repository root.
    Review the changelog, license, publisher and screenshots. Confirm both
    screenshot URLs in the packaged README are accessible while signed out
    before public distribution.
@@ -45,8 +45,8 @@ credentials.
 
 ## Publish
 
-A stable tag builds, checks and publishes these packages to the Visual Studio
-Marketplace, without a stored token. [Nightlies](cli-release.md#nightlies) go to
+Release tags build, check and publish these packages to the Visual Studio
+Marketplace without a stored token. Alphas, betas and release candidates appear as pre-releases. [Nightlies](cli-release.md#nightlies) go to
 the same listing as pre-releases. [CLI releases](cli-release.md#set-up-once)
 covers the setup.
 

@@ -80,4 +80,29 @@ describe('retained application lifetime', () => {
     expect(cleanup).not.toHaveBeenCalled()
     lifetime.dispose()
   })
+
+  it('disposes the owner even when removing the presentation fails', async () => {
+    const owner = { dispose: vi.fn() }
+    const lifetime = createApplicationLifetime(async () => owner)
+    await lifetime.refresh(async () => () => () => {
+      throw new Error('unmount failed')
+    })
+    expect(() => lifetime.dispose()).toThrow('unmount failed')
+    expect(lifetime.hasPresentation()).toBe(false)
+    expect(owner.dispose).toHaveBeenCalledOnce()
+    lifetime.dispose()
+    expect(owner.dispose).toHaveBeenCalledOnce()
+  })
+
+  it('stops a replacement when unmounting the old view closes the page', async () => {
+    const owner = { dispose: vi.fn() }
+    const lifetime = createApplicationLifetime(async () => owner)
+    const remove = vi.fn(() => lifetime.dispose())
+    await lifetime.refresh(async () => () => remove)
+    const mount = vi.fn(() => vi.fn())
+    await lifetime.refresh(async () => mount)
+    expect(remove).toHaveBeenCalledOnce()
+    expect(mount).not.toHaveBeenCalled()
+    expect(owner.dispose).toHaveBeenCalledOnce()
+  })
 })

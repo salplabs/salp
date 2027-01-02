@@ -4,7 +4,7 @@ import { createSignal } from '@solidjs/signals'
 import { vi } from 'vitest'
 import { createLifetime } from '~/shared/owner'
 import { whenSettled } from '~/shared/settled'
-import { useIdeWorkspace } from '../../../test/workspace'
+import { useWorkspace } from '../../../test/workspace'
 import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
 import { editorServices } from '../../../test/editorServices'
 import { installFeatureTabProject } from '../../../test/featureTabProject'
@@ -47,7 +47,7 @@ export async function bindStrip(group: EditorGroup, tabIds: readonly string[]) {
 export async function openWorkspace() {
   const scope = createLifetime()
   const fixture = scope.run(() => {
-    const documents = useIdeWorkspace()
+    const documents = useWorkspace()
     const first = documents.open({ path: 'one.txt', content: '{"one":1}', preview: false }).tab
     const second = documents.open({ path: 'two.txt', content: '{"two":2}', preview: false }).tab
     const close = vi.fn(),

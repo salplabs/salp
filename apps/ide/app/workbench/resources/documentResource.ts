@@ -25,7 +25,7 @@ import { createResourceLifecycle } from './resourceLifecycle'
 import { isReadonlyResourcePath } from './resourceAccess'
 import { resourcePort } from './resourcePort'
 import { createTypingPause } from './typingPause'
-import { isNotFound } from '~/files/notFound'
+import { nullIfMissing } from '~/files/notFound'
 import { isJsonDocumentPath } from '~/language/client/documentPathKinds'
 
 /** Everything around the editor learns about its edits after the frame that shows them. */
@@ -41,28 +41,24 @@ export function createProjectDocumentResource(
   options: ProjectDocumentResourceOptions
 ): DocumentResource {
   const { isReadonly = false, ...start } = options
-  /** A missing file is an answer. Without one, nobody can tell. */
-  const read = async (path: string) => {
-    try {
-      return await options.services.readExternalText(path)
-    } catch (cause) {
-      if (isNotFound(cause)) return null
-      throw cause
-    }
-  }
+  const read = () => nullIfMissing(() => options.services.readExternalText(options.file.path))
   const resource: DocumentResource = createDocumentResource({
     ...start,
     readonly: () =>
       isReadonly || (options.file.readonly ?? isReadonlyResourcePath(options.file.path)),
-    initialRead: options.initialSource === undefined ? () => read(options.file.path) : undefined,
-    revert: () => read(options.file.path),
+    initialRead: options.initialSource === undefined ? read : undefined,
+    revert: read,
     onOverlay: ({ source, dirty }, isCurrent) => {
       if (isCurrent && !isCurrent()) return
       // Update the preview again, because the edit may have waited in the queue for several frames.
       options.services.previewEdit(options.file.path, resource)
       return options.services.publishOverlay(options.file.path, source, dirty)
     },
-    save: text => options.services.saveText(resource, text)
+    save: (text, authorizeWrite) =>
+      options.services.saveText(
+        { path: resource.path, snapshot: resource.snapshot, authorizeWrite },
+        text
+      )
   })
   resource.subscribeEdits?.(() => options.services.previewEdit(options.file.path, resource))
   return resource
@@ -371,7 +367,6 @@ function createOwnedDocumentResource(
     markClean: (source: string | null = text.source.toString()) => file.markClean(source),
     observedDisk: () => file.disk ?? null,
     diskBaseline: () => file.disk,
-    isExpected: file.isExpected,
     restoreDraft: file.restoreDraft,
     holdSaves: lifecycle.holdSaves,
     close: lifecycle.close,
@@ -429,5 +424,6 @@ function createOwnedDocumentResource(
     })
   }
 
+  history.member = resource
   return resource
 }

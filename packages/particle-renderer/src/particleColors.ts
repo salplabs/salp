@@ -7,7 +7,7 @@ import type { CachedExpression } from './particleEvaluation'
  * A tint resolved once per configuration into flat RGBA stops. A plain color
  * is a single stop.
  */
-export type ResolvedColor = {
+type ResolvedColor = {
   /** RGBA per stop; components read from `channels` instead hold their fallback. */
   readonly stops: Float64Array
   /** Expressions for components that are not constant, indexed like `stops`. */

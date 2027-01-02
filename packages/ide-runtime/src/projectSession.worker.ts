@@ -150,7 +150,7 @@ async function build(active: Session, request: Extract<WorkerRequest, { type: 'b
     } catch (error) {
       // Rust retains the prepared outputs until released. The next edit needs the session back.
       try {
-        await host.build({ type: 'abandonPrepared', sessionId })
+        await host.build({ type: 'abandonPrepared', sessionId, permit })
       } catch (cleanup) {
         if (hostErrorFromUnknown(cleanup).code !== 'closed') throw cleanup
       }

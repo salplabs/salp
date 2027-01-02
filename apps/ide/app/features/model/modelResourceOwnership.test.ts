@@ -7,7 +7,7 @@ import { useTabSession } from '~/workbench/editor/useTabSession'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { TabHost } from '~/workbench/editor/tabHost'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
-import { useIdeWorkspace } from '../../../test/workspace'
+import { useWorkspace } from '../../../test/workspace'
 import { createModelEditTab } from './modelContracts'
 import type { ModelResource } from './modelEditorResource'
 import {
@@ -37,7 +37,7 @@ const geometrySource =
 const editedGeometrySource = geometrySource.replace('[0,0,0]', '[1,2,3]')
 const animationSource =
   '{"format_version":"1.8.0","animations":{"animation.cow.idle":{"bones":{"root":{"position":[0,0,0]}}}}}'
-const activeWorkspaces: ReturnType<typeof useIdeWorkspace>[] = []
+const activeWorkspaces: ReturnType<typeof useWorkspace>[] = []
 
 afterEach(async () => {
   for (const workspace of activeWorkspaces.splice(0)) await workspace.disposeActivation()
@@ -64,7 +64,7 @@ async function fixture(seedPath = geometryPath, launchAnimationPath?: string | n
   const host = new TabHost(createEditorDefinitionRegistry(), {
     resources: new EditorResourceRegistry(editorServices(services))
   })
-  const workspace = useIdeWorkspace([], { tabHost: host })
+  const workspace = useWorkspace([], { tabHost: host })
   activeWorkspaces.push(workspace)
   workspace.resources.bindServices(editorServices(services))
   // Unless supplied explicitly, the animation is selected later by its pane.
@@ -332,7 +332,7 @@ describe('Model live resource ownership', () => {
     const host = new TabHost(createEditorDefinitionRegistry(), {
       resources: new EditorResourceRegistry(services)
     })
-    const workspace = useIdeWorkspace([], { tabHost: host })
+    const workspace = useWorkspace([], { tabHost: host })
     activeWorkspaces.push(workspace)
     workspace.resources.bindServices(services)
     const document = workspace.openInBackground({ path: animationPath, content: animationSource })

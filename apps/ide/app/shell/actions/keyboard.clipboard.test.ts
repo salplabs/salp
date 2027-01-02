@@ -15,7 +15,7 @@ function editorWithHover() {
   content.tabIndex = 0
   content.textContent = 'editor text'
   const hover = document.createElement('div')
-  hover.className = 'salp-popup'
+  hover.className = 'pegea-popup'
   hover.textContent = 'hover documentation'
   editor.append(content, hover)
   document.body.append(editor)

@@ -84,6 +84,38 @@ describe('useTerminalSessions', () => {
     expect(state.sessions()[0]?.output).toBe('')
   })
 
+  it('keeps the output and shows a failed close on the terminal tab', async () => {
+    const native = nativeSession('one', '')
+    native.close.mockRejectedValueOnce(new Error('Could not stop the shell'))
+    openTerminal.mockResolvedValue(native)
+    const state = useTerminalSessions(project())
+    await state.createSession()
+    await state.sendCommand('pwd')
+    await state.closeSession('one')
+    await whenSettled()
+    expect(state.sessions()[0]).toMatchObject({
+      state: 'error',
+      output: '$ pwd\n',
+      error: 'Could not stop the shell'
+    })
+    await state.closeSession('one')
+    await whenSettled()
+    expect(state.sessions()).toEqual([])
+    expect(state.activeSessionId()).toBeNull()
+  })
+
+  it('clears a failed terminal launch with its project', async () => {
+    const opened = project()
+    const state = useTerminalSessions(opened)
+    openTerminal.mockRejectedValueOnce(new Error('No shell'))
+    await state.createSession()
+    await whenSettled()
+    expect(state.error()).toBe('No shell')
+    opened.select(previous => ({ ...previous!, id: 'replacement' }))
+    await whenSettled()
+    expect(state.error()).toBeNull()
+  })
+
   it('keeps the exit status when a pending write fails', async () => {
     const native = nativeSession('one', '')
     const write = Promise.withResolvers<undefined>()

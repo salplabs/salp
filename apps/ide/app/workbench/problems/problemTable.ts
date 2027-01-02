@@ -1,7 +1,9 @@
 import { grown, Strings } from '@salplabs/columns'
 import type { Diagnostic } from 'vscode-languageserver-protocol'
 import { pooledProblems, ProblemPool, type PooledProblems } from './problemPool'
+import { PROBLEM_SOURCES } from './problems'
 import type {
+  ProblemProvider,
   PathProblemSummary,
   ProblemCounts,
   ProblemDiagnostic,
@@ -11,8 +13,7 @@ import type {
 
 type Problems = readonly ProblemDiagnostic[]
 /** All but the language server, whose problems come first. The others follow in this order. */
-const REPORTS = ['lint', 'build', 'minecraft'] as const
-export type ProblemSource = 'language' | (typeof REPORTS)[number]
+const REPORTS = PROBLEM_SOURCES.filter(source => source.id !== 'language')
 type ProblemsByPath = ReadonlyMap<string, Problems>
 
 const NONE = -1
@@ -69,11 +70,16 @@ export class ProblemTable {
   /** The language server reports by far the most, so what it has found is pooled. */
   private readonly language: (PooledProblems | undefined)[] = []
   private readonly pool = new ProblemPool()
-  private readonly reports: (Problems | undefined)[][] = REPORTS.map(() => [])
-  private readonly replaced = new Map<ProblemSource, ProblemsByPath>()
+  private readonly reports: Record<Exclude<ProblemProvider, 'language'>, (Problems | undefined)[]> =
+    {
+      lint: [],
+      build: [],
+      minecraft: []
+    }
+  private readonly replaced = new Map<ProblemProvider, ProblemsByPath>()
 
   /** Replaces what a source has found in one file. */
-  set(source: ProblemSource, path: string, problems: Problems | undefined): void {
+  set(source: ProblemProvider, path: string, problems: Problems | undefined): void {
     const next = problems?.length ? problems : undefined
     const known = this.paths.find(path)
     if (known === NONE && !next) return
@@ -81,7 +87,7 @@ export class ProblemTable {
   }
 
   /** Replaces everything that a source has found. Files with the same list as before cost nothing. */
-  replace(source: ProblemSource, problems: ProblemsByPath): void {
+  replace(source: ProblemProvider, problems: ProblemsByPath): void {
     const before = this.replaced.get(source) ?? EMPTY
     if (before === problems) return
     this.replaced.set(source, problems)
@@ -91,7 +97,7 @@ export class ProblemTable {
   }
 
   /** Removes everything that a source has found. */
-  clear(source: ProblemSource): void {
+  clear(source: ProblemProvider): void {
     for (let row = 0; row < this.paths.size; row++) this.write(source, row, undefined)
     this.replaced.delete(source)
     this.forgetPaths()
@@ -165,7 +171,7 @@ export class ProblemTable {
   }
 
   private isFile(row: number): boolean {
-    return !!this.language[row] || this.reports.some(list => list[row])
+    return !!this.language[row] || REPORTS.some(({ id }) => this.reports[id][row])
   }
 
   private read(row: number): Problems | undefined {
@@ -177,15 +183,20 @@ export class ProblemTable {
 
   /** What all but the language server have found. */
   private reportsOf(row: number): Problems[] {
-    const [lint, ...others] = this.reports.map(list => list[row])
-    const language = lint && this.language[row]
-    const shownLint = language ? withoutReportedIgnores(lint, pooledProblems(language)) : lint
-    return [shownLint, ...others].filter(list => list?.length) as Problems[]
+    const reports: Problems[] = []
+    for (const { id } of REPORTS) {
+      const list = this.reports[id][row]
+      if (!list) continue
+      const language = id === 'lint' && this.language[row]
+      const shown = language ? withoutReportedIgnores(list, pooledProblems(language)) : list
+      if (shown.length) reports.push(shown)
+    }
+    return reports
   }
 
-  private write(source: ProblemSource, row: number, next: Problems | undefined): void {
+  private write(source: ProblemProvider, row: number, next: Problems | undefined): void {
     const wasFile = this.isFile(row)
-    const list = this.reports[REPORTS.indexOf(source as (typeof REPORTS)[number])]
+    const list = source === 'language' ? undefined : this.reports[source]
     const before = this.language[row]
     if (list ? list[row] === next : !before && !next) return
     this.count(row, -1)
@@ -197,7 +208,6 @@ export class ProblemTable {
     }
     this.count(row, 1)
     this.size += Number(this.isFile(row)) - Number(wasFile)
-    this.update(row)
   }
 
   /** What each problem of a file says, without its place. */
@@ -208,22 +218,19 @@ export class ProblemTable {
 
   /** Adds the problems of a file to those of the project, or takes them away. */
   private count(row: number, by: 1 | -1): void {
-    for (const { severity = 1, provider = 'language' } of this.foundIn(row)) {
-      this.severities[Math.min(severity, 3)]! += by
-      this.sources[provider] += by
-    }
-  }
-
-  private update(row: number): void {
-    this.changed[row] = ++this.revision
     let errors = 0
     let warnings = 0
     let infos = 0
-    for (const { stale, severity = 1 } of this.foundIn(row))
-      if (stale) continue
-      else if (severity === 1) errors++
+    for (const { severity = 1, provider = 'language', stale } of this.foundIn(row)) {
+      this.severities[Math.min(severity, 3)]! += by
+      this.sources[provider] += by
+      if (by < 0 || stale) continue
+      if (severity === 1) errors++
       else if (severity === 2) warnings++
       else infos++
+    }
+    if (by < 0) return
+    this.changed[row] = ++this.revision
     const moreErrors = errors - this.errors[row]!
     const moreWarnings = warnings - this.warnings[row]!
     const moreInfos = infos - this.infos[row]!
@@ -247,7 +254,7 @@ export class ProblemTable {
     if (this.size || this.paths.size === 1) return
     this.paths = new Strings()
     this.language.length = 0
-    for (const list of this.reports) list.length = 0
+    for (const { id } of REPORTS) this.reports[id].length = 0
     this.changed.fill(0)
     this.parent.fill(NONE)
   }

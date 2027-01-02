@@ -124,6 +124,7 @@ export async function createBillboardSurface(
     const transform = writable(device, 64)
     const bindings = bind(device, layout, { buffer: transform }, texture.createView(), sampler)
     return {
+      heldBytes: () => (vertices?.size ?? 0) + transform.size + packed.scratchBytes,
       draw(
         matrix: Float32Array<ArrayBuffer>,
         stream: Float32Array<ArrayBuffer>,

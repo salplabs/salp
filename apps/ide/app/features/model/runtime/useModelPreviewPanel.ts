@@ -194,7 +194,7 @@ export function useModelPreviewPanel(
     ...renderControllers,
     ...pointer.exposed,
     ...setup,
-    heldBytes: () => untrack(viewerSession.current)?.heldBytes() ?? 0,
+    park: () => untrack(viewerSession.current)?.park() ?? 0,
     /** The block that shows the open geometry file, when no entity or attachable does. */
     geometryBlock: owner.geometryBlock,
     /** The entity the Play dock runs: its definition and clips, or null. */

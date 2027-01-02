@@ -455,3 +455,78 @@ describe('persistent project Trash on handle-backed stores', () => {
     expect((await listProjectTrash(fs)).entries).toEqual([])
   })
 })
+
+describe('Trash items with studio files', () => {
+  async function deleted() {
+    const fs = createHandleFileSystem(
+      testRoot(directory({ 'a.png': file('pixels'), 'a.layers': file('layers') }))
+    )
+    const layers = await trashProjectPath(fs, 'a.layers')
+    const image = await trashProjectPath(fs, 'a.png', { companions: [layers.id] })
+    return { fs, image, layers }
+  }
+
+  it('lists one entry and restores the image before its layers', async () => {
+    const { fs, image } = await deleted()
+    expect((await listProjectTrash(fs)).entries).toEqual([image])
+    const paths: string[] = []
+    await restoreProjectTrash(fs, image.id, {
+      publish: path => {
+        paths.push(path)
+      }
+    })
+    expect(paths).toEqual(['a.png', 'a.layers'])
+    expect(await fs.readText('a.layers')).toBe('layers')
+    expect((await listProjectTrash(fs)).entries).toEqual([])
+  })
+
+  it('reserves the layers while publishing the image', async () => {
+    const { fs, image, layers } = await deleted()
+    await restoreProjectTrash(fs, image.id, {
+      async publish(path) {
+        if (path !== 'a.png') return
+        await expect(purgeProjectTrash(fs, layers.id)).rejects.toThrow('cannot be purged yet')
+        await expect(restoreProjectTrash(fs, layers.id)).rejects.toThrow('already being restored')
+      }
+    })
+    expect(await fs.readText('a.layers')).toBe('layers')
+  })
+
+  it('restores a companion to its new path', async () => {
+    const { fs, image } = await deleted()
+    await restoreProjectTrash(fs, image.id, {
+      to: 'other/b.png',
+      companionMoves: [['a.layers', 'other/b.layers']]
+    })
+    expect(await fs.readText('other/b.png')).toBe('pixels')
+    expect(await fs.readText('other/b.layers')).toBe('layers')
+    expect(await fs.exists('a.layers')).toBe(false)
+  })
+
+  it('keeps an occupied companion available separately', async () => {
+    const { fs, image, layers } = await deleted()
+    await fs.writeText('a.layers', 'newer')
+    await expect(restoreProjectTrash(fs, image.id)).rejects.toThrow(/occupied.*a.layers/)
+    expect(await fs.readText('a.png')).toBe('pixels')
+    expect(await fs.readText('a.layers')).toBe('newer')
+    expect((await listProjectTrash(fs)).entries).toEqual([layers])
+  })
+
+  it.each(['purge', 'sweep'])('removes the whole item on %s', async mode => {
+    const { fs, image } = await deleted()
+    if (mode === 'purge') await purgeProjectTrash(fs, image.id)
+    else
+      expect(
+        await purgeExpiredProjectTrash(fs, 1, { now: Date.parse(image.deletedAt) + 86400000 })
+      ).toBe(1)
+    expect(await fs.list('salp/.local/trash')).toEqual([])
+  })
+
+  it.each(['restore', 'purge'])('ignores a missing companion on %s', async mode => {
+    const { fs, image, layers } = await deleted()
+    await fs.remove('salp/.local/trash/' + layers.id)
+    if (mode === 'restore') await restoreProjectTrash(fs, image.id)
+    else await purgeProjectTrash(fs, image.id)
+    expect((await listProjectTrash(fs)).entries).toEqual([])
+  })
+})

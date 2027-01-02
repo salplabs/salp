@@ -11,8 +11,7 @@ export {
   beginOwnershipClose,
   finishOwnershipClose,
   ownershipAcceptsWork,
-  type GenerationGate,
-  type OwnershipState
+  type GenerationGate
 } from './phase'
 
 /** Serialize operations without retaining settled work or poisoning later calls. */

@@ -7,9 +7,9 @@ import { whenSettled } from '~/shared/settled'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { useIdeWorkspace } from '../../test/workspace'
+import { useWorkspace } from '../../test/workspace'
 
-const workspaces: ReturnType<typeof useIdeWorkspace>[] = []
+const workspaces: ReturnType<typeof useWorkspace>[] = []
 const owners: ReturnType<typeof createLifetime>[] = []
 const add = vi.hoisted(() => vi.fn())
 vi.mock('~/shell/notifications/useToast', () => ({ useToast: () => ({ add }) }))
@@ -21,7 +21,7 @@ afterEach(async () => {
 })
 
 function setup() {
-  const documents = useIdeWorkspace()
+  const documents = useWorkspace()
   workspaces.push(documents)
   const disk = new Map<string, string>()
   const write = vi.fn(async (path: string, source: string) => {

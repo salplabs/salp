@@ -1,6 +1,6 @@
 import { createLifetime } from '~/shared/owner'
 import type { MenuItem } from '@salplabs/ui'
-import type { IdeNavigationItem } from './ideNavigation'
+import type { NavigationItem } from './navigation'
 import type { BottomPanelDescriptor } from '~/workbench/output/bottomPanels'
 import type { MinecraftAttention } from '~/minecraft/useLiveReload'
 import type { Notifications } from './notifications/toasts'
@@ -55,9 +55,9 @@ export type WorkbenchState = {
   navigation: {
     railSide?: ShellRegionId
     activePanel: string
-    primary: readonly IdeNavigationItem[]
-    footer: readonly IdeNavigationItem[]
-    mobile: readonly IdeNavigationItem[]
+    primary: readonly NavigationItem[]
+    footer: readonly NavigationItem[]
+    mobile: readonly NavigationItem[]
     regions: Record<ShellRegionId, string | null>
     mobilePane: string | null
     mobileViewport: boolean
@@ -118,7 +118,7 @@ export type WorkbenchState = {
 export type WorkbenchCommands = {
   resolveWorkflow(id: number, choice: WorkflowChoice): void
   runAction(id: string): void
-  selectNavigation(item: IdeNavigationItem): void
+  selectNavigation(item: NavigationItem): void
   openMenu(id: string): void
   openRecentProject(id: string): void
   toggleSidebarRegion(region: ShellRegionId): void

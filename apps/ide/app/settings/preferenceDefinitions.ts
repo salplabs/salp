@@ -5,6 +5,7 @@ import {
 import { EDITOR_WORKFLOWS } from '~/files/editorDefaults'
 import { BUILT_IN_PROFILES, DEFAULT_PROFILE, profileDescription } from '~/builds/buildProfiles'
 import { buildChannel, WEB_APP_VERSION } from '~/shell/appInfo'
+import type { PreferenceLocation } from './sections'
 
 export type PreferenceDefinition = {
   desktopOnly?: boolean
@@ -29,7 +30,7 @@ export type PreferenceDefinition = {
   | { kind: 'text' | 'secret' | 'select'; default: string }
 )
 
-export const IDE_PREFERENCES = {
+export const APP_PREFERENCES = {
   defaultSidebarSide: {
     key: 'salp-ide-default-sidebar-side',
     section: 'appearance',
@@ -598,4 +599,4 @@ export const IDE_PREFERENCES = {
       }
     ] as const
   }
-} satisfies Record<string, PreferenceDefinition>
+} satisfies Record<string, PreferenceDefinition & PreferenceLocation>

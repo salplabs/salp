@@ -1,18 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '../../test/workspace'
+import { createWorkspaceDocuments } from '../../test/workspace'
 import { flowFileOpeners } from '~/features/flow/flowFileOpeners'
 import { dialogueEditor } from '~/features/dialogue/ui/definition'
 import { jsonFormFileOpeners } from '~/features/json-form/jsonFormFileOpeners'
 import type { FileOpenerHost, FileOpenRequest } from '~/files/fileOpeners'
 import { openSourceDocument } from '~/files/documentOpeners'
-import { isSourceDocumentTab } from '~/workbench/tabs/ideTabs'
+import { isSourceDocumentTab } from '~/workbench/tabs/editorTabs'
 
-const owners: ReturnType<typeof createIdeDocuments>[] = []
+const owners: ReturnType<typeof createWorkspaceDocuments>[] = []
 afterEach(async () => {
   for (const owner of owners.splice(0)) await owner.dispose()
 })
 function fixture(readText = vi.fn(async () => '{}')) {
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   owners.push(documents)
   const project = { fs: { readText } }
   let current: typeof project | null = project

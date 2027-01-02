@@ -27,6 +27,7 @@ type OpenFile = {
 }
 type Disk = {
   text: string
+  read(): Promise<string>
   write(text: string): Promise<void>
   published(): Promise<void>
   /** The project hears about a draft that isn't saved. */
@@ -44,7 +45,7 @@ function openText(disk: Disk): OpenFile {
       saveText: (document, text) =>
         saveDocument(document, text, {
           controller: { write: (_path, operation) => operation() },
-          read: async () => disk.text,
+          read: () => disk.read(),
           write: (_path, text) => disk.write(text),
           publish: () => disk.published()
         })
@@ -77,7 +78,7 @@ function openBinary(disk: Disk): OpenFile {
     encode: toBytes,
     clone: text => text,
     services: {
-      readExternalBytes: async () => toBytes(disk.text),
+      readExternalBytes: async () => toBytes(await disk.read()),
       publishBinaryOverlay: (_path, _bytes, dirty) => disk.overlay(dirty),
       subscribeBytes: (_path, listener) => {
         changed = listener
@@ -120,6 +121,7 @@ describe.each([
   async function opened() {
     const disk: Disk = {
       text: 'first',
+      read: async () => disk.text,
       write: async text => {
         disk.text = text
       },
@@ -142,6 +144,79 @@ describe.each([
     }
     return { started: started.promise, finish: finished.resolve }
   }
+
+  it('keeps both drafts when the disk check refuses a save', async () => {
+    const { disk, file } = await opened()
+    await file.edit('mine')
+    disk.text = 'theirs'
+    if (_kind === 'binary') await expect(file.save()).rejects.toThrow('external file conflict')
+    else expect(await file.save()).toBe(false)
+    expect(disk.text).toBe('theirs')
+    expect(file.state()).toEqual({ draft: 'mine', dirty: true, conflict: true, external: 'theirs' })
+    file.dispose()
+  })
+
+  it('does not mistake a refused write for a later external change', async () => {
+    const { disk, file } = await opened()
+    await file.edit('refused')
+    disk.text = 'theirs'
+    await file.save().catch(() => false)
+    expect(await file.resolve(false)).toBe(true)
+    await file.edit('newer')
+    disk.text = 'refused'
+    await file.save().catch(() => false)
+    expect(disk.text).toBe('refused')
+    expect(file.state()).toEqual({
+      draft: 'newer',
+      dirty: true,
+      conflict: true,
+      external: 'refused'
+    })
+    file.dispose()
+  })
+
+  it('cancels the write if the editor is disposed while checking the disk', async () => {
+    const { disk, file } = await opened()
+    const started = Promise.withResolvers<void>()
+    const read = Promise.withResolvers<string>()
+    disk.read = () => {
+      started.resolve()
+      return read.promise
+    }
+    await file.edit('mine')
+    const saving = file.save()
+    await started.promise
+    file.dispose()
+    read.resolve('first')
+    expect(await saving).toBe(false)
+    expect(disk.text).toBe('first')
+  })
+
+  it('accepts a matching draft found by the disk check before a watcher reports it', async () => {
+    const { disk, file } = await opened()
+    await file.edit('mine')
+    disk.text = 'mine'
+    expect(await file.save()).toBe(true)
+    expect(file.state()).toEqual({ draft: 'mine', ...saved })
+    file.dispose()
+  })
+
+  it('never counts a failed disk read as an attempted write', async () => {
+    const { disk, file } = await opened()
+    const { read } = disk
+    disk.read = async () => {
+      throw new Error('Permission denied')
+    }
+    await file.edit('blocked')
+    await expect(file.save()).rejects.toThrow('Permission denied')
+    disk.read = read
+    await file.edit('mine')
+    disk.text = 'blocked'
+    await file.save().catch(() => false)
+    expect(disk.text).toBe('blocked')
+    expect(file.state().conflict).toBe(true)
+    file.dispose()
+  })
 
   it('shows a new version of the file if there are no unsaved edits', async () => {
     const { file } = await opened()

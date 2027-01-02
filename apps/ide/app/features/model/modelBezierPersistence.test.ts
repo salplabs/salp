@@ -14,7 +14,7 @@ import {
 } from '@salplabs/editor-model'
 import { animationEditorDataPath } from '~/workbench/editor/studioFiles'
 import { readAnimationEditorData } from './animationEditorData'
-import { createModelEditSetup } from './modelSessions'
+import { createModelEditSetup } from './ui/parts'
 import type { ModelResource } from './modelEditorResource'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 

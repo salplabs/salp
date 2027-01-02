@@ -1,4 +1,4 @@
-import type { ParticlePreviewPlayback } from './particlePreviewPlayback'
+import { hasPartsToFinish, type ParticlePreviewPlayback } from './particlePreviewPlayback'
 import { frameLoop } from '@salplabs/pyrosome/orbit'
 import { openParticleViewport } from './particleViewport'
 import { createSignal, type Accessor, type Setter } from '@solidjs/signals'
@@ -185,15 +185,7 @@ export function createParticlePreviewMount({
             effect.finished ||
             (props.replayAt != null && effect.elapsedTimeSeconds >= props.replayAt)
           const repeats = previewSettings().loop && effect.definition.lifetimeMode !== 'looping'
-          // What it started plays on; only a looping part would never end.
-          let waiting = false
-          if (over && !effect.activeParticleCount)
-            for (const other of runtime.effects) {
-              if (other.activeParticleCount && other.definition.lifetimeMode !== 'looping') {
-                waiting = true
-                break
-              }
-            }
+          const waiting = over && !effect.activeParticleCount && hasPartsToFinish(runtime)
           if (over && repeats && !effect.activeParticleCount && !waiting)
             void playback.replayPlayback()
           else if (effect.finished && !waiting) playback.setPlaying(false)

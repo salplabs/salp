@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vite-plus/test'
 import type { OpenedFile } from '~/files/openedFiles'
 import { createAgentAttachments } from './attachments'
-import { executeIdeTool, type AgentWorkspace } from '../tools/tools'
+import { executeTool, type AgentWorkspace } from '../tools/tools'
 import { attachmentName } from './attachmentPaths'
 import { projectPath } from '../projectPaths'
 
@@ -44,7 +44,7 @@ describe('external agent attachments', () => {
       const path = attachments.add(file('reference', name))
       expect(projectPath(path)).toBe(path)
       expect(attachmentName(path)).toBe(name)
-      const result = await executeIdeTool(workspace, 'Read', { path })
+      const result = await executeTool(workspace, 'Read', { path })
       expect(result.ok).toBe(true)
       expect(result.output).toContain('external context')
     }
@@ -57,7 +57,7 @@ describe('external agent attachments', () => {
       const path = attachments.add(file('image', name, new Uint8Array([2, 3])))
       expect(projectPath(path)).toBe(path)
       expect(attachmentName(path)).toBe(name)
-      const result = await executeIdeTool(workspace, 'ViewImage', { path })
+      const result = await executeTool(workspace, 'ViewImage', { path })
       expect(result.ok).toBe(true)
       expect(result.images).toEqual([{ mimeType: 'image/png', data: 'encoded-image' }])
     }
@@ -69,7 +69,7 @@ describe('external agent attachments', () => {
     const path = attachments.add(first)
     expect(attachments.add(first)).toBe(path)
     expect(attachments.add(file('second', 'notes.txt'))).not.toBe(path)
-    const result = await executeIdeTool(workspace, 'Read', { path })
+    const result = await executeTool(workspace, 'Read', { path })
     expect(result.ok).toBe(true)
     expect(result.output).toContain('external context')
     expect(source.readText).not.toHaveBeenCalled()

@@ -8,7 +8,7 @@ export type EntityTextureTintLayers = {
   colorable: boolean
 }
 
-export type EntityTextureMaterialOptions = {
+type EntityTextureMaterialOptions = {
   emissive?: boolean
   /** Back faces draw too (most entity materials disable culling). Default true. */
   doubleSided?: boolean

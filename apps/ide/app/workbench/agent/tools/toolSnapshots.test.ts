@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vite-plus/test'
 import type { AgentWorkspace } from './tools'
-import { executeIdeTool, scopeAgentWorkspace } from './tools'
+import { executeTool, scopeAgentWorkspace } from './tools'
 import { applyAgentEdits } from './batchEdits'
 import {
   captureTextRevision,
@@ -84,7 +84,7 @@ it('issues revisions on Read without echoing source and pages results losslessly
     readText: async () => '{}',
     isCurrent: () => true
   } as unknown as AgentWorkspace
-  const result = await executeIdeTool(workspace, 'Read', { path: 'a.json' })
+  const result = await executeTool(workspace, 'Read', { path: 'a.json' })
   expect(resolveTextRevision(workspace, 'a.json', result.data?.revisions?.[0]?.after)).toBe('{}')
   const output = 'Aé🌱\n'.repeat(8000)
   const compact = sanitizeToolResult(
@@ -105,7 +105,7 @@ it('issues revisions on Read without echoing source and pages results losslessly
   let recovered = ''
   let offset = 0
   do {
-    const page = await executeIdeTool(workspace, 'ReadToolResult', { handle, offset, limit: 12000 })
+    const page = await executeTool(workspace, 'ReadToolResult', { handle, offset, limit: 12000 })
     recovered += page.output
     offset = page.data?.result?.nextOffset ?? output.length
   } while (offset < output.length)

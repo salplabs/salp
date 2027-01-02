@@ -11,7 +11,7 @@ import { NEW_THREAD_KEY } from './threads/nextMessage'
 import { questionOf, runView } from './threads/run'
 import { runThreadMenu, threadMenu } from './threads/threadMenu'
 import { restLabel } from './threads/threadStatus'
-import { updatePreference, usePreferenceValues } from '~/settings/idePreferences'
+import { updatePreference, usePreferenceValues } from '~/settings/preferences'
 import { createTranscript, onFirstRead, projectReview, projectSettings } from './threads/projection'
 
 const NONE: never[] = []
@@ -126,7 +126,7 @@ function createThreadView(
       return thread().resumeAt ?? null
     },
     get suggestion() {
-      return preferences.agentSuggestions() ? (next.suggestions.value[id] ?? null) : null
+      return preferences.agentSuggestions() ? (next.suggestions.value[id]?.text ?? null) : null
     },
     get settings() {
       return settings()

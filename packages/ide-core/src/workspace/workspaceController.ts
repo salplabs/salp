@@ -327,7 +327,8 @@ export class WorkspaceController<
     plan: (
       documents: WorkspaceSourceDocument[]
     ) => Promise<WorkspaceSourceReplacement[]> | WorkspaceSourceReplacement[],
-    onProgress?: (progress: WorkspacePlanProgress) => void
+    onProgress?: (progress: WorkspacePlanProgress) => void,
+    onStaged?: (transaction: ResourceTransaction) => void
   ): Promise<number> {
     this.assertOpen()
     const targets = [...new Set(paths)]
@@ -366,14 +367,15 @@ export class WorkspaceController<
       return { ...edit, revision: snapshot.revision, document: snapshot.document }
     })
     if (edits.length === 0) return 0
-    this.stage(edits)
+    const transaction = this.stage(edits)
+    onStaged?.(transaction)
     for (const edit of edits) this.historyScope.add(edit.document)
     this.ports.historyChanged?.()
     await this.publish(edits, onProgress)
     return edits.length
   }
 
-  private stage(edits: Edit[]): void {
+  private stage(edits: Edit[]): ResourceTransaction {
     const transaction = edits[0]!.document.createTransaction(this.historyScope)
     const entries = edits.map(edit => {
       const document = this.ports.getDocument(edit.path)
@@ -396,6 +398,7 @@ export class WorkspaceController<
       if (!document.stageSource(next, revision, transaction))
         throw new Error('Workspace staging invariant failed')
     }
+    return transaction
   }
 
   private async publish(
@@ -539,20 +542,21 @@ export class WorkspaceController<
   async deletePath(
     path: string,
     ops: {
-      removeOnDisk: () => Promise<void>
-      publishMutation: () => Promise<void>
+      relatedPaths?: readonly string[]
+      removeOnDisk: () => Promise<readonly string[]>
+      publishMutation: (deleted: readonly string[]) => Promise<void>
       closeOpen: (path: string) => void
     }
   ): Promise<void> {
     return this.storageEffect(async () => {
-      const releaseSaves = await this.holdSaves(path)
+      const releaseSaves = await this.holdSaves(path, ...(ops.relatedPaths ?? []))
       try {
         this.assertOpen()
-        await ops.removeOnDisk()
+        const deleted = await ops.removeOnDisk()
         this.assertOpen()
-        this.sources.invalidate(path)
+        for (const file of deleted) this.sources.invalidate(file)
         try {
-          await ops.publishMutation()
+          await ops.publishMutation(deleted)
           this.assertOpen()
         } catch (error) {
           const detail = error instanceof Error ? error.message : String(error)
@@ -561,8 +565,10 @@ export class WorkspaceController<
             { cause: error }
           )
         }
-        this.sources.removePath(path)
-        ops.closeOpen(path)
+        for (const file of deleted) {
+          this.sources.removePath(file)
+          ops.closeOpen(file)
+        }
       } finally {
         releaseSaves()
       }

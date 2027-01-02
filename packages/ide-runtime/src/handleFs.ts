@@ -145,6 +145,7 @@ type CopiedFile = {
   parent: FileSystemDirectoryHandle
   name: string
   copy: string
+  removed: boolean
 }
 
 const COMPARED_BYTES = 1024 * 1024
@@ -236,7 +237,15 @@ async function copyDirectoryRecursive(
     // recursive concurrency or sequential reads/writes per file.
     await mapConcurrent(files, 8, async ([name, handle]) => {
       const copy = await writeNewFile(target, name, contentsOf(handle, move))
-      if (move) copied.push({ source: handle, sourceParent: directory, parent: target, name, copy })
+      if (move)
+        copied.push({
+          source: handle,
+          sourceParent: directory,
+          parent: target,
+          name,
+          copy,
+          removed: false
+        })
     })
   }
   return { copied, folders }
@@ -252,7 +261,12 @@ async function removeCopied(file: CopiedFile) {
     const destination = await digestOf(target)
     // Last, so that little time is left to change it before it goes.
     const original = await digestOf(source)
-    if (original === destination) return sourceParent.removeEntry(source.name)
+    if (original === destination) {
+      await sourceParent.removeEntry(source.name)
+      file.copy = destination
+      file.removed = true
+      return
+    }
     const assertCopy = (found: string) => {
       if (found !== file.copy)
         throw new Error(`“${name}” changed in both places while it moved, so both files were kept.`)
@@ -267,16 +281,21 @@ async function removeCopied(file: CopiedFile) {
 
 /** One file can't be removed from its old place, so all of them go back there. */
 async function returnCopied(copied: readonly CopiedFile[]) {
-  await mapConcurrent(copied, 8, async ({ source, sourceParent, parent, name, copy }) => {
+  await mapConcurrent(copied, 8, async ({ source, sourceParent, parent, name, copy, removed }) => {
     try {
-      const target = await parent.getFileHandle(name)
-      // Another program has changed it, so it stays as well.
-      if ((await digestOf(target)) !== copy) return
-      const isGone = await sourceParent.getFileHandle(source.name).then(
-        () => false,
-        error => handleErrorName(error) === 'NotFoundError'
-      )
-      if (isGone) await writeNewFile(sourceParent, source.name, contentsOf(target, false))
+      let original = await sourceParent.getFileHandle(source.name).catch(error => {
+        if (removed && handleErrorName(error) === 'NotFoundError') return null
+        throw error
+      })
+      if (!original) {
+        const target = await parent.getFileHandle(name)
+        if ((await digestOf(target)) !== copy) return
+        await writeNewFile(sourceParent, source.name, contentsOf(target, false))
+        original = await sourceParent.getFileHandle(source.name)
+      }
+      // Either path may have been replaced during recovery.
+      if ((await digestOf(original)) !== copy) return
+      if ((await digestOf(await parent.getFileHandle(name))) !== copy) return
       await parent.removeEntry(name)
     } catch {
       // Keep the copy. The caller reports why the move has failed.
@@ -345,7 +364,7 @@ async function transferEntry(
   if (source.kind === 'file') {
     const copy = await writeNewFile(parent, name, contentsOf(source, move), to)
     if (!move) return
-    const file = { source, sourceParent: fromParent, parent, name, copy }
+    const file = { source, sourceParent: fromParent, parent, name, copy, removed: false }
     return removeCopied(file).catch(async error => {
       await returnCopied([file])
       throw error

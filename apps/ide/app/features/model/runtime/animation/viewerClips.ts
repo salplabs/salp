@@ -97,10 +97,9 @@ export function createViewerClips(
     )
   }
 
-  function reportMissing(id: string, playing: string[]) {
+  function reportMissing(id: string) {
     setAnimateStatus(`Animation "${id}" is not available on the current model.`)
-    clock.setPlayingAnimationIds(playing.filter(other => other !== id))
-    transport.stopAnimateTransport()
+    transport.removeClips(id)
     emitState()
   }
 
@@ -143,8 +142,7 @@ export function createViewerClips(
       }
       if (!id) return
       const loadedIds = viewer.listAnimationIds?.() ?? clipIds
-      const playingBefore = clock.playingAnimationIds()
-      if (!loadedIds.includes(id)) return reportMissing(id, playingBefore)
+      if (!loadedIds.includes(id)) return reportMissing(id)
 
       const clip = document.animations[id]
       viewer.selectAnimation?.(id)
@@ -154,21 +152,7 @@ export function createViewerClips(
       const time = transport.clampAnimateTime(clock.animateTime(), length)
       clock.setAnimateTime(time)
 
-      // Restore the playing set. `play: true` ensures the selected clip is included.
-      const playing = playingBefore.filter(other => loadedIds.includes(other))
-      if (play && !playing.includes(id)) playing.push(id)
-      const paused = clock.pausedAnimationIds().filter(other => playing.includes(other))
-      clock.setPlayingAnimationIds(playing)
-      clock.setPausedAnimationIds(paused)
-      for (const other of playing) viewer.setClipPlaying?.(other, true)
-      viewer.seekAnimation?.(id, time)
-      for (const other of paused) viewer.pauseAnimation?.(other)
-      if (playing.includes(id) && !paused.includes(id)) {
-        if (viewer.playAnimation?.(id, { exclusive: false }) === false)
-          return reportMissing(id, playing)
-      }
-      if (playing.length > paused.length) transport.startAnimateTransport()
-      else transport.stopAnimateTransport()
+      if (!transport.restoreStack(viewer, loadedIds, id, time, play)) return reportMissing(id)
       onion.refresh()
     })
   }

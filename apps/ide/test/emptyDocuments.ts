@@ -1,5 +1,5 @@
 import { WorkspaceController } from '@salplabs/ide-core/workspace'
-import type { IdeDocuments } from '~/files/useIdeDocuments'
+import type { WorkspaceDocuments } from '~/files/useWorkspaceDocuments'
 
 export function createEmptyDocuments() {
   const controller = new WorkspaceController({
@@ -15,6 +15,6 @@ export function createEmptyDocuments() {
     resources: { forPath: () => [], within: () => [], documentsWithin: () => [] },
     getResource: () => undefined,
     readResourceSource: async () => undefined
-  } as unknown as IdeDocuments
+  } as unknown as WorkspaceDocuments
   return { controller, documents }
 }

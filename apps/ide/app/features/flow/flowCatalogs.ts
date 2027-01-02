@@ -15,7 +15,7 @@ import {
   type FlowEventResponseCatalogEntry
 } from '@salplabs/editor-flow'
 import type { EditorDocument } from '@salplabs/pegea/document'
-import type { IdeLanguageClient } from '~/language/client/ideLanguageClient'
+import type { AppLanguageClient } from '~/language/client/appLanguageClient'
 import {
   syncHeadlessLspDocument,
   type HeadlessLspDocument
@@ -29,7 +29,7 @@ const RETRIES = 3
 
 interface FlowServer {
   readonly connection?: LanguageServerConnection | null
-  readonly client?: IdeLanguageClient | null
+  readonly client?: AppLanguageClient | null
   readonly uri?: string | null
 }
 

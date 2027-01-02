@@ -1,6 +1,11 @@
 import { Text } from '@salplabs/pegea/document'
 import { afterEach, expect, it, vi } from 'vitest'
-import { resourceHistory } from '@salplabs/ide-core/workspace'
+import {
+  ResourceTransactions,
+  resourceHistory,
+  type TransactionResource
+} from '@salplabs/ide-core/workspace'
+import { useToast } from '~/shell/notifications/useToast'
 import { createDocumentResource } from './documentResource'
 import { EditorResourceRegistry } from './editorResourceStore'
 import { commitDocumentTransaction } from './resourceCollection'
@@ -8,6 +13,7 @@ import { commitDocumentTransaction } from './resourceCollection'
 const stores: EditorResourceRegistry[] = []
 afterEach(() => {
   for (const store of stores.splice(0)) store.clear()
+  useToast().clear()
 })
 async function fixture(limit = 100, reuse = false) {
   const store = new EditorResourceRegistry()
@@ -57,15 +63,31 @@ it('undoes source and sidecar together from either canonical source view', async
   expect([f.a.source.value, f.b.source.value]).toEqual(['A', 'B'])
 })
 
-it('blocks the whole gesture while a peer has an intervening edit, then follows canonical chronology', async () => {
+it('leaves out a file with newer edits, which keeps its part as a step of its own', async () => {
   const f = await fixture()
   await f.b.commit('newer', { allowInvalid: true })
-  expect(await f.a.undo()).toBe(false)
-  expect([f.a.source.value, f.b.source.value]).toEqual(['A', 'newer'])
-  expect(await f.history.move('undo')).toBe(true)
-  expect(f.b.source.value).toBe('B')
   expect(await f.a.undo()).toBe(true)
-  expect([f.a.source.value, f.b.source.value]).toEqual(['a', 'b'])
+  expect([f.a.source.value, f.b.source.value]).toEqual(['a', 'newer'])
+  expect(useToast().snapshot()).toMatchObject([
+    {
+      title: 'Undo left out b',
+      description: 'It has newer edits. Undo this change there as well.'
+    }
+  ])
+  expect(await f.b.undo()).toBe(true)
+  expect(await f.b.undo()).toBe(true)
+  expect(await f.a.redo()).toBe(true)
+  expect([f.a.source.value, f.b.source.value]).toEqual(['A', 'b'])
+})
+
+it('undoes a step without the file whose changes were discarded', async () => {
+  const f = await fixture()
+  f.a.markClean()
+  await f.b.load('b')
+  expect(await f.a.undo()).toBe(true)
+  expect(await f.a.redo()).toBe(true)
+  expect([f.a.source.value, f.b.source.value]).toEqual(['A', 'b'])
+  expect(useToast().snapshot()).toEqual([])
 })
 
 it.each(['undo', 'redo'] as const)(
@@ -183,7 +205,24 @@ it('lets a closed file go once a new edit replaces the undone step it shared', a
   expect(f.store.forPath('b')).toEqual([])
 })
 
-it('undoes and redoes edits of other files next to a shared step that one file has dropped', async () => {
+it('tells each file once when an edit replaces an undone step of many files', () => {
+  const left = vi.fn()
+  const transactions = new ResourceTransactions({ left })
+  const step = transactions.create()
+  const files = Array.from({ length: 50 }, () => {
+    const file = {
+      dropTransaction: vi.fn(() => transactions.leave(step, file, 'redo'))
+    } as unknown as TransactionResource
+    step.members.add(file)
+    return file
+  })
+  transactions.leave(step, files[0]!, 'redo')
+  expect(files[0]!.dropTransaction).not.toHaveBeenCalled()
+  for (const file of files.slice(1)) expect(file.dropTransaction).toHaveBeenCalledOnce()
+  expect(left).toHaveBeenCalledOnce()
+})
+
+it('undoes and redoes all other edits after one file has dropped a shared step', async () => {
   const store = new EditorResourceRegistry()
   stores.push(store)
   const [a, b, c, d] = ['a', 'b', 'c', 'd'].map(
@@ -203,33 +242,17 @@ it('undoes and redoes edits of other files next to a shared step that one file h
   for (const file of [a, b, c, d]) file!.markClean()
   expect(await a!.applyExternal('x')).toBe('applied')
 
-  // Undoing the step of b and d would need b to undo the dropped one first.
-  expect(history.canUndo).toBe(true)
-  expect(await history.move('undo')).toBe(true)
-  expect(sources()).toBe('x b++ c d+')
-  expect(history.canUndo).toBe(false)
-  expect(await history.move('redo')).toBe(true)
-  expect(sources()).toBe('x b++ c+ d+')
-})
-
-it('reads each history only a few times when a shared step blocks many others', async () => {
-  const store = new EditorResourceRegistry()
-  stores.push(store)
-  const [a, b] = ['a', 'b'].map(
-    path => store.acquireDocument(path, { initialSource: path }).resource
-  )
-  await Promise.all([a!.flush(), b!.flush()])
-  for (let edit = 0; edit < 20; edit++) await a!.commit(`a${edit}`)
-  await commitDocumentTransaction(
-    [a!, b!].map(resource => ({ resource, source: 'shared' })),
-    store.transactions.create()
-  )
-  for (const file of [a, b]) file!.markClean()
-  expect(await b!.applyExternal('x')).toBe('applied')
-  const reads = vi.spyOn(a!, 'transactionEntries')
-  const history = resourceHistory(() => [a!, b!])
-  expect(history.canUndo).toBe(false)
-  expect(reads.mock.calls.length).toBeLessThanOrEqual(2)
+  const seen = []
+  for (const direction of ['undo', 'redo'] as const)
+    while (await history.move(direction)) seen.push(sources())
+  expect(seen).toEqual([
+    'x b+ c+ d+',
+    'x b c+ d',
+    'x b c d',
+    'x b c+ d',
+    'x b+ c+ d+',
+    'x b++ c+ d+'
+  ])
 })
 
 it('redoes a later edit of a file that has dropped an undone shared step', async () => {

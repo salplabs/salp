@@ -19,15 +19,64 @@ const source = {
 }
 
 describe('particle live preview updates', () => {
+  it('continues a scrub and a restored session, and creates the effect once per reset', async () => {
+    const resource = createPreviewResource<ParticleRuntime>('resume-preview', runtime =>
+      runtime.dispose()
+    )
+    let api!: ReturnType<typeof createParticlePreviewPanel>
+    const wrapper = mountOwner(() => {
+      api = createParticlePreviewPanel(
+        { path: 'test.json', context: null, previewResource: resource },
+        featureStateRuntime()
+      )
+    })
+    try {
+      await flushPromises()
+      const runtime = new ParticleRuntime({ fixedStep: 0.25 })
+      let starts = 0
+      const root = await runtime.loadEffect(
+        { source },
+        {
+          beforeStep: time => {
+            if (time === 0) starts++
+          }
+        }
+      )
+      resource.attach(runtime, resource.generation())
+      const batch = root.billboardBatch
+      await api.exposed.pauseParticlePlayback()
+      await api.exposed.seekParticle(1)
+      await api.exposed.resumeParticlePlayback()
+      runtime.advance(0.25)
+      expect(root.elapsedTimeSeconds).toBe(1.25)
+      await api.exposed.restoreParticlePlayback(2, true)
+      runtime.advance(0.25)
+      expect(root.elapsedTimeSeconds).toBe(2.25)
+      await flushPromises()
+      const before = starts
+      await api.exposed.resetParticlePlayback()
+      expect(starts).toBe(before + 1)
+      expect(root.billboardBatch).toBe(batch)
+      expect(root.active).toBe(true)
+      await api.exposed.stopParticlePlayback()
+      expect(root.active).toBe(false)
+    } finally {
+      wrapper.unmount()
+      resource.dispose()
+    }
+  })
+
   it('steps from absolute simulation time after loops without clamping to the timeline range', async () => {
-    const resource = createPreviewResource('stepping-preview', () => {})
+    const resource = createPreviewResource<ParticleRuntime>('stepping-preview', runtime =>
+      runtime.dispose()
+    )
     let api!: ReturnType<typeof createParticlePreviewPanel>
     const wrapper = mountOwner(() => {
       api = createParticlePreviewPanel(
         {
           path: 'test.json',
           context: null,
-          previewResource: resource as never
+          previewResource: resource
         },
         featureStateRuntime()
       )
@@ -47,10 +96,13 @@ describe('particle live preview updates', () => {
     expect(instance.active).toBe(false)
     expect(api.exposed.getParticlePlaybackState().time).toBeCloseTo(emitterTime + 0.01, 5)
     wrapper.unmount()
+    resource.dispose()
   })
 
   it('rebuilds for loop changes but keeps the runtime for speed and grid changes', async () => {
-    const resource = createPreviewResource('settings-preview', () => {})
+    const resource = createPreviewResource<ParticleRuntime>('settings-preview', runtime =>
+      runtime.dispose()
+    )
     const [settings, setSettings] = createStore({
       ...DEFAULT_PARTICLE_PREVIEW_SETTINGS,
       variables: {}
@@ -60,15 +112,15 @@ describe('particle live preview updates', () => {
         {
           path: 'test.json',
           context: null,
-          previewResource: resource as never,
+          previewResource: resource,
           previewSettings: settings
         },
         featureStateRuntime()
       )
     })
     await flushPromises()
-    const active = {}
-    resource.attach(active as never, resource.generation())
+    const active = new ParticleRuntime()
+    resource.attach(active, resource.generation())
     setSettings(draft => {
       draft.playbackSpeed = 0.5
     })
@@ -83,17 +135,19 @@ describe('particle live preview updates', () => {
     await flushPromises()
     expect(resource.snapshot().value).toBeNull()
     wrapper.unmount()
+    resource.dispose()
   })
 
   it('passes raw source and infers the authored range after a live update', async () => {
-    const resource = createPreviewResource('preview', () => {})
-    const particleUpdated = vi.fn().mockResolvedValue(undefined)
+    const resource = createPreviewResource<ParticleRuntime>('preview', runtime => runtime.dispose())
+    const runtime = new ParticleRuntime()
+    const particleUpdated = vi.spyOn(runtime, 'particleUpdated')
     let api!: ReturnType<typeof createParticlePreviewPanel>
     const wrapper = mountOwner(() => {
       api = createParticlePreviewPanel(
         {
           path: 'RP/particles/test.json',
-          previewResource: resource as never,
+          previewResource: resource,
           context: {
             readText: async () => JSON.stringify(source),
             parseJsonc: async text => JSON.parse(text),
@@ -105,10 +159,11 @@ describe('particle live preview updates', () => {
       )
     })
     await flushPromises()
-    resource.attach({ effects: new Set(), particleUpdated } as never, resource.generation())
+    resource.attach(runtime, resource.generation())
     await api.updateParticleSource()
     expect(particleUpdated.mock.calls[0]?.[0].content).toEqual(source)
     expect(api.exposed.getParticlePlaybackState().duration).toBe(6)
     wrapper.unmount()
+    resource.dispose()
   })
 })

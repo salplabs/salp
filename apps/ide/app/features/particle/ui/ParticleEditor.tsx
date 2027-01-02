@@ -88,7 +88,7 @@ function ParticleContent(props: { model: DocumentStudioModel<ParticleStudioProps
     get part() {
       return studio?.part()
     },
-    isShown: studio?.isShown,
+    isShown: studio?.parts.isShown,
     entity: studio?.entity,
     get effectDuration() {
       return studio?.endsAt()
@@ -120,6 +120,7 @@ function ParticleContent(props: { model: DocumentStudioModel<ParticleStudioProps
               }
             }
           },
+          park: preview.exposed.park,
           reload: preview.exposed.reload,
           persistTransientState: preview.saveCamera
         },
@@ -284,7 +285,7 @@ function ParticleWorkspace(props: {
                 onPrevious={() => timeline.navigate('previous')}
                 onNext={() => timeline.navigate('next')}
                 loop={studio.previewSettings.loop}
-                onLoopChange={loop => transport.updateSetting('loop', loop)}
+                onLoopChange={loop => studio.scenario.updateSetting('loop', loop)}
               />
             </>
           ) : panel.id === 'recipe' ? (
@@ -301,7 +302,7 @@ function ParticleWorkspace(props: {
                   editable
                   onTexture={() => studio.reveal('look')}
                   missing={studio.entity.missing()}
-                  onDisplay={(key, value) => transport.updateSetting(key, value)}
+                  onDisplay={(key, value) => studio.scenario.updateSetting(key, value)}
                   selection={studio.picked() === null ? null : `Particle ${studio.picked()! + 1}`}
                   peak={studio.parts.linked() ? null : (studio.traces.effect()?.peak ?? null)}
                   toolbar={<ParticleScenarioToggle />}
@@ -322,19 +323,17 @@ function ParticleWorkspace(props: {
               </Show>
             )
           return (
-            <div class="flex min-h-0 flex-1 flex-col">
-              <Switch fallback={<ParticleRecipe />}>
-                <Match when={studio.view() === 'scenario'}>
-                  <ParticleScenarioPanel />
-                </Match>
-                <Match when={studio.view() === 'problems'}>
-                  <ParticleProblems />
-                </Match>
-                <Match when={studio.view() === 'start'}>
-                  <ParticleStart />
-                </Match>
-              </Switch>
-            </div>
+            <Switch fallback={<ParticleRecipe />}>
+              <Match when={studio.view() === 'scenario'}>
+                <ParticleScenarioPanel />
+              </Match>
+              <Match when={studio.view() === 'problems'}>
+                <ParticleProblems />
+              </Match>
+              <Match when={studio.view() === 'start'}>
+                <ParticleStart />
+              </Match>
+            </Switch>
           )
         }}
       />

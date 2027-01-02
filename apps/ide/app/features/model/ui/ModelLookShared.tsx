@@ -1,6 +1,6 @@
 import { type Jsonc } from '@salplabs/json-source'
 import { createEffect, createMemo, createSignal, untrack } from 'solid-js'
-import { MediaThumb } from '@salplabs/ui'
+import { MediaThumb, whileShown } from '@salplabs/ui'
 import type { RenderControllerEdits, RenderControllerModel } from '@salplabs/editor-model'
 import { shallowEqual } from '~/shared/shallowEqual'
 import type { ModelPreviewController } from './useModelRuntime'
@@ -20,9 +20,10 @@ export const definedAs = (entries: Json, name: string | null) =>
 /** A texture file's thumbnail, loaded and released with the row showing it. */
 export function TextureThumb(props: { preview: ModelPreviewController; path: string | null }) {
   const [url, setUrl] = createSignal<string | null>(null)
+  const ready = whileShown(() => props.preview.exposed.projectIndexReady?.() ?? true)
   createEffect(
-    () => props.path,
-    path => {
+    () => ({ path: props.path, ready: ready() }),
+    ({ path }) => {
       let release: (() => void) | undefined
       let alive = true
       if (path)

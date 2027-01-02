@@ -7,7 +7,7 @@ export function ParticleProblems() {
   const studio = context.studio
   const document = studio.document
   return (
-    <div class="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
+    <div class="space-y-2 p-3">
       <Show when={document.sourceConflict()}>
         <Alert
           tone="warning"

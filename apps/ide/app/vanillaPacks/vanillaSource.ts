@@ -14,7 +14,7 @@ import type {
   VanillaCatalog,
   VanillaVersion
 } from '@salplabs/ide-runtime/protocol'
-import { preferenceSnapshot } from '~/settings/idePreferences'
+import { preferenceSnapshot } from '~/settings/preferences'
 import { isVanillaSourcePath } from './vanillaPackPaths'
 
 export { isVanillaSourcePath }

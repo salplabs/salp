@@ -1,4 +1,4 @@
-import type { IdeAction } from './actions'
+import type { AppAction } from './actions'
 import type { MinecraftEdition, MinecraftInstall } from '@salplabs/protocol'
 import type { Accessor } from '@solidjs/signals'
 import {
@@ -41,12 +41,12 @@ const SYNC_KEYWORDS = ['com.mojang', 'deploy', 'development packs', 'Minecraft',
 function minecraftSyncActions(
   sync: NonNullable<MinecraftActionOptions['minecraftSync']>,
   inMenu: boolean
-): IdeAction[] {
+): AppAction[] {
   const found = () => minecraftInstall(sync.edition(), sync.installs())
   /** Said on the choices SALP_COM_MOJANG_PATH overrides. */
   const overridden = () =>
     found()?.launcher === 'environment' ? 'Applies when SALP_COM_MOJANG_PATH is unset' : undefined
-  const choice = (value: MinecraftSyncChoice, title: string, description?: string): IdeAction => ({
+  const choice = (value: MinecraftSyncChoice, title: string, description?: string): AppAction => ({
     id: `work.minecraftSync.${value}`,
     title,
     description,
@@ -131,7 +131,7 @@ function minecraftSyncActions(
 }
 
 /** Where builds go in Minecraft on this computer, and the connection to it. */
-export function minecraftActions(options: MinecraftActionOptions): IdeAction[] {
+export function minecraftActions(options: MinecraftActionOptions): AppAction[] {
   const {
     connectMinecraftAction,
     connectMinecraftAvailable = () => true,

@@ -270,12 +270,16 @@ export function constrainShapeEnd(shape: PaintShape, from: PaintPoint, to: Paint
 
 export type BrushShape = 'square' | 'circle'
 
+export function brushSize(size: number): number {
+  return Math.max(1, Math.min(64, Math.floor(size) || 1))
+}
+
 /**
  * Texel offsets covered by a brush of `size` texels. Even sizes extend one
  * texel further right/down, matching common pixel editors.
  */
 export function brushFootprint(size: number, shape: BrushShape = 'square'): PaintPoint[] {
-  const clamped = Math.max(1, Math.min(64, Math.floor(size) || 1))
+  const clamped = brushSize(size)
   const start = 0 - Math.floor((clamped - 1) / 2)
   const end = start + clamped - 1
   const center = (start + end) / 2

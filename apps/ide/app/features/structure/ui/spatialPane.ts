@@ -1,25 +1,24 @@
 import { getContext } from '@solidjs/signals'
-import { useIdePrefs } from '~/settings/useIdePrefs'
-import type { IdeStructureTab } from '../structureContracts'
+import { useAppPrefs } from '~/settings/useAppPrefs'
 import type {
   CreateSpatialSource,
   SpatialResource
 } from '~/features/voxel-studio/adapters/spatialSource'
-import type { IdeWorldTab } from '~/features/world/worldContracts'
 import { VoxelClipboardKey } from '~/workbench/editor/voxelClipboardModel'
-import { editorSessionContext } from '~/workbench/editor/editorDefinitions'
+import type { structureSessionDefinition } from './parts'
+import type { worldSessionDefinition } from '~/features/world/ui/parts'
 import { linkedFilesOf } from '~/workbench/editor/linkedFiles'
-import type { PaneContent, SessionPane } from '~/workbench/editor/paneInput'
+import type { PaneContent, PaneFor } from '~/workbench/editor/paneInput'
 import { studioPane } from '~/workbench/studio/ui/studioPane'
 import type { SpatialPaneModel, SpatialProps } from './contracts'
 
 /** The pane for structures or worlds. Both use the same studio. */
 export function spatialPane<Resource extends SpatialResource>(
-  pane: SessionPane<IdeStructureTab | IdeWorldTab>,
+  pane: PaneFor<typeof structureSessionDefinition | typeof worldSessionDefinition>,
   createSource: CreateSpatialSource<Resource>
 ): PaneContent<SpatialPaneModel> {
   const clipboard = getContext(VoxelClipboardKey)
-  const { worldRenderDistance, worldFarDistance } = useIdePrefs()
+  const { worldRenderDistance, worldFarDistance } = useAppPrefs()
   const { session } = pane
   const { props, commands } = studioPane(pane, (): SpatialProps => {
     const { tab, readonly, viewState } = pane.context()
@@ -28,12 +27,9 @@ export function spatialPane<Resource extends SpatialResource>(
       path: tab.path,
       ...(tab.kind === 'structure' && { mode: tab.mode, files: linkedFilesOf(session) }),
       readonly,
-      context: editorSessionContext(session),
+      context: typeof session.context === 'function' ? session.context() : session.context,
       viewState,
-      // The session of both has a single resource of this kind.
-      resource: session.resources.find(
-        ({ kind, identity }) => kind === 'binary' || identity.startsWith('world:')
-      ) as SpatialResource | undefined,
+      resource: session.resources.find(resource => resource.kind !== 'collection'),
       worldRenderDistance: worldRenderDistance(),
       worldFarDistance: worldFarDistance()
     }

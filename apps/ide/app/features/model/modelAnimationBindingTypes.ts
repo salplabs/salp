@@ -55,12 +55,12 @@ type ModelAnimationBindingProps = {
 
 export type ModelAnimationBindingOptions = {
   props: ModelAnimationBindingProps
-  storedModelView: Record<string, unknown>
+  initialTime: number
   modelResource: Accessor<ModelResource | null | undefined>
   document: Accessor<import('@salplabs/editor-model').GeometryDocument | null>
   loading: Accessor<boolean>
   sidePanel: Accessor<ModelSidePanel>
-  setSidePanel: Setter<ModelSidePanel>
+  openMotion: () => void
   tool: Accessor<ModelEditTool>
   writeTool: Setter<ModelEditTool>
   bones: Accessor<EditableBone[]>

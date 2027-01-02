@@ -8,7 +8,7 @@ import type {
   WorldSyncDirection
 } from '@salplabs/ide-runtime/protocol'
 import { writeClipboardText } from '@salplabs/ui'
-import { useIdePrefs } from '~/settings/useIdePrefs'
+import { useAppPrefs } from '~/settings/useAppPrefs'
 import type { PanelProject } from '~/shell/sidebar/sidebarHost'
 import type { ExplorerHost } from '~/workbench/explorer/explorerHost'
 import type { TemplateExportTarget } from '~/builds/templateExport'
@@ -73,7 +73,7 @@ export function createWorlds(options: PanelDependencies<WorldsHost> & { active: 
   const { host } = options
   const owner = usePanelOwner(options)
   const revision = owner.revision
-  const { worldSyncBackup } = useIdePrefs()
+  const { worldSyncBackup } = useAppPrefs()
   const [draft, update] = createPanelDraft(host, 'worlds', { filter: '' })
   // Another project starts over with these.
   const [listing, setListing] = createSignal<Listing | null>(() => (revision(), null))

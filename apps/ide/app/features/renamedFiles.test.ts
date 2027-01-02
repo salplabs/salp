@@ -7,7 +7,7 @@ import { encodeImageBytes } from '~/shared/image/imageCodec'
 import { createSessionTools } from '~/workbench/editor/editorSessionFactories'
 import { acquireLinkedFiles } from '~/workbench/editor/linkedFiles'
 import { TabHost } from '~/workbench/editor/tabHost'
-import { useIdeWorkspace } from '../../test/workspace'
+import { useWorkspace } from '../../test/workspace'
 import {
   EditorResourceRegistry,
   type EditorResourceHandle
@@ -106,7 +106,7 @@ async function setup() {
     })
   })
   const resources = new EditorResourceRegistry(services)
-  const workspace = useIdeWorkspace([], {
+  const workspace = useWorkspace([], {
     tabHost: new TabHost(createEditorDefinitionRegistry(), { resources })
   })
   cleanups.push(() => workspace.disposeActivation())

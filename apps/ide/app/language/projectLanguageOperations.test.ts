@@ -1,7 +1,7 @@
 import { editorServices } from '../../test/editorServices'
 import { savesText } from '../../test/savedFiles'
 import { configuredWorldDirectories } from '@salplabs/ide-runtime/browser/shell'
-import { Text } from '@salplabs/pegea/document'
+import { EditorModel, Text } from '@salplabs/pegea'
 import { expect, it, vi } from 'vitest'
 
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
@@ -12,7 +12,7 @@ import { createDocumentServices } from '../../test/documentServices'
 import { trackLifetimes } from '../../test/lifetimes'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createProjectLifetime } from '~/project/projectOperation'
-import { createIdeDocuments } from '../../test/workspace'
+import { createWorkspaceDocuments } from '../../test/workspace'
 import { createProjectLanguageOperations } from './projectLanguageOperations'
 
 vi.mock('@salplabs/ide-runtime/browser/shell', () => ({
@@ -34,12 +34,15 @@ function harness() {
     session: { applyChanges: vi.fn(async () => ({ revision: 5 })) }
   } as unknown as OpenedProject
   const workspace = createTestProjectWorkspace<OpenedProject | null>(first)
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   const notify = vi.fn(async () => {})
   const callbacks = createProjectLanguageOperations({
     lifetime: createProjectLifetime(workspace, documents),
     documents,
     captureFileChangeNotifications: () => notify,
+    dropFile: vi.fn(),
+    fileListChanged: vi.fn(),
+    toast: { add: vi.fn() },
     rename: vi.fn(async () => {})
   })
   const owner = { project: first, isCurrent: () => workspace.projectNow() === first }
@@ -54,7 +57,8 @@ function openSlowly(f: ReturnType<typeof harness>) {
   return { pending, finish: read.resolve }
 }
 
-async function afterRename() {
+/** Two files right after a rename that changed both, and nothing is saved yet. */
+async function renamed() {
   const { documents, callbacks, owner } = harness()
   const { client, project } = await connectProject()
   const saveText = vi.fn(async (_path: string, _source: string) => true)
@@ -79,11 +83,6 @@ async function afterRename() {
     const sources = () => paths.map(path => documents.getResource(path)!.snapshot().source)
     expect(await client.edits.apply({ changes }, client.edits.texts())).toBe(true)
     expect(sources()).toEqual(['new=value\r\n', 'new=value\r\n'])
-    await documents.saveAll()
-    const second = documents.groupStore.findTabByPath(paths[1])!.tab
-    documents.closeTab(second.id)
-    await host.close(second.id)
-    client.dropFile(uriOf(paths[1]))
     return { documents, callbacks, host, client, paths, sources, changes, saveText, dispose }
   } catch (error) {
     await dispose()
@@ -95,7 +94,40 @@ async function afterRename() {
   }
 }
 
+/** Both files are saved, and the second one is closed. */
+async function afterRename() {
+  const f = await renamed()
+  const { documents, host, client, paths } = f
+  await documents.saveAll()
+  const second = documents.groupStore.findTabByPath(paths[1])!.tab
+  documents.closeTab(second.id)
+  await host.close(second.id)
+  client.dropFile(uriOf(paths[1]))
+  return f
+}
+
 const newLifetime = trackLifetimes()
+
+it('undoes a rename in one file after the other was closed without saving', async () => {
+  const { documents, callbacks, host, paths, dispose } = await renamed()
+  try {
+    const { tab } = documents.groupStore.findTabByPath(paths[1])!
+    documents.resources.bindServices(
+      editorServices({ readExternalText: async () => 'old=value\r\n' })
+    )
+    expect(await host.unsavedWork.discardTabs([tab.id])).toBe(true)
+    documents.closeTab(tab.id)
+    await host.close(tab.id)
+    expect(documents.controller.ownsHistory('undo', paths[0])).toBe(true)
+    const view = new EditorModel(callbacks.documentOf(paths[0])!)
+    expect(view.undo()).toBe(true)
+    expect(view.text.toString()).toBe('old=value\n')
+    expect(view.redo()).toBe(true)
+    expect(view.text.toString()).toBe('new=value\n')
+  } finally {
+    await dispose()
+  }
+})
 
 it('renames again after closing a shared target', async () => {
   const { client, changes, sources, dispose } = await afterRename()

@@ -93,7 +93,7 @@ mod blocking_session;
 mod world;
 #[cfg(all(feature = "world", not(target_arch = "wasm32")))]
 pub use world::list_project_worlds;
-#[cfg(any(feature = "language", feature = "vanilla"))]
+#[cfg(any(feature = "language", all(test, feature = "vanilla")))]
 mod world_blocks;
 
 pub mod browser_host;

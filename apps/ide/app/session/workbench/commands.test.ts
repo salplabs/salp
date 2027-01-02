@@ -16,7 +16,7 @@ it('loads what shows the agent before it opens the agent', async () => {
   const { runAction } = createShellCommands({
     session: {
       shell: {
-        ideActions: {
+        appActions: {
           registry,
           run: (id: string) => registry.run(id, { hasProject: true, dirtyCount: 0 })
         }

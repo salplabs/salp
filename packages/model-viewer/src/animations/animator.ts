@@ -48,6 +48,8 @@ function emptyEffects() {
 
 export class Animator {
   effects = emptyEffects()
+  /** Called as each track advances. The observer owns any history it needs. */
+  onEvent?: (track: 'sounds' | 'particles' | 'timeline', event: string) => void
 
   protected animations = new Map<string, Animation>()
   /** Selected clip for timeline / onion / keyframe UI. */
@@ -215,15 +217,19 @@ export class Animator {
     this.stateSoundTokens.clear()
     const effects = this.effects
     this.effects = emptyEffects()
-    return { effects, scenario: this.clipScenario }
+    const onEvent = this.onEvent
+    this.onEvent = undefined
+    return { effects, scenario: this.clipScenario, onEvent }
   }
 
-  restoreEffects({ effects, scenario }: ReturnType<Animator['takeEffects']>) {
+  restoreEffects({ effects, scenario, onEvent }: ReturnType<Animator['takeEffects']>) {
     this.effects = effects
+    this.onEvent = onEvent
     this.setClipScenario(scenario)
   }
 
   dispose() {
+    this.onEvent = undefined
     this.clearRestLayer()
     this.clearAnimations()
     this.clearPlayer('editor')
@@ -571,17 +577,6 @@ export class Animator {
 
   getAnimation(id: string) {
     return this.animations.get(id)
-  }
-  consumeRecentEvents(): { sounds: string[]; particles: string[]; timeline: string[] } {
-    const sounds: string[] = []
-    const particles: string[] = []
-    const timeline: string[] = []
-    for (const animation of [...this.animations.values(), ...this.restLayer.values()]) {
-      for (const event of animation.consumeRecentSounds()) sounds.push(event)
-      for (const event of animation.consumeRecentParticles()) particles.push(event)
-      for (const event of animation.consumeRecentTimeline()) timeline.push(event)
-    }
-    return { sounds, particles, timeline }
   }
   listAnimationIds() {
     return [...this.animations.keys()]

@@ -5,7 +5,7 @@ import {
   parseProjectCapabilities,
   toolAvailability
 } from './capabilities'
-import { IDE_TOOLS, MUTATING_TOOLS } from './tools'
+import { IDE_TOOLS } from './tools'
 import { handleMcpRpc } from './mcp'
 import { parseTurnRequest } from './protocol'
 import { capabilityScenarios, measureCapabilityScenarios } from './test/capabilityScenarios'
@@ -156,7 +156,7 @@ it('withholds animation mutations until the canonical executor supports reserved
 
 it('offers the Desk only tools that change nothing, with starts over jobs and takes', () => {
   const tools = availableTools(undefined, true)
-  expect(tools.filter(tool => MUTATING_TOOLS.has(tool.name))).toEqual([])
+  expect(tools.filter(tool => tool.mutating)).toEqual([])
   const start = (list: typeof tools) => list.find(tool => tool.name === 'StartAgent')!
   expect(Object.keys(start(tools).inputSchema.properties ?? {})).toEqual(
     expect.arrayContaining(['job', 'takes', 'after', 'start'])

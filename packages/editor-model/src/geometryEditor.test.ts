@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vite-plus/test'
 import {
+  setGeometryField,
   boxUvSpan,
   cloneGeometryDocument,
   createDefaultBone,
   isFaceUv,
   parseGeometryDocument,
-  promoteCubeField,
-  promoteLocatorField,
   serializeGeometryDocument
 } from './geometryEditor'
 
@@ -245,9 +244,9 @@ describe('geometry editor document model', () => {
       ]
     })!
     const hand = doc.geometries[0]!.bones[0]!.locators!.hand!
-    promoteLocatorField(hand, 'rotation')
-    hand.rotation ??= [0, 0, 0]
-    hand.rotation[0] = 15
+    const rotation = hand.rotation ?? [0, 0, 0]
+    rotation[0] = 15
+    setGeometryField(hand, 'rotation', rotation)
     const saved = JSON.parse(serializeGeometryDocument(doc))['minecraft:geometry'][0]
     expect(saved.bones[0].locators.hand.rotation).toEqual([15, 20, 30])
   })
@@ -258,8 +257,7 @@ describe('geometry editor document model', () => {
       'minecraft:geometry': [{ bones: [{ name: 'root', locators: { hand: offset } }] }]
     })!
     const hand = doc.geometries[0]!.bones[0]!.locators!.hand!
-    promoteLocatorField(hand, 'ignore_inherited_scale')
-    hand.ignore_inherited_scale = true
+    setGeometryField(hand, 'ignore_inherited_scale', true)
     hand.sourceShape = 'object'
     const saved = JSON.parse(serializeGeometryDocument(doc))['minecraft:geometry'][0]
     expect(saved.bones[0].locators.hand).toEqual({ offset, ignore_inherited_scale: true })
@@ -349,10 +347,8 @@ describe('geometry editor document model', () => {
       custom: 'keep'
     })
 
-    cube.origin = [1, 2, 3]
-    promoteCubeField(cube, 'origin')
-    locator.offset = [4, 5, 6]
-    promoteLocatorField(locator, 'offset')
+    setGeometryField(cube, 'origin', [1, 2, 3])
+    setGeometryField(locator, 'offset', [4, 5, 6])
     const repaired = JSON.parse(serializeGeometryDocument(document)) as Record<string, any>
     expect(repaired['minecraft:geometry'][0].bones[0].cubes[0].origin).toEqual([1, 2, 3])
     expect(repaired['minecraft:geometry'][0].bones[0].cubes[0].custom).toBe('keep')

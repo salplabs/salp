@@ -14,8 +14,11 @@ import {
   Window,
   type WindowHandle
 } from '@salplabs/ui'
-import type { LibraryDependencies } from './ProjectLibrary'
-import type { CreateProjectResult, LibraryCreateRequest } from '../libraryTypes'
+import type {
+  LibraryDependencies,
+  CreateProjectResult,
+  LibraryCreateRequest
+} from '../libraryTypes'
 import {
   availableStarterFiles,
   destinationKey,

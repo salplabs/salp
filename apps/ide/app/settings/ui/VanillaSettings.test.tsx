@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { flush } from 'solid-js'
 import { expect, it, vi } from 'vitest'
-import { IDE_PREFERENCES } from '../preferenceDefinitions'
+import { APP_PREFERENCES } from '../preferenceDefinitions'
 import { IDE_SETTINGS_SECTIONS } from '../sections'
 import type { VanillaSettings } from '../vanillaSettings'
 import { testModel } from '../../../test/testState'
@@ -113,8 +113,8 @@ function model(
       ['packs']
     ),
     fields: [
-      { id: 'vanillaEdition', ...IDE_PREFERENCES.vanillaEdition, value: 'stable' },
-      { id: 'vanillaVersion', ...IDE_PREFERENCES.vanillaVersion, value: '' }
+      { id: 'vanillaEdition', ...APP_PREFERENCES.vanillaEdition, value: 'stable' },
+      { id: 'vanillaVersion', ...APP_PREFERENCES.vanillaVersion, value: '' }
     ],
     ...values
   })

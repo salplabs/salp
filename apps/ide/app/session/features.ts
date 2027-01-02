@@ -1,3 +1,8 @@
+import type { FileWorkspace } from '~/files/fileWorkspace'
+import type { Layout } from './layout'
+import { createCreation } from './creation'
+import { createFeatureTabs } from './documents'
+import { createWorldFolders } from '~/minecraft/worlds/worldDiscovery'
 import { onCleanup } from '@solidjs/signals'
 import { featureThumbnailDrawers, featureGenerators } from '~/features/featureComposition'
 import { useFeatureStudioWiring } from '~/features/featureStudio/featureStudioWiring'
@@ -6,43 +11,43 @@ import { createFeatureThumbnails } from '~/workbench/preview/featureThumbnails'
 import { appThumbnailStore } from '~/workbench/preview/thumbnailStore'
 import { previewRelease } from '~/workbench/preview/layeredFiles'
 import { useVanillaResources } from '~/vanillaPacks/useVanillaResources'
-import type { PreviewServices } from '~/files/useIdePreviewServices'
-import type { ProjectFiles } from '~/files/useProjectFiles'
-import type { ProjectConfig } from '~/project/useProjectConfig'
-import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
 import type { useLanguageService } from '~/language/useLanguageService'
 import type { useToast } from '~/shell/notifications/useToast'
 import { publishOutsideChanges } from '~/files/outsideChanges'
 import { isOpenedFilePath } from '~/files/openedFiles'
 import type { OutsideChanges } from '@salplabs/ide-runtime/browser'
 import { createLatePart } from '~/shared/latePart'
-import type { ProjectServices } from './project'
+import type { ProjectScope, ProjectServices } from './project'
 
-export function createFeatures(options: {
-  project: ProjectServices
-  previewServices: PreviewServices
-  projectFiles: ProjectFiles
-  config: ProjectConfig
-  languageService: ReturnType<typeof useLanguageService>
-  fileOpeners: ReturnType<typeof useIdeFileOpeners>
-  toast: ReturnType<typeof useToast>
-  refreshExplorer(): void
-  reveal(path: string): void
-  showEditor(): void
-}) {
-  const {
-    project: { workspace, documents, lifetime },
+export type Features = ReturnType<typeof createFeatures>
+
+export function createFeatures(
+  project: ProjectScope & Pick<ProjectServices, 'config' | 'configEditor'>,
+  access: Pick<FileWorkspace, 'previewServices' | 'projectFiles' | 'fileOpeners' | 'commandBar'>,
+  layout: Pick<Layout, 'panels' | 'requests'>,
+  options: {
+    languageService: Pick<ReturnType<typeof useLanguageService>, 'onOutsideChanges'>
+    toast: ReturnType<typeof useToast>
+    refreshServer(): Promise<unknown>
+  }
+) {
+  const { workspace, documents, lifetime, config, configEditor } = project
+  const { previewServices, projectFiles, fileOpeners, commandBar } = access
+  const { languageService, toast } = options
+  const showEditor = () => layout.panels.showPanel('editor')
+  const featureTabs = createFeatureTabs({
+    project,
     previewServices,
-    projectFiles,
-    languageService,
+    commandBar,
+    config,
     fileOpeners,
-    toast,
-    refreshExplorer
-  } = options
+    showEditor,
+    toast
+  })
   const { requestFeatureGroup } = previewServices
   const context = () => (workspace.project() ? documents.resources.services.contexts.model : null)
   const { publisher } = projectFiles
-  const { packRoots, projectNamespace, resolveProjectFileIcon } = options.config
+  const { packRoots, projectNamespace, resolveProjectFileIcon } = config
   const { openExplorerFile, openExplorerFileFromEditor } = fileOpeners
   /** Shared by all views that show features (see `featureThumbnails`). */
   const featureThumbnails = createFeatureThumbnails({
@@ -81,7 +86,7 @@ export function createFeatures(options: {
           .filter(path => !isOpenedFilePath(path)),
       readText: operation.fs.readText,
       emitAssetChange: publisher.emitAssetChange,
-      markProjectIndexDirty: publisher.markProjectIndexDirty
+      fileListChanged: publisher.fileListChanged
     })
   }
   onCleanup(languageService.onOutsideChanges(publishOutside))
@@ -93,7 +98,7 @@ export function createFeatures(options: {
     projectNamespace,
     openExplorerFile: path => openExplorerFile(path),
     openExplorerFileFromEditor,
-    showEditor: options.showEditor,
+    showEditor,
     toast,
     projectFeatureGroup: requestFeatureGroup,
     projectFeatureCatalog: kind => previewServices.requestFeatureCatalog(kind),
@@ -102,8 +107,7 @@ export function createFeatures(options: {
     thumbnails: featureThumbnails,
     generators: featureGenerators,
     preview: { context, drawers: featureThumbnailDrawers },
-    indexRevision: previewServices.queries.studioRevision,
-    created: refreshExplorer
+    indexRevision: previewServices.queries.studioRevision
   })
   const vanillaImport = createLatePart(async () => {
     const { useVanillaImport } = await import('~/vanillaPacks/useVanillaImport')
@@ -115,8 +119,7 @@ export function createFeatures(options: {
         ...publisher,
         toast,
         imported: paths => {
-          refreshExplorer()
-          if (paths[0]) options.reveal(paths[0])
+          if (paths[0]) layout.requests.revealInExplorer(paths[0])
         }
       })
   })
@@ -128,8 +131,30 @@ export function createFeatures(options: {
     ...publisher,
     toast,
     open: (path, signal) =>
-      fileOpeners.openExplorerFile(path, { preview: false, isCurrent: () => !signal?.aborted }),
-    imported: refreshExplorer
+      fileOpeners.openExplorerFile(path, { preview: false, isCurrent: () => !signal?.aborted })
   })
-  return { featureStudio, vanillaImport, vanillaResources }
+  const worldFolders = createWorldFolders(project, toast)
+  const creation = createCreation({
+    project,
+    config,
+    worldFolders,
+    editProjectConfig: configEditor.editProjectConfig,
+    publisher,
+    fileOpeners,
+    toast,
+    refreshServer: options.refreshServer
+  })
+  return {
+    featureStudio,
+    vanillaResources,
+    featureTabs,
+    creation,
+    sidebar: {
+      vanillaImport,
+      creation,
+      worldRoots: worldFolders.roots,
+      featureGroups: featureTabs.explorerFeatureGroups,
+      duplicateFeature: featureStudio.duplicate
+    }
+  }
 }

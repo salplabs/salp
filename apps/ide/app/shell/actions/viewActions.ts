@@ -1,5 +1,5 @@
-import type { IdeAction } from './actions'
-import { sidebarActions } from '../ideNavigation'
+import type { AppAction } from './actions'
+import { sidebarActions } from '../navigation'
 import type { SidebarPaneId } from '../sidebar/sidebarPanes'
 import type { ShellRegionId } from '@salplabs/ide-core/layout'
 import { editorAvailable, inProject, type ActiveEditorOptions } from './activeEditor'
@@ -21,7 +21,7 @@ export interface ViewActionOptions extends ActiveEditorOptions {
 export function viewActions(
   options: ViewActionOptions,
   browserReservesTabKeys: boolean
-): IdeAction[] {
+): AppAction[] {
   const {
     editor,
     toggleSidebarPane,

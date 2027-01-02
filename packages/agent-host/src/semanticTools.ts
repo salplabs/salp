@@ -1,4 +1,4 @@
-import type { IdeToolSpec } from './tools'
+import type { ToolSpec } from './tools'
 const path = { type: 'string', description: 'Project-relative source file.' }
 const at = {
   path,
@@ -78,4 +78,4 @@ export const SEMANTIC_TOOLS = [
       required: ['plan_id']
     }
   }
-] as const satisfies readonly IdeToolSpec[]
+] as const satisfies readonly ToolSpec[]

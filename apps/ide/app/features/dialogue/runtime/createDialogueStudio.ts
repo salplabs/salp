@@ -30,7 +30,7 @@ export type DialogueStudioProps = {
   documentKey?: string
   filePath?: string | null
   readonly?: boolean
-  actionState?: unknown
+  actionState?: DialogueEditorActionState | null
   lspConnection?: LanguageServerConnection | null
   lspUri?: string | null
   modelPreviewContext?: ModelPreviewContext | null
@@ -47,9 +47,7 @@ export function createDialogueStudio({
   callbacks(): DialogueStudioProps | undefined
 }) {
   const documentResource = runtime.document
-  const actionState = createMemo(
-    () => props.actionState as DialogueEditorActionState | null | undefined
-  )
+  const actionState = createMemo(() => props.actionState)
   const layout = runtime.panels(DIALOGUE_PANEL_DESCRIPTORS)
   const [sceneQuery, setSceneQuery] = createSignal('')
   const [commandTab, setCommandTab] = createSignal<'open' | 'close'>('open')
@@ -184,11 +182,12 @@ export function createDialogueStudio({
     return tag ? `scene “${tag}”` : `scene ${diagnostic.sceneIndex + 1}`
   }
 
+  const sceneCount = createMemo(() => scenes().length)
   createEffect(
     () => ({
       selectedSceneIndex: selectedSceneIndex(),
-      sceneCount: scenes().length,
-      hasSelectedScene: selectedScene() !== null
+      sceneCount: sceneCount(),
+      hasSelectedScene: sceneCount() > 0
     }),
     state => {
       callbacks()?.onStateChange?.(state)
@@ -426,10 +425,9 @@ export function createDialogueStudio({
     if (!untrack(isShown)) untrack(file).pause()
   }
   createEffect(isShown, shown => {
-    if (!shown) void commitAndRest()
+    if (shown) untrack(file).resume()
+    else void commitAndRest()
   })
-  // The file only waits while the studio is hidden, so this does nothing when it hides.
-  createEffect(isShown, () => untrack(file).resume())
   async function flush() {
     const source = untrack(file)
     if (source.isPaused) {
@@ -443,7 +441,6 @@ export function createDialogueStudio({
     flush,
     persistTransientState: () => commitTag(),
     hasPendingEdits: () => tag() !== currentTag(),
-    heldBytes: () => 0,
     panels: layout,
     capabilities: {
       dialogue: {

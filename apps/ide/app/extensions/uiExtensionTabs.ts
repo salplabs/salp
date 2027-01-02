@@ -1,17 +1,17 @@
 import type { ExtensionTabHost, TabContribution } from '@salplabs/ide-extension-api'
-import type { IdeDocuments } from '~/files/useIdeDocuments'
+import type { WorkspaceDocuments } from '~/files/useWorkspaceDocuments'
 import { emptyActionAdapter } from '~/workbench/editor/editorActionAdapters'
 import { markGroupsRequiresEditorFocus } from '~/workbench/editor/localActionSources'
 import type { SessionDefinition } from '~/workbench/editor/editorDefinitions'
-import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/tabs/ideTabs'
+import { createTabId, titleFromPath, type EditorTabBase } from '~/workbench/tabs/editorTabs'
 
-interface UiExtensionTab extends IdeTabBase {
+interface UiExtensionTab extends EditorTabBase {
   kind: 'extension-view'
   path: string
   contributionId: string
   contribution: TabContribution
 }
-declare module '~/workbench/tabs/ideTabs' {
+declare module '~/workbench/tabs/editorTabs' {
   interface ContributedEditorTabs {
     'extension-view': UiExtensionTab
   }
@@ -45,7 +45,7 @@ export const extensionSessionDefinition: SessionDefinition<UiExtensionTab> = {
 }
 
 export function createExtensionTabs(
-  documents: Pick<IdeDocuments, 'openEditorTab' | 'groupStore' | 'closeTab' | 'tabHost'>,
+  documents: Pick<WorkspaceDocuments, 'openEditorTab' | 'groupStore' | 'closeTab' | 'tabHost'>,
   hasProject: () => boolean
 ): ExtensionTabHost {
   return {

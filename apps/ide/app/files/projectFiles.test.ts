@@ -1,3 +1,7 @@
+import { EditorModel, Text } from '@salplabs/pegea'
+import { closeEditors, connectProject, uriOf } from '../../test/codeEditor'
+import { createProjectLanguageOperations } from '~/language/projectLanguageOperations'
+import type { WorkspaceFiles } from '~/language/client/workspaceEdits'
 import { editorServices } from '../../test/editorServices'
 import type { DraftSource, OpenedProject, ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -5,14 +9,14 @@ import { trackLifetimes } from '../../test/lifetimes'
 import { listFiles } from '../../test/listFiles'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createDocumentServices } from '../../test/documentServices'
-import type { IdeDocuments } from './useIdeDocuments'
-import { createIdeDocuments } from '../../test/workspace'
+import type { WorkspaceDocuments } from './useWorkspaceDocuments'
+import { createWorkspaceDocuments } from '../../test/workspace'
 import { editProjectJson } from './projectFiles'
-import { useIdeFileMutations } from './useIdeFileMutations'
+import { useFileMutations } from './useFileMutations'
 import { createProjectLifetime } from '~/project/projectOperation'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { createProjectBinaryResource } from '~/workbench/resources/binaryResource'
-import { createFileTab } from '~/workbench/tabs/ideTabs'
+import { createFileTab } from '~/workbench/tabs/editorTabs'
 
 vi.mock('@salplabs/ide-runtime/browser', async importOriginal => ({
   ...(await importOriginal<typeof import('@salplabs/ide-runtime/browser')>()),
@@ -30,7 +34,7 @@ vi.mock('@salplabs/ide-runtime/browser/trash', () => ({
 }))
 
 const newLifetime = trackLifetimes()
-const opened: IdeDocuments[] = []
+const opened: WorkspaceDocuments[] = []
 afterEach(async () => {
   for (const documents of opened.splice(0)) await documents.dispose()
 })
@@ -54,7 +58,7 @@ function fixture(saved: Record<string, string>) {
       return text
     },
     readBytes: async (path: string) => encode(await fs.readText(path)),
-    createDirectory: async () => {},
+    createDirectory: async (_path: string) => {},
     createFile: async (path: string, text: string) => void files.set(path, text),
     writeText: vi.fn(async (path: string, text: string) => void files.set(path, text)),
     writeBytes: (path: string, bytes: Uint8Array) => fs.writeText(path, decode(bytes)),
@@ -78,7 +82,7 @@ function fixture(saved: Record<string, string>) {
     session: { applyChanges }
   } as unknown as OpenedProject)
   const lifetime = newLifetime()
-  const documents = lifetime.run(createIdeDocuments)
+  const documents = lifetime.run(createWorkspaceDocuments)
   opened.push(documents)
   const projectLifetime = createProjectLifetime(project, documents)
   const notify = vi.fn((_path: string, _source: string | null) => {})
@@ -87,7 +91,7 @@ function fixture(saved: Record<string, string>) {
       notify(path, source?.toString() ?? null),
     emitAssetChange: () => {},
     scheduleWatchBuild: () => {},
-    markProjectIndexDirty: () => {}
+    fileListChanged: () => {}
   }
   const { overlays, saves } = lifetime.run(() =>
     createDocumentServices({
@@ -107,7 +111,7 @@ function fixture(saved: Record<string, string>) {
       publishBinaryOverlay: (path, bytes, dirty) => overlays.publish({ path, bytes, dirty })
     })
   )
-  const { applyExplorerMutation } = useIdeFileMutations({
+  const { applyExplorerMutation } = useFileMutations({
     lifetime: projectLifetime,
     documents,
     publisher,
@@ -163,6 +167,8 @@ function fixture(saved: Record<string, string>) {
     editJson,
     slowWrite,
     notify,
+    projectLifetime,
+    publisher,
     apply: applyExplorerMutation
   }
 }
@@ -811,4 +817,270 @@ it('publishes the text of a document opened while the disk move is pending', asy
   }
   await f.apply({ kind: 'rename', path: 'BP/a', to: 'BP/b' })
   expect(f.notify).toHaveBeenCalledWith('BP/b/x.json', '{"changed":true}')
+})
+
+it('renames a texture and its layers when the disk ignores case and refuses aliases', async () => {
+  const f = fixture({ [TEXTURE]: 'pixels', [LAYERS]: '{}' })
+  const { rename } = f.fs
+  f.fs.exists = async path =>
+    [...f.files.keys()].some(key => key.toLowerCase() === path.toLowerCase())
+  f.fs.rename = async (from, to) => {
+    if (await f.fs.exists(to)) throw new Error('Already exists')
+    await rename(from, to)
+  }
+  await f.apply({ kind: 'rename', path: TEXTURE, to: 'RP/textures/A.png' })
+  expect(Object.fromEntries(f.files)).toEqual({
+    'RP/textures/A.png': 'pixels',
+    'art/layers/RP/textures/A.png.layers': '{}'
+  })
+})
+it.each(['rename', 'copy'] as const)(
+  'leaves the first unsaved layer alone during a %s of a similarly named folder',
+  async kind => {
+    const path = TEXTURE + '.layers'
+    const f = fixture({ [TEXTURE]: 'pixels', [path + '/notes']: 'notes' })
+    const layer = await f.edit(LAYERS, 'draft')
+    await f.apply({ kind, path, to: 'RP/other' })
+    expect(layer.path).toBe(LAYERS)
+    expect(layer.snapshot().source).toBe('draft')
+    expect(f.files.has('art/layers/RP/other')).toBe(false)
+  }
+)
+it('removes only newly created empty parents after a failed move', async () => {
+  const f = fixture({ [TEXTURE]: 'pixels', [LAYERS]: '{}' })
+  const directories = new Set<string>()
+  const { rename, remove, list } = f.fs
+  f.fs.createDirectory = async (path: string) => void directories.add(path)
+  f.fs.list = async path => (directories.has(path) ? [] : list(path))
+  f.fs.remove = async path => {
+    directories.delete(path)
+    await remove(path)
+  }
+  f.fs.rename = async (from, to) => {
+    if (from === LAYERS) throw new Error('locked')
+    await rename(from, to)
+  }
+  await expect(
+    f.apply({ kind: 'rename', path: TEXTURE, to: 'RP/new/nested/b.png' })
+  ).rejects.toThrow('locked')
+  expect([...directories]).toEqual([])
+  expect(f.files.get(TEXTURE)).toBe('pixels')
+})
+it.each([
+  [TEXTURE, LAYERS],
+  [ANIMATION, CURVES]
+])('deletes the studio data of %s', async (path, data) => {
+  const f = fixture({ [path]: 'source', [data]: 'saved' })
+  await f.apply({ kind: 'delete', path })
+  expect([...f.files]).toEqual([])
+  expect(f.notify).toHaveBeenCalledWith(data, null)
+})
+
+it('keeps unsaved companion data and its file unless both can be discarded', async () => {
+  const f = fixture({ [TEXTURE]: 'source', [LAYERS]: 'saved' })
+  const layer = await f.edit(LAYERS, 'draft')
+  await expect(f.apply({ kind: 'delete', path: TEXTURE })).rejects.toThrow('unsaved changes')
+  expect(layer.snapshot().source).toBe('draft')
+  expect(f.files.get(TEXTURE)).toBe('source')
+})
+
+it('restores a companion if deleting its owner fails', async () => {
+  const f = fixture({ [TEXTURE]: 'source', [LAYERS]: 'saved' })
+  const { remove } = f.fs
+  f.fs.remove = async path => {
+    if (path === TEXTURE) throw new Error('locked')
+    await remove(path)
+  }
+  await expect(f.apply({ kind: 'delete', path: TEXTURE })).rejects.toThrow('locked')
+  expect(Object.fromEntries(f.files)).toEqual({ [TEXTURE]: 'source', [LAYERS]: 'saved' })
+})
+
+it('keeps clipboard entries under their new folder after a move', async () => {
+  const f = fixture({ [TEXTURE]: 'pixels' })
+  const clipboard = newLifetime().run(() =>
+    f.documents.explorerClipboard.forProject(() => 'project')
+  )
+  clipboard.set([{ path: TEXTURE, kind: 'file' }], 'copy')
+  await f.apply({ kind: 'rename', path: 'RP', to: 'Pack' })
+  expect(clipboard.current()?.items).toEqual([{ path: 'Pack/textures/a.png', kind: 'file' }])
+})
+
+it('reserves and releases every destination together when a move fails', async () => {
+  const f = fixture({ [ANIMATION]: '{}', [CURVES]: '{}' })
+  const paths = ['RP/b.json', 'salp/animation-curves/RP/b.json', 'art/layers/RP/b.json.layers']
+  const open = (path: string) =>
+    f.documents.resources.acquireDocument(path, { initialSource: '{}' })
+  f.fs.rename = async () => {
+    for (const path of paths) expect(() => open(path)).toThrow('is being moved')
+    throw new Error('Locked')
+  }
+  await expect(f.apply({ kind: 'rename', path: ANIMATION, to: 'RP/b.json' })).rejects.toThrow(
+    'Locked'
+  )
+  for (const path of paths) open(path).release()
+})
+
+async function renameFunction(callers: string[], duringMove?: () => void) {
+  const from = 'old.mcfunction',
+    to = 'new.mcfunction'
+  const f = fixture(Object.fromEntries([...callers, from].map(path => [path, 'function old'])))
+  const { client, project } = await connectProject()
+  const warn = vi.fn()
+  const dropFile = vi.fn((path: string) => client.dropFile(uriOf(path)))
+  const owner = { project: f.project.projectNow(), isCurrent: () => true }
+  const callbacks = createProjectLanguageOperations({
+    lifetime: f.projectLifetime,
+    documents: f.documents,
+    captureFileChangeNotifications: f.publisher.captureFileChangeNotifications,
+    rename: async change => {
+      await f.apply(change)
+      duringMove?.()
+    },
+    dropFile,
+    fileListChanged: f.publisher.fileListChanged,
+    toast: { add: warn }
+  })
+  Object.assign(project, {
+    documentOf: callbacks.documentOf,
+    workspaceDocuments: callbacks.workspaceDocuments,
+    applyTextEdits: (edits, move) => callbacks.applyTextEdits!(edits, owner, move),
+    renameFile: (from, to, content) =>
+      Promise.resolve(callbacks.renameFile!(from, to, content, owner))
+  } satisfies Partial<WorkspaceFiles>)
+  for (const path of callers) {
+    f.documents.open({ path, content: 'function old', preview: false })
+    client.hold(uriOf(path), 'mcfunction', callbacks.documentOf(path)!)
+  }
+  const apply = () =>
+    client.edits.apply(
+      {
+        documentChanges: [
+          ...callers.map(path => ({
+            textDocument: { uri: uriOf(path), version: null },
+            edits: [
+              {
+                range: { start: { line: 0, character: 9 }, end: { line: 0, character: 12 } },
+                newText: 'new'
+              }
+            ]
+          })),
+          { kind: 'rename', oldUri: uriOf(from), newUri: uriOf(to) }
+        ]
+      },
+      client.edits.texts()
+    )
+  return {
+    ...f,
+    from,
+    to,
+    owner,
+    warn,
+    dropFile,
+    apply,
+    source: (path: string) => callbacks.documentOf(path)?.text.toString()
+  }
+}
+
+it.each(
+  [['main.mcfunction'], ['main.mcfunction', 'other.mcfunction', 'old.mcfunction']].map(callers => ({
+    callers
+  }))
+)('undoes a file rename and its callers together ($callers)', async ({ callers }) => {
+  try {
+    const f = await renameFunction(callers)
+    if (callers.includes(f.from))
+      await f.documents.getResource(f.from)!.commit('function old # draft')
+    expect(await f.apply()).toBe(true)
+    f.owner.isCurrent = () => false
+    expect(f.source(callers[0]!)).toBe('function new')
+    await f.documents.controller.undo()
+    expect(f.files.has(f.from)).toBe(true)
+    expect(f.files.has(f.to)).toBe(false)
+    for (const path of callers)
+      expect(f.source(path)).toBe(path === f.from ? 'function old # draft' : 'function old')
+    await f.documents.controller.redo()
+    expect(f.files.has(f.to)).toBe(true)
+    expect(f.source(callers[0]!)).toBe('function new')
+    if (callers.includes(f.from)) expect(f.source(f.to)).toBe('function new # draft')
+    expect(f.dropFile.mock.calls.flat()).toEqual([f.from, f.to, f.from])
+  } finally {
+    closeEditors()
+  }
+})
+
+it('keeps new files in the old location and reports a failed undo move', async () => {
+  try {
+    const f = await renameFunction(['main.mcfunction'])
+    expect(await f.apply()).toBe(true)
+    f.files.set(f.from, 'other')
+    await f.documents.controller.undo()
+    expect(f.source('main.mcfunction')).toBe('function old')
+    expect(f.files.get(f.from)).toBe('other')
+    expect(f.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ description: expect.stringContaining(f.to) })
+    )
+  } finally {
+    closeEditors()
+  }
+})
+
+it('takes the move back if the connection ends during the rename', async () => {
+  try {
+    const f = await renameFunction(['main.mcfunction'], () => {
+      f.owner.isCurrent = () => false
+    })
+    expect(await f.apply()).toBe(false)
+    expect(f.files.has(f.from)).toBe(true)
+    expect(f.files.has(f.to)).toBe(false)
+    expect(f.source('main.mcfunction')).toBe('function old')
+  } finally {
+    closeEditors()
+  }
+})
+
+it('undoes from one editor and leaves a caller with newer edits alone', async () => {
+  try {
+    const f = await renameFunction(['main.mcfunction', 'other.mcfunction'])
+    expect(await f.apply()).toBe(true)
+    await f.documents.getResource('other.mcfunction')!.commit('function new # edited')
+    const view = new EditorModel(f.documents.getResource('main.mcfunction')!.document)
+    view.undo()
+    await vi.waitFor(() => expect(f.files.has(f.from)).toBe(true))
+    expect(f.source('main.mcfunction')).toBe('function old')
+    expect(f.source('other.mcfunction')).toBe('function new # edited')
+  } finally {
+    closeEditors()
+  }
+})
+
+it('keeps a changed caller and rolls the file back before applying the text plan', async () => {
+  try {
+    const f = await renameFunction(['main.mcfunction', 'other.mcfunction'], () => {
+      if (f.files.has(f.to))
+        f.documents
+          .getResource('other.mcfunction')!
+          .document.edit({ changes: [{ from: 0, to: 0, insert: Text.of('# ') }] })
+    })
+    expect(await f.apply()).toBe(false)
+    expect(f.files.has(f.from)).toBe(true)
+    expect(f.source('main.mcfunction')).toBe('function old')
+    expect(f.source('other.mcfunction')).toBe('# function old')
+  } finally {
+    closeEditors()
+  }
+})
+
+it('reports a renamed file that disappeared before undo', async () => {
+  try {
+    const f = await renameFunction(['main.mcfunction'])
+    expect(await f.apply()).toBe(true)
+    f.files.delete(f.to)
+    await f.documents.controller.undo()
+    expect(f.source('main.mcfunction')).toBe('function old')
+    expect(f.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ description: expect.stringContaining(f.to) })
+    )
+  } finally {
+    closeEditors()
+  }
 })

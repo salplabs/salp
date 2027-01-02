@@ -1,5 +1,6 @@
+import { sameBytes } from '~/shared/sameBytes'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
-import type { IdeDocuments } from '~/files/useIdeDocuments'
+import type { WorkspaceDocuments } from '~/files/useWorkspaceDocuments'
 import { hasUnsavedResourceChangesNow, revisionNow } from '@salplabs/ide-core/workspace'
 import { onDisk } from '~/files/notFound'
 import type {
@@ -9,11 +10,10 @@ import type {
 } from '~/workbench/resources/editorResources'
 import type { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { isRecoveryPath, type SerializedEditorTab } from '~/workbench/tabs/editorTabRecovery'
-import { isSourceDocumentTab } from '~/workbench/tabs/ideTabs'
+import { isSourceDocumentTab } from '~/workbench/tabs/editorTabs'
 import { storableSource } from '~/workbench/editor/sourceText'
 import type { SerializedTabState } from '~/workbench/tabs/tabState'
 import {
-  sameRecoveryBytes,
   type CapturedDraft,
   type DraftId,
   type RecoveredWork,
@@ -66,7 +66,7 @@ export function filterLayout<T extends RecoveryLayout>(
   }
 }
 
-function captureLayout({ groupStore, tabGroups, tabHost }: IdeDocuments): RecoveryLayout {
+function captureLayout({ groupStore, tabGroups, tabHost }: WorkspaceDocuments): RecoveryLayout {
   const texts = groupStore.listTabs().filter(isSourceDocumentTab)
   const layout: RecoveryLayout = {
     groups: groupStore.listGroups(),
@@ -141,7 +141,7 @@ export class RecoveryCapture {
   } | null = null
 
   constructor(
-    private readonly documents: IdeDocuments,
+    private readonly documents: WorkspaceDocuments,
     private readonly fs: Pick<OpenedProject['fs'], 'readBytes'>
   ) {}
 
@@ -245,8 +245,9 @@ export class RecoveryCapture {
   private isDiscarded(path: string, bytes: Uint8Array): boolean {
     if (!this.discarded) return false
     const { edits, overlays } = this.discarded
+    const previous = overlays.get(path)
     return (
-      sameRecoveryBytes(overlays.get(path) ?? null, bytes) ||
+      (previous && sameBytes(previous, bytes)) ||
       this.documents.resources.forPath(path).some(resource => edits.includes(resource))
     )
   }
@@ -285,7 +286,7 @@ export class RecoveryCapture {
       const readBytes = async () => new Uint8Array(await this.fs.readBytes(path))
       return [path, { bytes, baseline: await onDisk(readBytes) }]
     }
-    return [path, sameRecoveryBytes(known.bytes, bytes) ? known : { ...known, bytes }]
+    return [path, sameBytes(known.bytes, bytes) ? known : { ...known, bytes }]
   }
 }
 

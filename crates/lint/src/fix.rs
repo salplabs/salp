@@ -134,7 +134,7 @@ pub(crate) async fn apply(
         if current(fs, path).await? != checked[path].0 {
             return Err(stale(path));
         }
-        fs.write_string(Utf8Path::new(path), &updated)
+        fs.save(Utf8Path::new(path), updated.as_bytes())
             .await
             .map_err(|error| LintError::Write {
                 path: path.to_owned(),

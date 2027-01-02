@@ -26,7 +26,6 @@ export class Row {
   /** Which row of a wrapped line this is. */
   segment = 0
   /** Whether the line has more than one row, and where the others start unless that is regular. */
-  isWrapped = false
   breaks: Breaks | null = null
   /** Characters in the whole line. */
   length = 0
@@ -94,7 +93,7 @@ export class Row {
 
   /** The column where a long line starts to be rendered. */
   get firstColumn(): number {
-    return this.isWrapped ? (this.segment && this.breaks?.indent) || 0 : this.start
+    return this.breaks ? (this.segment && this.breaks.indent) || 0 : this.start
   }
 
   get end(): number {

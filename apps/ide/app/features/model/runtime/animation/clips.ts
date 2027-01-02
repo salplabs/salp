@@ -237,13 +237,11 @@ export function createAnimationClips(
     const selected = animation.selected()
     if (!document || !selected) return
     const { id } = selected
-    const playing = clock.playingAnimationIds()
-    if (playing.includes(id)) transport.stopViewerAnimation(viewer.current(), id)
+    if (transport.isClipMarkedPlaying(id)) transport.stopViewerAnimation(viewer.current(), id)
     const next = withoutClip(document, id)
     const [nextId = null] = Object.keys(next.animations)
     applyClips(next, nextId)
-    clock.setPlayingAnimationIds(playing.filter(other => other !== id))
-    clock.setPausedAnimationIds(clock.pausedAnimationIds().filter(other => other !== id))
+    transport.removeClips(id)
     clock.setAnimateLength(nextId ? inferredAnimationLength(next.animations[nextId]!) : 0)
     keys.setTime(null)
   }
@@ -294,10 +292,7 @@ export function createAnimationClips(
     const clip = animationDocument()?.animations[id]
     const length = clip ? clipLength(clip) : 0
     if (length > 0) clock.setAnimateLength(length)
-    const playing = clock.playingAnimationIds().filter(other => other !== id)
-    const paused = clock.pausedAnimationIds().filter(other => other !== id)
-    clock.setPlayingAnimationIds([...playing, id])
-    clock.setPausedAnimationIds(paused)
+    transport.includeClip(id)
 
     let current = await viewer.whenReady(1500)
     if (!current?.playAnimation || !current.listAnimationIds?.()?.includes(id)) {
@@ -316,8 +311,7 @@ export function createAnimationClips(
     current?.seekAnimation?.(id, time)
     if (current?.playAnimation?.(id, { exclusive: false }) === false) {
       setAnimateStatus(`Animation "${id}" is not available on the current model.`)
-      clock.setPlayingAnimationIds(playing)
-      clock.setPausedAnimationIds(paused)
+      transport.removeClips(id)
       emitState()
       return
     }

@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, mapArray, setContext } from '@solidjs/signals'
 import { ViewShown, whileShown } from '@salplabs/ui'
-import type { IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorTab } from '~/workbench/tabs/editorTabs'
 import type { EditorPane } from './editorPane'
 import type { EditorCatalog } from './editorCatalog'
 import type { KeptStudios } from './keptStudios'
@@ -18,7 +18,7 @@ type GroupPanesInput = Omit<EditorPaneInput, 'isShown' | 'editors'> & {
   /** The tabs of this group as published. All else asks the plain state, which nothing can follow. */
   tabIds(): readonly string[]
   /** The tab with this ID if it is open in this group, whether or not it shows. */
-  openTabNow(id: string): IdeTab | undefined
+  openTabNow(id: string): EditorTab | undefined
   /** Shared by all groups of the window. */
   keptStudios: KeptStudios
 }

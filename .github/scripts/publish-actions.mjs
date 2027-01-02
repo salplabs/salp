@@ -8,7 +8,7 @@
 import { cpSync, existsSync, readdirSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { ROOT, isMain, run } from './commands.mjs'
+import { ROOT, run } from './commands.mjs'
 import { checkTag, isLatest, releaseChannel, remoteTags } from './release.mjs'
 
 /** What workflows and readers need. The page sources and tests stay here. */
@@ -55,7 +55,7 @@ export function publishActions(directory, tag, root = ROOT) {
   return true
 }
 
-if (isMain(import.meta.url)) {
+if (import.meta.main) {
   try {
     const { values } = parseArgs({
       options: {

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { recoveryFixture } from '../../test/recoveryFixture'
 import { createFeatureStudioTab } from '~/features/featureStudio/featureStudioTab'
 import { createAgentReviewTab, createAgentTab } from '~/workbench/agent/agentContracts'
-import { createDiffTab, type IdeTab } from '~/workbench/tabs/ideTabs'
+import { createDiffTab, type EditorTab } from '~/workbench/tabs/editorTabs'
 import { openTabGroupView } from '~/workbench/tabs/savedTabViews'
 import { createDialogueTab } from '~/features/dialogue/dialogueContracts'
 import { createFlowTab } from '~/features/flow/flowContracts'
@@ -20,7 +20,7 @@ import { createStructureTab } from '~/features/structure/structureContracts'
 import { createTextureTab } from '~/features/texture/textureContracts'
 import { createWorldTab } from '~/features/world/worldContracts'
 
-type PathTab = IdeTab & { path: string }
+type PathTab = EditorTab & { path: string }
 
 /** One tab of every kind that shows a file, with what has to come back of it. */
 const tabs: readonly { tab: () => PathTab; fields?: object; title: string }[] = [
@@ -72,7 +72,7 @@ const tabs: readonly { tab: () => PathTab; fields?: object; title: string }[] = 
   { tab: () => createServerBlockPreviewTab({ path: 'pack/b.json' }), title: 'b.json' }
 ]
 
-const secondaryPath = (tab: IdeTab) =>
+const secondaryPath = (tab: EditorTab) =>
   tab.kind === 'model-edit'
     ? tab.animationPath
     : tab.kind === 'image'

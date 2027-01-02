@@ -343,6 +343,54 @@ async fn doctor_rules_point_into_config() {
 }
 
 #[tokio::test]
+async fn doctor_warns_when_bytes_loader_copies_a_script_without_an_entry() {
+    let dir =
+        project(r#", "salp":{"build":{"loaders":[{"name":"bytes","include":["BP/scripts/**"]}]}}"#);
+    let root = dir.path();
+    write(root, "BP/scripts/main.js", "export {}");
+    let mut req = request(root);
+    req.categories = vec![LintCategory::Project];
+    let report = lint(root, req).await;
+    assert!(find(&report, "std/doctor/missing-script-module")
+        .message
+        .starts_with("`BP/scripts/main.js` never runs"));
+}
+
+#[tokio::test]
+async fn explicit_entry_imports_bundled_scripts() {
+    let dir = project(
+        r#", "salp":{"build":{"loaders":["script",
+        {"name":"script","include":["BP/scripts/main.ts"],"options":{"entry":true}}
+    ]}}"#,
+    );
+    let root = dir.path();
+    write(root, "BP/scripts/main.ts", "import './helper.js'");
+    write(root, "BP/scripts/helper.ts", "export {}");
+    let mut req = request(root);
+    req.categories = vec![LintCategory::Project];
+    assert!(!rules(&lint(root, req).await).contains(&"std/doctor/missing-script-module"));
+}
+
+#[tokio::test]
+async fn unbundled_loader_only_covers_matching_scripts() {
+    let dir = project(
+        r#", "salp":{"build":{"loaders":["script",
+        {"name":"script","include":["BP/scripts/**"],"exclude":["**/unused.ts"],"options":{"bundle":false}}
+    ]}}"#,
+    );
+    let root = dir.path();
+    write(root, "BP/scripts/main.ts", "import './helper.js'");
+    write(root, "BP/scripts/helper.ts", "export {}");
+    write(root, "BP/scripts/unused.ts", "export {}");
+    let mut req = request(root);
+    req.categories = vec![LintCategory::Project];
+    let report = lint(root, req).await;
+    assert!(find(&report, "std/doctor/missing-script-module")
+        .message
+        .starts_with("`BP/scripts/unused.ts` never runs"));
+}
+
+#[tokio::test]
 async fn scripts_that_never_run_are_reported_once_per_pack() {
     const RULE: &str = "std/doctor/missing-script-module";
     let dir = project("");
@@ -466,6 +514,7 @@ async fn safe_fixes_preserve_text_saved_during_analysis() {
             &'a self,
             _: &'a str,
             texts: &'a BTreeMap<String, Option<Revision>>,
+            _: &'a salp_lint::BinaryInputs,
         ) -> BoxFuture<'a, Result<BuildOutputs, salp_protocol::HostError>> {
             Box::pin(async move {
                 if texts["BP/texts/notes.txt"].as_deref() == Some("TODO") {
@@ -1053,6 +1102,54 @@ fn todo_rule_project(script: &str) -> tempfile::TempDir {
     );
     write(dir.path(), "salp/extensions/todo/rules/no-todo.js", script);
     dir
+}
+
+#[tokio::test]
+async fn failed_plugin_retries_only_the_incomplete_file() {
+    let dir = todo_rule_project(
+        r#"export function check(path, source) {
+        if (source === "fail") throw new Error("failed");
+        return null;
+    }"#,
+    );
+    let root = dir.path();
+    write(root, "BP/notes.txt", "fail");
+    write(
+        root,
+        "salp/extensions/other/manifest.json",
+        r#"{"id":"other","name":"other","version":"1.0.0","contributes":{"rules":[{"name":"marker","path":"./marker.js"}]}}"#,
+    );
+    write(
+        root,
+        "salp/extensions/other/marker.js",
+        r#"export function check(path, source) {
+            return source === "fail" ? { message: "Marker" } : null;
+        }"#,
+    );
+    let mut req = request(root);
+    req.categories = vec![LintCategory::Plugin];
+    for hidden in [false, true] {
+        if hidden {
+            let config = fs::read_to_string(root.join("config.json")).unwrap();
+            write(
+                root,
+                "config.json",
+                &config.replacen(
+                    '{',
+                    r#"{"salp":{"check":{"rules":{"std/plugin/error":"off"}}},"#,
+                    1,
+                ),
+            );
+        }
+        let cold = lint(root, req.clone()).await;
+        assert_eq!(rules(&cold).contains(&"std/plugin/error"), !hidden);
+        find(&cold, "other/marker");
+        let warm = lint(root, req.clone()).await;
+        assert_eq!(warm.diagnostics, cold.diagnostics);
+        assert_eq!(warm.profile.cache_misses, 1);
+        assert!(warm.profile.cache_hits > 0);
+        assert_eq!(warm.profile.cache_hits, cold.profile.cache_misses - 1);
+    }
 }
 
 #[tokio::test]

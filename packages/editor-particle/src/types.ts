@@ -6,7 +6,6 @@ export type ResolvedParticleAssets = {
 export type ParticlePreviewParentMode = 'world' | 'entity' | 'locator'
 /** How the thing carrying the emitter moves, so trails can be judged. */
 export type ParticlePreviewMovement = 'rest' | 'walk' | 'sprint'
-export const PARTICLE_PREVIEW_SETTINGS_VERSION = 3
 
 /** The test situation and stage display. Nothing here is written to the particle file. */
 export type ParticlePreviewSettings = {

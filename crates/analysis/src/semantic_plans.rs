@@ -535,6 +535,53 @@ mod tests {
     }
 
     #[test]
+    fn identifier_renames_update_explicit_translation_references() {
+        for (folder, kind, prefix) in [
+            ("items", "item", "item"),
+            ("entities", "entity", "entity"),
+            ("blocks", "block", "tile"),
+        ] {
+            let path = format!("BP/{folder}/sword.json");
+            let key = format!("{prefix}.demo:sword.name");
+            let source = serde_json::json!({
+                "format_version": "1.21.0",
+                (format!("minecraft:{kind}")): {
+                    "description": {"identifier": "demo:sword"},
+                    "components": {"minecraft:display_name": {"value": key}},
+                },
+            })
+            .to_string();
+            let ui = format!(r#"{{"title":"{key}"}}"#);
+            let lang = format!("{key}=Sword\n");
+            let files = [
+                (path.as_str(), source.as_str()),
+                ("RP/ui/demo.json", &ui),
+                ("RP/texts/en_US.lang", &lang),
+            ];
+            let analysis = setup(&files);
+            let plan = analysis
+                .semantic_rename_plan(
+                    &format!("file:///project/{path}"),
+                    (0, source.find(r#""demo:sword""#).unwrap() as u32 + 2),
+                    "demo:blade",
+                )
+                .unwrap();
+            for (file, before) in files {
+                let change = plan
+                    .changes
+                    .iter()
+                    .find(|change| change.path == file)
+                    .unwrap();
+                assert_eq!(
+                    change.source,
+                    before.replace("demo:sword", "demo:blade"),
+                    "{file}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn translation_renames_do_not_break_json_references() {
         let uri = "file:///project/RP/texts/en_US.lang";
         let source = "tile.demo.name=Demo\n";

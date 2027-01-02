@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vite-plus/test'
 import { collectDiagnostics, verifyAgentChanges, verifyChangesTool } from './verification'
 import { validateAgentTextEdits } from '../tools/batchEdits'
 import {
-  executeIdeTool,
+  executeTool,
   scopeAgentWorkspace,
   type AgentDiagnostic,
   type AgentWorkspace
@@ -108,7 +108,7 @@ describe('audio paths', () => {
     } as unknown as AgentWorkspace
     for (const edit of [{ contents: 'text' }, { old_string: 'old', new_string: 'new' }]) {
       expect(
-        await executeIdeTool(workspace, 'ApplyEdits', { edits: [{ path: paths[0], ...edit }] })
+        await executeTool(workspace, 'ApplyEdits', { edits: [{ path: paths[0], ...edit }] })
       ).toMatchObject({ ok: false, output: expect.stringContaining('binary') })
     }
     expect(workspace.readText).not.toHaveBeenCalled()
@@ -138,7 +138,7 @@ describe('bounded batch admission', () => {
       [{ path: 'a.txt', expected_source: null, source: 'x'.repeat(512_001) }],
       [{ path: 'a.txt', expected_source: null, expectedSource: 'ignored', source: 'x' }]
     ])
-      expect(await executeIdeTool(workspace, 'ApplyEdits', { edits })).toMatchObject({
+      expect(await executeTool(workspace, 'ApplyEdits', { edits })).toMatchObject({
         ok: false,
         output: expect.stringContaining('Nothing was read or written')
       })
@@ -221,7 +221,7 @@ it('validates every read guard and the shared UTF-8 budget before project reads'
     [{ path: 'read.txt', expected_source: null, expectedSource: 'unexpected field' }],
     Array.from({ length: 33 }, (_, index) => ({ path: `${index}.txt`, expected_source: null }))
   ]) {
-    expect(await executeIdeTool(workspace, 'ApplyEdits', { edits, guards })).toMatchObject({
+    expect(await executeTool(workspace, 'ApplyEdits', { edits, guards })).toMatchObject({
       ok: false,
       output: expect.stringContaining('Nothing was read or written')
     })

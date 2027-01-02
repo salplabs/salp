@@ -1,10 +1,10 @@
 import { createMemo, setContext } from '@solidjs/signals'
 import { requestFeatureView } from '@salplabs/ide-runtime/browser/shell'
-import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
-import type { PreviewServices } from '~/files/useIdePreviewServices'
+import type { useFileOpeners } from '~/files/useFileOpeners'
+import type { PreviewServices } from '~/files/usePreviewServices'
 import type { useCommandBarSearch } from '~/shell/commandBar/useCommandBarSearch'
 import type { ProjectConfig } from '~/project/useProjectConfig'
-import { preferenceSnapshot } from '~/settings/idePreferences'
+import { preferenceSnapshot } from '~/settings/preferences'
 import type { NotificationSink } from '~/shell/notifications/notifications'
 import type { ProjectOperation } from '~/project/projectOperation'
 import { FeatureTabProjectKey, useFeatureTabProject } from '~/workbench/tabs/featureTabProject'
@@ -14,14 +14,14 @@ import { projectSavedTabGroupIo } from '~/workbench/editor/projectSavedTabGroups
 import { featureFileOpener } from '~/workbench/tabs/openFeatureFile'
 import { prepareSavedTabView } from '~/workbench/tabs/savedTabViews'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
-import type { ProjectServices } from './project'
+import type { ProjectScope } from './project'
 
 export function createFeatureTabs(options: {
-  project: ProjectServices
+  project: Pick<ProjectScope, 'documents' | 'lifetime'>
   previewServices: PreviewServices
   commandBar: ReturnType<typeof useCommandBarSearch>
   config: ProjectConfig
-  fileOpeners: ReturnType<typeof useIdeFileOpeners>
+  fileOpeners: ReturnType<typeof useFileOpeners>
   showEditor(): void
   toast: NotificationSink
 }) {
@@ -80,7 +80,7 @@ export function createFeatureTabs(options: {
 }
 
 export function createSavedGroups(options: {
-  project: Pick<ProjectServices, 'workspace' | 'documents' | 'lifetime'>
+  project: ProjectScope
   syncMode(): 'manual' | 'live'
   refreshGitStatus(): Promise<unknown>
 }) {

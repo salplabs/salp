@@ -2,7 +2,7 @@ import { flush } from '@solidjs/signals'
 import { expect, it } from 'vitest'
 import { createLifetime } from '~/shared/owner'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
-import { createBuild } from './build'
+import { createBuild } from '~/builds/projectBuild'
 
 it('marks a delivered export outdated on a project save even when watching is off', () => {
   const scope = createLifetime()

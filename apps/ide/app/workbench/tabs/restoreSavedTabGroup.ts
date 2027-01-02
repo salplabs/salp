@@ -1,4 +1,4 @@
-import type { EditorDocuments } from '~/workbench/editor/useIdeWorkspace'
+import type { EditorDocuments } from '~/workbench/editor/useWorkspace'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import type { PreparedSavedTabView, SavedTabView } from './savedTabViews'
 import type { SavedTabGroup } from './savedTabGroups'

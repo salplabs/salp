@@ -1,3 +1,4 @@
+import { ParticleTextureSources } from './particleTextures'
 import { ParticleDocuments, CONCURRENT_LOADS, documentValue, isPromise } from './particleDocuments'
 import { mapConcurrent, SerialQueue } from '@salplabs/task-queue'
 import type { AssetChange } from '@salplabs/asset-source'
@@ -6,8 +7,6 @@ import { visitEventRecords } from './config'
 import { ParticleEffectInstance } from './emitter'
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from './units'
 import type {
-  ParticleAssetResolver,
-  ParticleAttachmentOptions,
   ParticleClock,
   ParticleDocument,
   ParticleEffectEvent,
@@ -16,7 +15,6 @@ import type {
   ParticleSourceUpdate,
   ParticleDiagnostic,
   ParticleUpdateResult,
-  TextureSource,
   TextureSourceUpdate,
   TextureUpdateResult
 } from './types'
@@ -81,12 +79,11 @@ export class ParticleRuntime {
     }
   >()
   // Interactive roots can opt into replay. Keep their completed instances
-  // around so play/reset/seek do not silently become no-ops after one run.
+  // around so reset/seek do not silently become no-ops after one run.
   readonly #retainedEffects = new Set<ParticleEffectInstance>()
   readonly #clockStates = new Map<ParticleClock, ClockState>()
   readonly #clockRewinds = new Map<ParticleClock, (time: number) => void>()
-  #textureGeneration = 0
-  readonly #textureSources = new Map<string, TextureSource | null>()
+  readonly #textures: ParticleTextureSources
   readonly #pendingEventSpawns = new Set<Promise<void>>()
   #eventGeneration = 0
   readonly #revisions = new Map<string, number | string>()
@@ -103,6 +100,7 @@ export class ParticleRuntime {
 
   constructor(options: ParticleRuntimeOptions = {}) {
     this.#sources = new ParticleDocuments(options.assets)
+    this.#textures = new ParticleTextureSources(options.assets)
     const step = options.fixedStep ?? 1 / 60
     this.#options = {
       maxSubSteps: 8,
@@ -126,7 +124,7 @@ export class ParticleRuntime {
   }
 
   attachEffect(
-    options: ParticleAttachmentOptions = {},
+    options: ParticleEffectInstanceOptions = {},
     effect?: ParticleDocument | Record<string, unknown>
   ): ParticleEffectInstance {
     if (this.#disposed) throw new Error('Particle runtime has been disposed.')
@@ -155,7 +153,7 @@ export class ParticleRuntime {
       'effect_particle_count' in molangQuery
     const runtimeOptions: ParticleRuntimeOptions = {
       ...this.#options,
-      assets: this.#runtimeAssets(),
+      assets: this.#textures.resolver,
       effectParticleCount: hasParticleCountQuery
         ? this.#options.effectParticleCount
         : () => this.#countEffectParticles(instance)
@@ -344,6 +342,7 @@ export class ParticleRuntime {
 
   unregisterClock(clock: ParticleClock) {
     this.#clockRewinds.delete(clock)
+    this.#clockStates.delete(clock)
   }
 
   /** Reset a host clock without changing any effect instances. */
@@ -431,21 +430,23 @@ export class ParticleRuntime {
     }
   }
 
-  async play() {
-    this.#removeChildEffects()
-    await Promise.all([...this.effects].map(effect => effect.play()))
+  resume() {
+    for (const effect of this.effects) effect.resume()
   }
 
   pause() {
     for (const effect of this.effects) effect.pause()
   }
 
-  async reset() {
+  async reset(playing = true) {
     this.#accumulator = 0
     this.#clockStates.clear()
     this.#removeChildEffects()
-    await Promise.all([...this.effects].map(effect => effect.reset()))
+    const generation = this.#eventGeneration
+    await Promise.all([...this.effects].map(effect => effect.reset(playing)))
     await this.#flushPendingEventSpawns()
+    // Creation events can attach children after their parent has paused.
+    if (!playing && generation === this.#eventGeneration) this.pause()
   }
 
   async seek(timeSeconds: number, isCurrent: () => boolean = () => true) {
@@ -615,8 +616,7 @@ export class ParticleRuntime {
       const reference = effect.definition.texture
       return reference && textureMatches(reference, update.path)
     })
-    this.#textureGeneration++
-    this.#textureSources.clear()
+    this.#textures.clear()
     await mapConcurrent(affected, CONCURRENT_LOADS, effect => effect.updateTexture(update.content))
     if (this.#disposed) return { affectedPaths: [], diagnostics: [] }
     return {
@@ -816,42 +816,6 @@ export class ParticleRuntime {
     }
   }
 
-  #runtimeAssets(): ParticleAssetResolver | undefined {
-    const assets = this.#options.assets
-    if (!assets?.resolveTexture) return assets
-    return {
-      ...assets,
-      resolveTexture: (reference, sourcePath) => this.#resolveTextureSource(reference, sourcePath)
-    }
-  }
-
-  #resolveTextureSource(
-    reference: string,
-    sourcePath?: string
-  ): TextureSource | null | Promise<TextureSource | null> {
-    const resolver = this.#options.assets?.resolveTexture
-    if (!resolver) return null
-    const key = `${sourcePath ?? ''}\u0000${reference}`
-    if (this.#textureSources.has(key)) return this.#textureSources.get(key) ?? null
-    const generation = this.#textureGeneration
-    const source = resolver(reference, sourcePath)
-    if (isPromise(source)) {
-      return Promise.resolve(source).then(value =>
-        generation === this.#textureGeneration ? this.#cacheTextureSource(key, value) : value
-      )
-    }
-    return this.#cacheTextureSource(key, source)
-  }
-
-  #cacheTextureSource(key: string, source: TextureSource | null | undefined): TextureSource | null {
-    // Only retain sources whose lifetime is owned by the runtime. Host-provided
-    // release callbacks may be one-shot and must never be shared by children.
-    if (source === null || typeof source === 'string' || source instanceof Uint8Array) {
-      this.#textureSources.set(key, source)
-    }
-    return source ?? null
-  }
-
   #enqueue<T>(operation: () => Promise<T>, fallback: T): Promise<T> {
     if (this.#disposed) return Promise.resolve(fallback)
     return this.#updateQueue.enqueue(() => (this.#disposed ? fallback : operation()))
@@ -898,8 +862,7 @@ export class ParticleRuntime {
     this.#retainedEffects.clear()
     this.#clockStates.clear()
     this.#clockRewinds.clear()
-    this.#textureGeneration++
-    this.#textureSources.clear()
+    this.#textures.clear()
     this.#sources.clearReferences()
   }
 

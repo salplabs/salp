@@ -1,7 +1,7 @@
 import { editorServices } from './editorServices'
 import { vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
-import { createIdeDocuments } from './workspace'
+import { createWorkspaceDocuments } from './workspace'
 import { useWorkspaceRecovery } from '~/workbench/recovery/useWorkspaceRecovery'
 import { createLifetime } from '~/shared/owner'
 import type { WorkspaceRecoveryStore } from '~/workbench/recovery/workspaceRecovery'
@@ -42,7 +42,7 @@ export function recoveryFixture(store?: WorkspaceRecoveryStore, initiallyEmpty =
   const project = createTestProjectWorkspace<OpenedProject | null>(
     initiallyEmpty ? null : initialProject
   )
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   documents.resources.bindServices(
     editorServices({
       readText,

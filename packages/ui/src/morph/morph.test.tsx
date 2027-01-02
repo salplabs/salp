@@ -598,3 +598,21 @@ it('closes when content goes back to loading before positioning finishes', async
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(closed).toHaveBeenCalledOnce()
 })
+
+it('does not start a resize when the panel changes as it closes', async () => {
+  const [expanded, setExpanded] = createSignal(true)
+  const view = render(() => (
+    <MorphSurface expanded={expanded()} header="Search">
+      <span>{expanded() ? 'Symbols' : 'Files'}</span>
+    </MorphSurface>
+  ))
+  await settle()
+  await advance(400)
+  const surface = view.container.querySelector('[data-morph-surface]')
+  animate.mockClear()
+  layout.panelHeight = 260
+  setExpanded(false)
+  await settle()
+  await settle()
+  expect(animate.mock.calls.filter(([element]) => element === surface)).toHaveLength(1)
+})

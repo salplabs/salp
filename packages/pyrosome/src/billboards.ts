@@ -44,6 +44,7 @@ export function spriteShader(gpu: boolean) {
 
 export type SpriteImage = HTMLImageElement | { width: number; height: number; data: Uint8Array }
 export interface BillboardDraw {
+  heldBytes(): number
   draw(
     matrix: Float32Array<ArrayBuffer>,
     stream: Float32Array<ArrayBuffer>,
@@ -115,6 +116,10 @@ export class SpriteStream {
   #scratch = new Float32Array(0)
   data = this.#scratch
   layout = 0
+
+  get scratchBytes() {
+    return this.#scratch.byteLength
+  }
 
   pack(src: Float32Array, count: number, centersOnly = false) {
     // A borrowed view keeps the previous producer’s entire Wasm memory alive.

@@ -1,3 +1,4 @@
+import { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { editorServices } from '../../../test/editorServices'
 import { savesText, savesWith } from '../../../test/savedFiles'
 import { describe, expect, it, vi } from 'vitest'
@@ -217,7 +218,7 @@ describe('the document of a file', () => {
     const { identity } = moved
     const dispose = vi.spyOn(moved, 'dispose')
     await moved.commit('edited')
-    store.moveFiles('old', 'new')
+    store.moveFiles(new WorkspaceMove('old', 'new'))
 
     const replacement = store.acquireDocument('old/a.ts', { initialSource: 'replacement' })
     const renamed = store.acquireDocument('new/a.ts')

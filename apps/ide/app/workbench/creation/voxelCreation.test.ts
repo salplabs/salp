@@ -2,7 +2,7 @@ import { createSignal, flush } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
 
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import { createIdeDocuments } from '../../../test/workspace'
+import { createWorkspaceDocuments } from '../../../test/workspace'
 import { captureProjectOperation, StaleProjectOperation } from '~/project/projectOperation'
 import { createJigsaw, createProjectWorld, createStructure } from './voxelCreation'
 
@@ -41,14 +41,14 @@ function fixture() {
     session: { applyChanges: vi.fn() }
   } as unknown as OpenedProject
   const [project, setProject] = createSignal<OpenedProject | null>(first)
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   const editProjectConfig = vi.fn(async (_edit: (source: string, config: unknown) => string) => {})
   const emitAssetChange = vi.fn()
   const publisher = {
     captureFileChangeNotifications: () => vi.fn(async () => undefined),
     emitAssetChange,
     scheduleWatchBuild: vi.fn(),
-    markProjectIndexDirty: vi.fn()
+    fileListChanged: vi.fn()
   }
   const operation = captureProjectOperation(project, documents)!
   return {

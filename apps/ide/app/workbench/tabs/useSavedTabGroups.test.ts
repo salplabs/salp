@@ -4,8 +4,8 @@ import { createEffect, createRoot, createSignal } from '@solidjs/signals'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
-import { useIdeWorkspace } from '../../../test/workspace'
-import type { IdeFileTab } from './ideTabs'
+import { useWorkspace } from '../../../test/workspace'
+import type { FileTab } from './editorTabs'
 import { TabHost } from '~/workbench/editor/tabHost'
 import {
   createEditorDefinitionRegistry,
@@ -34,7 +34,7 @@ function setup(
     ['b.ts', 'saved b']
   ])
 ) {
-  const documents = useIdeWorkspace([], {
+  const documents = useWorkspace([], {
     tabHost: new TabHost(
       createEditorDefinitionRegistry([
         ...workbenchSessionDefinitions,
@@ -783,7 +783,7 @@ describe('saved tab group workflow', () => {
       ).toEqual(identical ? ['b.ts', 'a.ts'] : ['a.ts', 'c.ts'])
       const shared = test.documents
         .tabs()
-        .filter((tab): tab is IdeFileTab => tab.kind === 'file' && tab.path === 'a.ts')
+        .filter((tab): tab is FileTab => tab.kind === 'file' && tab.path === 'a.ts')
       expect(shared).toHaveLength(2)
       expect(new Set(shared.map(tab => tab.id)).size).toBe(2)
       expect(test.documents.resources.forPath('a.ts')).toEqual([resource])
@@ -1007,7 +1007,7 @@ describe('saved tab group workflow', () => {
       expect(test.documents.tabGroups.groupForTab(original.id)).toBeNull()
       const copy = restoredIds
         .map(id => test.documents.groupStore.getTab(id)!)
-        .find(tab => tab.path === original.path) as IdeFileTab
+        .find(tab => tab.path === original.path) as FileTab
       expect(copy.id).not.toBe(original.id)
       expect(copy.sourceDocument).toBe(true)
     }

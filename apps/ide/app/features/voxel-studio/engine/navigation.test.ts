@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import * as three from '@salplabs/scene'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { createNavigation } from './navigation'
 import { DEFAULT_NAVIGATION_PREFS } from './navigationInputModel'
 import type { VoxelRenderer } from './voxelRenderer'
 
 /** A camera over a scene whose every ray ends far away, as through a gap between pieces. */
 function studio() {
+  const onClick = vi.fn()
   const canvas = document.createElement('canvas')
   const perspective = new three.PerspectiveCamera(50, 1)
   const orthographic = new three.OrthographicCamera()
@@ -24,6 +25,7 @@ function studio() {
     canvas,
     pointAt: () => ({ x: 500, y: 0, z: 500 }),
     onChange() {},
+    onClick,
     prefs: () => ({ ...DEFAULT_NAVIGATION_PREFS, smooth: false })
   })
   const drag = (button: number, shiftKey = false) => {
@@ -36,7 +38,7 @@ function studio() {
     window.dispatchEvent(event('pointermove', 80))
     window.dispatchEvent(event('pointerup', 80))
   }
-  return { navigation, drag }
+  return { navigation, drag, canvas, onClick }
 }
 
 const box = { min: { x: 0, y: 0, z: 0 }, max: { x: 19, y: 9, z: 29 } }
@@ -72,4 +74,32 @@ it('follows two fingers on a trackpad as it follows a drag', () => {
   const turn = dragged.navigation.yaw - yaw
   expect(turn).not.toBe(0)
   expect(Math.sign(scrolled.navigation.yaw - yaw)).toBe(Math.sign(turn))
+})
+
+it('finishes a click even if the pointer was released before capture', () => {
+  const { navigation, canvas, onClick } = studio()
+  canvas.setPointerCapture = () => {
+    throw new DOMException('Pointer released', 'NotFoundError')
+  }
+  try {
+    navigation.pointerDown(new PointerEvent('pointerdown', { pointerId: 7, button: 2 }))
+    const release = new PointerEvent('pointerup', { pointerId: 7, button: 2 })
+    window.dispatchEvent(release)
+    expect(onClick).toHaveBeenCalledWith(2, release)
+    expect(navigation.pointerDown(new PointerEvent('pointerdown', { button: 0 }))).toBe(false)
+  } finally {
+    navigation.cancelInput()
+  }
+})
+
+it('releases the gizmo that captured the pointer on cancellation', () => {
+  const { navigation, onClick } = studio()
+  const gizmo = document.createElement('button')
+  gizmo.setPointerCapture = vi.fn()
+  gizmo.releasePointerCapture = vi.fn()
+  gizmo.addEventListener('pointerdown', event => navigation.pointerDown(event, 'pan'))
+  gizmo.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 8 }))
+  navigation.cancelInput()
+  expect(gizmo.releasePointerCapture).toHaveBeenCalledWith(8)
+  expect(onClick).not.toHaveBeenCalled()
 })

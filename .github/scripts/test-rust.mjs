@@ -7,7 +7,8 @@
 import { spawn } from 'node:child_process'
 import { dirname, relative } from 'node:path'
 import { availableParallelism } from 'node:os'
-import { ROOT, isMain, run } from './commands.mjs'
+import { ROOT, run } from './commands.mjs'
+import { main } from './performance.mjs'
 
 const DATA_COMPILER = 'package_bedrock_data'
 /** Takes longest, so the others run next to it instead of waiting for it at the end. */
@@ -62,26 +63,21 @@ export async function runTests(tests, { atOnce, log = text => process.stdout.wri
   return failed
 }
 
-if (isMain(import.meta.url)) {
-  try {
-    // Clippy checks the examples, which have no tests and take long to build.
-    const built = run(
-      'cargo',
-      [
-        ...['test', '--workspace', '--exclude', 'salp_desktop', '--lib', '--bins', '--tests'],
-        ...['--no-run', '--message-format', 'json-render-diagnostics', ...process.argv.slice(2)]
-      ],
-      { stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }
-    )
-    const { tests, dataCompiler } = programs(built.stdout)
-    run(dataCompiler)
-    // Each program also uses several threads.
-    const atOnce = Math.max(2, Math.ceil(availableParallelism() / 2))
-    const failed = await runTests(tests, { atOnce })
-    if (failed.length) throw new Error(`Failed tests in:\n${failed.join('\n')}`)
-    console.log(`${tests.length} test programs passed.`)
-  } catch (error) {
-    console.error(error.message)
-    process.exitCode = 1
-  }
-}
+await main(import.meta.main, async () => {
+  // Clippy checks the examples, which have no tests and take long to build.
+  const built = run(
+    'cargo',
+    [
+      ...['test', '--workspace', '--exclude', 'salp_desktop', '--lib', '--bins', '--tests'],
+      ...['--no-run', '--message-format', 'json-render-diagnostics', ...process.argv.slice(2)]
+    ],
+    { stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }
+  )
+  const { tests, dataCompiler } = programs(built.stdout)
+  run(dataCompiler)
+  // Each program also uses several threads.
+  const atOnce = Math.max(2, Math.ceil(availableParallelism() / 2))
+  const failed = await runTests(tests, { atOnce })
+  if (failed.length) throw new Error(`Failed tests in:\n${failed.join('\n')}`)
+  console.log(`${tests.length} test programs passed.`)
+})

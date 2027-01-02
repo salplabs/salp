@@ -35,7 +35,7 @@ it('does nothing for the canvas of a model, whose code loads with every model', 
 })
 
 it('leaves the GPU alone when the user does not want it', async () => {
-  const { updatePreference } = await import('~/settings/idePreferences')
+  const { updatePreference } = await import('~/settings/preferences')
   updatePreference('editorGpuRendering', false)
   try {
     const { prepareGraphs } = await import('./graphPreparation')

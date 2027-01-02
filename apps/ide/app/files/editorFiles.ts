@@ -3,18 +3,18 @@ import type { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import { hasUnsavedResourceChangesNow } from '@salplabs/ide-core/workspace'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
-import { isSourceDocumentTab } from '~/workbench/tabs/ideTabs'
+import { isSourceDocumentTab } from '~/workbench/tabs/editorTabs'
 import { isFormattableDocumentPath } from '~/language/client/documentPathKinds'
 import { formatOnSaveEnabled } from '~/workbench/editor/formatOnSave'
 import { isReadonlyTab } from '~/workbench/resources/resourceAccess'
 import { flushResourceWork, hasRunningWorkNow } from '~/workbench/resources/resourcePendingWork'
-import type { EditorDocuments } from '~/workbench/editor/useIdeWorkspace'
-import type { IdeLanguageClient } from '~/language/client/ideLanguageClient'
+import type { EditorDocuments } from '~/workbench/editor/useWorkspace'
+import type { AppLanguageClient } from '~/language/client/appLanguageClient'
 
 export type EditorFiles = ReturnType<typeof createEditorFiles>
 type SaveSettings = {
   documents: EditorDocuments
-  lspClient: IdeLanguageClient | null
+  lspClient: AppLanguageClient | null
   toFileUri: ((path: string) => string | null) | null
   tabSize: number
   indentSpaces?: number | null
@@ -176,7 +176,7 @@ export function createEditorFiles(props: SaveSettings) {
     const tab = docs.tabs().find(entry => entry.id === tabId) ?? docs.groupStore.getTab(tabId)
     // Invalidate volatile editor sessions while the pane is still mounted. This
     // prevents a panel unmount hook from recreating a session just cleared by
-    // useIdeWorkspace.closeTab().
+    // useWorkspace.closeTab().
     if (tab) tabHost.paneNow(tab.id)?.beforeClose?.()
     await docs.closeTab(tabId)
   }

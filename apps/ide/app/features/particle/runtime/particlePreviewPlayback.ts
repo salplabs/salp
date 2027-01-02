@@ -4,6 +4,13 @@ import type { ParticleRuntime } from '@salplabs/particle-renderer'
 import type { PreviewBinding } from '~/workbench/studio/runtime/featureRuntime'
 import type { ParticlePreviewPanelProps } from './particlePreviewContracts'
 
+/** Whether anything that ends on its own is still visible. A looping part would never end. */
+export function hasPartsToFinish({ effects }: Pick<ParticleRuntime, 'effects'>): boolean {
+  for (const effect of effects)
+    if (effect.activeParticleCount && effect.definition.lifetimeMode !== 'looping') return true
+  return false
+}
+
 export function createParticlePreviewPlayback(
   props: Pick<ParticlePreviewPanelProps, 'initialPlaying' | 'effectDuration'>,
   runtimeSession: PreviewBinding<ParticleRuntime>,
@@ -43,12 +50,8 @@ export function createParticlePreviewPlayback(
     const active = runtime()
     if (!active) return
     cancelSeek()
-    await active.reset()
+    await active.reset(play)
     if (runtime() !== active) return
-    if (play) {
-      await active.play()
-      if (runtime() !== active) return
-    } else active.pause()
     setPlaying(play)
     setPreviewTime(0)
     requestFrame()
@@ -62,7 +65,6 @@ export function createParticlePreviewPlayback(
     replaying = true
     try {
       await active.reset()
-      if (runtime() === active && playing()) await active.play()
     } finally {
       replaying = false
     }
@@ -104,8 +106,8 @@ export function createParticlePreviewPlayback(
     const completed = await seekPlayback(time)
     if (!completed || runtime() !== active) return
     if (!isPlaying) active.pause()
-    else await active.play()
-    if (runtime() === active) setPlaying(isPlaying)
+    else active.resume()
+    setPlaying(isPlaying)
   }
 
   async function pausePlayback() {
@@ -118,8 +120,8 @@ export function createParticlePreviewPlayback(
   async function resumePlayback() {
     const active = runtime()
     if (!active) return
-    await active.play()
-    if (runtime() === active) setPlaying(true)
+    active.resume()
+    setPlaying(true)
   }
 
   function preserve() {
@@ -150,7 +152,13 @@ export function createParticlePreviewPlayback(
       pendingPlayback = null
     },
     commands: {
-      toggleParticlePlayback: () => (playing() ? pausePlayback() : resumePlayback()),
+      toggleParticlePlayback: () => {
+        if (playing()) return pausePlayback()
+        const active = runtime()
+        const effect = active?.effects.values().next().value
+        if (active && effect?.finished && !hasPartsToFinish(active)) return restart(true)
+        return resumePlayback()
+      },
       stopParticlePlayback: () => restart(false),
       resetParticlePlayback: () => restart(playing()),
       pauseParticlePlayback: pausePlayback,

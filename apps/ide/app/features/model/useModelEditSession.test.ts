@@ -1,6 +1,6 @@
 import { createModelLocks } from './runtime/edit/locks'
 import { whenSettled } from '~/shared/settled'
-import { createSignal as createCell, createSignal as createShallowCell } from '@solidjs/signals'
+import { createSignal } from '@solidjs/signals'
 import { createLifetime as createOwnerScope } from '~/shared/owner'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { geometryIndexOf } from './runtime/session/geometrySource'
@@ -40,21 +40,21 @@ function setup(path = 'RP/models/test.geo.json', context: Record<string, unknown
       }
     ]
   })
-  const [document, setDocument] = createShallowCell<GeometryDocument | null>(null)
-  const [loading, setLoading] = createCell(true)
-  const [texturePath, setTexturePath] = createCell<string | null>(null)
-  const [texturePaths, setTexturePaths] = createCell<string[]>([])
+  const [document, setDocument] = createSignal<GeometryDocument | null>(null)
+  const [loading, setLoading] = createSignal(true)
+  const [texturePath, setTexturePath] = createSignal<string | null>(null)
+  const [texturePaths, setTexturePaths] = createSignal<string[]>([])
   const syncPreviewGeometry = vi.fn()
   const restoreSelection = vi.fn()
   const preloadAnimationData = vi.fn(async () => {})
-  const [lockedElements, setLockedElements] = createCell<Record<string, boolean>>({})
+  const [lockedElements, setLockedElements] = createSignal<Record<string, boolean>>({})
   const scope = createOwnerScope()
-  const [activeGeometryPath, setActiveGeometryPath] = createCell(null)
-  const [connectedAnimationPaths, setConnectedAnimationPaths] = createCell([])
-  const [selectedAnimation, setSelectedAnimation] = createCell(null)
-  const [animationDocument, setAnimationDocument] = createCell(null)
-  const [activeAnimationPath, setActiveAnimationPath] = createCell(null)
-  const [, setAnimateStatus] = createCell(null)
+  const [activeGeometryPath, setActiveGeometryPath] = createSignal(null)
+  const [connectedAnimationPaths, setConnectedAnimationPaths] = createSignal([])
+  const [selectedAnimation, setSelectedAnimation] = createSignal(null)
+  const [animationDocument, setAnimationDocument] = createSignal(null)
+  const [activeAnimationPath, setActiveAnimationPath] = createSignal(null)
+  const [, setAnimateStatus] = createSignal(null)
   const session = scope.run(() =>
     useModelEditSession({
       props: {
@@ -173,7 +173,7 @@ it('does not restart animation preloading after disposal while initial asset dis
 it.each(['RP/entity/test.json', 'RP/attachables/test.json', 'BP/blocks/test.json'])(
   'keeps %s loading during indexing, then offers to set up its missing geometry',
   async path => {
-    const [indexReady, setIndexReady] = createCell(false)
+    const [indexReady, setIndexReady] = createSignal(false)
     const { session, document, loading, scope } = setup(path, { indexReady })
     await session.loadDocument()
     expect(loading()).toBe(true)
@@ -249,7 +249,7 @@ it('shows a retryable linked-asset failure while retaining editable geometry', a
 })
 
 it('automatically resolves a valid entity seed after the index finishes', async () => {
-  const [indexReady, setIndexReady] = createCell(false)
+  const [indexReady, setIndexReady] = createSignal(false)
   const { session, document, loading, scope } = setup('RP/entity/test.json', {
     indexReady
   })
@@ -271,8 +271,8 @@ it.each([
   'Language service is disconnected.',
   'Connection failed. Reconnecting…'
 ])('stops the loading screen for %s and resumes after recovery', async failure => {
-  const [indexReady, setIndexReady] = createCell(false)
-  const [indexError, setIndexError] = createCell<string | null>(null)
+  const [indexReady, setIndexReady] = createSignal(false)
+  const [indexError, setIndexError] = createSignal<string | null>(null)
   const { session, document, loading, scope } = setup('RP/entity/test.json', {
     indexReady,
     indexError

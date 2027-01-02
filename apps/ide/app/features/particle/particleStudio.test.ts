@@ -40,7 +40,7 @@ async function mountStudio(
   viewState: Record<string, unknown> = {},
   context: Context | null = null,
   source: string | Promise<string> = SOURCE,
-  actionState?: unknown,
+  actionState?: ReturnType<typeof particleActionAdapter.getState>,
   path = 'RP/particles/smoke.json'
 ) {
   const document = createDocumentResource({
@@ -142,6 +142,21 @@ describe('Particle Studio runtime', () => {
     wrapper.unmount()
   })
 
+  it('restores preview settings and open sections without changing the effect', async () => {
+    const viewState = {}
+    const first = await mountStudio(viewState)
+    first.studio.scenario.updateSetting('playbackSpeed', 0.5)
+    first.studio.setSectionOpen('motion', false)
+    await flushPromises()
+    expect(first.states.at(-1)?.previewSettings).toMatchObject({ playbackSpeed: 0.5 })
+    first.wrapper.unmount()
+    const second = await mountStudio(viewState)
+    expect(second.studio.previewSettings.playbackSpeed).toBe(0.5)
+    expect(second.studio.openSections.motion).toBe(false)
+    expect(second.text()).toBe(SOURCE)
+    second.wrapper.unmount()
+  })
+
   it('opens an empty file in the template gallery', async () => {
     // The action adapter always reports a view, falling back to the Recipe.
     const { studio, wrapper } = await mountStudio(
@@ -232,13 +247,13 @@ describe('Particle Studio runtime', () => {
     )
     await vi.waitFor(() => expect(studio.parts.list().map(part => part.path)).toContain(spark))
     await flushPromises()
-    studio.setSolo(spark)
+    studio.parts.setSolo(spark)
     await flushPromises()
-    expect(studio.isShown(root)).toBe(false)
+    expect(studio.parts.isShown(root)).toBe(false)
     await studio.document.edit({ kind: 'unset', pointer: '/particle_effect/events' })
     await vi.waitFor(() => expect(studio.parts.list()).toHaveLength(1))
     await flushPromises()
-    expect(studio.isShown(root)).toBe(true)
+    expect(studio.parts.isShown(root)).toBe(true)
     wrapper.unmount()
   })
 
@@ -665,7 +680,7 @@ describe('Particle Studio runtime', () => {
     await flushPromises()
     expect(studio.previewSettings.variables).toEqual({ power: 3 })
     // A saved scenario holds the movement, values and driven queries, and puts all back.
-    scenario.setMovement('sprint')
+    scenario.updateSetting('movement', 'sprint')
     scenario.setTrack('ground_speed', [
       [0, 0],
       [1, 4]

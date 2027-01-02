@@ -1,6 +1,6 @@
 import { For, Show } from 'solid-js'
 import { FileTab, TabAction, TabGroup, TabList, TabStrip, ToolbarButton } from '@salplabs/ui'
-import type { EditorGroup, EditorTab as Tab } from '~/workbench/editor/group'
+import type { EditorGroup, ShownTab as Tab } from '~/workbench/editor/group'
 import { EditorFeatureMenu } from './EditorFeatureMenu'
 
 const opensMenu = (event: KeyboardEvent) =>

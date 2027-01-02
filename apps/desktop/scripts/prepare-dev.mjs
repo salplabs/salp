@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** Prepare frontend artifacts before Tauri starts waiting for its dev server. */
 import { createServer } from 'node:net'
-import { isMain, run } from './commands.mjs'
+import { run } from '../../../.github/scripts/commands.mjs'
 
 /**
  * Build the WASM that the frontend calls synchronously. The engines of the web app are not
@@ -35,7 +35,7 @@ export async function prepareDev({ port = 3000, runner = run } = {}) {
   prepareModules(runner)
 }
 
-if (isMain(import.meta.url)) {
+if (import.meta.main) {
   try {
     await prepareDev()
   } catch (error) {

@@ -1,11 +1,12 @@
+import { isNotFound } from './notFound'
 import type { WorkspaceController } from '@salplabs/ide-core/workspace'
 
 /** What the writer asks a document while it saves it. */
 export type SavedDocument = {
   /** A running save keeps the file from being moved. */
   readonly path: string
-  /** Whether the save may replace this text of the file. Null if the file doesn't exist. */
-  isExpected(disk: string | null): boolean
+  /** Null means missing, undefined means the read failed. */
+  authorizeWrite(disk: string | null | undefined): boolean
   snapshot(): { readonly source: string }
 }
 
@@ -18,6 +19,23 @@ export type SavedBinary = {
 }
 
 type DiskResult<C> = { kind: 'written' } | { kind: 'conflict'; disk: C | null }
+
+/** Check under the path reservation. An unreadable file can never be replaced. */
+export async function checkDisk<C>(
+  read: () => Promise<C | null>,
+  authorizeWrite: (disk: C | null | undefined) => boolean,
+  draft: C
+): Promise<{ kind: 'conflict'; disk: C | null } | null> {
+  let disk: C | null
+  try {
+    disk = await read()
+  } catch (cause) {
+    const missing = isNotFound(cause)
+    if (authorizeWrite(missing ? null : undefined) && missing) return null
+    throw cause
+  }
+  return authorizeWrite(disk) || disk === draft ? null : { kind: 'conflict', disk }
+}
 
 /** A save holds its path until publication. Only file sync needs the earlier disk result. */
 export type SaveResult<C = string> = {
@@ -45,8 +63,8 @@ export function saveDocument(
   const { path } = document
   const diskResult = Promise.withResolvers<DiskResult<string>>()
   const published = storage.controller.write<DiskResult<string>>(path, async () => {
-    const disk = await storage.read(path)
-    if (!document.isExpected(disk) && disk !== text) return { kind: 'conflict', disk }
+    const conflict = await checkDisk(() => storage.read(path), document.authorizeWrite, text)
+    if (conflict) return conflict
     await storage.write(path, text)
     const result = { kind: 'written' } as const
     diskResult.resolve(result)

@@ -97,10 +97,10 @@ async function open(
   }
   const shown = () =>
     features.completion.isShown
-      ? [...document.querySelectorAll<HTMLElement>('.salp-list-row')]
+      ? [...document.querySelectorAll<HTMLElement>('.pegea-list-row')]
           .filter(row => !row.hidden)
           .toSorted((a, b) => rowOf(a) - rowOf(b))
-          .map(row => row.querySelector('.salp-list-label')!.textContent)
+          .map(row => row.querySelector('.pegea-list-label')!.textContent)
       : null
   const requests = () => server.methods().filter(name => name === 'textDocument/completion').length
   return { client, server, model, view, features, host, type, press, answer, shown, requests }
@@ -482,7 +482,7 @@ it('only has elements for the visible items of a long list', async () => {
   await answer(
     Array.from({ length: 5000 }, (_, index) => ({ label: `a${index}`, sortText: `${1e6 + index}` }))
   )
-  expect(document.querySelectorAll('.salp-list-row')).toHaveLength(12)
+  expect(document.querySelectorAll('.pegea-list-row')).toHaveLength(12)
   press('ArrowUp')
   expect(shown()!.at(-1)).toBe('a4999')
 })
@@ -758,7 +758,7 @@ it('releases everything with the editor', async () => {
   model.edit({ changes: [{ from: 0, to: 1, insert: model.text.create('') }] })
   await vi.runAllTimersAsync()
   expect(server.sent).toHaveLength(length)
-  expect(document.querySelector('.salp-popup')).toBeNull()
+  expect(document.querySelector('.pegea-popup')).toBeNull()
 })
 
 it('marks the characters of a name that were typed', () => {
@@ -847,7 +847,7 @@ it('puts what the application knows around what the server says', async () => {
   const isShown = features.hover.showAt(3)
   server.answer('textDocument/hover', { contents: '### Name\n\nWhat it is', range })
   await isShown
-  const popup = document.querySelector('.salp-hover')!
+  const popup = document.querySelector('.pegea-hover')!
   expect([...popup.children].map(part => part.textContent!.trim())).toEqual([
     'Now: 3',
     expect.stringContaining('Wrong'),
@@ -880,20 +880,20 @@ it('explains with the text of the application if the server says nothing', async
   const isShown = features.hover.showAt(3)
   server.answer('textDocument/hover', null)
   await isShown
-  expect(document.querySelector('.salp-hover')!.textContent).toContain('From the app')
+  expect(document.querySelector('.pegea-hover')!.textContent).toContain('From the app')
 })
 
 it('keeps the selected suggestion available to a screen reader when scrolled away', async () => {
   const { type, answer, press, model, view } = await open('{ "": 1 }', { caret: 3 })
   type('a')
   await answer(Array.from({ length: 30 }, (_, index) => ({ label: `a${index + 10}` })))
-  const list = document.querySelector<HTMLElement>('.salp-list')!
+  const list = document.querySelector<HTMLElement>('.pegea-list')!
   const active = () => document.getElementById(view.textbox.getAttribute('aria-activedescendant')!)!
   const selected = active()
   list.scrollTop = 288
   list.dispatchEvent(new Event('scroll'))
   expect(active()).toBe(selected)
-  expect(selected.querySelector('.salp-list-label')!.textContent).toBe('a10')
+  expect(selected.querySelector('.pegea-list-label')!.textContent).toBe('a10')
   expect(selected.getAttribute('aria-selected')).toBe('true')
   expect(selected.hidden).toBe(false)
   expect(press('Enter')).toBe(true)
@@ -904,7 +904,7 @@ it('keeps its rows while the browser scrolls beyond the ends', async () => {
   const { type, answer, shown } = await open('{ "": 1 }', { caret: 3 })
   type('a')
   await answer(Array.from({ length: 30 }, (_, index) => ({ label: `a${index + 10}` })))
-  const list = document.querySelector<HTMLElement>('.salp-list')!
+  const list = document.querySelector<HTMLElement>('.pegea-list')!
   const first = shown()!
   expect(first.length).toBeGreaterThan(10)
   // Elements of tests can be scrolled anywhere.
@@ -942,13 +942,13 @@ it('says a problem and its help once, and stays while the pointer comes to it', 
     await isShown
   }
   await show()
-  const popup = document.querySelector<HTMLElement>('.salp-hover')!
+  const popup = document.querySelector<HTMLElement>('.pegea-hover')!
   expect([...popup.querySelectorAll('p')].map(line => line.textContent)).toEqual([
     'Expected , here.',
     'Add ,.'
   ])
   expect([...popup.querySelectorAll('code')].map(code => code.textContent)).toEqual([',', ','])
-  expect(popup.querySelector('.salp-popup-footer')!.textContent).toBe('Quick fixstd/json/syntax')
+  expect(popup.querySelector('.pegea-popup-footer')!.textContent).toBe('Quick fixstd/json/syntax')
 
   popup.getBoundingClientRect = () => new DOMRect(0, 100, 300, 80)
   const move = (y: number, type = 'pointermove') =>
@@ -1242,7 +1242,7 @@ it('offers no fix when a server returns disabled actions, refactors or empty edi
   const shown = features.hover.showAt(0)
   server.answer('textDocument/hover', null)
   await shown
-  expect(document.querySelector('.salp-hover')!.textContent).not.toContain('Quick fix')
+  expect(document.querySelector('.pegea-hover')!.textContent).not.toContain('Quick fix')
 })
 
 it('expands a selection then restores its direction and exact range', async () => {

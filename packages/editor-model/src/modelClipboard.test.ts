@@ -1,3 +1,4 @@
+import { setGeometryField } from './geometryEditor'
 import { describe, expect, it } from 'vite-plus/test'
 import { copyModelElements, pasteModelElements, uniqueElementName } from './modelClipboard'
 import type { EditableGeometry } from './geometryEditor'
@@ -63,11 +64,11 @@ describe('model clipboard', () => {
   it('keeps a cut __proto__ locator as an own key when pasted beside another locator', () => {
     const target = geometry()
     const source = target.bones[0]!
-    source.locators = { ['__proto__']: { offset: [1, 2, 3] } }
+    setGeometryField(source, 'locators', { ['__proto__']: { offset: [1, 2, 3] } })
     const payload = copyModelElements(target, [
       { kind: 'locator', bone: 'body', name: '__proto__' }
     ])!
-    delete source.locators
+    setGeometryField(source, 'locators', undefined)
     const pasted = pasteModelElements(target, payload, 'foot')
     expect(pasted.locators).toEqual([{ bone: 'foot', name: '__proto__' }])
     const locators = target.bones[2]!.locators!

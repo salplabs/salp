@@ -4,7 +4,7 @@ import type { EditorResourceRegistry } from '~/workbench/resources/editorResourc
 import type { AnyEditorResource } from '~/workbench/resources/editorResources'
 import { hasPaneWorkNow } from '~/workbench/resources/resourcePendingWork'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
-import type { IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorTab } from '~/workbench/tabs/editorTabs'
 
 /** Where to look for unsaved changes. */
 export type UnsavedScope =
@@ -19,12 +19,12 @@ export type UnsavedScope =
 
 /** The open tabs, as the tab host knows them. */
 type OpenTabs = {
-  list(): readonly IdeTab[]
-  find(tabId: string): IdeTab | undefined
-  isEditable(tab: IdeTab): boolean
+  list(): readonly EditorTab[]
+  find(tabId: string): EditorTab | undefined
+  isEditable(tab: EditorTab): boolean
   /** The resources of its session, or undefined while it has none. */
-  sessionResources(tab: IdeTab): readonly AnyEditorResource[] | undefined
-  sourcePaths(tab: IdeTab): readonly string[]
+  sessionResources(tab: EditorTab): readonly AnyEditorResource[] | undefined
+  sourcePaths(tab: EditorTab): readonly string[]
 }
 
 /** Collections consist of other resources. Everything else stands for its own files. */
@@ -91,7 +91,7 @@ export class UnsavedWork {
     return [...this.heldBy(this.find([scope.editedBy]))]
   }
 
-  private find(tabIds: Iterable<string>): IdeTab[] {
+  private find(tabIds: Iterable<string>): EditorTab[] {
     return [...tabIds].flatMap(id => this.tabs.find(id) ?? [])
   }
 
@@ -123,7 +123,7 @@ export class UnsavedWork {
   }
 
   /** What these tabs can save. A tab without a session gets all of its files with the session. */
-  private heldBy(tabs: readonly IdeTab[]): Set<AnyEditorResource> {
+  private heldBy(tabs: readonly EditorTab[]): Set<AnyEditorResource> {
     return new Set(
       tabs
         .filter(tab => this.tabs.isEditable(tab))

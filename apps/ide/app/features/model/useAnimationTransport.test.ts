@@ -2,15 +2,13 @@ import { createSeeking } from './runtime/animation/seeking'
 import { createLifetime as createOwnerScope } from '~/shared/owner'
 import { whenSettled } from '~/shared/settled'
 import { describe, expect, it, vi } from 'vitest'
-import { createSignal as createCell } from '@solidjs/signals'
+import { createSignal, flush } from '@solidjs/signals'
 import { useAnimationTransport } from './runtime/animation/useAnimationTransport'
 
 function createTransport(overrides: Partial<Parameters<typeof useAnimationTransport>[0]> = {}) {
-  const [selectedAnimation] = createCell<string | null>('animation.walk')
-  const [playingAnimationIds, setPlayingAnimationIds] = createCell(['animation.walk'])
-  const [pausedAnimationIds, setPausedAnimationIds] = createCell<string[]>([])
-  const [animateTime, setAnimateTime] = createCell(0)
-  const [animateLength, setAnimateLength] = createCell(2)
+  const [selectedAnimation] = createSignal<string | null>('animation.walk')
+  const [animateTime, setAnimateTime] = createSignal(0)
+  const [animateLength, setAnimateLength] = createSignal(2)
   const viewer = {
     playAnimation: vi.fn(() => true),
     pauseAnimation: vi.fn(),
@@ -30,10 +28,6 @@ function createTransport(overrides: Partial<Parameters<typeof useAnimationTransp
   const transport = useAnimationTransport({
     selectedAnimation,
     clock: {
-      playingAnimationIds,
-      setPlayingAnimationIds,
-      pausedAnimationIds,
-      setPausedAnimationIds,
       animateTime,
       setAnimateTime,
       setAnimateLength,
@@ -43,12 +37,11 @@ function createTransport(overrides: Partial<Parameters<typeof useAnimationTransp
     getViewer: () => viewer,
     ...overrides
   })
+  transport.includeClip('animation.walk')
+  flush()
   return {
     transport,
     selectedAnimation,
-    playingAnimationIds,
-    setPlayingAnimationIds,
-    pausedAnimationIds,
     animateTime,
     setAnimateTime,
     viewer
@@ -57,34 +50,45 @@ function createTransport(overrides: Partial<Parameters<typeof useAnimationTransp
 
 describe('useAnimationTransport', () => {
   it('coordinates pause, resume, and stop state with the viewer', async () => {
-    const { transport, playingAnimationIds, pausedAnimationIds, viewer } = createTransport()
+    const { transport, viewer } = createTransport()
 
     expect(transport.animatePlaying()).toBe(true)
     transport.pauseAnimation('animation.walk')
     await whenSettled()
-    expect(pausedAnimationIds()).toEqual(['animation.walk'])
+    expect(transport.isClipPaused('animation.walk')).toBe(true)
     expect(viewer.pauseAnimation).toHaveBeenCalledWith('animation.walk')
 
     transport.resumeAnimation('animation.walk')
     await whenSettled()
-    expect(pausedAnimationIds()).toEqual([])
+    expect(transport.isClipPaused('animation.walk')).toBe(false)
     expect(viewer.playAnimation).toHaveBeenCalledWith('animation.walk', { exclusive: false })
 
     transport.stopSelectedAnimation()
     await whenSettled()
-    expect(playingAnimationIds()).toEqual([])
+    expect(transport.playingIds()).toEqual([])
     expect(viewer.stopAnimation).toHaveBeenCalledWith('animation.walk')
     expect(viewer.resetToBindPose).toHaveBeenCalled()
   })
 
   it('stops several clips at once', async () => {
-    const { transport, playingAnimationIds, setPlayingAnimationIds, viewer } = createTransport()
-    setPlayingAnimationIds(['animation.walk', 'animation.look'])
+    const { transport, viewer } = createTransport()
+    transport.includeClip('animation.look')
     await whenSettled()
     transport.stopAnimationClip('animation.walk', 'animation.look')
     await whenSettled()
-    expect(playingAnimationIds()).toEqual([])
+    expect(transport.playingIds()).toEqual([])
     expect(viewer.stopAnimation).toHaveBeenCalledTimes(2)
+    expect(viewer.resetToBindPose).toHaveBeenCalledOnce()
+  })
+
+  it('keeps both stops when two commands run before the next flush', async () => {
+    const { transport, viewer } = createTransport()
+    transport.includeClip('animation.look')
+    await whenSettled()
+    transport.stopAnimationClip('animation.walk')
+    transport.stopAnimationClip('animation.look')
+    await whenSettled()
+    expect(transport.playingIds()).toEqual([])
     expect(viewer.resetToBindPose).toHaveBeenCalledOnce()
   })
 
@@ -153,13 +157,13 @@ it.each(['pause', 'end'])(
     vi.useFakeTimers()
     try {
       const onChange = vi.fn()
-      const { transport, viewer, setPlayingAnimationIds, pausedAnimationIds } = createTransport({
+      const { transport, viewer } = createTransport({
         onChange,
         activeClip: () => ({ loop: false })
       })
       const walk = 'animation.walk'
       const hold = 'animation.hold'
-      setPlayingAnimationIds([walk, hold])
+      transport.includeClip(hold)
       await whenSettled()
       const state = {
         id: walk,
@@ -188,7 +192,7 @@ it.each(['pause', 'end'])(
       await whenSettled()
       vi.advanceTimersByTime(300)
       expect(viewer.getAnimationState).toHaveBeenCalledTimes(action === 'pause' ? 1 : 2)
-      expect(pausedAnimationIds()).toContain(hold)
+      expect(transport.isClipPaused(hold)).toBe(true)
       expect(transport.animatePlaying()).toBe(false)
       expect(onChange).toHaveBeenCalledTimes(2)
     } finally {
@@ -214,6 +218,7 @@ it('keeps the play toggle on across a scrub lasting several ticks', async () => 
         {
           viewer: { current: () => viewer },
           clock: { animateTime, setAnimateTime },
+          keys: { setPosedBoneNames: vi.fn() },
           onion: { refresh: vi.fn() },
           transport
         } as never
@@ -229,7 +234,15 @@ it('keeps the play toggle on across a scrub lasting several ticks', async () => 
     })
     vi.advanceTimersByTime(300)
     await whenSettled()
+    vi.stubGlobal(
+      'requestAnimationFrame',
+      vi.fn(() => 1)
+    )
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+    seeking.seek(0.5)
+    seeking.seek(1.75)
     seeking.endScrub()
+    expect(viewer.seekAnimation).toHaveBeenCalledExactlyOnceWith('animation.walk', 1.75)
     viewer.getAnimationState.mockReturnValue(playing)
     vi.advanceTimersByTime(100)
     await whenSettled()
@@ -240,6 +253,7 @@ it('keeps the play toggle on across a scrub lasting several ticks', async () => 
     scope.dispose()
     transport.stopAnimateTransport()
   } finally {
+    vi.unstubAllGlobals()
     vi.useRealTimers()
   }
 })

@@ -48,7 +48,7 @@ describe('useTexturePreviews', () => {
     const [current, setCurrent] = createSignal<any>(opened)
     const resolve = useTexturePreviews({
       project: current,
-      packRoots: createSignal({ resourcePack: 'resources' })[0]
+      packRoots: () => ({ resourcePack: 'resources' })
     })
     const stone = resolve('textures/blocks/stone')
     expect(resolve('textures/blocks/stone')).toBe(stone)
@@ -83,7 +83,7 @@ describe('useTexturePreviews', () => {
   it('finds an image added after the first hover', async () => {
     const files: Record<string, number[]> = {}
     const resolve = useTexturePreviews({
-      project: createSignal<any>(project('a', files))[0],
+      project: () => project('a', files),
       packRoots: () => ({ resourcePack: 'RP' })
     })
     expect(await resolve('textures/gem')).toBeNull()
@@ -95,7 +95,7 @@ describe('useTexturePreviews', () => {
     const files = { 'RP/textures/gem.png': [1], 'new/textures/gem.png': [3] }
     const [packRoots, setRoots] = createSignal({ resourcePack: 'RP' })
     const resolve = useTexturePreviews({
-      project: createSignal<any>(project('a', files))[0],
+      project: () => project('a', files),
       packRoots
     })
     await resolve('textures/gem')
@@ -113,7 +113,7 @@ describe('useTexturePreviews', () => {
   it('returns nothing without a project', async () => {
     const resolve = useTexturePreviews({
       project: () => null,
-      packRoots: createSignal({})[0]
+      packRoots: () => ({})
     })
     expect(await resolve('textures/a')).toBeNull()
   })
@@ -145,7 +145,7 @@ describe('useTexturePreviews', () => {
     }
     const resolve = useTexturePreviews({
       project: () => opened.fs,
-      packRoots: createSignal({ resourcePack: 'resources' })[0]
+      packRoots: () => ({ resourcePack: 'resources' })
     })
     expect(await resolve('textures/items/ruby')).toBe('blob:resources/textures/items/ruby.png')
     expect(maxActive).toBeGreaterThan(1)

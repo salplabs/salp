@@ -155,10 +155,14 @@ pub(crate) async fn handle<H: Host>(
         }
         #[cfg(feature = "language")]
         LanguageRequest::Query(req) => {
-            if let salp_protocol::LanguageQuery::BlockTextures { .. } = &req.query {
-                return block_textures(service, req).await;
-            }
-            let vanilla = vanilla_layer(service, &req.query).await;
+            use salp_protocol::QueryInputs;
+            let version = match req.query.inputs() {
+                QueryInputs::BlockTextures => return block_textures(service, req).await,
+                QueryInputs::Document | QueryInputs::Project => None,
+                QueryInputs::Definitions(version) => Some(version),
+                QueryInputs::Layers(version) | QueryInputs::OptionalLayers(version) => version,
+            };
+            let vanilla = vanilla_layer(service, version).await;
             let result = match req.session_id {
                 Some(session_id) => {
                     service
@@ -362,21 +366,9 @@ async fn block_textures<H: Host>(
 #[cfg(feature = "language")]
 async fn vanilla_layer<H: Host>(
     service: &crate::Service<H>,
-    query: &salp_protocol::LanguageQuery,
+    version: Option<&salp_protocol::VanillaVersion>,
 ) -> Option<std::sync::Arc<salp_bedrock::VanillaLayer>> {
-    use salp_protocol::LanguageQuery;
-    let version = match query {
-        LanguageQuery::FeatureGroup { vanilla, .. }
-        | LanguageQuery::ModelAssets { vanilla, .. }
-        | LanguageQuery::FeatureVisual { vanilla, .. }
-        | LanguageQuery::LightningFind { vanilla, .. }
-        | LanguageQuery::LightningCacheData { vanilla, .. }
-        | LanguageQuery::TextureFiles { vanilla, .. }
-        | LanguageQuery::BiomeTints { vanilla, .. }
-        | LanguageQuery::WorldBlocks { vanilla } => vanilla.as_ref()?,
-        LanguageQuery::Definitions { vanilla, .. } => vanilla,
-        _ => return None,
-    };
+    let version = version?;
     #[cfg(feature = "vanilla")]
     {
         crate::vanilla::layer(&service.host, &service.state.vanilla, version)

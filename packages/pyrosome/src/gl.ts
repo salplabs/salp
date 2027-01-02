@@ -90,6 +90,7 @@ export function createGlSurface(
       const buffer = gl.createBuffer()
       const transparent = mode === 'add' || mode === 'blend' || mode === 'glow'
       return {
+        heldBytes: () => size + packed.scratchBytes,
         draw(matrix, stream, count, centersOnly) {
           if (!count) return
           gl.useProgram(program)

@@ -1,6 +1,6 @@
 import { it, expect } from 'vitest'
 import { mountOwner } from '../../../test/owner'
-import { createEditorPanelActions } from './editorPanels'
+import { createEditorPanelActionGroup } from './editorPanels'
 import { createEditorPanelLayout } from './createEditorPanelLayout'
 import { resolveAction } from '~/shell/actions/actions'
 
@@ -20,9 +20,8 @@ const context = { hasProject: true, dirtyCount: 1, editorGroupId: 'left' }
 it('resolves checked state from the live controller after toolbar and rail changes', () => {
   const wrapper = mountOwner(() => {
     const controller = createEditorPanelLayout(() => descriptors)
-    const actions = createEditorPanelActions(descriptors, null, {
-      getState: controller.snapshot,
-      run: panel => controller.toggle(panel.id)
+    const actions = createEditorPanelActionGroup(descriptors, null, {
+      controller: { snapshot: controller.snapshot, toggle: controller.toggle }
     })
     return { controller, action: actions.actions[0]! }
   })

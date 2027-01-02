@@ -3,8 +3,9 @@
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_fs::{ProjectFs, ProjectFsExt};
 use salp_project_config::output::{ignores_target, TARGET_IGNORE};
-use salp_project_config::{LoaderConfig, ProjectConfig, ProjectConfigError, RuleSeverity};
+use salp_project_config::{ProjectConfig, ProjectConfigError, RuleSeverity};
 use salp_protocol::{LintCategory, LintDiagnostic, LintFix, LintSeverity, LintTextEdit};
+use salp_workspace::{compile_globs, ExtensionFiles};
 
 use crate::text::TextMap;
 use crate::Sources;
@@ -64,6 +65,7 @@ pub(crate) async fn project_rules(
     sources: &Sources,
     config_source: &str,
     config: &ProjectConfig,
+    extensions: Option<&ExtensionFiles>,
     originals: &mut crate::fix::Originals,
 ) -> Vec<ProjectFinding> {
     let config_map = TextMap::new(config_source);
@@ -105,16 +107,7 @@ pub(crate) async fn project_rules(
         }
     }
 
-    if config
-        .salp
-        .build
-        .loaders
-        .iter()
-        .flatten()
-        .all(LoaderConfig::bundles)
-    {
-        scripts_without_module(fs, sources, config, &mut findings).await;
-    }
+    scripts_without_module(fs, sources, config, extensions, &mut findings).await;
 
     if config.namespace.is_none() {
         findings.push(finding(
@@ -247,6 +240,36 @@ fn mentions_script(source: &str, script: &Utf8Path) -> bool {
     })
 }
 
+/// Only the first matching loader runs. Copying a script leaves it dependent
+/// on the manifest, even when the copy uses an explicit include pattern.
+fn script_entries(
+    config: &ProjectConfig,
+    extensions: &ExtensionFiles,
+) -> impl Fn(&Utf8Path) -> bool {
+    let loaders = config
+        .loaders(&extensions.loaders)
+        .into_iter()
+        .filter_map(|loader| {
+            let include = compile_globs(&loader.include).ok()?;
+            let exclude = compile_globs(loader.exclude.as_deref().unwrap_or_default()).ok()?;
+            let entry = loader
+                .options
+                .as_ref()
+                .and_then(|options| options.get("entry"));
+            let supplies_entry = loader.name == "script"
+                && extensions.loaders.get("script").is_none()
+                && (!loader.bundles() || entry == Some(&serde_json::Value::Bool(true)));
+            Some((include, exclude, supplies_entry))
+        })
+        .collect::<Vec<_>>();
+    move |path| {
+        loaders
+            .iter()
+            .find(|(include, exclude, _)| include.is_match(path) && !exclude.is_match(path))
+            .is_some_and(|(_, _, supplies_entry)| *supplies_entry)
+    }
+}
+
 /// One finding per behavior pack whose scripts never run because its manifest
 /// has no script module, as builds warn. Scripts that a script elsewhere in the
 /// project imports are in use, and so is everything those import.
@@ -254,6 +277,7 @@ async fn scripts_without_module(
     fs: &dyn ProjectFs,
     sources: &Sources,
     config: &ProjectConfig,
+    extensions: Option<&ExtensionFiles>,
     findings: &mut Vec<ProjectFinding>,
 ) {
     let mut packs = Vec::new();
@@ -287,7 +311,31 @@ async fn scripts_without_module(
     if packs.iter().all(|(_, _, _, scripts)| scripts.is_empty()) {
         return;
     }
+    if config
+        .salp
+        .build
+        .loaders
+        .as_ref()
+        .is_some_and(|list| !list.is_empty())
+    {
+        // Standalone doctor only needs extension manifests for these candidates.
+        let standalone;
+        let extensions = match extensions {
+            Some(files) => files,
+            None => {
+                standalone = ExtensionFiles::load(fs).await;
+                &standalone
+            }
+        };
+        let is_entry = script_entries(config, extensions);
+        for (_, _, _, scripts) in &mut packs {
+            importers.extend(scripts.extract_if(.., |script| is_entry(script)));
+        }
+    }
     while let Some(importer) = importers.pop() {
+        if packs.iter().all(|(_, _, _, scripts)| scripts.is_empty()) {
+            return;
+        }
         let Some(source) = sources.read_text(fs, importer.as_str()).await else {
             continue;
         };

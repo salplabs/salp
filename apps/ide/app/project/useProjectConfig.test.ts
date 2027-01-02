@@ -1,19 +1,19 @@
 import { editorServices } from '../../test/editorServices'
 import { describe, expect, it, vi } from 'vite-plus/test'
-import { parseIdeProjectConfig } from '@salplabs/ide-runtime/browser'
+import { parseProjectConfig } from '@salplabs/ide-runtime/browser'
 import { createDocumentServices } from '../../test/documentServices'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
-import { createIdeDocuments } from '../../test/workspace'
+import { createWorkspaceDocuments } from '../../test/workspace'
 import { useProjectConfig } from './useProjectConfig'
 import { createLifetime } from '~/shared/owner'
 import { createProjectLifetime } from './projectOperation'
 
 vi.mock('@salplabs/ide-runtime/browser', () => ({
-  parseIdeProjectConfig: vi.fn(async (source: string) => JSON.parse(source))
+  parseProjectConfig: vi.fn(async (source: string) => JSON.parse(source))
 }))
 
 function setup() {
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   const readText = vi.fn(async () => '{"old":true}')
   const writeText = vi.fn(async () => {})
   const publishOverlay = vi.fn()
@@ -39,7 +39,7 @@ describe('project config persistence', () => {
   it('ignores an old project refresh that finishes after the new project loads', async () => {
     const { config, opened, readText, scope } = setup()
     let finishParse!: (config: ReturnType<typeof JSON.parse>) => void
-    vi.mocked(parseIdeProjectConfig).mockImplementationOnce(
+    vi.mocked(parseProjectConfig).mockImplementationOnce(
       () =>
         new Promise(resolve => {
           finishParse = resolve
@@ -82,7 +82,7 @@ describe('project config persistence', () => {
       await vi.waitFor(() => expect(saved).toBe(true))
       await saving
       expect(writeText).toHaveBeenCalledWith('config.json', source)
-      expect(parseIdeProjectConfig).toHaveBeenCalledWith(source)
+      expect(parseProjectConfig).toHaveBeenCalledWith(source)
       expect(config.projectNamespace()).toBe('updated')
       expect(config.indentSpaces()).toBe(2)
       expect(config.packRoots()).toEqual({ behaviorPack: 'behavior' })

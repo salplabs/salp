@@ -1,3 +1,7 @@
+import { History } from '~/workbench/editor/history'
+import { Cell } from '~/shared/cell'
+import type { StudioHistory } from '~/features/voxel-studio/engine/studioSource'
+import type { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { cloneState, equalState, type StructureResourceState } from './structurePreviewState'
 import { createJigsawPreview } from './jigsaw/jigsawPreview'
 import {
@@ -44,7 +48,8 @@ export type JigsawPreviewOptions = { seed: number; maxDepth: number | null }
 const OVERLAY_DELAY_MS = 250
 
 export type StructureResource = BinaryResource<StructureResourceState> & {
-  applyEdits: (edits: McStructureEdit[]) => Promise<boolean>
+  studioHistory?: () => StudioHistory
+  applyEdits: (edits: McStructureEdit[], label?: string) => Promise<boolean>
   readBlocks?: McStructureSession['readBlocks']
   resize: (size: McStructureSize) => Promise<boolean>
   /** Wait for the file's first read; false when it could not be read. */
@@ -55,7 +60,7 @@ export type StructureResource = BinaryResource<StructureResourceState> & {
   /** Jigsaw previews only: project files the jigsaw editor reads. */
   jigsawFiles?: JigsawFileAccess
   /** Keep pane-local file undo steps and selection bound to renamed sources. */
-  subscribePathRemap?: (listener: (from: string, to: string) => void) => () => void
+  subscribePathRemap?: (listener: (move: WorkspaceMove) => void) => () => void
   /** Refuse new Jigsaw writes while its source paths are being moved. */
   assertCanEditFiles?: () => void
 }
@@ -69,30 +74,46 @@ type JigsawFileAccess = {
   readOpenJson?: (path: string) => Promise<unknown | undefined>
 }
 
+class StructureHistory extends History<StructureResourceState> {
+  rows(): StudioHistory {
+    return {
+      index: this.position,
+      entries: this.entries.map(step => step.after.edit ?? { label: 'Edit' })
+    }
+  }
+}
+
 export function acquireStructureResource(
   path: string,
   resources: EditorResourceRegistry
 ): EditorResourceHandle<StructureResource> {
   return resources.acquireAt('structure', path, (identity, file) => {
     const { services } = resources
-    let session: McStructureSession | null = null
-    let stagedSession: { bytes: Uint8Array; session: McStructureSession } | null = null
+    type Retained = { session: McStructureSession; unsubscribe?: () => void }
+    let active: Retained | undefined
+    let staged: (Retained & { bytes: Uint8Array }) | undefined
     let sessionFailure: unknown
-    let unsubscribePreview: (() => void) | undefined
+    const revision = new Cell(0)
+    const transitions = new StructureHistory({
+      clone: cloneState,
+      equals: equalState,
+      track: () => revision.value,
+      changed: version => revision.set(version)
+    })
     const resource = createProjectBinaryResource<StructureResourceState>({
       identity,
       file,
       services,
       publishBinaryOverlay: false,
       encodeOnCommit: false,
+      history: transitions,
       decode: async bytes => {
         sessionFailure = undefined
         try {
-          await releaseStagedSession()
           const next = await services.openMcstructureSession(new Uint8Array(bytes))
           try {
             const preview = await next.preview()
-            stagedSession = { bytes, session: next }
+            staged = { bytes, session: next, unsubscribe: subscribe(next) }
             return { bytes, preview, contentRevision: 0 }
           } catch (error) {
             try {
@@ -133,73 +154,35 @@ export function acquireStructureResource(
     const isClosing = () => !ownershipAcceptsWork(ownership)
     const isClosed = () => ownership.phase === 'closed'
     function requireSession(): McStructureSession {
-      if (!session) throw new Error('Structure session is not available.')
-      return session
+      if (!active) throw new Error('Structure session is not available.')
+      return active.session
     }
-    const closeSession = async () => {
-      unsubscribePreview?.()
-      unsubscribePreview = undefined
-      const previous = session
-      session = null
-      await previous?.close()
-    }
-    async function releaseStagedSession() {
-      const staged = stagedSession
-      stagedSession = null
-      await staged?.session.close()
+    async function release(retained?: Retained) {
+      if (!retained) return
+      try {
+        retained.unsubscribe?.()
+      } finally {
+        await retained.session.close()
+      }
     }
     const commit = resource.commit
-    /** Takes over the session that the last load opened, unless that load was given up. */
-    const installSession = async (epoch: number) => {
-      const staged = stagedSession
-      if (!staged || resource.snapshot().value?.bytes !== staged.bytes) return
-      stagedSession = null
-      const next = staged.session
-      let adopted = false
-      let released = false
-      try {
-        await closeSession()
-        const retainedPreview = await next.preview()
-        if (isClosing() || !editGate.isCurrent(epoch)) {
-          released = true
-          await next.close()
-          return
+    function subscribe(next: McStructureSession) {
+      return next.subscribePreview?.(
+        preview => {
+          if (isClosing()) return
+          void enqueue(async () => {
+            const current = resource.snapshot().value
+            if (!current || isClosing() || active?.session !== next) return
+            if ((preview.sceneGeneration ?? 0) < (current.preview.sceneGeneration ?? 0)) return
+            // Loaded geometry leaves the content revision and undo history alone.
+            resource.updateDerivedValue(current => ({ ...current, preview }))
+          }).catch(() => undefined)
+        },
+        error => {
+          if (!isClosing() && active?.session === next)
+            resource.setError(error instanceof Error ? error.message : String(error))
         }
-        session = next
-        adopted = true
-        // Installing derived scene data is not an authored binary edit.
-        resource.updateDerivedValue(current => ({ ...current, preview: retainedPreview }))
-        unsubscribePreview = next.subscribePreview?.(
-          preview => {
-            if (isClosing() || session !== next || !editGate.isCurrent(epoch)) return
-            void enqueue(async () => {
-              const current = resource.snapshot().value
-              if (!current || isClosing() || session !== next || !editGate.isCurrent(epoch)) return
-              if ((preview.sceneGeneration ?? 0) < (current.preview.sceneGeneration ?? 0)) return
-              // Geometry is derived state. Publishing it directly keeps the
-              // content revision/history stable and avoids cloning/comparing the
-              // entire source byte buffer and palette for every loaded batch.
-              resource.updateDerivedValue(current => ({ ...current, preview }))
-            }).catch(() => undefined)
-          },
-          error => {
-            if (!isClosing() && session === next)
-              resource.setError(error instanceof Error ? error.message : String(error))
-          }
-        )
-      } catch (error) {
-        if (adopted || released) throw error
-        try {
-          await next.close()
-        } catch (cleanup) {
-          throw new AggregateError(
-            [error, cleanup],
-            'Structure session installation and cleanup failed',
-            { cause: cleanup }
-          )
-        }
-        throw error
-      }
+      )
     }
     function enqueue<T>(operation: () => Promise<T>): Promise<T> {
       if (isClosing()) return Promise.reject(closedFailure())
@@ -236,10 +219,10 @@ export function acquireStructureResource(
       }
     }
     const publishSessionOverlay = async () => {
-      if (isClosing() || !session) return
+      if (isClosing() || !active) return
       const dirty = resource.snapshot().dirty
       if (!dirty) return withdrawOverlay()
-      await publishOverlay(true, await session.write())
+      await publishOverlay(true, await active.session.write())
     }
     async function withdrawOverlay() {
       const bytes = resource.snapshot().bytes
@@ -268,70 +251,73 @@ export function acquireStructureResource(
       overlayTimer = null
       deferredOverlay = false
     }
-    const load = resource.load
+    /** Every operation that can decode a replacement settles its session in the same queue turn. */
+    function replace<T>(operation: () => Promise<T>): Promise<T> {
+      return enqueue(async () => {
+        const wasDirty = resource.snapshot().dirty
+        try {
+          return await operation()
+        } finally {
+          await settleReplacement(wasDirty)
+        }
+      })
+    }
+    async function settleReplacement(wasDirty: boolean) {
+      const candidate = staged
+      staged = undefined
+      const { dirty, value } = resource.snapshot()
+      if (!candidate) {
+        // A watcher can report the exact draft without opening a new session.
+        if (wasDirty && !dirty) {
+          keepSavedBytes()
+          cancelOverlay()
+          await withdrawOverlay()
+        }
+        return
+      }
+      if (isClosing() || value?.bytes !== candidate.bytes) return release(candidate)
+      const previous = active
+      active = { session: candidate.session, unsubscribe: candidate.unsubscribe }
+      cancelOverlay()
+      try {
+        if (dirty) await publishOverlay(true, candidate.bytes)
+        else await withdrawOverlay()
+      } finally {
+        await release(previous)
+      }
+    }
+    const { load, restoreDraft, applyExternal, revert, resolveConflict } = resource
     resource.load = bytes => {
       if (isClosing()) return Promise.reject(closedFailure())
-      const epoch = editGate.bump()
-      return enqueue(async () => {
-        await closeSession()
+      editGate.bump()
+      return replace(async () => {
         const loaded = await load(bytes)
         if (!loaded && sessionFailure) throw sessionFailure
-        if (loaded && editGate.isCurrent(epoch)) await installSession(epoch)
         return loaded && !isClosing()
       })
     }
-    const restoreDraft = resource.restoreDraft
     resource.restoreDraft = (bytes, baseline, disk) => {
       if (isClosing()) return Promise.reject(closedFailure())
       const epoch = editGate.bump()
-      return enqueue(async () => {
-        cancelOverlay()
+      return replace(async () => {
         const restored = await restoreDraft(bytes, baseline, disk)
-        if (restored && editGate.isCurrent(epoch)) {
-          await installSession(epoch)
-          await publishOverlay(true, bytes)
-        }
         return restored && !isClosing() && editGate.isCurrent(epoch)
       })
     }
-    const applyExternal = resource.applyExternal
-    resource.applyExternal = bytes =>
-      enqueue(async () => {
-        const wasDirty = resource.snapshot().dirty
-        const result = await applyExternal(bytes)
-        await installSession(editGate.generation)
-        // The file holds these edits now.
-        if (wasDirty && !resource.snapshot().dirty) {
-          keepSavedBytes()
-          await withdrawOverlay()
-        }
-        return result
-      })
-    const revert = resource.revert
+    resource.applyExternal = bytes => replace(() => applyExternal(bytes))
     resource.revert = () => {
       if (isClosing()) return Promise.reject(closedFailure())
       if (renameCompletion)
         return Promise.reject(
           new Error('Wait for the file rename to finish before reverting the Structure.')
         )
-      const epoch = editGate.bump()
-      return enqueue(async () => {
-        cancelOverlay()
-        await closeSession()
-        const reverted = await revert()
-        if (reverted && editGate.isCurrent(epoch)) await installSession(epoch)
-        if (reverted) await withdrawOverlay()
-        return reverted
-      })
+      editGate.bump()
+      return replace(revert)
     }
-    const resolveConflict = resource.resolveConflict
     resource.resolveConflict = (useExternal, expectedRevision) =>
-      enqueue(async () => {
-        const resolved = await resolveConflict(useExternal, expectedRevision)
-        if (resolved) await installSession(editGate.generation)
-        return resolved
-      })
-    function edit(change: McStructureEdit[] | McStructureSize) {
+      replace(() => resolveConflict(useExternal, expectedRevision))
+    resource.studioHistory = () => transitions.rows()
+    function edit(change: McStructureEdit[] | McStructureSize, label = 'Edit') {
       const epoch = editGate.generation
       return enqueue(async () => {
         if (file.readonly) return false
@@ -344,12 +330,12 @@ export function acquireStructureResource(
         const preview = await (Array.isArray(change)
           ? retained.applyEdits(change)
           : retained.resize(change))
-        if (!editGate.isCurrent(epoch)) return false
         const current = resource.snapshot().value!
         const committed = await commit({
           bytes: current.bytes,
           preview,
-          contentRevision: current.contentRevision + 1
+          contentRevision: current.contentRevision + 1,
+          edit: Array.isArray(change) ? { label, count: change.length } : { label: 'Resize' }
         })
         scheduleOverlay()
         return committed
@@ -474,12 +460,12 @@ export function acquireStructureResource(
           errors.push(error)
         }
         try {
-          await closeSession()
+          await release(active)
         } catch (error) {
           errors.push(error)
         }
         try {
-          await releaseStagedSession()
+          await release(staged)
         } catch (error) {
           errors.push(error)
         }
@@ -488,6 +474,7 @@ export function acquireStructureResource(
         } catch (error) {
           errors.push(error)
         }
+        active = staged = undefined
         ownership = finishOwnershipClose(ownership)
         editGate.dispose()
         if (errors.length === 1) throw errors[0]

@@ -3,7 +3,7 @@
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use miette::{miette, IntoDiagnostic, Result};
 use salp_bds::{BdsManager, BdsSettings, BdsWorldKind, EULA_URL};
@@ -18,15 +18,9 @@ pub async fn run(action: Option<ServerAction>, config: &str, accept_eula: bool) 
         ServerAction::Launch => {
             ensure_eula(&manager, accept_eula)?;
             print_logs(&manager);
-            let started = {
-                let (manager, project) = (manager.clone(), project.clone());
-                blocking(move || manager.start(&project)).await
-            };
-            started?;
-            attach(&manager, &project);
-            stop_on_interrupt(&manager);
-            let waiter = manager.clone();
-            tokio::task::spawn_blocking(move || waiter.wait())
+            start_console(&manager, &project).await?;
+            stop_on_interrupt();
+            tokio::task::spawn_blocking(move || manager.wait())
                 .await
                 .into_diagnostic()?;
             Ok(())
@@ -251,19 +245,15 @@ pub(crate) fn ensure_eula(manager: &BdsManager, accept_eula: bool) -> Result<()>
     manager.accept_eula().map_err(|error| miette!("{error}"))
 }
 
-/// The manager whose server this command runs.
-static STARTED: OnceLock<BdsManager> = OnceLock::new();
-
 /// Print what the server says from here on, before it starts.
 pub(crate) fn print_logs(manager: &BdsManager) {
-    let _ = STARTED.set(manager.clone());
     manager.add_listener(Arc::new(|line| {
         println!("{} {}", ui::label("server │"), line.text)
     }));
 }
 
 /// Forward typed lines to the server console.
-pub(crate) fn attach(manager: &BdsManager, project: &Path) {
+fn attach(manager: &BdsManager, project: &Path) {
     let (manager, project) = (manager.clone(), project.to_path_buf());
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
@@ -282,30 +272,25 @@ pub(crate) fn attach(manager: &BdsManager, project: &Path) {
     );
 }
 
-/// Save the world and stop the server of a command that failed, such as one
-/// whose output nobody reads any more. Nothing else would, and the process
-/// could not end while the server runs.
+/// Save the world before exiting on an interrupt or command failure.
 pub(crate) async fn stop_started() {
-    if let Some(manager) = STARTED.get().cloned() {
+    if let Some(manager) = BdsManager::process_started() {
         let _ = tokio::task::spawn_blocking(move || manager.stop()).await;
     }
 }
 
 /// Ctrl+C saves the world and stops the server before the process exits.
-pub(crate) fn stop_on_interrupt(manager: &BdsManager) {
-    let manager = manager.clone();
+pub(crate) fn stop_on_interrupt() {
     tokio::spawn(async move {
         if tokio::signal::ctrl_c().await.is_ok() {
             eprintln!();
-            let stopping = manager.clone();
-            let _ = tokio::task::spawn_blocking(move || stopping.stop()).await;
+            stop_started().await;
             std::process::exit(130);
         }
     });
 }
 
-/// Start the server for `salp dev --server` once the first build has produced packs.
-pub(crate) async fn start_for_dev(manager: &BdsManager, project: &Path) -> Result<()> {
+pub(crate) async fn start_console(manager: &BdsManager, project: &Path) -> Result<()> {
     let (worker, project_path) = (manager.clone(), project.to_path_buf());
     blocking(move || worker.start(&project_path)).await?;
     attach(manager, project);

@@ -4,7 +4,7 @@ import { createDocumentResource } from '~/workbench/resources/editorResources'
 import { createResourceCollection } from '~/workbench/resources/resourceCollection'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { createEditorDefinitionRegistry, fileEditorStub } from '../../../test/editorRegistry'
-import { createFileTab } from '~/workbench/tabs/ideTabs'
+import { createFileTab } from '~/workbench/tabs/editorTabs'
 import { TabHost } from './tabHost'
 
 async function setup(outsideView: boolean | 'cold' | 'composite' = false) {

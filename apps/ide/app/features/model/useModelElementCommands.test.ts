@@ -1,12 +1,10 @@
+import { restoreModelView } from './runtime/modelViewSettings'
 import { useModelSelectionState } from './runtime/useModelSelectionState'
 import { whenSettled } from '~/shared/settled'
-import {
-  createMemo as createDerived,
-  createSignal as createCell,
-  createSignal as createShallowCell
-} from '@solidjs/signals'
+import { createMemo, createSignal } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  setGeometryField,
   parseGeometryDocument,
   serializeGeometryDocument,
   type GeometryDocument,
@@ -19,7 +17,7 @@ import {
 } from './runtime/useModelElementCommands'
 
 function createContext() {
-  const [document, setDocument] = createCell<GeometryDocument>({
+  const [document, setDocument] = createSignal<GeometryDocument>({
     formatVersion: '1.21.0',
     legacy: false,
     extras: {},
@@ -39,22 +37,22 @@ function createContext() {
       }
     ]
   })
-  const [selectedBoneName, setSelectedBoneName] = createCell<string | null>('root')
-  const [selectedCubeIndex, setSelectedCubeIndex] = createCell<number | null>(0)
-  const [selectedLocatorName, setSelectedLocatorName] = createCell<string | null>(null)
-  const [lockedElements, setLockedElements] = createCell<Record<string, boolean>>({})
-  const [animationDocument] = createShallowCell<AnimationDocument | null>(null)
-  const [, setAnimateStatus] = createCell<string | null>(null)
-  const currentBone = createDerived(
+  const [selectedBoneName, setSelectedBoneName] = createSignal<string | null>('root')
+  const [selectedCubeIndex, setSelectedCubeIndex] = createSignal<number | null>(0)
+  const [selectedLocatorName, setSelectedLocatorName] = createSignal<string | null>(null)
+  const [lockedElements, setLockedElements] = createSignal<Record<string, boolean>>({})
+  const [animationDocument] = createSignal<AnimationDocument | null>(null)
+  const [, setAnimateStatus] = createSignal<string | null>(null)
+  const currentBone = createMemo(
     () => document().geometries[0]!.bones.find(bone => bone.name === selectedBoneName()) ?? null
   )
-  const currentLocator = createDerived(() => {
+  const currentLocator = createMemo(() => {
     const bone = currentBone(),
       locator = selectedLocatorName()
     return bone && locator ? (bone.locators?.[locator] ?? null) : null
   })
-  const [extraCubes, setExtraCubes] = createCell<number[]>([])
-  const selectedCubes = createDerived(() => {
+  const [extraCubes, setExtraCubes] = createSignal<number[]>([])
+  const selectedCubes = createMemo(() => {
     const bone = currentBone()
     const index = selectedCubeIndex()
     if (!bone || index === null) return []
@@ -63,7 +61,7 @@ function createContext() {
     )
   })
   const context: ModelElementCommandContext = {
-    activeGeometry: createDerived(() => document().geometries[0] ?? null),
+    activeGeometry: createMemo(() => document().geometries[0] ?? null),
     currentBone,
     currentLocator,
     selectedCubes,
@@ -94,6 +92,22 @@ function createContext() {
 }
 
 describe('useModelElementCommands', () => {
+  it('keeps unsupported bounds when a replacement is invalid', async () => {
+    const { document, setDocument, context } = createContext()
+    setDocument(
+      parseGeometryDocument({
+        'minecraft:geometry': [{ description: { visible_bounds_width: 'opaque' }, bones: [] }]
+      })!
+    )
+    await whenSettled()
+    const commands = useModelElementCommands(context)
+    const before = serializeGeometryDocument(document())
+    commands.updateVisibleBounds('visible_bounds_width', 'invalid')
+    expect(serializeGeometryDocument(document())).toBe(before)
+    commands.updateVisibleBounds('visible_bounds_width', '')
+    expect(serializeGeometryDocument(document())).not.toContain('visible_bounds_width')
+  })
+
   it.each([
     { offset: [5, null, 7], axis: 1, value: '6' },
     { offset: [5, 6], axis: 2, value: '7' }
@@ -116,22 +130,15 @@ describe('useModelElementCommands', () => {
   it('keeps the selection used by structure commands after renaming a bone', async () => {
     const { document, context } = createContext()
     const geometry = document().geometries[0]!
-    const [model, writeModel] = createCell<GeometryDocument | null>(document())
+    const [model, writeModel] = createSignal<GeometryDocument | null>(document())
     const selection = useModelSelectionState({
       document: model,
-      storedModelView: {},
+      restored: restoreModelView({}),
       sidePanel: () => 'none',
       isElementLocked: () => false,
       emitState: vi.fn(),
       getPreview: () => null,
-      writeSessionModelView: vi.fn(),
-      getViewPersistExtras: () => ({
-        texturePath: null,
-        uvPxPerTexel: 4,
-        layout: { open: {}, collapsed: {}, sizes: {}, activeMobileTab: null },
-        selectedAnimation: null,
-        animateTime: 0
-      })
+      persistModelViewState: vi.fn()
     })
     selection.selectBone(geometry.bones[0]!)
     await whenSettled()
@@ -232,9 +239,9 @@ describe('useModelElementCommands', () => {
   it('keeps untouched pivot axes where the cube turns: its center, not its bone pivot', async () => {
     const { document, setExtraCubes, context } = createContext()
     const bone = document().geometries[0]!.bones[0]!
-    bone.pivot = [0, 7, 9]
+    setGeometryField(bone, 'pivot', [0, 7, 9])
     setExtraCubes([1])
-    bone.cubes[1]!.pivot = [2, 3, 4]
+    setGeometryField(bone.cubes[1]!, 'pivot', [2, 3, 4])
     await whenSettled()
     const center = cubeCenter(bone.cubes[0]!)
 

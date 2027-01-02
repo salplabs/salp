@@ -1,8 +1,7 @@
 /**
  * The renderer's CPU budgets, measured on
  * the public `Model` API so each phase of the rebuild is compared with the
- * same scenarios. GPU time, pick latency on screen and context counts are
- * measured by the browser harness in `playground/`.
+ * same scenarios.
  *
  * Budgets on a mid-range laptop:
  * - compile 10k cubes: 15 ms

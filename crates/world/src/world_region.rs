@@ -780,18 +780,15 @@ impl<'a> WorldRegionSource<'a> {
             );
         }
         let mut pick_columns = Vec::new();
-        let mut pick_ids = Vec::new();
-        let mut occupied_slabs = std::collections::BTreeSet::new();
+        let mut windows = std::collections::BTreeSet::new();
         for column in columns {
             if column.x * CHUNK_AXIS < origin_x
                 || column.x * CHUNK_AXIS >= origin_x + (WORLD_RENDER_REGION_AXIS * CHUNK_AXIS)
                 || column.z * CHUNK_AXIS < origin_z
                 || column.z * CHUNK_AXIS >= origin_z + (WORLD_RENDER_REGION_AXIS * CHUNK_AXIS)
             {
-                pick_ids.push(None);
                 continue;
             }
-            pick_ids.push(Some(pick_columns.len()));
             pick_columns.push(WorldRegionPickColumn {
                 x: column.x,
                 z: column.z,
@@ -807,17 +804,13 @@ impl<'a> WorldRegionSource<'a> {
                     && slab_y < y_range.end
                     && slab_y + CHUNK_AXIS > y_range.start
                 {
-                    occupied_slabs.insert(slab_y);
+                    windows.insert(slab_y.div_euclid(SECTION) * SECTION);
                 }
             }
         }
         // Mesh one render section (32 rows) at a time: its slabs plus a
         // one-cell halo fill a single `[x][z][y]` volume whose columns fit u64
         // bit masks, so plain cubes cull and light a column at a time.
-        let windows: std::collections::BTreeSet<i32> = occupied_slabs
-            .iter()
-            .map(|slab_y| slab_y.div_euclid(SECTION) * SECTION)
-            .collect();
         let scratch_len = if windows.is_empty() {
             0
         } else {
@@ -1050,10 +1043,7 @@ impl<'a> WorldRegionSource<'a> {
                 if slab_y >= y_range.end || slab_y + CHUNK_AXIS <= y_range.start {
                     continue;
                 }
-                for (column, pick_id) in columns.iter().zip(&pick_ids) {
-                    let Some(pick_id) = *pick_id else {
-                        continue;
-                    };
+                for column in &mut pick_columns {
                     let x_base = (column.x * CHUNK_AXIS - origin_x + 1) as usize;
                     let z_base = (column.z * CHUNK_AXIS - origin_z + 1) as usize;
                     let row_low = (y_range.start.max(slab_y) - halo_y).max(0);
@@ -1146,7 +1136,7 @@ impl<'a> WorldRegionSource<'a> {
                                 } else {
                                     continue;
                                 };
-                                pick_columns[pick_id].picks.push(StructurePickBlock {
+                                column.picks.push(StructurePickBlock {
                                     x: x as u32,
                                     y: (y - column.y_base) as u32,
                                     z: z as u32,

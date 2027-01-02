@@ -1,12 +1,12 @@
 import { StaleProjectOperation, type ProjectLifetime } from '~/project/projectOperation'
-import type { IdeDocuments } from '~/files/useIdeDocuments'
+import type { WorkspaceDocuments } from '~/files/useWorkspaceDocuments'
 
 /** Missing fix targets and grouped edits use the same admitted document owner. */
 export function createProjectLintPlanApplier(options: {
   lifetime: ProjectLifetime
-  documents: IdeDocuments
+  documents: WorkspaceDocuments
   create(path: string): Promise<void>
-}): IdeDocuments['controller']['applyPlan'] {
+}): WorkspaceDocuments['controller']['applyPlan'] {
   return async (paths, plan, onProgress) => {
     const operation = options.lifetime.capture()
     if (!operation) throw new StaleProjectOperation()

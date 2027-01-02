@@ -21,7 +21,7 @@ use salp_protocol::{
 use salp_std::{BuiltinPipeline, PluginRegistry};
 use salp_workspace::SourceContent;
 
-use super::dash::DashBuild;
+use super::{closed_session, dash::DashBuild, BuildSessionId, BuildSessions};
 use crate::error;
 use crate::host::Host;
 use crate::runtime::Actor;
@@ -205,6 +205,58 @@ fn request_profile(request: &ExportRequest) -> String {
     })
 }
 
+impl BuildSessions {
+    pub(super) async fn export<H: Host>(
+        &self,
+        host: &H,
+        req: ExportRequest,
+    ) -> Result<ExportResult, HostError> {
+        let session = match &req.session_id {
+            Some(session_id) => Some(self.export_sources(session_id).await?),
+            None => None,
+        };
+        export(host, req, session).await
+    }
+
+    /// What an export of the open session builds: its configuration and unsaved edits.
+    pub(super) async fn export_sources(
+        &self,
+        session_id: &BuildSessionId,
+    ) -> Result<SessionSources, HostError> {
+        let handles = self.lookup(session_id)?;
+        let session_id = session_id.to_owned();
+        let actor = handles.actor.clone();
+        let source_id = handles.admitted.source_id.clone();
+        actor
+            .call(move |entry| {
+                Box::pin(async move {
+                    let profile = super::options::profile_name(&entry.options).to_owned();
+                    let config_path = handles.saved_source.config_path.clone();
+                    let _operation = handles;
+                    if entry.closed {
+                        return Err(closed_session(&session_id));
+                    }
+                    Ok(SessionSources {
+                        profile,
+                        config_path,
+                        source_id,
+                        config: entry.session.config().clone(),
+                        config_source: Arc::clone(&entry.config_source),
+                        overlays: entry.overlays(),
+                        built: entry
+                            .dash
+                            .as_ref()
+                            .is_none_or(DashBuild::is_current)
+                            .then(|| entry.session.built_files())
+                            .flatten()
+                            .map(|files| (entry.session.mode(), files)),
+                    })
+                })
+            })
+            .await?
+    }
+}
+
 /// A session's built packs by logical path.
 pub(crate) type BuiltPacks = BTreeMap<String, salp_fs::SharedSource>;
 
@@ -212,7 +264,7 @@ pub(crate) type BuiltPacks = BTreeMap<String, salp_fs::SharedSource>;
 pub(crate) struct SessionSources {
     /// The project the session was opened on, which the request must name.
     pub source_id: String,
-    pub config_path: Option<camino::Utf8PathBuf>,
+    pub config_path: camino::Utf8PathBuf,
     pub config: ProjectConfig,
     /// The text of `config`, which Dash plugins read as written.
     pub config_source: Arc<str>,
@@ -822,7 +874,7 @@ async fn build<H: Host + ?Sized>(
     )?;
     let config_path = session
         .as_ref()
-        .and_then(|session| session.config_path.clone())
+        .map(|session| session.config_path.clone())
         .unwrap_or(config_path);
     let request = request.clone();
     let (packager, built) = Actor::<Packager>::spawn(host, "salp-archive-build", move || {

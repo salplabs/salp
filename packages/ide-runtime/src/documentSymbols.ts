@@ -50,7 +50,8 @@ function flattenSymbols(symbols: LspSymbol[], path: string, out: CommandBarSymbo
 export function requestDocumentSymbols(
   connection: LspRequestConnection,
   fileUri: string,
-  projectPath: string
+  projectPath: string,
+  signal?: AbortSignal
 ): Promise<CommandBarSymbol[]> {
   return oneShotRequest(
     connection,
@@ -61,7 +62,8 @@ export function requestDocumentSymbols(
       const out: CommandBarSymbol[] = []
       flattenSymbols(list, projectPath, out)
       return out
-    }
+    },
+    signal
   )
 }
 

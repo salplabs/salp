@@ -5,10 +5,11 @@ description: Selects the checks for a change by the files it touches. Use before
 
 # Check before push
 
-GitHub Actions are disabled while the repository is private, so all checks run locally.
+CI selects checks by changed path on pull requests. Run the relevant checks locally before pushing.
 
 ```sh
 git diff --stat "$(git merge-base HEAD origin/main)"
+node .github/scripts/verify.mjs areas --base origin/main
 pnpm verify full --area <area> --dry-run
 ```
 
@@ -23,7 +24,7 @@ The areas are `tools`, `architecture`, `rust`, `ide`, `desktop` and `vscode`. Th
 | `.github/scripts`, build scripts | `pnpm verify full --area tools` |
 | Docs | open the changed links |
 
-## Checks that the plan doesn't include
+## Additional checks and platform requirements
 
 - **Desktop:** async code reachable from `salp_service` must be `Send`, which only the desktop app checks. Run `node apps/desktop/scripts/prepare-resources.mjs` once, then `cargo check --locked -p salp_desktop`.
 - **WebAssembly:** after changes to the engine or protocol, run `pnpm verify:wasm --release`. It includes the size limits.

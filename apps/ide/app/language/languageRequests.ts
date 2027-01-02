@@ -1,3 +1,4 @@
+import type { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import type { LanguageServerConnection, OpenedProject } from '@salplabs/ide-runtime/browser'
 import { isProjectTypesPath } from '@salplabs/ide-runtime/protocol'
 import { parseVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
@@ -5,7 +6,7 @@ import type { EditorDocument } from '@salplabs/pegea/document'
 import type { PeekLease } from '@salplabs/pegea/extensions/peek'
 import { releaseFor } from '~/workbench/preview/layeredFiles'
 import { readVanillaFile } from '~/vanillaPacks/vanillaSource'
-import type { IdeLanguageClient } from './client/ideLanguageClient'
+import type { AppLanguageClient } from './client/appLanguageClient'
 import type { WorkspaceFiles, WorkspaceTextEdits } from './client/workspaceEdits'
 
 export type LanguageOperationOwner = {
@@ -33,7 +34,11 @@ export type LanguageRequests = {
     text: string,
     owner: LanguageOperationOwner
   ) => Promise<EditorDocument | null>
-  applyTextEdits?(edits: WorkspaceTextEdits, owner: LanguageOperationOwner): Promise<boolean>
+  applyTextEdits?(
+    edits: WorkspaceTextEdits,
+    owner: LanguageOperationOwner,
+    rename?: WorkspaceMove
+  ): Promise<boolean>
   /** Shows a file through the shell's file openers. */
   openLocation: (
     path: string,
@@ -104,7 +109,8 @@ export function clientRequests(
       const document = owner.isCurrent() ? await answers.openDocument(path, text, owner) : null
       return owner.isCurrent() ? document : null
     },
-    applyTextEdits: answers.applyTextEdits && (edits => answers.applyTextEdits!(edits, owner)),
+    applyTextEdits:
+      answers.applyTextEdits && ((edits, rename) => answers.applyTextEdits!(edits, owner, rename)),
     openLocation: (path, position, inTab) => {
       if (owner.isCurrent()) return answers.openLocation(path, position, owner, inTab)
     },
@@ -133,5 +139,5 @@ export function clientRequests(
         const applied = await answers.deleteFile!(path, input, owner)
         return owner.isCurrent() && applied
       })
-  } satisfies Partial<ConstructorParameters<typeof IdeLanguageClient>[0]>
+  } satisfies Partial<ConstructorParameters<typeof AppLanguageClient>[0]>
 }

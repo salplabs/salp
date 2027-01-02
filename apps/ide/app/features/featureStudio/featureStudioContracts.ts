@@ -2,7 +2,7 @@ import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import type { FeatureBaseRef, FeatureSource } from '~/project/featurePlanning'
 import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
 import type { ThumbnailContext, ThumbnailDrawers } from '~/workbench/preview/featureThumbnails'
-import type { IdeFeatureStudio } from './useFeatureStudio'
+import type { FeatureStudioServices } from './useFeatureStudio'
 
 /** A resource a setting can name, such as a loot table, as the setting writes it. */
 export type FeatureResourceOption = { value: string; source: FeatureSource }
@@ -18,8 +18,7 @@ export type FeatureStudioDependencies = {
     readonly creating: boolean
     /** Show a project or `__vanilla__` file beside the tab. */
     openFile(path: string): Promise<unknown> | unknown
-    readonly studio: IdeFeatureStudio
-    created(): void
+    readonly studio: FeatureStudioServices
     readonly preview?: {
       context(): ThumbnailContext | null
       drawers: ThumbnailDrawers

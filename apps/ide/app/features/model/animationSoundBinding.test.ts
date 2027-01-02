@@ -1,9 +1,5 @@
 import { flushPromises } from '../../../test/owner'
-import {
-  createMemo as createDerived,
-  createSignal as createCell,
-  createSignal as createShallowCell
-} from '@solidjs/signals'
+import { createMemo, createSignal } from '@solidjs/signals'
 import { createLifetime as createOwnerScope } from '~/shared/owner'
 import { whenSettled as settledTick } from '~/shared/settled'
 import { describe, expect, it, vi } from 'vitest'
@@ -32,7 +28,7 @@ const withSound = (effect: string): AnimationDocument => ({
 
 function setup() {
   const scope = createOwnerScope()
-  const [animationDocument, setAnimationDocument] = createShallowCell(empty)
+  const [animationDocument, setAnimationDocument] = createSignal(empty)
   const viewer = {
     loadAnimations: vi.fn(),
     upsertAnimation: vi.fn(),
@@ -70,29 +66,29 @@ function setup() {
   let effects: EntityEffectSet | null = null
   const getEffects = () =>
     effects?.isCurrent() ? effects : (effects = createEntityEffectSet(context as never))
-  const [sidePanel, setSidePanel] = createCell<'animate' | 'none' | 'texture'>('animate')
+  const [sidePanel, setSidePanel] = createSignal<'animate' | 'none' | 'texture'>('animate')
   const [tool, writeTool] =
-    createCell<import('./runtime/modelViewSettings').ModelEditTool>('select')
-  const [selectedBoneName, setSelectedBoneName] = createCell<string | null>(null)
-  const [connectedAnimationPaths, setConnectedAnimationPaths] = createCell<string[]>([])
-  const [activeAnimationPath, setActiveAnimationPath] = createCell<string | null>(null)
-  const [selectedAnimation, setSelectedAnimation] = createCell<string | null>('walk')
-  const [animateStatus, setAnimateStatus] = createCell<string | null>(null)
+    createSignal<import('./runtime/modelViewSettings').ModelEditTool>('select')
+  const [selectedBoneName, setSelectedBoneName] = createSignal<string | null>(null)
+  const [connectedAnimationPaths, setConnectedAnimationPaths] = createSignal<string[]>([])
+  const [activeAnimationPath, setActiveAnimationPath] = createSignal<string | null>(null)
+  const [selectedAnimation, setSelectedAnimation] = createSignal<string | null>('walk')
+  const [animateStatus, setAnimateStatus] = createSignal<string | null>(null)
   const options = {
     props: { path: 'RP/entity/hero.json', context },
-    storedModelView: {},
-    modelResource: createShallowCell(null)[0],
+    initialTime: 0,
+    modelResource: () => null,
     document: () => null,
     loading: () => false,
     sidePanel,
-    setSidePanel,
+    openMotion: () => setSidePanel('animate'),
     tool,
     writeTool,
-    bones: createDerived(() => []),
+    bones: createMemo(() => []),
     selectedBoneName,
     currentElementLocked: () => false,
     selectBoneByName: vi.fn(),
-    activeGeometry: createDerived(() => null),
+    activeGeometry: createMemo(() => null),
     connectedAnimationPaths,
     setConnectedAnimationPaths,
     animationDocument,
@@ -181,8 +177,11 @@ describe('Animate audio binding', () => {
           }
         })
         options.setSelectedAnimation('jump')
-        binding.clock.setPlayingAnimationIds(['walk', 'jump'])
-        binding.clock.setPausedAnimationIds(['walk', 'jump'])
+        binding.transport.includeClip('walk')
+        binding.transport.includeClip('jump')
+        await settledTick()
+        binding.transport.pauseAnimation('walk')
+        binding.transport.pauseAnimation('jump')
         await settledTick()
         const requireEffects = vi.spyOn(getEffects(), 'require')
         binding.replaceClip('jump', { bones: {} })
@@ -402,7 +401,7 @@ it('readiness follows the native viewer graph and retirement releases only that 
     captureOperation: (ownsRequest: () => boolean) => owner.captureOperation(ownsRequest),
     subscribeAssetChanges: () => releaseSecond
   })
-  const [viewer, setViewer] = createCell<typeof first.viewer | null>(null)
+  const [viewer, setViewer] = createSignal<typeof first.viewer | null>(null)
   first.options.getPreviewPanel = () => ({ getViewer: viewer, getEffects: first.getEffects })
   const reload = first.binding.reloadViewer()
   await settledTick()

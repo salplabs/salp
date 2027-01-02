@@ -94,6 +94,12 @@ impl BuildRecord {
         self.pending.as_mut()
     }
 
+    pub(crate) fn revoke_permit(&mut self) {
+        if let Some(pending) = &mut self.pending {
+            pending.permit = None;
+        }
+    }
+
     pub(crate) fn discard(&mut self) {
         if self.pending.take().is_some() {
             self.change_inputs();
@@ -156,9 +162,7 @@ impl BuildRecord {
 
     pub(crate) fn change_inputs(&mut self) -> &mut SourceCapture {
         self.inherit_disk(self.disk_revision());
-        if let Some(pending) = &mut self.pending {
-            pending.permit = None;
-        }
+        self.revoke_permit();
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.inputs.read_started_ns = None;

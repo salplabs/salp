@@ -464,11 +464,9 @@ impl GraphCompiler for Compiler<'_> {
             None => {}
         }
         let condition = object.get("if");
-        // Projection adds `not` to requirements that no setting meets. This
-        // graph is for every project, and one may have the experiment.
-        let either = condition.is_some_and(|condition| {
-            condition.get("x-salp-requires").is_some() && condition.get("not").is_some()
-        });
+        // A shared graph has no project settings or document format version.
+        // Either outcome of a requirement can contribute declarations.
+        let either = condition.is_some_and(|condition| condition.get("x-salp-requires").is_some());
         let branches = || {
             let outcomes = ["then", "else"].into_iter().filter(|_| either);
             ["allOf", "anyOf", "oneOf"]

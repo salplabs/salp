@@ -4,7 +4,7 @@ import { createProbedServices, documentProbe } from '../../test/documentServices
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { HostFailure } from '@salplabs/ide-runtime/protocol'
 import type { DraftSource } from '@salplabs/ide-runtime/protocol'
-import { useIdeWorkspace } from '../../test/workspace'
+import { useWorkspace } from '../../test/workspace'
 import { acquireLinkedFiles } from '~/workbench/editor/linkedFiles'
 
 const toastAdd = vi.hoisted(() => vi.fn())
@@ -18,7 +18,7 @@ it.each([false, true])(
     const original = '{"weight":1}'
     const next = '{"weight":3}'
     let disk = original
-    const documents = useIdeWorkspace()
+    const documents = useWorkspace()
     const writeText = vi.fn(async (_path: string, source: string) => {
       disk = source
     })
@@ -108,7 +108,7 @@ it.each([
         id: 'project',
         session: { applyChanges }
       }) as never,
-      documents: { controller: useIdeWorkspace().controller, tabs: () => [] } as never,
+      documents: { controller: useWorkspace().controller, tabs: () => [] } as never,
       captureFileChangeNotifications: () => notifyWorkspaceFileChange
     })
     services.overlays.publish({ path: 'BP/example.json', source: 'first', dirty: true })
@@ -155,7 +155,7 @@ it('does not apply queued overlays to a replacement project session', async () =
   const notifyWorkspaceFileChange = vi.fn(async () => undefined)
   const services = createProbedServices({
     workspace: project as never,
-    documents: { controller: useIdeWorkspace().controller, tabs: () => [] } as never,
+    documents: { controller: useWorkspace().controller, tabs: () => [] } as never,
     captureFileChangeNotifications: () => notifyWorkspaceFileChange
   })
 
@@ -185,7 +185,7 @@ it('publishes a clean overlay as an upsert instead of retaining a stale overlay'
   const applyChanges = vi.fn(async (changes: unknown[]) => changes)
   const services = createProbedServices({
     workspace: createTestProjectWorkspace({ id: 'project', session: { applyChanges } }) as never,
-    documents: { controller: useIdeWorkspace().controller, tabs: () => [] } as never
+    documents: { controller: useWorkspace().controller, tabs: () => [] } as never
   })
 
   services.overlays.publish({ path: 'BP/example.json', source: '{"clean":true}', dirty: false })
@@ -219,7 +219,7 @@ it('serializes a pending text overlay before saving the same session', async () 
       }
     }) as never,
     documents: {
-      controller: useIdeWorkspace().controller,
+      controller: useWorkspace().controller,
       tabs: () => [],
       getResource: () => documentProbe()
     } as never
@@ -230,7 +230,7 @@ it('serializes a pending text overlay before saving the same session', async () 
 
   const document = {
     path: 'BP/example.json',
-    isExpected: (disk: string | null) => disk === '{}',
+    authorizeWrite: (disk: string | null) => disk === '{}',
     snapshot: () => ({ source: '{"edited":true}' })
   }
   const saved = services.saves.saveText(document, '{"edited":true}')
@@ -251,7 +251,7 @@ it('publishes copied binary overlays to the build session and clears them on dis
   const emitAssetChange = vi.fn()
   const services = createProbedServices({
     workspace: createTestProjectWorkspace({ id: 'binary', session: { applyChanges } }) as never,
-    documents: useIdeWorkspace() as never,
+    documents: useWorkspace() as never,
     emitAssetChange
   })
   const bytes = new Uint8Array([255, 1])
@@ -272,7 +272,7 @@ it('publishes copied binary overlays to the build session and clears them on dis
 })
 
 it('captures overlay notifications before a pending build mutation and preserves binary sources through a mode reopen', async () => {
-  const documents = useIdeWorkspace()
+  const documents = useWorkspace()
   let finishBuild!: () => void
   const applyChanges = vi.fn(
     () =>
@@ -314,7 +314,7 @@ it.each(['text', 'bytes'] as const)(
     const applyChanges = vi.fn(() => change.promise)
     const services = createProbedServices({
       workspace: createTestProjectWorkspace({ id: 'p', session: { applyChanges } }) as never,
-      documents: useIdeWorkspace() as never
+      documents: useWorkspace() as never
     })
     const edit = (text: string) =>
       kind === 'text'
@@ -335,7 +335,7 @@ it('reports a failed edit during flush even when another file succeeds', async (
   const applyChanges = vi.fn().mockRejectedValueOnce(failure).mockResolvedValue({})
   const services = createProbedServices({
     workspace: createTestProjectWorkspace({ id: 'files', session: { applyChanges } }) as never,
-    documents: useIdeWorkspace() as never
+    documents: useWorkspace() as never
   })
   services.overlays.publish({ path: 'first.json', source: '1', dirty: true })
   services.overlays.publish({ path: 'second.json', source: '2', dirty: true })
@@ -352,7 +352,7 @@ it('does not send an older queued draft to the index after a save', async () => 
       session: { applyChanges: async () => ({ revision: 2 }) },
       fs: { readText: async () => '', writeText: async () => {} }
     }) as never,
-    documents: useIdeWorkspace() as never,
+    documents: useWorkspace() as never,
     captureFileChangeNotifications: () => async (_path, source) => {
       sent.push(String(source))
       if (source === 'first') await first.promise
@@ -361,7 +361,7 @@ it('does not send an older queued draft to the index after a save', async () => 
   await services.overlays.publish({ path, source: 'first', dirty: true })
   await services.overlays.publish({ path, source: 'second', dirty: true })
   const save = services.saves.saveText(
-    { path, isExpected: () => true, snapshot: () => ({ source: 'saved' }) },
+    { path, authorizeWrite: () => true, snapshot: () => ({ source: 'saved' }) },
     'saved'
   )
   await save.onDisk

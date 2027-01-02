@@ -1,14 +1,14 @@
 import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 import type { PreviewCameraView } from '~/workbench/preview/previewContracts'
-import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/tabs/ideTabs'
+import { createTabId, titleFromPath, type EditorTabBase } from '~/workbench/tabs/editorTabs'
 
-export interface IdeModelPreviewTab extends IdeTabBase {
+export interface ModelPreviewTab extends EditorTabBase {
   kind: 'model-preview'
   path: string
   seedIdentifier?: string | null
 }
 
-export interface IdeModelEditTab extends IdeTabBase {
+export interface ModelEditTab extends EditorTabBase {
   kind: 'model-edit'
   path: string
   seedIdentifier?: string | null
@@ -24,7 +24,7 @@ export interface IdeModelEditTab extends IdeTabBase {
 /** A part of the entity to open Model Studio on. */
 export type ModelFocusPart = { kind: 'clip' | 'controller'; id: string }
 
-type IdeModelPreviewTabInput = {
+type ModelPreviewTabInput = {
   id?: string
   path: string
   seedIdentifier?: string | null
@@ -32,7 +32,7 @@ type IdeModelPreviewTabInput = {
   preview?: boolean
 }
 
-type IdeModelEditTabInput = {
+type ModelEditTabInput = {
   id?: string
   path: string
   seedIdentifier?: string | null
@@ -44,7 +44,7 @@ type IdeModelEditTabInput = {
   preview?: boolean
 }
 
-export function createModelPreviewTab(input: IdeModelPreviewTabInput): IdeModelPreviewTab {
+export function createModelPreviewTab(input: ModelPreviewTabInput): ModelPreviewTab {
   return {
     id: input.id ?? createTabId(),
     kind: 'model-preview',
@@ -55,7 +55,7 @@ export function createModelPreviewTab(input: IdeModelPreviewTabInput): IdeModelP
   }
 }
 
-export function createModelEditTab(input: IdeModelEditTabInput): IdeModelEditTab {
+export function createModelEditTab(input: ModelEditTabInput): ModelEditTab {
   return {
     id: input.id ?? createTabId(),
     kind: 'model-edit',
@@ -71,7 +71,7 @@ export function createModelEditTab(input: IdeModelEditTabInput): IdeModelEditTab
 }
 
 /** Reopening preserves the current association unless the request explicitly replaces it. */
-export function reuseModelEditTab(tab: IdeModelEditTab, input: IdeModelEditTabInput): void {
+export function reuseModelEditTab(tab: ModelEditTab, input: ModelEditTabInput): void {
   if (input.seedIdentifier !== undefined) tab.seedIdentifier = input.seedIdentifier
   if (input.animationPath !== undefined) tab.animationPath = input.animationPath
   if (input.initialTool !== undefined) tab.initialTool = input.initialTool
@@ -113,10 +113,10 @@ type ModelEditorCapabilities = {
   selectTexture?: (path: string) => void | Promise<void>
 }
 
-declare module '~/workbench/tabs/ideTabs' {
+declare module '~/workbench/tabs/editorTabs' {
   interface ContributedEditorTabs {
-    'model-preview': IdeModelPreviewTab
-    'model-edit': IdeModelEditTab
+    'model-preview': ModelPreviewTab
+    'model-edit': ModelEditTab
   }
 }
 

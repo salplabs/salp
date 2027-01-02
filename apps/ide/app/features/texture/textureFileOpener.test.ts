@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '../../../test/workspace'
+import { createWorkspaceDocuments } from '../../../test/workspace'
 import type { FileOpenerHost } from '~/files/fileOpeners'
 import { textureFileOpeners } from './textureFileOpener'
 
@@ -15,7 +15,7 @@ it.each(['project switch', 'activation reset'])(
     const readBytes = vi.fn(() => promise)
     const original = { fs: { readBytes } }
     let opened = original
-    const documents = createIdeDocuments()
+    const documents = createWorkspaceDocuments()
     const openMedia = vi.spyOn(documents, 'openEditorTab')
     const host = {
       project: () => opened,
@@ -40,7 +40,7 @@ it.each(['project switch', 'activation reset'])(
 )
 
 it('does not place a tab after texture-set discovery outlives its activation', async () => {
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   let finish!: (exists: boolean) => void
   const readBytes = vi.fn()
   const opened = {
@@ -71,7 +71,7 @@ it('does not place a tab after texture-set discovery outlives its activation', a
 })
 
 it.each(['before read', 'during read'])('opens effective unsaved bytes %s', async timing => {
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   const path = 'RP/stone.png'
   const unsaved = new Uint8Array([7, 8, 9])
   let finish!: (bytes: Uint8Array) => void
@@ -108,7 +108,7 @@ it.each(['before read', 'during read'])('opens effective unsaved bytes %s', asyn
 })
 
 it('forgets the bytes of an image when its last tab closes', async () => {
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   const path = 'RP/stone.png'
   const opened = { fs: { readBytes: async () => new Uint8Array([1]) } }
   const host = {

@@ -4,7 +4,7 @@ import {
   type LanguageServerConnection
 } from '@salplabs/ide-runtime/browser'
 import { untilAborted } from '@salplabs/task-queue'
-import type { IdeLanguageClient } from './client/ideLanguageClient'
+import type { AppLanguageClient } from './client/appLanguageClient'
 
 /**
  * The one language server of the window, also while it opens or ends. The next one opens only after
@@ -12,7 +12,7 @@ import type { IdeLanguageClient } from './client/ideLanguageClient'
  */
 export function createServerHandle() {
   let connection: LanguageServerConnection | null = null
-  let client: IdeLanguageClient | null = null
+  let client: AppLanguageClient | null = null
   /** What is still ending. Rejects if something could not be released. */
   const releases = new Set<Promise<void>>()
 
@@ -79,7 +79,7 @@ export function createServerHandle() {
     open,
     close,
     /** Makes the client end together with the server. */
-    attach(created: IdeLanguageClient) {
+    attach(created: AppLanguageClient) {
       client = created
     },
     clientNow: () => client,
@@ -88,7 +88,7 @@ export function createServerHandle() {
 }
 
 async function release(
-  client: IdeLanguageClient | null,
+  client: AppLanguageClient | null,
   connection: LanguageServerConnection | null
 ) {
   const failures: unknown[] = []

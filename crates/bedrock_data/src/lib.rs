@@ -20,7 +20,7 @@ pub fn in_folder(path: &str, folder: &str) -> bool {
 
 mod project_catalog;
 pub use data::{
-    bedrock_data, compiled_path, encode_artifact, initialize_bedrock_data, BedrockData,
+    bedrock_data, compiled_path, encode_artifact, initialize_bedrock_data, unpacked, BedrockData,
     BedrockDataHandle, DataBytes, DataFile, BEDROCK_BUNDLE_NAME,
 };
 #[cfg(not(target_arch = "wasm32"))]

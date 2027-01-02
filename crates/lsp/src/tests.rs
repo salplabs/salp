@@ -1006,7 +1006,11 @@ fn closed_file_analysis_yields_to_typing() {
         "method": "textDocument/didOpen",
         "params": {"textDocument": {"uri": open_uri, "languageId": "mcfunction", "version": 1, "text": "say\n"}}
     }));
-    // Typing just happened: an unforced poll starts no closed-file job.
+    // Restoring an editor leaves both the initial sweep and the editor due.
+    assert!(server.last_edit.is_none());
+    assert!(server.diagnostics.pending_due(open_uri).unwrap() <= web_time::Instant::now());
+    let now = web_time::Instant::now();
+    assert_eq!(server.workspace_diagnostics.next_due(now), Some(now));
     server.poll_diagnostics_with_budget(false, None);
     server.workspace_diagnostics.request_sweep();
     std::thread::sleep(crate::schedulers::WORKSPACE_SWEEP_DEBOUNCE);
@@ -1137,6 +1141,130 @@ fn typed_references_and_rename_keep_kinds_apart() {
     let start = client.find("demo:zombie").unwrap() as u64;
     assert_eq!(client_edits[0]["range"]["start"]["character"], start);
     assert_eq!(client_edits[0]["range"]["end"]["character"], start + 11);
+}
+
+#[test]
+fn identifier_rename_edits_only_resource_pack_key_identifiers() {
+    let entity = r#"{"format_version":"1.21.0","minecraft:entity":{"description":{"identifier":"demo:cow"},"components":{}}}"#;
+    let client = r#"{"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":"demo:cow"}}}"#;
+    let en = "## demo:cow\nentity.demo:cow.name=demo:cow\nitem.spawn_egg.entity.demo:cow.name=Egg\nitem.demo:cow.name=Item\nentity.demo:cow.red.name=Red\n";
+    let de = "entity.demo:cow.name=Kuh\nentity.demo:pig.name=Schwein\n";
+    let mut server = Dispatcher::with_workspace(workspace_with(&[
+        ("BP/entities/cow.json", entity),
+        ("RP/entity/cow.entity.json", client),
+        ("RP/texts/en_US.lang", en),
+        ("RP/texts/de_DE.lang", de),
+        ("BP/texts/en_US.lang", en),
+    ]))
+    .unwrap();
+    initialize(&mut server, json!({"capabilities": {}}));
+    let mut rename = |path: &str, text: &str, new_name: &str| {
+        let uri = format!("file:///salp/project/{path}");
+        server.handle(
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{
+                "uri":uri,"languageId":"json","version":1,"text":text
+            }}}),
+        );
+        server.handle(json!({"id":1,"method":"textDocument/rename","params":{
+            "textDocument":{"uri":uri},"position":{"line":0,"character":text.find("demo:cow").unwrap()+2},
+            "newName":new_name
+        }}))[0]["result"].clone()
+    };
+    let edit = rename("BP/entities/cow.json", entity, "demo:calf");
+    let changes = &edit["changes"];
+    let key_edit = |line: u32, start: u32| {
+        json!({"newText":"demo:calf","range":{
+            "start":{"line":line,"character":start},"end":{"line":line,"character":start+8}
+        }})
+    };
+    assert_eq!(
+        changes["file:///salp/project/RP/texts/en_US.lang"],
+        json!([key_edit(1, 7), key_edit(2, 22)])
+    );
+    assert_eq!(
+        changes["file:///salp/project/RP/texts/de_DE.lang"],
+        json!([key_edit(0, 7)])
+    );
+    assert!(changes
+        .get("file:///salp/project/BP/texts/en_US.lang")
+        .is_none());
+    assert_eq!(
+        rename("RP/entity/cow.entity.json", client, "demo:calf")["changes"],
+        *changes
+    );
+    assert!(rename("BP/entities/cow.json", entity, "demo:pig").is_null());
+}
+
+#[test]
+fn semantic_rename_updates_item_block_and_vanilla_names() {
+    for (kind, old, new, keys, expected) in [
+        (
+            "item",
+            "demo:wand",
+            "demo:staff",
+            "item.demo:wand=Wand\nitem.demo:wand.name=Wand\n",
+            "item.demo:staff=Wand\nitem.demo:staff.name=Wand\n",
+        ),
+        (
+            "block",
+            "demo:ore",
+            "demo:rock",
+            "tile.demo:ore.name=Ore\n",
+            "tile.demo:rock.name=Ore\n",
+        ),
+        (
+            "entity",
+            "demo:cow",
+            "demo:calf",
+            "action.hint.exit.demo:cow=Exit\nitem.demo:cow_spawn_egg.name=Egg\nentity.demo:cow.name=One\nentity.demo:cow.name=Two\n",
+            "action.hint.exit.demo:calf=Exit\nitem.demo:calf_spawn_egg.name=Egg\nentity.demo:calf.name=One\nentity.demo:calf.name=Two\n",
+        ),
+        (
+            "entity",
+            "minecraft:cow",
+            "minecraft:calf",
+            "entity.cow.name=Cow\n",
+            "entity.calf.name=Cow\n",
+        ),
+        (
+            "entity",
+            "demo:cow",
+            "minecraft:calf",
+            "entity.demo:cow.name=Cow\n",
+            "entity.calf.name=Cow\n",
+        ),
+    ] {
+        let path = format!(
+            "BP/{}/test.json",
+            match kind {
+                "item" => "items",
+                "block" => "blocks",
+                _ => "entities",
+            }
+        );
+        let source = json!({"format_version":"1.21.0",(format!("minecraft:{kind}")):{"description":{"identifier":old},"components":{}}}).to_string();
+        let server = Dispatcher::with_workspace(workspace_with(&[
+            (&path, &source),
+            ("RP/texts/en_US.lang", keys),
+        ]))
+        .unwrap();
+        let plan = server
+            .analysis
+            .semantic_rename_plan(
+                &format!("file:///salp/project/{path}"),
+                (0, source.find(old).unwrap() as u32 + 1),
+                new,
+            )
+            .unwrap();
+        assert_eq!(
+            plan.changes
+                .iter()
+                .find(|change| change.path == "RP/texts/en_US.lang")
+                .map(|change| change.source.as_str()),
+            Some(expected),
+            "{kind} {old}"
+        );
+    }
 }
 
 /// The new text of each edit that renaming `old` to `new` asks for, by file.

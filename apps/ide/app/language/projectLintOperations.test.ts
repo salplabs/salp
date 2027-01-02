@@ -3,13 +3,13 @@ import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 
 import { expect, it, vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import { createIdeDocuments } from '../../test/workspace'
+import { createWorkspaceDocuments } from '../../test/workspace'
 import { createProjectLifetime } from '~/project/projectOperation'
 import { writeEntries } from '~/files/projectFiles'
 import { createProjectLintPlanApplier } from './projectLintOperations'
 
 function setup() {
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   const files = new Map<string, string>()
   const fs = {
     exists: vi.fn(async (path: string) => files.has(path)),

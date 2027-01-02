@@ -12,7 +12,7 @@ const LOAD_TIMEOUT_MS = 60_000
 
 // After each test file has installed its transport mocks. Every window gets editors that are loaded.
 beforeAll(async () => {
-  const { installIdeEditors } = await import('./editors')
+  const { installEditors } = await import('./editors')
   const { editors } = await import('~/features/editors')
-  installIdeEditors(await Promise.all(editors.map(withParts)))
+  installEditors(await Promise.all(editors.map(withParts)))
 }, LOAD_TIMEOUT_MS)

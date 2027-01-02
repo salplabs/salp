@@ -21,6 +21,10 @@ export class RendererBundle {
     readonly mode: BillboardMode
   ) {}
 
+  heldBytes() {
+    return (this.full?.buffer.byteLength ?? 0) + (this.compact?.buffer.byteLength ?? 0)
+  }
+
   // The draw consumes this representation directly. An inspector requesting
   // .data still gets a writable, stable interleaved stream on demand.
   get stream() {

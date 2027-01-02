@@ -5,7 +5,7 @@ import {
   type StructuredToolOutput,
   type ToolResultData
 } from './toolResults'
-import { IDE_TOOLS, toolEffects, type IdeToolSpec } from './tools'
+import { IDE_TOOLS, toolEffects, type ToolSpec } from './tools'
 
 export const MCP_PROTOCOL_VERSIONS = [
   '2024-11-05',
@@ -15,7 +15,7 @@ export const MCP_PROTOCOL_VERSIONS = [
 ] as const
 export type McpProtocolState = { version?: (typeof MCP_PROTOCOL_VERSIONS)[number] }
 export type McpToolSession = {
-  tools?: readonly IdeToolSpec[]
+  tools?: readonly ToolSpec[]
   call: (name: string, args: Record<string, unknown>) => Promise<ToolResult>
   /** Keeps what a call reported for its transcript row, so the model need not carry it. */
   record?: (callId: string, data: ToolResultData) => void
@@ -55,7 +55,7 @@ function providerCallId(meta: unknown): string | null {
 }
 
 /** Annotations describe potential effects; canonical workspace/permission enforcement remains authoritative. */
-export function toolAnnotations(tool: IdeToolSpec) {
+export function toolAnnotations(tool: ToolSpec) {
   const effects = toolEffects(tool)
   const writes = effects.some(effect => ['project_write', 'output_publish'].includes(effect))
   const changesThread = tool.thread === true && tool.name !== 'ReadAgents'

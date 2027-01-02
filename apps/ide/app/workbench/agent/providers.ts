@@ -7,7 +7,7 @@ import type {
   AgentLimitWindow,
   AgentProviderId
 } from '@salplabs/agent-host/protocol'
-import { errorMessage } from '@salplabs/agent-host/protocol'
+import { AGENT_EFFORTS, AGENT_PROVIDERS, errorMessage } from '@salplabs/agent-host/protocol'
 import { detectRuntimeKind } from '@salplabs/ide-runtime/browser/hub'
 import { Cell } from '~/shared/cell'
 import { browserStorage } from '~/shared/persistentStorage'
@@ -19,7 +19,7 @@ import {
   signInAgent,
   submitSignInCode
 } from './client'
-import { defaultEffort, defaultModel, effortsFor, modelsFor } from './models'
+import { DEFAULT_EFFORT, defaultModel, PROGRAMS } from './models'
 import { loadUiPrefs, saveUiPrefs, type AgentThread } from './threads/threads'
 
 /** Plan usage changes slowly; a turn's own events report it as well. */
@@ -51,6 +51,7 @@ export function createProviders(options: {
   const signInError = new Cell('')
   const limits = new Cell<AgentHostLimits>({})
   let limitsReadAt = 0
+  let readingLimits = false
   const storage = browserStorage()
   /** What new threads start with, and what goes along with each message. */
   const defaults = new Cell(loadUiPrefs(storage))
@@ -61,12 +62,12 @@ export function createProviders(options: {
   const findNow = (id: AgentProviderId | undefined) =>
     status.now?.providers.find(entry => entry.id === id)
   const availableNow = (id: AgentProviderId | undefined) => !!findNow(id)?.available
-  const modelChoicesNow = (id: AgentProviderId) => findNow(id)?.models ?? modelsFor(id)
+  const modelChoicesNow = (id: AgentProviderId) => findNow(id)?.models ?? PROGRAMS[id].models
 
   function modelEffortsNow(id: AgentProviderId, model: string): readonly AgentEffort[] {
     const catalog = findNow(id)?.models?.find(entry => entry.id === model)
-    const supported = effortsFor(id).filter(value => catalog?.efforts.includes(value))
-    return supported.length ? supported : effortsFor(id)
+    const supported = AGENT_EFFORTS.filter(value => catalog?.efforts.includes(value))
+    return supported.length ? supported : AGENT_EFFORTS
   }
 
   function observe(next: AgentHostStatus | null, problem: string | null = null) {
@@ -104,14 +105,28 @@ export function createProviders(options: {
 
   /** Plan usage is extra: a provider that cannot say shows none. */
   async function refreshLimits(maxAge = 0) {
-    if (closed || Date.now() - limitsReadAt < maxAge) return
+    if (closed || readingLimits || Date.now() - limitsReadAt < maxAge) return
     if (!status.now?.providers.some(entry => entry.available)) return
     const before = limitsReadAt
+    const known = limits.now
+    readingLimits = true
     limitsReadAt = Date.now()
     try {
-      limits.set({ ...limits.now, ...(await fetchAgentLimits()) })
+      const fetched = await fetchAgentLimits()
+      if (closed) return
+      const next = { ...limits.now, ...fetched }
+      // A turn may have reported newer usage for part of the plan while we waited.
+      for (const id of AGENT_PROVIDERS) {
+        const live = limits.now[id]
+        if (!fetched[id] || !live || live === known[id]) continue
+        const updates = live.windows.filter(window => !known[id]?.windows.includes(window))
+        next[id] = mergeLimits(fetched[id], updates, live.checkedAt)
+      }
+      limits.set(next)
     } catch {
       limitsReadAt = before
+    } finally {
+      readingLimits = false
     }
   }
 
@@ -197,7 +212,7 @@ export function createProviders(options: {
         ...defaults.now,
         provider,
         model,
-        effort: efforts.includes(effort) ? effort : (efforts[0] ?? defaultEffort(provider))
+        effort: efforts.includes(effort) ? effort : (efforts[0] ?? DEFAULT_EFFORT)
       })
     },
     /** What a new thread starts with when nothing else is asked for. */
@@ -228,14 +243,13 @@ export function createProviders(options: {
       if (request.model && !models.includes(request.model))
         throw new Error(`${provider} has no model ${request.model}. Use: ${models.join(', ')}.`)
       const efforts = modelEffortsNow(provider, model)
-      if (request.effort && !efforts.includes(request.effort))
+      const requested = efforts.find(value => value === request.effort)
+      if (request.effort && !requested)
         throw new Error(`${model} has no effort ${request.effort}. Use: ${efforts.join(', ')}.`)
       return {
         provider,
         model,
-        effort:
-          request.effort ??
-          (efforts.includes(fallback.effort) ? fallback.effort : defaultEffort(provider))
+        effort: requested ?? (efforts.includes(fallback.effort) ? fallback.effort : DEFAULT_EFFORT)
       }
     }
   }

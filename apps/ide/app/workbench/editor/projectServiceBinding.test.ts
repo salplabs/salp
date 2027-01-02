@@ -6,13 +6,13 @@ import { mountedGroup, workspaceActions, workspaceDefaults } from '../../../test
 import { flushPromises, mountOwner } from '../../../test/owner'
 import { createMemo } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
-import { useIdeWorkspace } from '../../../test/workspace'
+import { useWorkspace } from '../../../test/workspace'
 import { useSalpEditorWorkspace } from './useSalpEditorWorkspace'
 import { createEditorFiles } from '~/files/editorFiles'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 
 it('gives every project its own services, before anybody hears that it opened', () => {
-  const documents = useIdeWorkspace()
+  const documents = useWorkspace()
   documents.provideServices(({ project }) => editorServices({ project }))
   expect(documents.resources.services.project).toBeNull()
   const heard = vi.fn(() => documents.resources.services.project)
@@ -23,7 +23,7 @@ it('gives every project its own services, before anybody hears that it opened', 
 })
 
 it('reads, saves and publishes a document with the services its editors get', async () => {
-  const documents = useIdeWorkspace()
+  const documents = useWorkspace()
   const path = 'notes.txt'
   const readExternalText = vi.fn(async () => 'saved')
   const saveText = vi.fn(async () => true)
@@ -56,7 +56,7 @@ it('reads, saves and publishes a document with the services its editors get', as
 })
 
 it('flushes the newly focused pane when Save follows focus in the same command', async () => {
-  const documents = useIdeWorkspace()
+  const documents = useWorkspace()
   documents.open({ path: 'first.txt', content: 'first', preview: false })
   const first = documents.groupStore.getFocusedGroupId()
   const second = documents.createGroupBeside(first, 'after')!
@@ -109,7 +109,7 @@ it('flushes the newly focused pane when Save follows focus in the same command',
 })
 
 it('saves pending input in both panes and closes only the requested pane before removal', async () => {
-  const documents = useIdeWorkspace()
+  const documents = useWorkspace()
   const saveText = vi.fn()
   documents.provideServices(() => editorServices({ saveText: savesText(saveText) }))
   const first = documents.open({ path: 'one.txt', content: 'one', preview: false }).tab
@@ -146,7 +146,7 @@ it('saves pending input in both panes and closes only the requested pane before 
 })
 
 it('saves and closes the pending input of a studio that is hidden behind another tab', async () => {
-  const documents = useIdeWorkspace()
+  const documents = useWorkspace()
   const saveText = vi.fn()
   documents.provideServices(() => editorServices({ saveText: savesText(saveText) }))
   const hidden = documents.open({ path: 'hidden.txt', content: 'one', preview: false }).tab
@@ -183,7 +183,7 @@ it('saves and closes the pending input of a studio that is hidden behind another
 })
 
 it('formats the focused file on Save but not on Save without Formatting', async () => {
-  const documents = useIdeWorkspace()
+  const documents = useWorkspace()
   const { tab } = documents.open({ path: 'a.json', content: '{}', preview: false })
   const file = { document: documents.getResource('a.json')!.document }
   const format = vi.fn(async () => true)
@@ -213,7 +213,7 @@ it('formats the focused file on Save but not on Save without Formatting', async 
 })
 
 it('saves the tab Save was pressed in when another tab is opened meanwhile', async () => {
-  const documents = useIdeWorkspace()
+  const documents = useWorkspace()
   const { tab } = documents.open({ path: 'first.txt', content: 'first', preview: false })
   const commands = createEditorFiles({ documents, ...workspaceDefaults() })
   const settled = Promise.withResolvers<void>()
@@ -231,7 +231,7 @@ it('saves the tab Save was pressed in when another tab is opened meanwhile', asy
 })
 
 it('does not redirect a command to another pane while the focused pane has not mounted', async () => {
-  const documents = useIdeWorkspace()
+  const documents = useWorkspace()
   const first = documents.groupStore.getFocusedGroupId()
   let view!: ReturnType<typeof useSalpEditorWorkspace>
   const wrapper = mountOwner(() => {
@@ -256,7 +256,7 @@ it('does not redirect a command to another pane while the focused pane has not m
 })
 
 it('reverts the tab it was asked for, not the one chosen while the answer was on its way', async () => {
-  const documents = useIdeWorkspace()
+  const documents = useWorkspace()
   const open = async (path: string) => {
     documents.open({ path, content: 'saved', preview: false })
     await documents.getResource(path)!.commit('edited', { allowInvalid: true })
@@ -293,7 +293,7 @@ it('reverts the tab it was asked for, not the one chosen while the answer was on
 })
 
 it('reverts nothing if the pane still had an edit that the user has not seen in the question', async () => {
-  const documents = useIdeWorkspace()
+  const documents = useWorkspace()
   documents.open({ path: 'a.txt', content: 'saved', preview: false })
   const resource = documents.getResource('a.txt')!
   await resource.commit('edited', { allowInvalid: true })
@@ -314,7 +314,7 @@ it('reverts nothing if the pane still had an edit that the user has not seen in 
 })
 
 it('enables Revert as soon as the open file has unsaved changes, and for the open file only', async () => {
-  const documents = useIdeWorkspace()
+  const documents = useWorkspace()
   documents.open({ path: 'first.txt', content: 'first', preview: false })
   documents.open({ path: 'second.txt', content: 'second', preview: false })
   let canRevert!: () => boolean

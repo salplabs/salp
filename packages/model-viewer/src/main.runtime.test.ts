@@ -1,3 +1,4 @@
+import { ModelOutlines } from './scene/modelOutlines'
 import { type FrameLoop, frameLoop } from '@salplabs/pyrosome/orbit'
 import { rgba } from './fixtures/rgba'
 import { EntityDrawList } from './scene/entityDrawList'
@@ -25,6 +26,32 @@ import { Model } from './model'
 import type { IGeoSchema } from './schema/model'
 
 describe('ModelEditorViewport scheduling', () => {
+  it('keeps event delivery independent of playback reads and listener changes', () => {
+    const animator = new Animator({ getBoneMap: () => new Map() } as never)
+    const viewport = Object.create(ModelEditorViewport.prototype) as ModelEditorViewport
+    Object.assign(viewport, { model: { animator } })
+    animator.addAnimation('walk', {
+      animation_length: 2,
+      sound_effects: { '0': { effect: 'early' }, '0.5': { effect: 'step' } },
+      timeline: { '0.25': 'first', '0.75': ['second', 'third'], '1': 'late' }
+    })
+    animator.play('walk')
+    animator.tick(0.1)
+    const observer = vi.fn()
+    animator.onEvent = observer
+    animator.tick(0.5)
+    expect(viewport.getAnimationState()).toEqual(viewport.getAnimationState())
+    animator.tick(0.2)
+    animator.onEvent = undefined
+    animator.tick(0.3)
+    expect(observer.mock.calls).toEqual([
+      ['sounds', 'step'],
+      ['timeline', 'first'],
+      ['timeline', 'second'],
+      ['timeline', 'third']
+    ])
+  })
+
   it('reports a background clip holding its pose while the selected clip runs', () => {
     const animator = new Animator({ getBoneMap: () => new Map() } as never)
     animator.addAnimation('hold', { loop: 'hold_on_last_frame', animation_length: 0.2 })
@@ -71,6 +98,7 @@ describe('ModelEditorViewport scheduling', () => {
 
   it('starts playback after idle without advancing through the idle interval', () => {
     const animator = new Animator({ getBoneMap: () => new Map() } as never)
+    const onEvent = (animator.onEvent = vi.fn())
     animator.addAnimation('start', {
       animation_length: 1,
       sound_effects: { '0': { effect: 'start' } }
@@ -109,7 +137,7 @@ describe('ModelEditorViewport scheduling', () => {
       expect(animator.getAnimation('start')!.currentTime).toBe(0)
       pending.pop()!(4328.33)
       expect(animator.getAnimation('start')!.currentTime).toBeCloseTo(0.00833)
-      expect(animator.consumeRecentEvents().sounds).toEqual(['start'])
+      expect(onEvent.mock.calls).toEqual([['sounds', 'start']])
       expect(animator.isClipPlaying('start')).toBe(true)
       expect(onRender).toHaveBeenCalledTimes(3)
     } finally {
@@ -174,6 +202,32 @@ describe('ModelEditorViewport scheduling', () => {
     model.dispose()
   })
 
+  it('rebuilds a panel highlight when the geometry gains faces', async () => {
+    const cube = { size: [1, 1, 1], uv: [0, 0] } as const
+    const source = (count: number): IGeoSchema => ({
+      bones: [{ name: 'body', cubes: Array(count).fill(cube) }]
+    })
+    const model = new PreviewModel(source(1), 'skin.png')
+    await model.create()
+    const viewport = Object.create(ModelEditorViewport.prototype) as ModelEditorViewport
+    Object.assign(viewport, {
+      model,
+      displayOptions: { wireframe: false },
+      outlines: new ModelOutlines(),
+      requestRendering: vi.fn(),
+      setHoverHit: vi.fn(),
+      attachEditSelection: vi.fn()
+    })
+    const overlay = () => model.getGroup().getObjectByName('#bedrock-edge-overlay') as Mesh
+    viewport.setHighlightedBones(['body'])
+    expect(overlay().geometry.index!.count).toBe(48)
+    viewport.updateGeometry(source(2), [{ kind: 'topology' }])
+    viewport.setHighlightedBones(['body'])
+    expect(overlay().geometry.index!.count).toBe(96)
+    viewport.setHighlightedBones([])
+    model.dispose()
+  })
+
   it('rebuilds the wireframe when a UV hint adds a face but keeps it for a local UV move', async () => {
     const source = (south: boolean, u: number): IGeoSchema => ({
       bones: [
@@ -194,28 +248,27 @@ describe('ModelEditorViewport scheduling', () => {
     const model = new PreviewModel(source(false, 0), 'skin.png')
     await model.create()
     const viewport = Object.create(ModelEditorViewport.prototype) as ModelEditorViewport
-    const material = new LineBasicMaterial()
-    const state = {
+    const outlines = new ModelOutlines()
+    outlines.wireframe(model, true)
+    Object.assign(viewport, {
       model,
+      outlines,
       displayOptions: { wireframe: true },
-      wireframeMaterial: material,
-      wireframeOverlay: model.createEdgeOverlay('all', material) as Mesh,
       requestRendering: vi.fn(),
       clearOnionSkin: vi.fn(),
       setHoverHit: vi.fn(),
       attachEditSelection: vi.fn()
-    }
-    Object.assign(viewport, state)
-    const overlay = () => (viewport as unknown as typeof state).wireframeOverlay
+    })
+    const overlay = () => model.getGroup().getObjectByName('#bedrock-edge-overlay') as Mesh
+    const initial = overlay()
     const hint = [{ kind: 'cube-uv', bone: 'body', cube: 0 }] as const
     expect(overlay().geometry.index!.count).toBe(8)
     viewport.updateGeometry(source(false, 2), hint)
-    expect(overlay()).toBe(state.wireframeOverlay)
+    expect(overlay()).toBe(initial)
     viewport.updateGeometry(source(true, 2), hint)
     expect(overlay().geometry.index!.count).toBe(16)
-    expect(state.wireframeOverlay.parent).toBeNull()
-    overlay().geometry.dispose()
-    material.dispose()
+    expect(initial.parent).toBeNull()
+    outlines.dispose()
     model.dispose()
   })
 
@@ -298,29 +351,22 @@ describe('ModelEditorViewport scheduling', () => {
 
   it('outlines highlighted bones once per change and clears them', () => {
     const created: unknown[][] = []
-    const disposed: unknown[] = []
-    const viewport = Object.create(ModelEditorViewport.prototype) as Pick<
-      ModelEditorViewport,
-      'setHighlightedBones'
-    > & {
-      model: { createEdgeOverlay: (targets: unknown[]) => unknown }
-      hoverOverlayMaterial: LineBasicMaterial
-      highlightKey: string
-      highlightOverlay: unknown
-      disposeOverlay: (overlay: unknown) => void
-      requestRendering: () => void
-    }
-    viewport.highlightKey = ''
-    viewport.highlightOverlay = null
-    viewport.hoverOverlayMaterial = new LineBasicMaterial()
-    viewport.model = {
-      createEdgeOverlay: targets => {
-        created.push(targets)
-        return { renderOrder: 0 }
-      }
-    }
-    viewport.disposeOverlay = overlay => void (overlay && disposed.push(overlay))
-    viewport.requestRendering = () => undefined
+    const overlay = new LineSegments(new BufferGeometry(), new LineBasicMaterial())
+    const dispose = vi.spyOn(overlay.geometry, 'dispose')
+    const scene = new Scene()
+    const viewport = Object.create(ModelEditorViewport.prototype) as ModelEditorViewport
+    const outlines = new ModelOutlines()
+    Object.assign(viewport, {
+      outlines,
+      model: {
+        createEdgeOverlay(targets: unknown[]) {
+          created.push(targets)
+          scene.add(overlay)
+          return overlay
+        }
+      },
+      requestRendering: vi.fn()
+    })
     viewport.setHighlightedBones(['leg0', 'leg1'])
     viewport.setHighlightedBones(['leg0', 'leg1'])
     expect(created).toEqual([
@@ -330,8 +376,10 @@ describe('ModelEditorViewport scheduling', () => {
       ]
     ])
     viewport.setHighlightedBones([])
-    expect(disposed).toHaveLength(1)
-    expect(viewport.highlightOverlay).toBeNull()
+    expect(dispose).toHaveBeenCalledOnce()
+    expect(overlay.parent).toBeNull()
+    outlines.dispose()
+    expect(dispose).toHaveBeenCalledOnce()
   })
 
   it('does not require a continuous frame while animation and effects are idle', () => {
@@ -374,8 +422,8 @@ describe('ModelEditorViewport scheduling', () => {
       hiddenBones: new Set(['head']),
       entityState: null,
       setHoverHit: () => undefined,
-      rebuildWireframe: () => undefined,
-      rebuildSelectionOverlay: () => undefined,
+      displayOptions: { wireframe: false },
+      outlines: { rebuildHighlight: () => undefined, wireframe: vi.fn(), selection: vi.fn() },
       requestRendering: () => undefined
     })
     const clips = { 'animation.pig.setup': { bones: {} } }
@@ -474,6 +522,7 @@ it('shows the model as an item and returns to the camera it left', () => {
     scene: Scene
     itemDisplay: { key: string } | null
   }
+  const outlines = new ModelOutlines()
   const restored: unknown[] = []
   const moves: number[][] = []
   Object.assign(viewport, {
@@ -485,7 +534,7 @@ it('shows the model as an item and returns to the camera it left', () => {
     groundGrid: new Group(),
     displayOptions: { grid: true, wireframe: false },
     itemDisplay: null,
-    hoverOverlayMaterial: new LineBasicMaterial(),
+    outlines,
     captureViewport: () => 'model camera',
     restoreViewport: (value: unknown) => restored.push(value),
     setProjection: () => undefined,
@@ -507,8 +556,7 @@ it('shows the model as an item and returns to the camera it left', () => {
   viewport.setColorMode('dark')
   expect(frame.material.color.getHex()).not.toBe(light)
   // White on a white background would show nothing.
-  const { color } = (viewport as unknown as { hoverOverlayMaterial: LineBasicMaterial })
-    .hoverOverlayMaterial
+  const { color } = outlines.hoverOverlayMaterial
   expect(color.getHex()).toBe(0xffffff)
   viewport.setColorMode('light')
   expect(color.getHex()).toBe(0x1b1b1b)
@@ -537,7 +585,7 @@ it('shows the model as an item and returns to the camera it left', () => {
   expect(setOnionSkin).toHaveBeenCalledTimes(3)
   expect(releaseGeometry).toHaveBeenCalledTimes(1)
   expect(releaseMaterial).toHaveBeenCalledTimes(1)
-  viewport.clearOnionSkin()
+  viewport.setOnionSkin(null)
   expect(viewport.scene.getObjectByName('#onion-skin')).toBeUndefined()
   expect(restored).toEqual(['model camera'])
   expect(viewport.modelStage.matrix.toArray()).toEqual(new Group().matrix.toArray())

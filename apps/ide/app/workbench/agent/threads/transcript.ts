@@ -2,10 +2,15 @@ import { readToolImages, sanitizeToolData } from '@salplabs/agent-host/toolResul
 import type { AgentEvent, AgentWriting } from '@salplabs/agent-host/protocol'
 import { STEP_LIMIT, type AgentTranscriptMessage } from './threads'
 
-/** Fold one host event into the visible transcript. Session and permission events are not rows. */
+export type TranscriptEvent = Extract<
+  AgentEvent,
+  { type: 'text' | 'thinking' | 'tool' | 'status' | 'error' }
+>
+
+/** Fold one provider update into the visible transcript. */
 export function applyAgentEvent(
   messages: readonly AgentTranscriptMessage[],
-  event: AgentEvent,
+  event: TranscriptEvent,
   now = Date.now()
 ): AgentTranscriptMessage[] {
   const current = messages.slice()
@@ -67,6 +72,8 @@ export function applyAgentEvent(
       })
       return current
     default:
+      // Ignore unknown events from the local host.
+      event satisfies never
       return current
   }
 }
@@ -76,7 +83,7 @@ type StreamedEvent =
   | (Extract<AgentEvent, { type: 'tool' }> & { writing: AgentWriting })
 
 /** Arrives many times a second while the model writes. */
-export const isStreamed = (event: AgentEvent): event is StreamedEvent =>
+export const isStreamed = (event: TranscriptEvent): event is StreamedEvent =>
   event.type === 'text' ||
   event.type === 'thinking' ||
   (event.type === 'tool' && event.writing !== undefined)

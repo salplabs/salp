@@ -10,7 +10,7 @@ Node.js, Claude Code and Codex aren't listed, because users install them on thei
 | --- | --- |
 | `GITHUB_TOKEN` | Avoid GitHub's rate limit on the first build |
 | `SALP_LICENSES_OFFLINE=1` | Only use texts that were downloaded before |
-| `SALP_LICENSES_CACHE` | Where downloaded texts are kept. Default: `target/legal/cache` |
+| `SALP_LICENSES_CACHE` | Where downloaded texts are kept. Worktrees share `target/legal/cache` in the main checkout by default. |
 
 To check a finished macOS app:
 

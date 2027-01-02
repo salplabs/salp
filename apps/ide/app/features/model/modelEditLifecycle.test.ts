@@ -1,11 +1,7 @@
+import { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { savesWith } from '../../../test/savedFiles'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import {
-  createMemo as createDerived,
-  createStore as createShallowMutable,
-  createSignal as createCell,
-  createSignal as createShallowCell
-} from '@solidjs/signals'
+import { createMemo, createSignal, createStore } from '@solidjs/signals'
 import { createLifetime as createOwnerScope } from '~/shared/owner'
 import { whenSettled as settledTick } from '~/shared/settled'
 import type { Text } from '@salplabs/pegea/document'
@@ -112,36 +108,32 @@ async function setup(
     },
     { publish: false }
   )
-  const [modelResource, setModelResource] = createShallowCell<ModelResource | undefined>(
-    handle.resource
-  )
-  const [props, setProps] = createShallowMutable<ModelEditSessionProps>({
+  const [modelResource, setModelResource] = createSignal<ModelResource | undefined>(handle.resource)
+  const [props, setProps] = createStore<ModelEditSessionProps>({
     path: geometryPath,
     context: {
       readText: async path => texts[path],
       parseJsonc: async source => JSON.parse(source.replace(/^\s*\/\/.*$/gm, ''))
     } as ModelPreviewContext
   })
-  const [document, setDocument] = createShallowCell<GeometryDocument | null>(null)
-  const [animationDocument, setAnimationDocument] = createShallowCell<AnimationDocument | null>(
-    null
-  )
-  const [activeAnimationPath, setActiveAnimationPath] = createCell<string | null>(null)
-  const [selectedAnimation, setSelectedAnimation] = createCell<string | null>(null)
-  const [animateStatus, setAnimateStatus] = createCell<string | null>(null)
-  const [connectedAnimationPaths, setConnectedAnimationPaths] = createCell<string[]>([])
-  const [loading, setLoading] = createCell(false)
-  const [sidePanel, setSidePanel] = createCell<'none' | 'texture' | 'animate'>('none')
-  const [lockedElements, setLockedElements] = createCell<Record<string, boolean>>({})
+  const [document, setDocument] = createSignal<GeometryDocument | null>(null)
+  const [animationDocument, setAnimationDocument] = createSignal<AnimationDocument | null>(null)
+  const [activeAnimationPath, setActiveAnimationPath] = createSignal<string | null>(null)
+  const [selectedAnimation, setSelectedAnimation] = createSignal<string | null>(null)
+  const [animateStatus, setAnimateStatus] = createSignal<string | null>(null)
+  const [connectedAnimationPaths, setConnectedAnimationPaths] = createSignal<string[]>([])
+  const [loading, setLoading] = createSignal(false)
+  const [sidePanel, setSidePanel] = createSignal<'none' | 'texture' | 'animate'>('none')
+  const [lockedElements, setLockedElements] = createSignal<Record<string, boolean>>({})
   const applyPreviewChange = vi.fn()
   const emitError = vi.fn()
   const persistViewState = vi.fn()
   const scope = createOwnerScope()
   scopes.push(scope)
   let binding: ReturnType<typeof useModelAnimationBinding> | undefined
-  const [activeGeometryPath, setActiveGeometryPath] = createCell<string | null>(geometryPath)
-  const [texturePath, setTexturePath] = createCell<string | null>(null)
-  const [texturePaths, setTexturePaths] = createCell<string[]>([])
+  const [activeGeometryPath, setActiveGeometryPath] = createSignal<string | null>(geometryPath)
+  const [texturePath, setTexturePath] = createSignal<string | null>(null)
+  const [texturePaths, setTexturePaths] = createSignal<string[]>([])
   const session = scope.run(() =>
     useModelEditSession({
       props,
@@ -186,13 +178,13 @@ async function setup(
       getActiveGeometryIdentifier: () => document()?.geometries[0]?.description.identifier
     })
   )!
-  const activeGeometry = createDerived(() => document()?.geometries[0] ?? null)
+  const activeGeometry = createMemo(() => document()?.geometries[0] ?? null)
   const createBinding = (
     preview: ReturnType<ModelAnimationBindingOptions['getPreviewPanel']> = null
   ) => {
     const [tool, writeTool] =
-      createCell<import('./runtime/modelViewSettings').ModelEditTool>('select')
-    const [selectedBoneName, setSelectedBoneName] = createCell<string | null>('root')
+      createSignal<import('./runtime/modelViewSettings').ModelEditTool>('select')
+    const [selectedBoneName, setSelectedBoneName] = createSignal<string | null>('root')
     binding = scope.run(() =>
       useModelAnimationBinding({
         props,
@@ -200,7 +192,7 @@ async function setup(
         modelResource,
         loading,
         sidePanel,
-        setSidePanel,
+        openMotion: () => setSidePanel('animate'),
         connectedAnimationPaths,
         setConnectedAnimationPaths,
         animationDocument,
@@ -211,10 +203,10 @@ async function setup(
         setSelectedAnimation,
         animateStatus,
         setAnimateStatus,
-        storedModelView: {},
+        initialTime: 0,
         tool,
         writeTool,
-        bones: createDerived(() => activeGeometry()?.bones ?? []),
+        bones: createMemo(() => activeGeometry()?.bones ?? []),
         activeGeometry,
         selectedBoneName,
         currentElementLocked: () => false,
@@ -917,14 +909,35 @@ it('restarts a completed clip from the accepted zero playhead before asking the 
   }
 })
 
+it.each([true, false])(
+  'keeps the first clip when a second play request returns %s',
+  async played => {
+    const h = await pickerFixture(clipSource('walk', 'look'))
+    try {
+      h.viewer.loadAnimations({ walk: {}, look: {} })
+      h.viewer.playAnimation.mockReturnValueOnce(true).mockReturnValueOnce(played)
+      h.binding.playback.toggleClipPlaying('walk')
+      h.binding.playback.toggleClipPlaying('look')
+      await vi.waitFor(() => expect(h.viewer.playAnimation).toHaveBeenCalledTimes(2))
+      await settledTick()
+      expect(h.binding.playback.playingAnimationIds).toEqual(played ? ['walk', 'look'] : ['walk'])
+    } finally {
+      h.binding.transport.stopAnimateTransport()
+      h.scope.dispose()
+      h.store.clear()
+    }
+  }
+)
+
 it('pauses and resumes the clip whose button was pressed, also if another one is selected', async () => {
   const h = await pickerFixture(clipSource('animation.first', 'animation.second'))
-  const { clips, playback, clock } = h.binding
+  const { clips, playback, transport } = h.binding
   const pauseAnimation = vi.fn()
   Object.assign(h.viewer, { pauseAnimation })
   try {
     clips.onAnimateClipChange('animation.first')
-    clock.setPlayingAnimationIds(['animation.first', 'animation.second'])
+    transport.includeClip('animation.first')
+    transport.includeClip('animation.second')
     await settledTick()
 
     playback.toggleClipPlaying('animation.second')
@@ -1020,7 +1033,7 @@ it('still has no model in its file after an animation was connected', async () =
   await h.session.flush()
   expect(geometry.snapshot().source).toBe('{}')
   expect(h.emitError).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('no model'))
-  h.store.moveFiles(geometryPath, 'RP/models/moved.geo.json')
+  h.store.moveFiles(new WorkspaceMove(geometryPath, 'RP/models/moved.geo.json'))
   h.setSize(6)
   await h.session.flush()
   expect(geometry.snapshot().source).toBe('{}')
@@ -1198,7 +1211,7 @@ it.each([['walk'], ['walk', 'look']].map(ids => ({ ids })))(
   async ({ ids }) => {
     const h = await pickerFixture(clipSource(...ids))
     h.binding.clips.onAnimateClipChange('walk')
-    h.binding.clock.setPlayingAnimationIds(ids)
+    for (const id of ids) h.binding.transport.includeClip(id)
     await settledTick()
     vi.useFakeTimers()
     try {
@@ -1209,7 +1222,7 @@ it.each([['walk'], ['walk', 'look']].map(ids => ({ ids })))(
       expect(h.viewer.stopAnimation).toHaveBeenCalledExactlyOnceWith('walk')
       expect(vi.getTimerCount()).toBe(timers - (ids.length === 1 ? 1 : 0))
       await settledTick()
-      expect(h.binding.clock.playingAnimationIds()).toEqual(ids.slice(1))
+      expect(h.binding.playback.playingAnimationIds).toEqual(ids.slice(1))
     } finally {
       h.binding.transport.stopAnimateTransport()
       vi.useRealTimers()

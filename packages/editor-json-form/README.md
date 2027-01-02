@@ -32,6 +32,8 @@ The form edits the text of the document and shares undo and redo with its other 
 | File               | Contents                                                 |
 | ------------------ | -------------------------------------------------------- |
 | `formDocument.ts`  | The rows of a document and all changes to them           |
+| `formTree.ts`      | Form root, page restoration and initial expansion        |
+| `formEntries.ts`   | Handles, selection, open groups and schema requests      |
 | `rows.ts`          | The entry and depth of each row                          |
 | `textSearch.ts`    | Row filtering, schema suggestions and string replacement |
 | `shapes.ts`        | Data shared by groups of the same kind                   |

@@ -1,5 +1,5 @@
 import { isOpenedFilePath, type OpenedFileStore } from './openedFiles'
-import type { ProjectController } from '~/workbench/editor/useIdeWorkspace'
+import type { ProjectController } from '~/workbench/editor/useWorkspace'
 import type { FileServices } from '~/workbench/resources/editorServices'
 import { createOpenedFileServices } from './openedFileServices'
 import {

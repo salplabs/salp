@@ -1,4 +1,4 @@
-import type { PreviewInputs } from '~/files/useIdePreviewServices'
+import type { PreviewInputs } from '~/files/usePreviewServices'
 import { requestInstalledVanillaCatalog } from '@salplabs/ide-runtime/browser'
 import { vanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import { releaseFor } from '~/workbench/preview/layeredFiles'

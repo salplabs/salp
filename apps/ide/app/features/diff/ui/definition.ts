@@ -1,8 +1,6 @@
 import { lazy } from 'solid-js'
 import { defineEditor } from '~/workbench/editor/defineEditor'
 import { diffSessionDefinition } from '~/workbench/editor/builtinSessionDefinitions'
-import { editorSessionContext } from '~/workbench/editor/editorDefinitions'
-import type { GitEditorContext } from '~/workbench/editor/gitDiffSelection'
 import { documentParts } from '~/workbench/studio/ui/documentEditor'
 
 const DiffEditor = lazy(() => import('./DiffEditor').then(m => ({ default: m.DiffEditor })))
@@ -29,7 +27,7 @@ export const diffEditor = defineEditor({
     component: DiffEditor,
     props({ tab, session }) {
       const { path, originalPath, patch, original, modified, texture, staged } = tab
-      const context = editorSessionContext<GitEditorContext>(session)
+      const context = session.context
       return { path, originalPath, patch, original, modified, texture, staged, context }
     }
   })

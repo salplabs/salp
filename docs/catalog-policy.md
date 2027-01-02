@@ -19,10 +19,10 @@ User data is in one folder:
 | System  | Folder                               |
 | ------- | ------------------------------------ |
 | macOS   | `~/Library/Application Support/salp` |
-| Linux   | `$XDG_DATA_HOME/salp`                |
+| Linux   | `$XDG_DATA_HOME/salp` or `~/.local/share/salp` |
 | Windows | `%LOCALAPPDATA%\Salp`                |
 
-`SALP_DATA_HOME` overrides it. Project data is in `<project>/salp/.local`: `cache/`, `trash/` and `drafts/`.
+An absolute path in `SALP_DATA_HOME` overrides it. Project data is in `<project>/salp/.local`: `cache/`, `trash/` and `drafts/`.
 
 Each kind of data has a `StorageArea` in `crates/protocol`, which provides its path. Add an area for new kinds of data. `cache` folders may only contain data that Salp can recreate.
 

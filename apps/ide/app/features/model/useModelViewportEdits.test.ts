@@ -1,6 +1,6 @@
 import { whenSettled } from '~/shared/settled'
 import { describe, expect, it, vi } from 'vitest'
-import { createMemo as createDerived, createSignal as createCell } from '@solidjs/signals'
+import { createMemo, createSignal } from '@solidjs/signals'
 import {
   useModelViewportEdits,
   type ViewportTransformPayload,
@@ -18,23 +18,23 @@ function createHarness(
   boneList: EditableBone[] = [makeBone('body', { pivot: [0, 0, 0], cubes: [] })],
   applyViewportPose?: UseModelViewportEditsOptions['applyViewportPose']
 ) {
-  const [bones] = createCell(boneList)
-  const [selectedBoneName, setSelectedBoneName] = createCell<string | null>(null)
-  const [selectedBoneGroup, setSelectedBoneGroup] = createCell<string[]>([])
-  const [selectedCubeIndex, setSelectedCubeIndex] = createCell<number | null>(null)
-  const [, setSelectedLocatorName] = createCell<string | null>(null)
-  const [selectedFace, setSelectedFace] = createCell<
+  const [bones] = createSignal(boneList)
+  const [selectedBoneName, setSelectedBoneName] = createSignal<string | null>(null)
+  const [selectedBoneGroup, setSelectedBoneGroup] = createSignal<string[]>([])
+  const [selectedCubeIndex, setSelectedCubeIndex] = createSignal<number | null>(null)
+  const [, setSelectedLocatorName] = createSignal<string | null>(null)
+  const [selectedFace, setSelectedFace] = createSignal<
     'north' | 'south' | 'east' | 'west' | 'up' | 'down'
   >('north')
-  const [sidePanel, setSidePanel] = createCell<ModelSidePanel>(
+  const [sidePanel, setSidePanel] = createSignal<ModelSidePanel>(
     applyViewportPose ? 'animate' : 'none'
   )
-  const [tool, writeTool] = createCell<'select' | 'move' | 'rotate' | 'scale' | 'pivot'>('move')
-  const [snap, writeSnap] = createCell(false)
-  const [snapStep, setSnapStep] = createCell(1)
+  const [tool, writeTool] = createSignal<'select' | 'move' | 'rotate' | 'scale' | 'pivot'>('move')
+  const [snap, writeSnap] = createSignal(false)
+  const [snapStep, setSnapStep] = createSignal(1)
   /** Extra selected cube indexes inside the selected bone. */
-  const [extraCubes, setExtraCubes] = createCell<number[]>([])
-  const selectedCubes = createDerived(() => {
+  const [extraCubes, setExtraCubes] = createSignal<number[]>([])
+  const selectedCubes = createMemo(() => {
     const bone = bones().find(entry => entry.name === selectedBoneName())
     const index = selectedCubeIndex()
     if (!bone || index === null) return []

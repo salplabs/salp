@@ -938,7 +938,14 @@ describe('OPFS project discovery', () => {
     testState.handles.set('library-id', library)
     testState.handles.set('linked-project', project)
 
-    await unlinkProjectsLibrary('library-id')
+    const open = vi.mocked(openWebProjectSession).getMockImplementation()!
+    vi.mocked(openWebProjectSession).mockImplementationOnce(async (...args) => {
+      await unlinkProjectsLibrary('library-id')
+      return open(...args)
+    })
+    await expect(openCatalogProject('linked-project')).rejects.toThrow('Project not found')
+    const session = await vi.mocked(openWebProjectSession).mock.results.at(-1)!.value
+    expect(session.dispose).toHaveBeenCalledOnce()
 
     expect(testState.metadata.projects).toEqual([])
     expect(testState.metadata.libraries).toEqual([])
@@ -1430,7 +1437,7 @@ it('awaits priority metadata work before discovery and cancels an abandoned star
 })
 
 it.each([
-  // Folders: handle and config once; the listing and permission again while the session opens.
+  // Folders: handle and config once; permission during startup, then confirm the listing.
   { origin: 'fsa-direct', catalog: 2, handle: 1, permission: 2 },
   // Browser storage confirms the folder's identity, then once more after the session opened.
   { origin: 'opfs', catalog: 3, handle: 1, permission: 1 }
@@ -1464,6 +1471,26 @@ it.each([
   expect(config).toHaveBeenCalledOnce()
   idle.resolve()
   await scan
+})
+
+it('checks a restored folder again after the session starts', async () => {
+  const folder = fakeDirectory('existing', { 'config.json': fakeFile('config.json') })
+  testState.metadata.projects = [
+    catalogEntry({ origin: 'fsa-direct', locationKey: 'fsa:existing' })
+  ]
+  testState.handles.set('existing', folder)
+  beginWebStartup('existing')
+  const checked = (await takeWebStartup()!.project)!
+  const open = vi.mocked(openWebProjectSession).getMockImplementation()!
+  vi.mocked(openWebProjectSession).mockImplementationOnce(async (...args) => {
+    await removeCatalogProject('existing', false)
+    return open(...args)
+  })
+  await expect(openCatalogProject('existing', undefined, checked)).rejects.toThrow(
+    'Project not found'
+  )
+  const session = await vi.mocked(openWebProjectSession).mock.results.at(-1)!.value
+  expect(session.dispose).toHaveBeenCalledOnce()
 })
 
 it.each([

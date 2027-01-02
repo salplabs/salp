@@ -1,23 +1,36 @@
 import type { useColorMode } from '~/settings/useColorMode'
-import type { Session } from '~/session/createSession'
+import type { LibraryDependencies } from '~/project/library/libraryTypes'
+import type { SettingsDependencies } from '~/settings/settings'
+import type { Layout } from '~/session/layout'
+import type { createCreation } from '~/session/creation'
+import type { createExportDialog, BuildTargets } from '~/builds/projectBuild'
+import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
 import type { WorkbenchCommands } from '../host'
 
-/** What the open session gives its windows, which make their own settings and tours of it. */
 export type WindowsModel = {
-  session: Pick<
-    Session,
-    | 'shell'
-    | 'layout'
-    | 'library'
-    | 'editor'
-    | 'output'
-    | 'files'
-    | 'creation'
-    | 'exportDialog'
-    | 'deviceLink'
-    | 'buildMethod'
-    | 'liveReload'
-  >
+  session: SettingsDependencies &
+    LibraryDependencies & {
+      shell: {
+        dialogs: Pick<
+          Layout['dialogs'],
+          'guidedTour' | 'setGuidedTour' | 'aboutOpen' | 'closeAbout'
+        >
+        panels: Pick<Layout['panels'], 'showSidebar'>
+        minecraftSync: Pick<BuildTargets['minecraftSync'], 'games' | 'target' | 'edition'>
+        restorePhase(): 'idle' | 'opening' | 'tabs'
+        openLicenses(version?: string): Promise<void>
+      }
+      layout: Pick<Layout, 'mobileViewport'>
+      library: {
+        workspace: Pick<ReturnType<typeof useProjectWorkspace>, 'catalog'>
+      }
+      output: { build: Pick<BuildTargets['userBuild'], 'state'> }
+      creation: ReturnType<typeof createCreation>
+      exportDialog: ReturnType<typeof createExportDialog>
+      deviceLink: BuildTargets['deviceLink']
+      buildMethod: BuildTargets['buildMethod']
+      liveReload: BuildTargets['liveReload']
+    }
   commands: Pick<WorkbenchCommands, 'runAction'>
   colorMode: ReturnType<typeof useColorMode>
 }

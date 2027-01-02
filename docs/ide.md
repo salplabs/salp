@@ -8,9 +8,9 @@ Paths are relative to `apps/ide/app`. The [Solid rules](solid-frontend.md#struct
 
 | To add | Edit |
 | --- | --- |
-| A command | An `IdeAction` in `shell/actions/actions.ts`, used by menus, toolbars, shortcuts and command search |
+| A command | An `AppAction` in `shell/actions/actions.ts`, used by menus, toolbars, shortcuts and command search |
 | A way to open a file | `files/fileOpeners.ts`, also used by **Open With** |
-| A setting | `settings/idePreferences.ts`. Settings creates the control from the definition |
+| A setting | Add a definition to `APP_PREFERENCES` in `settings/preferenceDefinitions.ts`. Settings creates the control from it |
 | A sidebar pane | Put the model in its area and call `definePanel` in `ui/sidebar.tsx` there. Give it the activity item, model factory, lazy view and any badge. Add the definition to `session/workbench/sidebarPanels.ts` in navigation order. Explorer loads at startup. |
 | An output tab | Export the view as the default in its area's `ui/` folder. Next to it, write an `OutputTab` with its label, scope, lazy import and any activity indicator. Add it to `session/workbench/outputTabs.ts` in tab order. |
 | A panel in an editor | `defineEditorPanels`. Change size and visibility through its layout controller |
@@ -87,7 +87,7 @@ The debugger and live reload share one connection, `MinecraftLink` in `crates/se
 - Add new CommonJS dependencies to `optimizeDeps.include`. Without it, the desktop window can stay blank.
 - Run `pnpm -C packages/ide-runtime generate` after changing file types or their icons.
 - `SALP_CONTENT_LOG_DIR` sets the folder of the content logs, `SALP_COM_MOJANG_PATH` the `com.mojang` folder.
-- `window.__salpStartupScoreboard()` shows the duration of each startup phase.
+- Serve a built app with `pnpm -C apps/ide preview`. Run `window.__salpStartupScoreboard()` in DevTools to see the duration of each startup phase.
 - `?worldPerf` and `?studioPerf` in the URL show frame rate and draw calls.
 
 ## Manual tests

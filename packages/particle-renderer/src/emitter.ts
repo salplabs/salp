@@ -15,7 +15,6 @@ import { ParticleArena, type ParticleState } from './arena'
 import { SeededRandom } from './prng'
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from './units'
 import type {
-  ParticleAssetResolver,
   ParticleAttachment,
   ParticleDiagnostic,
   ParticleClock,
@@ -23,7 +22,7 @@ import type {
   ParticleEffectEvent,
   ParticleInspection,
   ParticleBoundsVisitor,
-  ParticleAttachmentOptions,
+  ParticleEffectInstanceOptions,
   ParticlePreviewSpawner,
   ParticleRuntimeOptions,
   ParticleTextureStatus,
@@ -31,7 +30,7 @@ import type {
   Vec3,
   Vec4
 } from './types'
-import { type TextureLoadResult, loadTexture } from './particleTextures'
+import { type TextureLoadResult, ParticleTexture } from './particleTextures'
 import { writeParticleColor } from './particleColors'
 import { type RendererBundle, commitBatch, createRenderer } from './particleRendering'
 import { ParticleReplay } from './emitter/replay'
@@ -43,6 +42,14 @@ import {
   updateCurves,
   updateParticleOrientation
 } from './emitter/update'
+
+function inBlocks({ x, y, z }: { x: number; y: number; z: number }): Vec3 {
+  return [
+    x / BEDROCK_MODEL_UNITS_PER_BLOCK,
+    y / BEDROCK_MODEL_UNITS_PER_BLOCK,
+    z / BEDROCK_MODEL_UNITS_PER_BLOCK
+  ]
+}
 
 /** Longest replay after an edit; seeking this far takes a few milliseconds for most effects. */
 const REPLAY_LIMIT_SECONDS = 20
@@ -59,18 +66,17 @@ export class ParticleEffectInstance {
   readonly clockStart?: number
   program: ParticleProgram
   readonly options: ParticleRuntimeOptions
-  readonly #assets: ParticleAssetResolver
+  readonly #texture: ParticleTexture
   readonly expressions: ParticleExpressions
   readonly random: SeededRandom
   readonly #seed: number
   readonly attachment?: ParticleAttachment
-  readonly #events = new ParticleEvents(this)
+  readonly #events: ParticleEvents
   readonly #eventHandler?: (event: ParticleEffectEvent) => void
-  readonly #soundHandler?: ParticleRuntimeOptions['onSoundEvent']
   readonly #preEffectExpression?: string
-  readonly #playback: ParticleAttachmentOptions['playback']
+  readonly #playback: ParticleEffectInstanceOptions['playback']
   readonly #previewSpawner?: ParticlePreviewSpawner
-  readonly #emitOne: ParticleAttachmentOptions['emitOne']
+  readonly #emitOne: ParticleEffectInstanceOptions['emitOne']
   readonly #beforeStep?: (elapsedSeconds: number) => void
   /** Birth order of the next particle; restarts with the effect. */
   particleSerial = 0
@@ -112,11 +118,8 @@ export class ParticleEffectInstance {
   readonly curveScratchValues: number[] = []
 
   readonly #billboards: ParticleBillboards
-  #textureGeneration = 0
   camera: Camera | null = null
-  #textureStatusValue: ParticleTextureStatus = { state: 'loading' }
   readonly maxParticleCapacity: number
-  readonly #pendingTextureReleases = new Set<() => void>()
   readonly cameraQuaternion = new Quaternion()
   /** World position of `camera`, read once per step rather than per particle. */
   readonly cameraPosition = new Vector3()
@@ -230,7 +233,7 @@ export class ParticleEffectInstance {
 
   constructor(
     document: ParticleDocument | Record<string, unknown>,
-    options: ParticleAttachmentOptions = {},
+    options: ParticleEffectInstanceOptions = {},
     runtimeOptions: ParticleRuntimeOptions = {}
   ) {
     this.path =
@@ -253,7 +256,7 @@ export class ParticleEffectInstance {
           options.eventPosition[2] * BEDROCK_MODEL_UNITS_PER_BLOCK
         )
       : undefined
-    this.#assets = runtimeOptions.assets ?? {}
+    this.#texture = new ParticleTexture(runtimeOptions.assets, this.path)
     const config = parseParticleDocument(document)
     this.#seed = options.seed ?? runtimeOptions.seed ?? 0
     this.random = new SeededRandom(this.#seed)
@@ -266,7 +269,7 @@ export class ParticleEffectInstance {
     // the render batch visible.
     this.attachment = options.attachment
     this.#eventHandler = runtimeOptions.onEffectEvent
-    this.#soundHandler = runtimeOptions.onSoundEvent
+    this.#events = new ParticleEvents(this, runtimeOptions.onSoundEvent)
     this.maxParticleCapacity = Math.max(1, Math.floor(runtimeOptions.maxParticles ?? 1000))
     const staticBurst =
       this.program.config.rateMode === 'instant' ? (this.program.amount.staticValue ?? 0) : 0
@@ -330,7 +333,7 @@ export class ParticleEffectInstance {
   }
 
   get textureStatus(): ParticleTextureStatus {
-    return { ...this.#textureStatusValue }
+    return { ...this.#texture.status }
   }
 
   play(reloadTexture = true) {
@@ -345,13 +348,11 @@ export class ParticleEffectInstance {
   ) {
     if (this.#disposed) return
     const hasRenderer = this.#renderer !== null
-    const reuseRenderer =
-      !reloadTexture && hasRenderer && this.#textureStatusValue.state !== 'loading'
+    const reuseRenderer = !reloadTexture && hasRenderer && this.#texture.status.state !== 'loading'
     // A real texture reload keeps the old batch alive while the replacement is
     // decoded. A simulation-only restart can clear the old instance range.
     this.stop(true, !reuseRenderer && hasRenderer)
-    const generation = ++this.#playGeneration
-    const textureGeneration = ++this.#textureGeneration
+    const textureGeneration = this.#texture.generation
     this.random.reset(this.#seed)
     this.#enabled = true
     this.#emitting = true
@@ -372,22 +373,7 @@ export class ParticleEffectInstance {
       this.#refreshFrameTransforms()
       this.#lastEmitterPosition.setFromMatrixPosition(this.currentAttachmentMatrix())
       this.#emitterExpirationTriggered = false
-      if (!reuseRenderer) {
-        this.#textureStatusValue = {
-          state: 'loading',
-          reference: this.program.config.texture,
-          sourcePath: this.path
-        }
-      }
-      if (!hasRenderer) {
-        // Keep the simulation alive while the source is being resolved, but do
-        // not create a fallback render batch that could leak into a frame.
-        this.#disposeRenderer()
-      } else {
-        // A current texture is a safe visual handoff while a replacement source
-        // is loading. The new texture is committed atomically below.
-        if (reuseRenderer) commitBatch(this.#renderer!, 0)
-      }
+      if (!reuseRenderer) this.#texture.markLoading(this.program.config.texture)
       this.expressions.resetVariables()
       this.#startLoop(this.program, this.#preEffectExpression)
 
@@ -421,39 +407,17 @@ export class ParticleEffectInstance {
       this.expressions.restoreContext(null)
       this.#stepping = false
     }
+    let textureMs = 0
     if (reuseRenderer) {
       if (replayTime > 0) this.flushRenderBatch()
       else this.#updateRenderBatch()
-      if (this.options.onProfile) {
-        this.options.onProfile({
-          effectPath: this.path,
-          spawnMs: this.profileSpawnMs,
-          expressionPhaseMs: this.profileMolangMs,
-          simulationMs: 0,
-          batchMs: 0,
-          textureMs: 0,
-          activeParticles: this.arena.activeCount,
-          renderPreparationMs: this.profileRenderPreparationMs,
-          ...this.#profileCounters()
-        })
-        this.profileSpawnMs = 0
-        this.profileRenderPreparationMs = 0
-        this.profileMolangMs = 0
-        this.#resetProfileCounters()
-      }
-      return
+    } else {
+      const textureStart = this.options.onProfile ? profileNow() : 0
+      const loaded = await this.#texture.load(this.program.config.texture)
+      if (this.#disposed || textureGeneration !== this.#texture.generation) return
+      this.#commitLoadedTexture(loaded)
+      if (this.options.onProfile) textureMs = profileNow() - textureStart
     }
-
-    const textureStart = this.options.onProfile ? profileNow() : 0
-    const loaded = await this.#loadTextureSource()
-    if (
-      this.#disposed ||
-      generation !== this.#playGeneration ||
-      textureGeneration !== this.#textureGeneration
-    ) {
-      return
-    }
-    this.#commitLoadedTexture(loaded)
     const onProfile = this.options.onProfile
     if (onProfile) {
       onProfile({
@@ -462,7 +426,7 @@ export class ParticleEffectInstance {
         expressionPhaseMs: this.profileMolangMs,
         simulationMs: 0,
         batchMs: 0,
-        textureMs: profileNow() - textureStart,
+        textureMs,
         activeParticles: this.arena.activeCount,
         renderPreparationMs: this.profileRenderPreparationMs,
         ...this.#profileCounters()
@@ -481,7 +445,7 @@ export class ParticleEffectInstance {
       )
     this.#playGeneration++
     this.#billboards.pendingUpload = false
-    this.#textureGeneration++
+    this.#texture.generation++
     this.#enabled = false
     this.#emitting = false
     this.#completed = false
@@ -498,9 +462,12 @@ export class ParticleEffectInstance {
     this.#emitting = false
   }
 
-  async reset() {
-    if (this.#disposed) return
-    await this.play(false)
+  resume() {
+    if (!this.#disposed && !this.#completed) this.#enabled = true
+  }
+
+  reset(playing = true) {
+    return this.#start(false, 0, playing)
   }
 
   emit(count = 1, velocity?: Vec3) {
@@ -583,18 +550,10 @@ export class ParticleEffectInstance {
 
   async updateTexture(source?: TextureSource) {
     if (this.#disposed) return
-    const generation = ++this.#textureGeneration
-    const hasRenderer = this.#renderer !== null
-    this.#textureStatusValue = {
-      state: 'loading',
-      reference: this.program.config.texture,
-      sourcePath: this.path
-    }
-    if (!hasRenderer) {
-      this.#disposeRenderer()
-    }
-    const loaded = await this.#loadTextureSource(source)
-    if (this.#disposed || generation !== this.#textureGeneration) {
+    const generation = ++this.#texture.generation
+    this.#texture.markLoading(this.program.config.texture)
+    const loaded = await this.#texture.load(this.program.config.texture, source)
+    if (this.#disposed || generation !== this.#texture.generation) {
       return
     }
     this.#commitLoadedTexture(loaded)
@@ -967,7 +926,7 @@ export class ParticleEffectInstance {
     const target = Math.max(0, time)
     // A restart that needs a texture must restore time before the load yields
     // to later seeks, ticks or a pause.
-    if (this.#textureStatusValue.state === 'loading') return this.#start(false, target)
+    if (this.#texture.status.state === 'loading') return this.#start(false, target)
     this.stop(true)
     const restart = this.play(false)
     const generation = this.#playGeneration
@@ -1090,9 +1049,8 @@ export class ParticleEffectInstance {
     if (this.#disposed) return
     this.#disposed = true
     this.stop(true)
-    for (const release of this.#pendingTextureReleases) release()
-    this.#pendingTextureReleases.clear()
-    this.#disposeRenderer()
+    this.#texture.dispose()
+    this.#renderer = null
   }
 
   /** Commit a completed texture only after the replacement batch is prepared. */
@@ -1102,56 +1060,8 @@ export class ParticleEffectInstance {
     // Populate the new stream before swapping it into the draw list.
     this.#updateRenderBatch(next, this.#billboards.prepareTexture(next))
     this.#renderer = next
-    this.#textureStatusValue = loaded.status
+    this.#texture.status = loaded.status
     this.#recordTextureStatus(loaded.status)
-  }
-
-  #trackTextureSource(source: TextureSource | null | undefined): (() => void) | undefined {
-    if (
-      !source ||
-      typeof source === 'string' ||
-      source instanceof Uint8Array ||
-      'image' in source ||
-      !source.release
-    ) {
-      return undefined
-    }
-    let released = false
-    const release = () => {
-      if (released) return
-      released = true
-      this.#pendingTextureReleases.delete(release)
-      source.release?.()
-    }
-    this.#pendingTextureReleases.add(release)
-    return release
-  }
-
-  async #loadTextureSource(source?: TextureSource): Promise<TextureLoadResult> {
-    // The resolver Promise is the pending state. A resolver that is waiting for
-    // an asset replacement must remain unresolved; null is a confirmed miss.
-    let resolvedSource: TextureSource | null | undefined = source
-    if (
-      resolvedSource === undefined &&
-      this.#assets.resolveTexture &&
-      this.program.config.texture
-    ) {
-      try {
-        resolvedSource = await this.#assets.resolveTexture(this.program.config.texture, this.path)
-      } catch {
-        resolvedSource = null
-      }
-    }
-    const releaseSource = this.#trackTextureSource(resolvedSource)
-    try {
-      return await loadTexture(resolvedSource, this.program.config.texture, this.path)
-    } finally {
-      releaseSource?.()
-    }
-  }
-
-  #disposeRenderer() {
-    this.#renderer = null
   }
 
   updateWorldPosition(particle: ParticleState) {
@@ -1259,11 +1169,11 @@ export class ParticleEffectInstance {
     names: string[],
     particle?: ParticleState,
     deferEffects = false
-  ): QueuedParticleEffect[] {
+  ): readonly QueuedParticleEffect[] {
     if (names.length === 0) return emptyQueuedEffects
-    const effects: QueuedParticleEffect[] = []
+    const deferred: QueuedParticleEffect[] | undefined = deferEffects ? [] : undefined
     for (const name of names) {
-      this.#events.run(name, particle, deferEffects, effects)
+      this.#events.run(name, particle, deferred)
     }
     if (particle) {
       // Event expressions run on the emitter, but the firing particle must
@@ -1274,118 +1184,17 @@ export class ParticleEffectInstance {
       }
       particle.variablesEpoch = -1
     }
-    return effects
+    return deferred ?? emptyQueuedEffects
   }
 
-  finishEvent(
-    event: Record<string, unknown>,
-    eventName: string,
-    particle: ParticleState | undefined,
-    deferEffects: boolean,
-    effects: QueuedParticleEffect[]
-  ) {
-    const expression = event.expression
-    if (typeof expression === 'string') {
-      // Bedrock evaluates event expressions in the emitter context, even
-      // when the event was fired by an individual particle.
-      this.expressions.evaluateEmitter(expression)
-    }
-
-    const log = event.log
-    if (typeof log === 'string' || (log && typeof log === 'object' && !Array.isArray(log))) {
-      const message =
-        typeof log === 'string'
-          ? log
-          : typeof (log as Record<string, unknown>).message === 'string'
-            ? ((log as Record<string, unknown>).message as string)
-            : JSON.stringify(log)
-      this.addDiagnosticOnce({
-        severity: 'info',
-        code: 'particle-event-log',
-        component: `events.${eventName}.log`,
-        path: this.path,
-        message
-      })
-    }
-    const effect = event.particle_effect
-    if (effect && typeof effect === 'object' && !Array.isArray(effect)) {
-      const effectRecord = effect as Record<string, unknown>
-      if (typeof effectRecord.effect === 'string' && effectRecord.effect.length > 0) {
-        const queued: QueuedParticleEffect = {
-          name: eventName,
-          effect: effectRecord.effect,
-          type: typeof effectRecord.type === 'string' ? effectRecord.type : undefined,
-          preEffectExpression:
-            typeof effectRecord.pre_effect_expression === 'string'
-              ? effectRecord.pre_effect_expression
-              : undefined
-        }
-        if (deferEffects) effects.push(queued)
-        else this.dispatchParticleEffect(queued, particle)
-      }
-    }
-
-    const sound = event.sound_effect
-    if (sound && typeof sound === 'object' && !Array.isArray(sound)) {
-      const soundRecord = sound as Record<string, unknown>
-      const soundName = soundRecord.event_name ?? soundRecord.sound
-      if (typeof soundName === 'string' && soundName.length > 0) {
-        const evaluate = (value: unknown, fallback?: number) =>
-          typeof value === 'string' || typeof value === 'number'
-            ? particle
-              ? this.expressions.evaluateParticle(particle, value)
-              : this.expressions.evaluateEmitter(value)
-            : fallback
-        this.#soundHandler?.({
-          name: eventName,
-          sound: soundName,
-          position: particle
-            ? [
-                particle.worldPosition.x / BEDROCK_MODEL_UNITS_PER_BLOCK,
-                particle.worldPosition.y / BEDROCK_MODEL_UNITS_PER_BLOCK,
-                particle.worldPosition.z / BEDROCK_MODEL_UNITS_PER_BLOCK
-              ]
-            : this.#emitterPosition(),
-          volume: evaluate(soundRecord.volume),
-          pitch: evaluate(soundRecord.pitch),
-          sourcePath: this.path,
-          sourceInstance: this
-        })
-      }
-    }
-  }
-
-  dispatchParticleEffect(
-    effect: QueuedParticleEffect,
-    particle?: ParticleState,
-    position?: Vec3,
-    velocity?: Vec3
-  ) {
-    const eventPosition =
-      position ??
-      (particle
-        ? ([
-            particle.worldPosition.x / BEDROCK_MODEL_UNITS_PER_BLOCK,
-            particle.worldPosition.y / BEDROCK_MODEL_UNITS_PER_BLOCK,
-            particle.worldPosition.z / BEDROCK_MODEL_UNITS_PER_BLOCK
-          ] as Vec3)
-        : this.#emitterPosition())
-    const eventVelocity =
-      velocity ??
-      (particle
-        ? ([
-            particle.worldVelocity.x / BEDROCK_MODEL_UNITS_PER_BLOCK,
-            particle.worldVelocity.y / BEDROCK_MODEL_UNITS_PER_BLOCK,
-            particle.worldVelocity.z / BEDROCK_MODEL_UNITS_PER_BLOCK
-          ] as Vec3)
-        : undefined)
+  dispatchParticleEffect(effect: QueuedParticleEffect, particle?: ParticleState) {
     this.#eventHandler?.({
       name: effect.name,
       effect: effect.effect,
       type: effect.type,
       attachment: this.attachment,
-      position: eventPosition,
-      velocity: eventVelocity,
+      position: this.eventPositionInBlocks(particle),
+      velocity: particle ? inBlocks(particle.worldVelocity) : undefined,
       preEffectExpression: effect.preEffectExpression,
       sourcePath: this.path,
       clock: this.clock,
@@ -1397,14 +1206,11 @@ export class ParticleEffectInstance {
     })
   }
 
-  #emitterPosition(): Vec3 {
+  eventPositionInBlocks(particle?: ParticleState): Vec3 {
+    if (particle) return inBlocks(particle.worldPosition)
     const position = this.tempEmitterPosition.setFromMatrixPosition(this.currentAttachmentMatrix())
     if (this.eventPosition) position.add(this.eventPosition)
-    return [
-      position.x / BEDROCK_MODEL_UNITS_PER_BLOCK,
-      position.y / BEDROCK_MODEL_UNITS_PER_BLOCK,
-      position.z / BEDROCK_MODEL_UNITS_PER_BLOCK
-    ]
+    return inBlocks(position)
   }
 
   #simulateEmitterTravel() {
@@ -1559,7 +1365,7 @@ export class ParticleEffectInstance {
       code: status.missing ? 'texture-missing' : 'texture-decode-failed',
       component: 'basic_render_parameters.texture',
       path: this.path,
-      message: status.reason ?? 'Particle texture could not be loaded.',
+      message: status.reason,
       details: {
         reference: status.reference,
         sourcePath: status.sourcePath,

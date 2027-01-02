@@ -6,7 +6,35 @@ type WorkspaceBinaryOverlay = { path: string; kind: 'binary-overlay'; bytes: Uin
 export type WorkspaceAssetDocument = { path: string; source: Uint8Array }
 type SourceEntry = { source: Uint8Array; dirty: boolean }
 
-export const pathKey = (path: string) => path.replaceAll('\\', '/').replace(/^\.\//, '')
+export function pathKey(path: string): string {
+  const plain = path.includes('\\') ? path.replaceAll('\\', '/') : path
+  return plain.startsWith('./') ? plain.slice(2) : plain
+}
+
+export type PathMove = readonly [from: string, to: string]
+
+/** A file or folder and the related entries that move with it. Resolve each old path once. */
+export class WorkspaceMove {
+  readonly pairs: readonly PathMove[]
+  constructor(
+    readonly from: string,
+    readonly to: string,
+    companions: readonly PathMove[] = [],
+    readonly adoptReadonly = false
+  ) {
+    this.pairs = [[from, to], ...companions]
+  }
+
+  destination(path: string): string | undefined {
+    const key = pathKey(path)
+    if (!key) return
+    for (const [from, to] of this.pairs) {
+      const prefix = pathKey(from)
+      if (key === prefix || (key.startsWith(prefix) && key[prefix.length] === '/'))
+        return to + key.slice(prefix.length)
+    }
+  }
+}
 
 /** Whether `path` is `folder` or a file in it. The empty path is the whole project. */
 export function isPathInside(path: string, folder: string): boolean {
@@ -107,12 +135,11 @@ export class WorkspaceSources {
     }
   }
 
-  remap(from: string, to: string): void {
-    const prefix = pathKey(from).replace(/\/$/, '')
-    const destination = pathKey(to).replace(/\/$/, '')
+  remap(move: WorkspaceMove): void {
     for (const [key, entry] of [...this.sources]) {
-      if (!isPathInside(key, prefix)) continue
-      const next = `${destination}${key.slice(prefix.length)}`
+      const target = move.destination(key)
+      if (target === undefined) continue
+      const next = pathKey(target)
       this.sources.delete(key)
       this.sources.set(next, entry)
       this.notify(key)

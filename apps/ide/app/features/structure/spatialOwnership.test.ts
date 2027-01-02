@@ -1,3 +1,4 @@
+import { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { editorCatalog } from '../../../test/editors'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { editorServices } from '../../../test/editorServices'
@@ -8,21 +9,20 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { McStructurePreview, McStructureSession } from '@salplabs/ide-runtime/protocol'
 import { openWorldSession } from '@salplabs/ide-runtime/browser/world'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
-import { editorSessionContext } from '~/workbench/editor/editorDefinitions'
 import { TabHost } from '~/workbench/editor/tabHost'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
-import { useIdeWorkspace } from '../../../test/workspace'
+import { useWorkspace } from '../../../test/workspace'
 import { trackResourceWork } from '~/workbench/resources/resourcePendingWork'
 import { projectRelativeDocumentPath } from '~/workbench/editor/documentIdentity'
 import { flattenActionGroups } from '~/workbench/editor/editorActions'
 import { createStructureTab, reuseStructureTab } from './structureContracts'
 import { linkedFilesOf } from '~/workbench/editor/linkedFiles'
-import { structureSessionDefinition, structureActionAdapter } from './structureSessionDefinition'
+import { structureSessionDefinition, structureActionAdapter } from './ui/parts'
 import type { StructureResource } from './structureResource'
 import { createJigsawEditor } from './jigsaw/createJigsawEditor'
 import { acquireJigsawPreviewResource } from './structureResource'
 import { createWorldTab } from '~/features/world/worldContracts'
-import { worldSessionDefinition, worldActionAdapter } from '~/features/world/worldSessionDefinition'
+import { worldSessionDefinition, worldActionAdapter } from '~/features/world/ui/parts'
 import type { WorldPreviewResource } from '~/features/world/worldResource'
 
 vi.mock('@salplabs/ide-runtime/browser/world', async importOriginal => {
@@ -56,7 +56,7 @@ vi.mock('@salplabs/ide-runtime/browser/world', async importOriginal => {
 })
 
 const lifetimes: ReturnType<typeof createLifetime>[] = []
-const workspaces: ReturnType<typeof useIdeWorkspace>[] = []
+const workspaces: ReturnType<typeof useWorkspace>[] = []
 afterEach(async () => {
   vi.useRealTimers()
   for (const lifetime of lifetimes.splice(0)) lifetime.dispose()
@@ -71,7 +71,7 @@ function fixture(services?: Parameters<typeof editorServices>[0]) {
       resources: new EditorResourceRegistry(editorServices(services))
     }
   )
-  const workspace = useIdeWorkspace([], { tabHost: host })
+  const workspace = useWorkspace([], { tabHost: host })
   workspaces.push(workspace)
   return { host, workspace }
 }
@@ -163,8 +163,8 @@ describe('Spatial feature ownership', () => {
       createStructureTab({ path: 'BP/structures/a.mcstructure', mode: 'edit' })
     ).tab
     const world = workspace.openEditorTab(createWorldTab({ path: 'worlds/demo' })).tab
-    workspace.groupStore.remapPath('BP/structures', 'BP/moved')
-    workspace.groupStore.remapPath('worlds/demo', 'worlds/renamed')
+    workspace.groupStore.remapPath(new WorkspaceMove('BP/structures', 'BP/moved'))
+    workspace.groupStore.remapPath(new WorkspaceMove('worlds/demo', 'worlds/renamed'))
     expect(structure.title).toBe('Edit · a.mcstructure')
     expect(world.title).toBe('World · renamed')
     expect(workspace.groupStore.referencesPath('BP/moved/a.mcstructure')).toBe(true)
@@ -714,7 +714,8 @@ describe('Spatial feature ownership', () => {
         editorServices({ contexts: { texture: { readBytes: async () => new Uint8Array([2]) } } })
       )
       // Its reads fail then, because they end with that project.
-      expect(editorSessionContext<{ readBytes: unknown }>(session)?.readBytes).toBe(readBytes)
+      const context = typeof session.context === 'function' ? session.context() : session.context
+      expect(context).toMatchObject({ readBytes })
     }
   )
 

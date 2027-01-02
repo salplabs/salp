@@ -1,9 +1,9 @@
 import type { LanguageServerConnection, OpenedProject } from '@salplabs/ide-runtime/browser'
 import type { DraftSource } from '@salplabs/ide-runtime/protocol'
-import type { IdeLanguageClient } from './client/ideLanguageClient'
+import type { AppLanguageClient } from './client/appLanguageClient'
 import type { LanguageIndex } from './languageIndex'
 
-export type ReadyConnection = { connection: LanguageServerConnection; client: IdeLanguageClient }
+export type ReadyConnection = { connection: LanguageServerConnection; client: AppLanguageClient }
 type FileChange = { path: string; source: DraftSource | null; revision?: number }
 
 /** Tells the language server about files that the app wrote. */

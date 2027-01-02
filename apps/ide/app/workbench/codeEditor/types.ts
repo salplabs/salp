@@ -1,7 +1,7 @@
 import type { Selection } from '@salplabs/pegea'
 import type { HoverSection } from '@salplabs/pegea-lsp'
 import type { ActionKeybind } from '~/shell/actions/actions'
-import type { IdeLanguageClient } from '~/language/client/ideLanguageClient'
+import type { AppLanguageClient } from '~/language/client/appLanguageClient'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import type { CodeEditor } from './documentEditor'
 import type { EditorLanguage } from './editorLanguage'
@@ -16,7 +16,7 @@ export interface CodeEditorInput {
   readonly language?: EditorLanguage
   readonly readonly?: boolean
   /** Supply the original client instance, never a reactive proxy. */
-  readonly lspClient?: IdeLanguageClient | null
+  readonly lspClient?: AppLanguageClient | null
   readonly lspUri?: string | null
   readonly filePath?: string | null
   /** `base` keeps the file open for the server, without anything that the user sees. */

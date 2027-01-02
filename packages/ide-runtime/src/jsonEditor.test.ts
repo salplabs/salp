@@ -355,6 +355,18 @@ describe('dynamic JSON properties', () => {
 })
 
 describe('schema-only editor models', () => {
+  it('shows a form during indexing and waits for project values for a model request', async () => {
+    const ready = Promise.withResolvers<void>()
+    const connection = { ready: ready.promise, query: vi.fn(modelQuery(null).query) }
+    const models = requestJsonEditorModels(connection, 'file:///a.json', [''])
+    await requestJsonEditorViews(connection, 'file:///b.json', [''], model => model)
+    expect(connection.query).toHaveBeenCalledOnce()
+    expect(connection.query.mock.calls[0]![0]).toMatchObject({ uri: 'file:///b.json' })
+    ready.resolve()
+    await models
+    expect(connection.query).toHaveBeenCalledTimes(2)
+  })
+
   it.each([true, false])(
     'does not dispatch canceled queries (beforeIndexed: %s)',
     async beforeIndexed => {
@@ -368,13 +380,15 @@ describe('schema-only editor models', () => {
         }
       }
       if (beforeIndexed) controller.abort()
-      const result = requestJsonEditorModels(
-        connection,
-        'file:///a.json',
-        [''],
-        controller.signal,
-        { beforeIndexed }
-      )
+      const result = beforeIndexed
+        ? requestJsonEditorViews(
+            connection,
+            'file:///a.json',
+            [''],
+            model => model,
+            controller.signal
+          )
+        : requestJsonEditorModels(connection, 'file:///a.json', [''], controller.signal)
       if (!beforeIndexed) queueMicrotask(() => controller.abort())
       await expect(result).rejects.toMatchObject({ name: 'AbortError' })
       expect(queries).toEqual([])

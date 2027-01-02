@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use salp_bds::{BdsError, BdsManager};
+#[cfg(feature = "build")]
 use salp_project_config::TargetName;
 use salp_protocol::{BdsRequest, BdsResponse, ErrorCode, HostError};
 

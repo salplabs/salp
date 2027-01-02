@@ -1,9 +1,10 @@
 import { createFaceSelection } from './runtime/useModelSelectionState'
 import { whenSettled } from '~/shared/settled'
 import { describe, expect, it, vi } from 'vitest'
-import { createMemo as createDerived, createSignal as createCell } from '@solidjs/signals'
+import { createMemo, createSignal } from '@solidjs/signals'
 import { useModelUvEdit } from './runtime/useModelUvEdit'
 import {
+  setGeometryField,
   isFaceUv,
   parseGeometryDocument,
   serializeGeometryDocument,
@@ -25,7 +26,7 @@ function createHarness(cube: EditableCube = makeCube(), others: EditableCube[] =
     description: { identifier: 'test:geo' },
     bones: [{ name: 'body', cubes: [cube, ...others] }]
   }
-  const [document, setDocument] = createCell<
+  const [document, setDocument] = createSignal<
     import('@salplabs/editor-model').GeometryDocument | null
   >(
     {
@@ -36,17 +37,17 @@ function createHarness(cube: EditableCube = makeCube(), others: EditableCube[] =
     },
     { equals: false }
   )
-  const activeGeometry = createDerived(() => document()?.geometries[0] ?? null, {
+  const activeGeometry = createMemo(() => document()?.geometries[0] ?? null, {
     equals: false
   })
-  const currentBone = createDerived(() => activeGeometry()?.bones[0] ?? null, { equals: false })
-  const currentCube = createDerived(() => activeGeometry()?.bones[0]?.cubes[0] ?? null, {
+  const currentBone = createMemo(() => activeGeometry()?.bones[0] ?? null, { equals: false })
+  const currentCube = createMemo(() => activeGeometry()?.bones[0]?.cubes[0] ?? null, {
     equals: false
   })
   const faces = createFaceSelection('north')
-  const textureWidth = createDerived(() => 16)
-  const textureHeight = createDerived(() => 16)
-  const [uvPxPerTexel, setUvPxPerTexel] = createCell(4)
+  const textureWidth = createMemo(() => 16)
+  const textureHeight = createMemo(() => 16)
+  const [uvPxPerTexel, setUvPxPerTexel] = createSignal(4)
   const viewportEl: Record<string, unknown> = {
     scrollWidth: 400,
     clientWidth: 100,
@@ -77,7 +78,7 @@ function createHarness(cube: EditableCube = makeCube(), others: EditableCube[] =
   const edits = useModelUvEdit({
     document,
     activeGeometry,
-    selectedGeometryIndex: createCell<number>(0)[0],
+    selectedGeometryIndex: () => 0,
     currentBone,
     currentCube,
     currentElementLocked: () => false,
@@ -138,7 +139,7 @@ describe('useModelUvEdit', () => {
     { label: 'no mirror', cubeMirror: undefined, boneMirror: undefined, mirrored: false }
   ])('previews all box faces with $label', async ({ cubeMirror, boneMirror, mirrored }) => {
     const h = createHarness(makeCube({ size: [2, 3, 1], uv: [1, 2], mirror: cubeMirror }))
-    h.currentBone()!.mirror = boneMirror
+    setGeometryField(h.currentBone()!, 'mirror', boneMirror)
     h.publishGeometry()
     const expected = {
       east: { left: mirrored ? '25%' : '6.25%', top: '18.75%', width: '6.25%', height: '18.75%' },
@@ -160,23 +161,23 @@ describe('useModelUvEdit', () => {
     h.setSelectedFace('east')
     await whenSettled()
     expect(h.edits.uvFaceBoxes().find(box => box.primary)?.style?.left).toBe('6.25%')
-    h.currentBone()!.mirror = true
+    setGeometryField(h.currentBone()!, 'mirror', true)
     h.publishGeometry()
     await whenSettled()
     expect(h.edits.uvFaceBoxes().find(box => box.primary)?.style?.left).toBe('25%')
-    h.currentCube()!.mirror = false
+    setGeometryField(h.currentCube()!, 'mirror', false)
     h.publishGeometry()
     await whenSettled()
     expect(h.edits.uvFaceBoxes().find(box => box.primary)?.style?.left).toBe('6.25%')
-    h.currentCube()!.mirror = true
+    setGeometryField(h.currentCube()!, 'mirror', true)
     h.publishGeometry()
     await whenSettled()
     expect(h.edits.uvFaceBoxes().find(box => box.primary)?.style?.left).toBe('25%')
-    h.currentBone()!.mirror = false
+    setGeometryField(h.currentBone()!, 'mirror', false)
     h.publishGeometry()
     await whenSettled()
     expect(h.edits.uvFaceBoxes().find(box => box.primary)?.style?.left).toBe('25%')
-    delete h.currentCube()!.mirror
+    setGeometryField(h.currentCube()!, 'mirror', undefined)
     h.publishGeometry()
     await whenSettled()
     expect(h.edits.uvFaceBoxes().find(box => box.primary)?.style?.left).toBe('6.25%')

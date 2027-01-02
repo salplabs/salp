@@ -329,7 +329,7 @@ export class GraphView extends GraphCamera {
     if (!graph.indexOfRow(selectedRow) || !graph.hasFlag(graph.nodeOfRow(selectedRow), SELECTED))
       scene.selectedRow = NONE
     if ((wirePin !== NONE && !graph.pinType(wirePin)) || !graph.isWire(movedWire)) this.cancel()
-    if (this.#gesture === Gesture.Drag && !this.#selection.isLive(graph)) this.cancel()
+    if (this.isDragging && !this.#selection.isLive(graph)) this.cancel()
   }
 
   // Pointer
@@ -521,6 +521,11 @@ export class GraphView extends GraphCamera {
     return gesture
   }
 
+  /** The graph has provisional positions until the pointer is released or cancelled. */
+  get isDragging(): boolean {
+    return this.#gesture === Gesture.Drag
+  }
+
   /** Ends a gesture as if it had not happened. Returns false if there was none. */
   cancel(): boolean {
     const { graph } = this
@@ -583,10 +588,8 @@ export class GraphView extends GraphCamera {
     this.#follow(event)
     this.#hover()
     this.invalidate()
-    const x = this.#placeX
-    const y = this.#placeY
     const { hoveredNode, hoveredPin, hoveredWire } = this.scene
-    this.host.menu?.(event, hoveredNode, hoveredPin, hoveredWire, x, y)
+    this.host.menu?.(event, hoveredNode, hoveredPin, hoveredWire, this.#placeX, this.#placeY)
   }
 
   // What a frame does with the pointer

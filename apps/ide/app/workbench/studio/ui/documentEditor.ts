@@ -4,21 +4,39 @@ import type { Component } from 'solid-js'
 import { openSourceDocument } from '~/files/documentOpeners'
 import type { EditorFileCategory } from '~/files/editorDefaults'
 import { editorParts, type EditorDefinition } from '~/workbench/editor/defineEditor'
-import type { SessionDefinition } from '~/workbench/editor/editorDefinitions'
+import type {
+  SessionDefinition,
+  EditorSessionSetup,
+  EditorViewState,
+  EditorActionAdapter
+} from '~/workbench/editor/editorDefinitions'
 import type { EditorPaneRenderContext, EditorPaneEvent } from '~/workbench/editor/editorRegistry'
-import type { IdeSourceDocumentTab, IdeTab } from '~/workbench/tabs/ideTabs'
+import type { SourceDocumentTab, EditorTab } from '~/workbench/tabs/editorTabs'
 import type { DocumentStudioModel } from './documentStudio'
 import { documentStudioPane } from './documentStudioPane'
 
-type DocumentView<Tab extends IdeTab, Props extends object> = {
+type DocumentView<
+  Tab extends EditorTab,
+  Props extends object,
+  Setup extends EditorSessionSetup,
+  State
+> = {
   component: Component<{ model: DocumentStudioModel<Props> }>
-  props(context: EditorPaneRenderContext<Tab>, emit: (event: EditorPaneEvent) => void): Props
+  props(
+    context: EditorPaneRenderContext<Tab, Setup, EditorViewState, State>,
+    emit: (event: EditorPaneEvent<State>) => void
+  ): Props
   quiet?: readonly (keyof Props)[]
 }
 
-export function documentParts<Tab extends IdeTab, Props extends object>(
-  session: SessionDefinition<Tab>,
-  view: DocumentView<NoInfer<Tab>, Props>
+export function documentParts<
+  Tab extends EditorTab,
+  Props extends object,
+  Setup extends EditorSessionSetup,
+  State
+>(
+  session: SessionDefinition<Tab, Setup, EditorViewState, State>,
+  view: DocumentView<NoInfer<Tab>, Props, NoInfer<Setup>, NoInfer<State>>
 ) {
   return editorParts({
     session,
@@ -30,8 +48,10 @@ export function documentParts<Tab extends IdeTab, Props extends object>(
 
 /** A visual editor of one source document. Opening and restoring use the same tab factory. */
 export function defineDocumentEditor<
-  Tab extends IdeSourceDocumentTab,
-  Props extends object
+  Tab extends SourceDocumentTab,
+  Props extends object,
+  Context extends object = never,
+  State = null
 >(options: {
   kind: Tab['kind']
   paneLifetime?: 'keep' | 'close'
@@ -41,10 +61,10 @@ export function defineDocumentEditor<
   category: EditorFileCategory
   createTab(input: { path: string; id?: string; title?: string; preview?: boolean }): Tab
   load(): Promise<
-    DocumentView<Tab, Props> & {
-      context?(contexts: EditorContexts): unknown
+    DocumentView<Tab, Props, EditorSessionSetup & { context?: Context }, State | null> & {
+      context?(contexts: EditorContexts): Context
       createViewState?: SessionDefinition<Tab>['createViewState']
-      actionAdapter?: SessionDefinition<Tab>['actionAdapter']
+      actionAdapter?: EditorActionAdapter<State>
     }
   >
 }): EditorDefinition<Tab> {
@@ -76,7 +96,7 @@ export function defineDocumentEditor<
     ],
     async load() {
       const view = await options.load()
-      return documentParts<Tab, Props>(
+      return documentParts<Tab, Props, EditorSessionSetup & { context?: Context }, State | null>(
         {
           kind,
           createViewState: view.createViewState ?? (() => ({})),

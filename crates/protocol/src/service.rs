@@ -314,20 +314,56 @@ pub enum FsResponse {
     },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum SearchRequest {
-    OpenSession { root_path: String },
-    SearchSession(SearchSessionRequest),
-    CloseSession(SessionIdRequest),
-    Search(SearchProjectRequest),
-    PlanReplace(SearchReplaceRequest),
+/// Declares which response variant(s) answer each request variant of a domain.
+///
+/// The `match` is exhaustive, so a request variant without a route does not
+/// compile, and `matches!` names every response variant, so routing to a
+/// variant that does not exist does not compile either. The same table is
+/// exported to TypeScript as `SERVICE_ROUTES`, which types the client.
+/// `(request variant, accepted response variants)` pairs of one domain.
+pub type Routes = &'static [(&'static str, &'static [&'static str])];
+
+macro_rules! routes {
+    // Declare tagged request enums together with their response routes.
+    (enum $request:ident => $response:ident {
+        $(
+            $(#[$attr:meta])*
+            $variant:ident $(($input:ty))? $({ $($fields:tt)* })? => $($answer:ident)|+,
+        )+
+    }) => {
+        #[derive(Debug, Clone, Serialize, Deserialize)]
+        #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+        #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+        pub enum $request {
+            $($(#[$attr])* $variant $(($input))? $({ $($fields)* })?,)+
+        }
+
+        routes!($request => $response { $($variant => $($answer)|+,)+ });
+    };
+
+    ($request:ident => $response:ident { $($req:ident => $($resp:ident)|+,)+ }) => {
+        impl $request {
+            /// `(request variant, response variants)` in declaration order.
+            pub const ROUTES: Routes =
+                &[$((stringify!($req), &[$(stringify!($resp)),+])),+];
+
+            /// Whether `response` is a declared answer to this request.
+            pub fn expects(&self) -> fn(&$response) -> bool {
+                match self {
+                    $(Self::$req { .. } => |response| matches!(response, $($response::$resp { .. })|+),)+
+                }
+            }
+        }
+    };
 }
+
+routes!(enum SearchRequest => SearchResponse {
+    OpenSession { root_path: String } => SessionOpened,
+    SearchSession(SearchSessionRequest) => Matches,
+    CloseSession(SessionIdRequest) => Empty,
+    Search(SearchProjectRequest) => Matches,
+    PlanReplace(SearchReplaceRequest) => Replacements,
+});
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -352,7 +388,7 @@ pub enum SearchResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
-pub struct BuildCommitRequest {
+pub struct BuildPermitRequest {
     pub session_id: BuildSessionId,
     pub permit: CommitPermit,
 }
@@ -434,62 +470,55 @@ pub enum BuildResponse {
     Empty,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum WorldRequest {
-    List(WorldProjectRequest),
-    ListConfigured(WorldProjectRequest),
-    ListInstalled,
-    DeleteConfigured(WorldProjectPathRequest),
-    DeleteInstalled(WorldPathRequest),
-    CreateLevelDat(WorldLevelDatRequest),
-    PlanSync(WorldSyncPlanRequest),
-    ExecuteSync(WorldSyncExecuteRequest),
-    ListMinecraftInstalls,
-    ReadMachineSettings,
-    WriteMachineSettings(MachineSettings),
-    LoadIcon(WorldProjectPathRequest),
-    OpenSession(WorldProjectPathRequest),
-    DescribeDimension(SessionDimensionRequest),
-    ListRegionOccupancy(SessionRequest<WorldRegionOccupancyRequest>),
-    ListChunks(SessionDimensionRequest),
-    LoadChunks(SessionRequest<WorldChunkRequest>),
-    LoadRegions(SessionRequest<WorldRegionRequest>),
-    CancelChunkLoads(SessionGenerationRequest),
-    ApplyEdits(WorldSessionEditsRequest),
-    ReadBlocks(WorldBlockReadRequest),
-    SaveSession(SessionIdRequest),
-    RevertSession(SessionIdRequest),
-    CloseSession(SessionIdRequest),
+routes!(enum WorldRequest => WorldResponse {
+    List(WorldProjectRequest) => Worlds,
+    ListConfigured(WorldProjectRequest) => Entries,
+    ListInstalled => Worlds,
+    DeleteConfigured(WorldProjectPathRequest) => Empty,
+    DeleteInstalled(WorldPathRequest) => Empty,
+    CreateLevelDat(WorldLevelDatRequest) => LevelDatCreated,
+    PlanSync(WorldSyncPlanRequest) => SyncPlan,
+    ExecuteSync(WorldSyncExecuteRequest) => SyncPlan,
+    ListMinecraftInstalls => MinecraftInstalls,
+    ReadMachineSettings => MachineSettings,
+    WriteMachineSettings(MachineSettings) => MachineSettings,
+    LoadIcon(WorldProjectPathRequest) => Icon,
+    OpenSession(WorldProjectPathRequest) => SessionOpened,
+    DescribeDimension(SessionDimensionRequest) => Dimension,
+    ListRegionOccupancy(SessionRequest<WorldRegionOccupancyRequest>) => Occupancy,
+    ListChunks(SessionDimensionRequest) => ChunkSummaries,
+    LoadChunks(SessionRequest<WorldChunkRequest>) => PreviewMeshes,
+    LoadRegions(SessionRequest<WorldRegionRequest>) => PreviewMeshes,
+    CancelChunkLoads(SessionGenerationRequest) => Empty,
+    ApplyEdits(WorldSessionEditsRequest) => EditSummary,
+    ReadBlocks(WorldBlockReadRequest) => BlockRead,
+    SaveSession(SessionIdRequest) => Saved,
+    RevertSession(SessionIdRequest) => Saved,
+    CloseSession(SessionIdRequest) => Empty,
     /// Binary payloads are uploaded out of band and consumed once.
     OpenStructureSession {
         #[cfg_attr(feature = "typescript", ts(type = "Uint8Array"))]
         contents: Blob,
-    },
-    SaveStructureSession(SessionIdRequest),
+    } => StructureSession,
+    SaveStructureSession(SessionIdRequest) => StructureBytes,
     ParseStructure {
         #[cfg_attr(feature = "typescript", ts(type = "Uint8Array"))]
         contents: Blob,
-    },
-    CreateStructure(StructureCreateRequest),
+    } => Structure,
+    CreateStructure(StructureCreateRequest) => StructureBytes,
     ApplyStructureEdits {
         #[cfg_attr(feature = "typescript", ts(type = "Uint8Array"))]
         contents: Blob,
         edits: Vec<StructureEditInput>,
-    },
-    ApplyStructureSessionEdits(StructureSessionEditsRequest),
-    ReadStructureSessionBlocks(StructureSessionReadRequest),
-    LoadStructureSessionRegions(StructureSessionRegionsRequest),
-    UndoStructureSession(SessionIdRequest),
-    RedoStructureSession(SessionIdRequest),
-    ResizeStructureSession(StructureSessionResizeRequest),
-    CloseStructureSession(SessionIdRequest),
-}
+    } => StructureBytes,
+    ApplyStructureSessionEdits(StructureSessionEditsRequest) => StructureScene,
+    ReadStructureSessionBlocks(StructureSessionReadRequest) => BlockRead,
+    LoadStructureSessionRegions(StructureSessionRegionsRequest) => StructureScene | Empty,
+    UndoStructureSession(SessionIdRequest) => StructureScene | Empty,
+    RedoStructureSession(SessionIdRequest) => StructureScene | Empty,
+    ResizeStructureSession(StructureSessionResizeRequest) => StructureScene,
+    CloseStructureSession(SessionIdRequest) => Empty,
+});
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -548,39 +577,32 @@ pub enum WorldResponse {
     },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum GitRequest {
-    Status(ProjectRootRequest),
-    Init(ProjectRootRequest),
-    Diff(GitDiffRequest),
+routes!(enum GitRequest => GitResponse {
+    Status(ProjectRootRequest) => Status,
+    Init(ProjectRootRequest) => Operation,
+    Diff(GitDiffRequest) => Diff,
     /// The index text of one file, for editors comparing against it.
-    IndexText(GitIndexTextRequest),
-    Stage(GitPathRequest),
-    Unstage(GitPathRequest),
-    ApplySelection(GitSelectionRequest),
-    ResolveConflict(GitResolveRequest),
-    Merge(GitSequenceRequest),
-    Rebase(GitSequenceRequest),
-    Discard(GitPathRequest),
-    Commit(GitCommitRequest),
-    Branches(ProjectRootRequest),
-    CheckoutBranch(GitBranchRequest),
-    CreateBranch(GitBranchRequest),
-    DeleteBranch(GitBranchRequest),
-    History(GitHistoryRequest),
-    Remotes(ProjectRootRequest),
-    Fetch(ProjectRootRequest),
-    Pull(ProjectRootRequest),
-    Push(ProjectRootRequest),
-    PublishPlan(GitPublishPlanRequest),
-    Publish(GitPublishRequest),
-}
+    IndexText(GitIndexTextRequest) => IndexText,
+    Stage(GitPathRequest) => Operation,
+    Unstage(GitPathRequest) => Operation,
+    ApplySelection(GitSelectionRequest) => Operation,
+    ResolveConflict(GitResolveRequest) => Operation,
+    Merge(GitSequenceRequest) => Operation,
+    Rebase(GitSequenceRequest) => Operation,
+    Discard(GitPathRequest) => Operation,
+    Commit(GitCommitRequest) => Operation,
+    Branches(ProjectRootRequest) => Branches,
+    CheckoutBranch(GitBranchRequest) => Operation,
+    CreateBranch(GitBranchRequest) => Operation,
+    DeleteBranch(GitBranchRequest) => Operation,
+    History(GitHistoryRequest) => History,
+    Remotes(ProjectRootRequest) => Remotes,
+    Fetch(ProjectRootRequest) => Operation,
+    Pull(ProjectRootRequest) => Operation,
+    Push(ProjectRootRequest) => Operation,
+    PublishPlan(GitPublishPlanRequest) => PublishPlan,
+    Publish(GitPublishRequest) => Publish,
+});
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -613,39 +635,32 @@ pub enum GitResponse {
     },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum LanguageRequest {
-    OpenSession(LspOpenRequest),
-    AwaitWorkspaceSeed(SessionIdRequest),
-    SendMessages(LspSendRequest),
-    PollDiagnostics(LspPollRequest),
+routes!(enum LanguageRequest => LanguageResponse {
+    OpenSession(LspOpenRequest) => SessionOpened,
+    AwaitWorkspaceSeed(SessionIdRequest) => Empty,
+    SendMessages(LspSendRequest) => Messages,
+    PollDiagnostics(LspPollRequest) => Diagnostics,
     /// Long-poll: resolves once background analysis has messages to deliver,
     /// or immediately with `pending: false` when nothing is left.
-    AwaitMessages(SessionIdRequest),
+    AwaitMessages(SessionIdRequest) => Messages,
     /// Resolves once other programs changed files of the project. The desktop
     /// app keeps one of these waiting; browsers have no watcher.
-    NextOutsideChanges(SessionIdRequest),
-    Query(LspQueryRequest),
-    ApplyWorkspaceFileChange(LspFileChangeRequest),
-    ApplyWorkspaceFileChanges(LspFileChangesRequest),
-    SetWorkspaceSnapshot(LspSnapshotRequest),
-    DisposeSession(SessionIdRequest),
-    ClassifyFiles(ClassifyFilesRequest),
-    ParseJsonc(SourceRequest),
+    NextOutsideChanges(SessionIdRequest) => OutsideChanges,
+    Query(LspQueryRequest) => QueryResult,
+    ApplyWorkspaceFileChange(LspFileChangeRequest) => Messages,
+    ApplyWorkspaceFileChanges(LspFileChangesRequest) => Messages,
+    SetWorkspaceSnapshot(LspSnapshotRequest) => Messages,
+    DisposeSession(SessionIdRequest) => Empty,
+    ClassifyFiles(ClassifyFilesRequest) => Classifications,
+    ParseJsonc(SourceRequest) => JsonBuffer,
     /// Format a file as its project indents JSON, without opening a session.
-    FormatSource(FormatSourceRequest),
-    ParseTextureSet(SourceRequest),
-    VanillaBlockModels,
-    FeatureView,
+    FormatSource(FormatSourceRequest) => Formatted,
+    ParseTextureSet(SourceRequest) => Json,
+    VanillaBlockModels => BlockModels,
+    FeatureView => FeatureView,
     /// Assemble a jigsaw preview from the session index, off its actor.
-    AssembleJigsaw(JigsawPreviewRequest),
-}
+    AssembleJigsaw(JigsawPreviewRequest) => Jigsaw,
+});
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -705,24 +720,17 @@ pub struct FeatureViewPresentation {
     pub show_file_name: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum HubRequest {
-    ListRecent,
-    SaveRecent(SaveRecentProjectRequest),
-    RemoveRecent(IdRequest),
-    ListLibraries,
-    SaveLibrary(SaveNativeProjectLibraryRequest),
-    RemoveLibrary(IdRequest),
-    ListFavorites,
-    SetFavorite(ProjectFavoriteRequest),
-    ScaffoldCatalog,
-}
+routes!(enum HubRequest => HubResponse {
+    ListRecent => Recent,
+    SaveRecent(SaveRecentProjectRequest) => Empty,
+    RemoveRecent(IdRequest) => Empty,
+    ListLibraries => Libraries,
+    SaveLibrary(SaveNativeProjectLibraryRequest) => Empty,
+    RemoveLibrary(IdRequest) => Empty,
+    ListFavorites => Favorites,
+    SetFavorite(ProjectFavoriteRequest) => Empty,
+    ScaffoldCatalog => Catalog,
+});
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -743,44 +751,6 @@ pub enum HubResponse {
     },
     Catalog(ScaffoldCatalog),
     Empty,
-}
-
-/// Declares which response variant(s) answer each request variant of a domain.
-///
-/// The `match` is exhaustive, so a request variant without a route does not
-/// compile, and `matches!` names every response variant, so routing to a
-/// variant that does not exist does not compile either. The same table is
-/// exported to TypeScript as `SERVICE_ROUTES`, which types the client.
-/// `(request variant, accepted response variants)` pairs of one domain.
-pub type Routes = &'static [(&'static str, &'static [&'static str])];
-
-macro_rules! routes {
-    // Declare tagged request enums together with their response routes.
-    (enum $request:ident => $response:ident {
-        $($variant:ident $(($input:ty))? => $answer:ident,)+
-    }) => {
-        #[derive(Debug, Clone, Serialize, Deserialize)]
-        #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-        #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-        pub enum $request { $($variant $(($input))?,)+ }
-
-        routes!($request => $response { $($variant => $answer,)+ });
-    };
-
-    ($request:ident => $response:ident { $($req:ident => $($resp:ident)|+,)+ }) => {
-        impl $request {
-            /// `(request variant, response variants)` in declaration order.
-            pub const ROUTES: Routes =
-                &[$((stringify!($req), &[$(stringify!($resp)),+])),+];
-
-            /// Whether `response` is a declared answer to this request.
-            pub fn expects(&self) -> fn(&$response) -> bool {
-                match self {
-                    $(Self::$req { .. } => |response| matches!(response, $($response::$resp { .. })|+),)+
-                }
-            }
-        }
-    };
 }
 
 routes!(enum ProjectRequest => ProjectResponse {
@@ -813,14 +783,6 @@ routes!(enum FsRequest => FsResponse {
     AdoptPacks(ProjectAdoptRequest) => Paths,
 });
 
-routes!(SearchRequest => SearchResponse {
-    OpenSession => SessionOpened,
-    SearchSession => Matches,
-    CloseSession => Empty,
-    Search => Matches,
-    PlanReplace => Replacements,
-});
-
 routes!(enum BuildRequest => BuildResponse {
     Export(ExportRequest) => Exported,
     DependencyGraph(BuildSessionRequest) => DependencyGraph,
@@ -835,111 +797,14 @@ routes!(enum BuildRequest => BuildResponse {
     CancelSession(BuildSessionRequest) => Empty,
     BuildSession(BuildRunRequest) => Stats,
     PrepareSession(BuildRunRequest) => Prepared,
-    CommitSession(BuildCommitRequest) => Stats,
-    // Abandon publication while carrying unpublished outputs into the next prepare.
-    AbandonPrepared(BuildSessionRequest) => Empty,
+    CommitSession(BuildPermitRequest) => Stats,
+    // Abandon publication while carrying unpublished outputs into the next prepare. The permit of
+    // an earlier prepare changes nothing.
+    AbandonPrepared(BuildPermitRequest) => Empty,
     // Switch debug/production in place; the next build runs in the new mode.
     SetMode(BuildSessionModeRequest) => Empty,
     // Switch profile or targets in place; the next build publishes to the new destinations.
     SetProfile(BuildSessionProfileRequest) => Empty,
-});
-
-routes!(WorldRequest => WorldResponse {
-    List => Worlds,
-    ListConfigured => Entries,
-    ListInstalled => Worlds,
-    DeleteConfigured => Empty,
-    DeleteInstalled => Empty,
-    CreateLevelDat => LevelDatCreated,
-    PlanSync => SyncPlan,
-    ExecuteSync => SyncPlan,
-    ListMinecraftInstalls => MinecraftInstalls,
-    ReadMachineSettings => MachineSettings,
-    WriteMachineSettings => MachineSettings,
-    LoadIcon => Icon,
-    OpenSession => SessionOpened,
-    DescribeDimension => Dimension,
-    ListRegionOccupancy => Occupancy,
-    ListChunks => ChunkSummaries,
-    LoadChunks => PreviewMeshes,
-    LoadRegions => PreviewMeshes,
-    CancelChunkLoads => Empty,
-    ApplyEdits => EditSummary,
-    ReadBlocks => BlockRead,
-    SaveSession => Saved,
-    RevertSession => Saved,
-    CloseSession => Empty,
-    OpenStructureSession => StructureSession,
-    SaveStructureSession => StructureBytes,
-    ParseStructure => Structure,
-    CreateStructure => StructureBytes,
-    ApplyStructureEdits => StructureBytes,
-    ApplyStructureSessionEdits => StructureScene,
-    ReadStructureSessionBlocks => BlockRead,
-    LoadStructureSessionRegions => StructureScene | Empty,
-    UndoStructureSession => StructureScene | Empty,
-    RedoStructureSession => StructureScene | Empty,
-    ResizeStructureSession => StructureScene,
-    CloseStructureSession => Empty,
-});
-
-routes!(GitRequest => GitResponse {
-    Status => Status,
-    Init => Operation,
-    Diff => Diff,
-    IndexText => IndexText,
-    Stage => Operation,
-    Unstage => Operation,
-    ApplySelection => Operation,
-    ResolveConflict => Operation,
-    Merge => Operation,
-    Rebase => Operation,
-    Discard => Operation,
-    Commit => Operation,
-    Branches => Branches,
-    CheckoutBranch => Operation,
-    CreateBranch => Operation,
-    DeleteBranch => Operation,
-    History => History,
-    Remotes => Remotes,
-    Fetch => Operation,
-    Pull => Operation,
-    Push => Operation,
-    PublishPlan => PublishPlan,
-    Publish => Publish,
-});
-
-routes!(LanguageRequest => LanguageResponse {
-    OpenSession => SessionOpened,
-    AwaitWorkspaceSeed => Empty,
-    SendMessages => Messages,
-    PollDiagnostics => Diagnostics,
-    AwaitMessages => Messages,
-    NextOutsideChanges => OutsideChanges,
-    Query => QueryResult,
-    ApplyWorkspaceFileChange => Messages,
-    ApplyWorkspaceFileChanges => Messages,
-    SetWorkspaceSnapshot => Messages,
-    DisposeSession => Empty,
-    ClassifyFiles => Classifications,
-    ParseJsonc => JsonBuffer,
-    FormatSource => Formatted,
-    ParseTextureSet => Json,
-    VanillaBlockModels => BlockModels,
-    FeatureView => FeatureView,
-    AssembleJigsaw => Jigsaw,
-});
-
-routes!(HubRequest => HubResponse {
-    ListRecent => Recent,
-    SaveRecent => Empty,
-    RemoveRecent => Empty,
-    ListLibraries => Libraries,
-    SaveLibrary => Empty,
-    RemoveLibrary => Empty,
-    ListFavorites => Favorites,
-    SetFavorite => Empty,
-    ScaffoldCatalog => Catalog,
 });
 
 /// What prevents Performance from using the shared Minecraft connection.
@@ -958,14 +823,7 @@ pub enum MinecraftHandover {
 }
 
 // Debugger sessions are native TCP connections; browser hosts reject this domain.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum DebuggerRequest {
+routes!(enum DebuggerRequest => DebuggerResponse {
     /// None releases the subscription. Each known collector is explicitly enabled or disabled.
     Diagnostics {
         session_id: Option<String>,
@@ -978,7 +836,7 @@ pub enum DebuggerRequest {
         rejoin: Option<String>,
         /// Without a session: Minecraft runs on another device, not this computer.
         remote: bool,
-    },
+    } => Diagnostics,
     Project {
         root_path: String,
         mode: BuildMode,
@@ -987,7 +845,7 @@ pub enum DebuggerRequest {
         #[serde(default)]
         #[cfg_attr(feature = "typescript", ts(optional = nullable))]
         profile: Option<String>,
-    },
+    } => Project,
     LoadSources {
         session_id: String,
         root_path: String,
@@ -996,13 +854,13 @@ pub enum DebuggerRequest {
         #[cfg_attr(feature = "typescript", ts(optional = nullable))]
         profile: Option<String>,
         target_module_uuid: String,
-    },
+    } => Sources,
     Configure {
         session_id: String,
         target_module_uuid: String,
         passcode: Option<String>,
         confirmed_peer_address: Option<String>,
-    },
+    } => Empty,
     /// Follows a game connected to Salp, which it stays when the debugger
     /// detaches. Without one, the answer is `Waiting`: ask again with its
     /// session ID, which also joins again after the game disconnected.
@@ -1014,39 +872,39 @@ pub enum DebuggerRequest {
         remote: bool,
         /// Accept only the offer returned by the last Waiting response.
         rejoin: Option<String>,
-    },
+    } => Attached | Waiting,
     /// Connects to a game that runs `/script debugger listen`.
     Attach {
         host: String,
         port: u16,
         target_module_uuid: Option<String>,
         passcode: Option<String>,
-    },
+    } => Attached,
     Command {
         session_id: String,
         command: DebuggerCommand,
         args: JsonDocument,
-    },
+    } => Result,
     /// Long-polls queued events; waits up to `wait_ms` (capped) when none are queued.
     Poll {
         session_id: String,
         #[serde(default)]
         #[cfg_attr(feature = "typescript", ts(optional = nullable))]
         wait_ms: Option<u32>,
-    },
+    } => Events,
     /// Runs a slash command in the connected world (for example `reload`).
     RunCommand {
         session_id: String,
         command: String,
-    },
+    } => Empty,
     SetPauseOnExceptions {
         session_id: String,
         enabled: bool,
-    },
+    } => Empty,
     Detach {
         session_id: String,
-    },
-}
+    } => Empty,
+});
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -1136,19 +994,6 @@ pub enum DebuggerResponse {
     },
     Empty,
 }
-routes!(DebuggerRequest => DebuggerResponse {
-    Diagnostics => Diagnostics,
-    Project => Project,
-    LoadSources => Sources,
-    Configure => Empty,
-    Join => Attached|Waiting,
-    Attach => Attached,
-    Command => Result,
-    Poll => Events,
-    RunCommand => Empty,
-    SetPauseOnExceptions => Empty,
-    Detach => Empty,
-});
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]

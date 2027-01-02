@@ -15,7 +15,7 @@ use salp_pipeline::BuildPipeline;
 use salp_protocol::CommitPermit;
 use salp_workspace::{SourceContent, SourceSnapshot, WorkspaceSources};
 
-use crate::build::{BuildHost, OutputCommitPermit};
+use crate::build::{BuildHost, OutputCommitPermit, Publication};
 use crate::{BuildError, BuildOptions, BuildStats, RebuildResult};
 use salp_project_config::{BuildMode, ProjectConfig};
 
@@ -194,9 +194,11 @@ impl CommittedBuild {
 }
 
 enum Evaluation {
+    Verified,
+    Incremental,
+    Full,
     #[cfg(not(target_arch = "wasm32"))]
-    Reused(BuildStats),
-    Prepared(PreparedBuild),
+    Cold,
 }
 
 /// Host-facing project session.
@@ -659,48 +661,7 @@ impl ProjectBuildHost {
     /// Reuses a verified saved graph when possible; otherwise consumes pending
     /// [`Self::apply_changes`] paths for a partial rebuild or runs a full build.
     pub async fn build(&mut self, pipeline: &dyn BuildPipeline) -> Result<BuildStats, BuildError> {
-        if self.can_reuse_verified_graph(pipeline) {
-            return self.publish(pipeline).await;
-        }
-        self.verified_saved_revision = None;
-        // A partial cold build prepares first, so outputs that collide with
-        // ones it didn't rebuild are caught before anything is written.
-        #[cfg(not(target_arch = "wasm32"))]
-        if self.may_build_partially() {
-            return self.publish(pipeline).await;
-        }
-        let partial = self.inner.record.has_full_graph() && !self.pending_changes.is_empty();
-        let previous_warning_free = self.warning_free;
-        self.warning_free = false;
-        let stats = if partial {
-            let changed = self
-                .pending_changes
-                .iter()
-                .map(|path| path.to_path_buf())
-                .collect::<Vec<_>>();
-            self.inner.rebuild(&changed, pipeline).await?.stats
-        } else {
-            #[cfg(not(target_arch = "wasm32"))]
-            self.clear_stamp(pipeline).await;
-            let stats = self.inner.build(pipeline).await?;
-            #[cfg(not(target_arch = "wasm32"))]
-            crate::build::stamp::record_session(&self.inner, pipeline, &stats).await;
-            stats
-        };
-        self.pending_changes.clear();
-        self.warning_free = (!partial || previous_warning_free) && stats.warnings.is_empty();
-        Ok(stats)
-    }
-
-    async fn publish(&mut self, pipeline: &dyn BuildPipeline) -> Result<BuildStats, BuildError> {
-        match self.prepare_build_checked(pipeline).await? {
-            #[cfg(not(target_arch = "wasm32"))]
-            Evaluation::Reused(stats) => Ok(stats),
-            Evaluation::Prepared(build) => Ok(self
-                .commit_build(build.into_permit(), pipeline)
-                .await?
-                .stats),
-        }
+        self.evaluate(pipeline, Publication::Commit).await
     }
 
     fn can_reuse_verified_graph(&self, pipeline: &dyn BuildPipeline) -> bool {
@@ -708,6 +669,21 @@ impl ProjectBuildHost {
             && self.pending_changes.is_empty()
             && self.warning_free
             && self.inner.can_reuse_verified_graph(pipeline)
+    }
+
+    fn evaluation(&self, pipeline: &dyn BuildPipeline) -> Evaluation {
+        if self.can_reuse_verified_graph(pipeline) {
+            return Evaluation::Verified;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.may_build_partially() {
+            return Evaluation::Cold;
+        }
+        if self.inner.record.has_full_graph() && !self.pending_changes.is_empty() {
+            Evaluation::Incremental
+        } else {
+            Evaluation::Full
+        }
     }
 
     /// Prepare outputs without publishing. Pair with [`Self::commit_build`].
@@ -719,15 +695,8 @@ impl ProjectBuildHost {
         pipeline: &dyn BuildPipeline,
     ) -> Result<PreparedBuild, BuildError> {
         self.checking_sources();
-        match self.prepare_build_checked(pipeline).await? {
-            Evaluation::Prepared(build) => Ok(build),
-            // Browser commits recheck ownership even without writes.
-            #[cfg(not(target_arch = "wasm32"))]
-            Evaluation::Reused(mut stats) => {
-                self.inner.ensure_pending_output(&mut stats);
-                self.prepared(stats)
-            }
-        }
+        let stats = self.evaluate(pipeline, Publication::Prepare).await?;
+        self.prepared(stats)
     }
 
     /// [`Self::prepare_build`] as one `no_cache` build that also writes outputs
@@ -747,59 +716,92 @@ impl ProjectBuildHost {
         prepared
     }
 
-    /// Reused builds have no writes and need no permit for immediate publication.
-    async fn prepare_build_checked(
+    /// Immediate builds publish during evaluation unless the result needs
+    /// ownership checks against a verified graph or a cold build stamp.
+    async fn evaluate(
         &mut self,
         pipeline: &dyn BuildPipeline,
-    ) -> Result<Evaluation, BuildError> {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            use crate::build::stamp::StampCheck;
-            let check = if self.may_build_partially() {
-                self.reuse_unread(pipeline).await?
-            } else {
-                StampCheck::Full
-            };
-            match check {
-                StampCheck::Reused(stats) => {
-                    self.inner.record.discard();
-                    self.inner.record.change_inputs();
-                    return Ok(Evaluation::Reused(*stats));
-                }
-                StampCheck::Changed { recorded, changed } => {
-                    if let Some(stats) = self.prepare_partial(pipeline, recorded, changed).await? {
-                        self.pending_changes.clear();
-                        self.warning_free = false;
-                        self.verified_saved_revision = None;
-                        return self.prepared(stats).map(Evaluation::Prepared);
-                    }
-                }
-                StampCheck::Full => {}
-            }
-        }
-        let reuse_verified = self.can_reuse_verified_graph(pipeline);
-        let partial = reuse_verified
-            || (self.inner.record.has_full_graph() && !self.pending_changes.is_empty());
-        let previous_warning_free = self.warning_free;
-        self.warning_free = false;
+        requested: Publication,
+    ) -> Result<BuildStats, BuildError> {
+        let plan = self.evaluation(pipeline);
         self.verified_saved_revision = None;
-        let stats = if reuse_verified {
-            self.inner.prepare_verified_outputs(pipeline).await?
-        } else if self.inner.record.has_full_graph() && !self.pending_changes.is_empty() {
-            let changed = self
-                .pending_changes
-                .iter()
-                .map(|path| path.to_path_buf())
-                .collect::<Vec<_>>();
-            self.inner.prepare_rebuild(&changed, pipeline).await?.stats
-        } else {
+        let was_clean = std::mem::take(&mut self.warning_free);
+        let (stats, untouched_clean) = match plan {
+            Evaluation::Verified => (self.inner.prepare_verified_outputs(pipeline).await?, true),
+            Evaluation::Incremental => (
+                self.evaluate_changes(pipeline, requested).await?.stats,
+                was_clean,
+            ),
+            Evaluation::Full => (self.evaluate_full(pipeline, requested).await?, true),
             #[cfg(not(target_arch = "wasm32"))]
-            self.clear_stamp(pipeline).await;
-            self.inner.prepare(pipeline).await?
+            Evaluation::Cold => {
+                use crate::build::stamp::StampCheck;
+                let scoped = match self.reuse_unread(pipeline).await? {
+                    StampCheck::Reused(mut stats) => {
+                        self.inner.record.discard();
+                        self.inner.record.change_inputs();
+                        if requested == Publication::Prepare {
+                            // Browser commits recheck ownership even without writes.
+                            self.inner.ensure_pending_output(&mut stats);
+                        }
+                        return Ok(*stats);
+                    }
+                    StampCheck::Changed { recorded, changed } => {
+                        self.prepare_partial(pipeline, recorded, changed).await?
+                    }
+                    StampCheck::Full => None,
+                };
+                match scoped {
+                    Some(stats) => (stats, false),
+                    None => (
+                        self.evaluate_full(pipeline, Publication::Prepare).await?,
+                        true,
+                    ),
+                }
+            }
         };
+        self.complete(&stats, untouched_clean);
+        if requested == Publication::Commit
+            && !matches!(plan, Evaluation::Full | Evaluation::Incremental)
+        {
+            let permit = self.prepared(stats)?.into_permit();
+            return Ok(self.commit_build(permit, pipeline).await?.stats);
+        }
+        Ok(stats)
+    }
+
+    async fn evaluate_full(
+        &mut self,
+        pipeline: &dyn BuildPipeline,
+        publication: Publication,
+    ) -> Result<BuildStats, BuildError> {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.clear_stamp(pipeline).await;
+        let stats = self.inner.full_rebuild(pipeline, publication, None).await?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if publication == Publication::Commit {
+            crate::build::stamp::record_session(&self.inner, pipeline, &stats).await;
+        }
+        Ok(stats)
+    }
+
+    async fn evaluate_changes(
+        &mut self,
+        pipeline: &dyn BuildPipeline,
+        publication: Publication,
+    ) -> Result<RebuildResult, BuildError> {
+        let changed = self
+            .pending_changes
+            .iter()
+            .map(|path| path.to_path_buf())
+            .collect::<Vec<_>>();
+        self.inner.rebuild(&changed, pipeline, publication).await
+    }
+
+    fn complete(&mut self, stats: &BuildStats, untouched_clean: bool) {
         self.pending_changes.clear();
-        self.warning_free = (!partial || previous_warning_free) && stats.warnings.is_empty();
-        self.prepared(stats).map(Evaluation::Prepared)
+        // A clean incremental slice cannot erase warnings from untouched modules.
+        self.warning_free = untouched_clean && stats.warnings.is_empty();
     }
 
     /// Whether the last preparation can still be committed.
@@ -812,6 +814,18 @@ impl ProjectBuildHost {
             BuildError::Other("Prepare finished without a pending output commit".into())
         })?;
         Ok(PreparedBuild { stats, permit })
+    }
+
+    /// Refuse publication but keep the encoded changes for the next build.
+    pub fn abandon_prepared_build(&mut self) {
+        self.inner.record.revoke_permit();
+    }
+
+    /// Like [`Self::abandon_prepared_build`], unless a later build was prepared since.
+    pub fn abandon_permit(&mut self, permit: &CommitPermit) {
+        if self.inner.record.permit() == Some(permit) {
+            self.abandon_prepared_build();
+        }
     }
 
     /// Drop a prepare's unpublished outputs (their encoded bytes), for a host
@@ -919,7 +933,8 @@ impl ProjectBuildHost {
         // ownership, so only transfer observations for the same records.
         let output_fs = self.inner.output_fs.clone();
         let (stats, observed) = futures_util::future::join(
-            self.inner.prepare_scoped(pipeline, &plan.scope),
+            self.inner
+                .full_rebuild(pipeline, Publication::Prepare, Some(&plan.scope)),
             times.verified(output_fs.as_ref()),
         )
         .await;
@@ -1000,8 +1015,7 @@ impl ProjectBuildHost {
         self.inner.record.change_inputs().reset_saved_sources();
         match self.inner.update_config(config, pipeline).await {
             Ok(stats) => {
-                self.pending_changes.clear();
-                self.warning_free = stats.warnings.is_empty();
+                self.complete(&stats, true);
                 Ok(stats)
             }
             Err(error) => {
@@ -1185,14 +1199,9 @@ impl ProjectBuildHost {
             }
         }
         self.apply_changes(&changes).await?;
-        let changed = self.pending_changes.iter().map(|path| path.to_path_buf());
-        let changed = changed.collect::<Vec<_>>();
-        let previous_warning_free = self.warning_free;
-        self.warning_free = false;
-        let result = self.inner.rebuild(&changed, pipeline).await?;
-        self.pending_changes.clear();
-        // A clean incremental slice cannot erase warnings from untouched modules.
-        self.warning_free = previous_warning_free && result.stats.warnings.is_empty();
+        let was_clean = std::mem::take(&mut self.warning_free);
+        let result = self.evaluate_changes(pipeline, Publication::Commit).await?;
+        self.complete(&result.stats, was_clean);
         Ok(result)
     }
 }
@@ -2261,6 +2270,46 @@ mod mutation_order_tests {
         assert!(module.source_content.json_text().unwrap().same(&saved));
         assert_eq!(saved.as_ref(), "[3]");
         assert_eq!(first.source(path), Some("[1]"));
+    }
+
+    #[tokio::test]
+    async fn dropping_the_last_script_import_only_rechecks_the_helper() {
+        let config = salp_project_config::parse_project_config(
+            r#"{"name":"test","packs":{"behaviorPack":"BP","resourcePack":"RP"},"salp":{"build":{"loaders":["json","script"],"finalizers":[]}}}"#,
+        ).unwrap();
+        let entry = "BP/scripts/main.ts";
+        let disk = ReadTrackingFs::with_files(&[
+            (
+                "BP/manifest.json",
+                r#"{"modules":[{"type":"script","entry":"scripts/main.js"}]}"#,
+            ),
+            ("RP/manifest.json", r#"{"modules":[{"type":"resources"}]}"#),
+            ("RP/shared.ts", "console.log('shared');"),
+            (entry, "import '../../RP/shared.ts';"),
+            ("BP/other.json", "{}"),
+        ]);
+        let pipeline = salp_std::BuiltinPipeline::new();
+        let (_, mut session) = ProjectBuildHost::start(
+            disk.clone(),
+            Arc::new(MemFs::new()),
+            &config,
+            BuildOptions::default(),
+            &pipeline,
+        )
+        .await
+        .unwrap();
+        disk.take_reads();
+        disk.write(entry.into(), b"console.log('entry');")
+            .await
+            .unwrap();
+        let result = session.rebuild(&[entry.into()], &pipeline).await.unwrap();
+        assert!(result
+            .stats
+            .warnings
+            .iter()
+            .any(|w| w.contains("RP/shared.ts")));
+        assert!(result.delta.incremental);
+        assert!(!disk.take_reads().iter().any(|p| p == "BP/other.json"));
     }
 
     #[tokio::test]

@@ -22,5 +22,6 @@ describe('agent protocol', () => {
     expect(parseTurnRequest({ ...request, desk: 'yes' })).not.toHaveProperty('desk')
     expect(parseTurnRequest({ ...request, model: '' })).toBeNull()
     expect(parseTurnRequest({ ...request, provider: 'gpt' })).toBeNull()
+    expect(parseTurnRequest({ ...request, effort: 'minimal' })).toBeNull()
   })
 })

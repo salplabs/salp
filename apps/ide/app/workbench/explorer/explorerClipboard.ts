@@ -1,3 +1,4 @@
+import type { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { Accessor, createMemo, createSignal } from '@solidjs/signals'
 
 import type { FsEntryKind } from '@salplabs/ide-runtime/protocol'
@@ -17,6 +18,7 @@ type ExplorerClipboardPayload = {
 }
 
 export type ExplorerClipboardStore = {
+  move(move: WorkspaceMove): void
   current: Accessor<ExplorerClipboardPayload | null>
   clear(): void
   forProject(projectKey: () => string): {
@@ -30,6 +32,19 @@ export function createExplorerClipboardStore(): ExplorerClipboardStore {
   const [clipboard, setClipboard] = createSignal<ExplorerClipboardPayload | null>(null)
   return {
     current: clipboard,
+    move(move) {
+      setClipboard(value => {
+        if (!value) return null
+        let changed = false
+        const items = value.items.map(item => {
+          const path = move.destination(item.path)
+          if (path === undefined) return item
+          changed = true
+          return { ...item, path }
+        })
+        return changed ? { ...value, items } : value
+      })
+    },
     clear() {
       setClipboard(() => null)
     },

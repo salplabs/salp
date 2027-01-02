@@ -1,12 +1,12 @@
-import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/tabs/ideTabs'
+import { createTabId, titleFromPath, type EditorTabBase } from '~/workbench/tabs/editorTabs'
 
-export interface IdeWorldTab extends IdeTabBase {
+export interface WorldTab extends EditorTabBase {
   kind: 'world'
   /** Project-relative world directory. */
   path: string
 }
 
-type IdeWorldTabInput = {
+type WorldTabInput = {
   id?: string
   path: string
   title?: string
@@ -15,7 +15,7 @@ type IdeWorldTabInput = {
 /** The type of the unsaved blocks of a world in recovery. */
 export const WORLD_DRAFT = 'salp-world-cells-v1'
 
-export function createWorldTab(input: IdeWorldTabInput): IdeWorldTab {
+export function createWorldTab(input: WorldTabInput): WorldTab {
   return {
     id: input.id ?? createTabId(),
     kind: 'world',
@@ -25,8 +25,8 @@ export function createWorldTab(input: IdeWorldTabInput): IdeWorldTab {
   }
 }
 
-declare module '~/workbench/tabs/ideTabs' {
+declare module '~/workbench/tabs/editorTabs' {
   interface ContributedEditorTabs {
-    world: IdeWorldTab
+    world: WorldTab
   }
 }

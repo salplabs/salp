@@ -1,4 +1,3 @@
-import { createSignal } from '@solidjs/signals'
 import { whenSettled as settled } from '~/shared/settled'
 import { expect, it } from 'vitest'
 import { createLifetime } from '~/shared/owner'
@@ -31,7 +30,7 @@ it('publishes native history and tracks resource dirtiness after undo and redo w
         }
       })
     } as unknown as EditorSession
-    const binding = owner.run(() => useEditorSessionBinding(createSignal(session)[0]))
+    const binding = owner.run(() => useEditorSessionBinding(() => session))
     expect(binding.canUndo()).toBe(true)
     expect(binding.canRedo()).toBe(false)
     expect(resource.dirty.value).toBe(true)

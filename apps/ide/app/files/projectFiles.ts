@@ -7,13 +7,15 @@ import { mapConcurrent } from '@salplabs/task-queue'
 import { ensureProjectParentDirectories } from './projectAssetWriter'
 import {
   findStudioMoves,
+  kindOf,
+  studioPaths,
+  studioEntryKind,
   makeRoom,
-  type FileSteps,
-  type PathMove
+  type FileSteps
 } from '~/workbench/editor/studioFiles'
 import type { WorkspaceMutation } from './workspaceEvents'
 import { isNotFound } from './notFound'
-import type { IdeDocuments } from './useIdeDocuments'
+import type { WorkspaceDocuments } from './useWorkspaceDocuments'
 import { documentPathSuffix } from '~/workbench/editor/documentIdentity'
 import {
   type CaptureFileChangeNotifications,
@@ -28,7 +30,7 @@ export type ProjectFilePublisher = {
   captureFileChangeNotifications: CaptureFileChangeNotifications
   emitAssetChange(change: { path: string; kind: AssetKind; content?: Uint8Array }): void
   scheduleWatchBuild(path?: string): void
-  markProjectIndexDirty(): void
+  fileListChanged(): void
   refreshGitStatus?: () => Promise<unknown>
 }
 
@@ -38,7 +40,7 @@ export type ProjectFilePublisher = {
  */
 export async function readForEdit(
   operation: ProjectOperation,
-  documents: Pick<IdeDocuments, 'getResource'>,
+  documents: Pick<WorkspaceDocuments, 'getResource'>,
   path: string,
   optional = false
 ) {
@@ -69,7 +71,7 @@ const unsavedChanges = (path: string) =>
  */
 export async function editProjectJson(
   operation: ProjectOperation,
-  documents: Pick<IdeDocuments, 'getResource' | 'resources'>,
+  documents: Pick<WorkspaceDocuments, 'getResource' | 'resources'>,
   path: string,
   edit: (source: string, value: unknown) => string
 ) {
@@ -158,10 +160,11 @@ type Publish = (changes: WorkspaceMutation[]) => Promise<void>
 async function trashEntry(
   { fs, project }: ProjectOperation,
   path: string,
-  isCurrent: () => boolean
+  isCurrent: () => boolean,
+  companions?: string[]
 ) {
   const { trashProjectPath } = await import('@salplabs/ide-runtime/browser/trash')
-  return trashProjectPath(fs, path, { scope: project.fs, isCurrent })
+  return trashProjectPath(fs, path, { scope: project.fs, isCurrent, companions })
 }
 
 /**
@@ -177,12 +180,19 @@ export async function allOrNothing(
   try {
     await work({
       fs: operation.fs,
+      ensureParents: path =>
+        ensureProjectParentDirectories(operation.fs, path, folder => {
+          finished.push(async () => {
+            if (!(await fs.list(folder)).length) await fs.remove(folder)
+          })
+        }),
       async trash(path) {
         const { id } = await trashEntry(operation, path, operation.isCurrent)
-        return async () => {
+        finished.push(async () => {
           const { restoreProjectTrash } = await import('@salplabs/ide-runtime/browser/trash')
           await restoreProjectTrash(fs, id, { scope: fs })
-        }
+        })
+        return id
       },
       done: takeBack => void finished.push(takeBack)
     })
@@ -200,7 +210,11 @@ export async function allOrNothing(
 }
 
 /** Throws if the file is open as text, or has unsaved changes in another editor. */
-function assertReplaceable(operation: ProjectOperation, documents: IdeDocuments, path: string) {
+function assertReplaceable(
+  operation: ProjectOperation,
+  documents: WorkspaceDocuments,
+  path: string
+) {
   operation.assertCurrent()
   for (const resource of documents.resources.forPath(path)) {
     if (resource.kind === 'document' || hasUnsavedResourceChangesNow(resource))
@@ -211,7 +225,7 @@ function assertReplaceable(operation: ProjectOperation, documents: IdeDocuments,
 /** The unsaved contents of all files in `folder`, which can also be one file. */
 function unsavedContents(
   { controller }: ProjectOperation,
-  { resources }: IdeDocuments,
+  { resources }: WorkspaceDocuments,
   folder: string
 ) {
   const texts = resources.documentsWithin(folder).flatMap(document => {
@@ -225,13 +239,12 @@ function unsavedContents(
 /** Copies a file or folder as the editors show it, with its curves and layers. */
 async function copyEntry(
   operation: ProjectOperation,
-  documents: IdeDocuments,
+  documents: WorkspaceDocuments,
   { path, to }: Extract<EntryChange, { kind: 'copy' }>,
   publish: Publish
 ): Promise<void> {
   const { fs } = operation
-  const { moves: studioMoves } = await findStudioMoves(fs, path, to)
-  const moves: PathMove[] = [[path, to], ...studioMoves]
+  const { pairs: moves } = await findStudioMoves(fs, documents.resources, path, to)
   // A file that is still being saved would be copied with its old or only part of its new text.
   const open = moves.flatMap(([from]) => documents.resources.within(from))
   await Promise.allSettled(open.map(resource => resource.flush?.()))
@@ -244,6 +257,7 @@ async function copyEntry(
       const isOnDisk = from === path || (await fs.exists(from))
       if (!isOnDisk && !unsaved.length) continue
       if (from !== path) await makeRoom(steps, move)
+      else await steps.ensureParents(target)
       if (isOnDisk) await fs.copy(from, target)
       steps.done(() => operation.project.fs.remove(target))
       for (const { path, content } of unsaved) {
@@ -261,39 +275,64 @@ async function copyEntry(
   })
 }
 
+async function deleteEntry(
+  operation: ProjectOperation,
+  documents: WorkspaceDocuments,
+  change: Extract<EntryChange, { kind: 'delete' }> | { kind: 'remove'; path: string },
+  publish: Publish
+) {
+  const { fs, controller, assertCurrent } = operation
+  const { path } = change
+  const discarded = change.kind === 'delete' ? change.discarded : undefined
+  const kind = await kindOf(fs, path)
+  const candidates = studioPaths(path, kind === 'directory')
+  return controller.deletePath(path, {
+    relatedPaths: candidates,
+    async removeOnDisk() {
+      const paths = [path]
+      for (const candidate of candidates)
+        if ((await studioEntryKind(fs, documents.resources, candidate)) === kind)
+          paths.push(candidate)
+      const unsaved = documents.unsavedWork
+        .filesNow({ paths })
+        .find(resource => !discarded?.includes(resource))
+      if (unsaved) throw unsavedChanges(unsaved.sourcePaths?.[0] ?? path)
+      await allOrNothing(operation, async steps => {
+        const companions: string[] = []
+        for (const companion of paths.slice(1))
+          if (await fs.exists(companion)) companions.push(await steps.trash(companion))
+        if (change.kind === 'remove') return fs.remove(path)
+        await trashEntry(
+          operation,
+          path,
+          () => operation.isCurrent() && (change.isCurrent?.() ?? true),
+          companions
+        )
+      })
+      return paths
+    },
+    publishMutation: paths => publish(paths.map(path => ({ kind: 'unlink', path }))),
+    closeOpen(deleted) {
+      assertCurrent()
+      documents.closeDeleted(deleted, discarded)
+    }
+  })
+}
+
 /**
  * Runs a file operation and publishes the result. Throws if a new file would replace an open
  * document or unsaved changes.
  */
 export function writeEntries(
   operation: ProjectOperation,
-  documents: IdeDocuments,
+  documents: WorkspaceDocuments,
   change: Exclude<EntryChange, { kind: 'rename' }> | { kind: 'remove'; path: string },
   publish: Publish
 ) {
   const { controller, fs, assertCurrent } = operation
   const path = change.kind === 'copy' ? change.to : change.path
   if (change.kind === 'remove' || change.kind === 'delete') {
-    const discarded = change.kind === 'delete' ? change.discarded : undefined
-    return controller.deletePath(path, {
-      async removeOnDisk() {
-        const unsaved = documents.unsavedWork
-          .filesNow({ paths: [path] })
-          .find(resource => !discarded?.includes(resource))
-        if (unsaved) throw unsavedChanges(unsaved.sourcePaths?.[0] ?? path)
-        if (change.kind === 'remove') return fs.remove(path)
-        await trashEntry(
-          operation,
-          path,
-          () => operation.isCurrent() && (change.isCurrent?.() ?? true)
-        )
-      },
-      publishMutation: () => publish([{ kind: 'unlink', path }]),
-      closeOpen() {
-        assertCurrent()
-        documents.closeDeleted(path, discarded)
-      }
-    })
+    return deleteEntry(operation, documents, change, publish)
   }
   if (change.kind === 'rescan')
     return controller.rescan(path, { publishMutation: () => publish([{ kind: 'rescan', path }]) })
@@ -367,7 +406,7 @@ export function writeEntries(
 
 /** Paths open in an editor with unsaved changes. */
 export function unsavedDocumentPaths(
-  documents: Pick<IdeDocuments, 'resources'>,
+  documents: Pick<WorkspaceDocuments, 'resources'>,
   paths: Iterable<string>
 ): string[] {
   return [...new Set(paths)].filter(path =>

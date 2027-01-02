@@ -141,8 +141,12 @@ describe('Bedrock model transform semantics', () => {
       model,
       hiddenBones: new Set(),
       setHoverHit: () => undefined,
-      rebuildWireframe: () => undefined,
-      rebuildSelectionOverlay: () => undefined,
+      displayOptions: { wireframe: false },
+      outlines: {
+        rebuildHighlight: () => undefined,
+        wireframe: () => undefined,
+        selection: () => undefined
+      },
       requestRendering: () => undefined
     })
     viewport.setHiddenBones(['b'])

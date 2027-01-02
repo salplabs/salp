@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import {
   createLocationHistory,
@@ -39,7 +40,7 @@ describe('explicit location history', () => {
     const open = vi.fn(async () => true)
     const history = createLocationHistory({ scope: () => 'project', open })
     history.record(location('BP/old/a.json', 2), location('BP/older.json'))
-    history.move('BP/old', 'BP/new')
+    history.move(new WorkspaceMove('BP/old', 'BP/new'))
     expect(await history.go(-1)).toBe(true)
     expect(open).toHaveBeenLastCalledWith(location('BP/new/a.json', 2), expect.any(Function))
     expect(await history.go(1)).toBe(true)

@@ -4,7 +4,7 @@ import type { ImageEditPanelProps } from '../texturePane'
 import type { TextureResource, TextureSetResource } from '../textureEditorResource'
 import { showSession } from '~/workbench/editor/pane.fixture'
 import type { TexturePaneModel } from './contracts'
-import { texturePane } from './texturePane'
+import { texturePane } from './parts'
 
 /** Shows a texture in the same pane as the app. */
 export function testTextureSource(

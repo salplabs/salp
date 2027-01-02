@@ -6,7 +6,7 @@ import {
   resolveActionValue,
   type ActionContext,
   type ActionKeybind,
-  type IdeMenuGroup,
+  type AppMenuGroup,
   type MenuEntry,
   type ActionRegistry
 } from '../actions/actions'
@@ -18,7 +18,7 @@ import { afterFirstPaint } from '~/shared/afterFirstPaint'
 type NativeMenuServices = {
   shell: {
     actionContext(): ActionContext
-    ideActions: { registry: Pick<ActionRegistry, 'menuGroups'> }
+    appActions: { registry: Pick<ActionRegistry, 'menuGroups'> }
     restorePhase?(): 'idle' | 'opening' | 'tabs'
   }
   library: { workspace: { runtimeKind(): string } }
@@ -52,7 +52,7 @@ export function nativeAccelerator(
 
 /** The visible menu and native menu resolve the same canonical action registry. */
 export function nativeMenuGroups(
-  groups: IdeMenuGroup[],
+  groups: AppMenuGroup[],
   context: ActionContext,
   mac: boolean
 ): NativeMenuGroup[] {
@@ -149,7 +149,7 @@ export function useNativeMenu(services: NativeMenuServices) {
     trackKeybinds()
     const context = services.shell.actionContext()
     void context.actionRevision
-    return nativeMenuGroups(services.shell.ideActions.registry.menuGroups(context), context, true)
+    return nativeMenuGroups(services.shell.appActions.registry.menuGroups(context), context, true)
   })
   createEffect(menus, groups => {
     if (groups) sync.request(groups)

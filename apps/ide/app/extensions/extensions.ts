@@ -94,7 +94,7 @@ export function createExtensions(
           controllable: true,
           errors: error ? [error] : []
         })
-    for (const record of [...records()].sort((a, b) => nameOf(a).localeCompare(nameOf(b))))
+    for (const record of records())
       if (matches(nameOf(record), record.manifest?.id, record.manifest?.description))
         found[record.scope].push({
           key: keyOf(record),
@@ -164,7 +164,9 @@ export function createExtensions(
                     ? 'Enable Themes'
                     : 'Enable',
                 icon: record.enabled ? 'circle-pause' : 'circle-play',
-                run: () => enable(keyOf(record), !record.enabled)
+                run: () => {
+                  if (resolve(key) === record) enable(keyOf(record), !record.enabled)
+                }
               }
             ]
           ]

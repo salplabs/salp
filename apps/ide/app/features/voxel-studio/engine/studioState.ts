@@ -32,8 +32,6 @@ export const STARTER_BLOCKS = [
   'grass_block'
 ].map(name => ({ name: `minecraft:${name}`, states: {}, version: AIR.version }))
 
-type StudioHistoryEntry = { label: string; count: number }
-
 export type StudioPersistedState = {
   tool: StudioToolId
   options: StudioToolOptions
@@ -42,7 +40,6 @@ export type StudioPersistedState = {
   selection: Box | null
   camera: CameraSnapshot | null
   grid: boolean
-  history: { entries: StudioHistoryEntry[]; index: number }
 }
 
 export type StudioHover = {
@@ -55,10 +52,7 @@ export type StudioPlacement = {
   clipboard: VoxelClipboard
   anchor: Cell
   follow: boolean
-  label: string
-  /** Cells cleared when the placement commits (moving a selection). */
-  clear: Box | null
-}
+} & ({ label: 'Move'; sourceBox: Box } | { label: 'Paste' | 'Duplicate' })
 
 export function placementBounds({ anchor, clipboard: { size } }: StudioPlacement): Box {
   return {
@@ -89,16 +83,6 @@ export function studioState(viewState: Record<string, unknown>): StudioPersisted
     const slot = raw.hotbar?.slots?.[index]
     return isBlock(slot) ? cloneBlock(slot) : null
   })
-  const history =
-    raw.history && Array.isArray(raw.history.entries)
-      ? {
-          entries: raw.history.entries
-            .filter(entry => entry && typeof entry.label === 'string')
-            .slice(-200),
-          index: Number(raw.history.index) || 0
-        }
-      : { entries: [], index: 0 }
-  history.index = Math.max(0, Math.min(history.entries.length, history.index))
   const state: StudioPersistedState = {
     tool: studioToolOf(viewState),
     options: normalizeToolOptions(raw.options),
@@ -109,8 +93,7 @@ export function studioState(viewState: Record<string, unknown>): StudioPersisted
     recent: Array.isArray(raw.recent) ? raw.recent.filter(isBlock).slice(0, RECENT_LIMIT) : [],
     selection: normalizeBox(raw.selection),
     camera: raw.camera ?? null,
-    grid: raw.grid !== false,
-    history
+    grid: raw.grid !== false
   }
   viewState.studio = state
   return viewState.studio as StudioPersistedState

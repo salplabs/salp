@@ -26,7 +26,7 @@ pub(crate) const PARALLEL_MODULES: usize = 32;
 pub(crate) use encode::CloneSource;
 pub use encode::OutputCommitPermit;
 pub use load::{build_project, build_with_config};
-pub(crate) use session::BuildHost;
+pub(crate) use session::{BuildHost, Publication};
 pub use types::{
     BuildError, BuildOptions, BuildStats, MemoryOutputState, PublishedDestination,
     RebuildGraphDelta, RebuildResult,

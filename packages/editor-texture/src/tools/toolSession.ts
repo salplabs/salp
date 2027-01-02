@@ -1,6 +1,7 @@
 import type { PixelRect } from '../pixelRegion'
 import {
   brushFootprint,
+  brushSize,
   constrainShapeEnd,
   ditherAllows,
   PixelPerfectStroke,
@@ -327,8 +328,9 @@ export class ToolSession {
     const settings = this.host.settings()
     const center = texel(point)
     const points: PaintPoint[] = []
-    for (const mirrored of this.mirrors(center))
-      for (const offset of brushFootprint(settings.size, settings.shape))
+    const footprint = brushFootprint(settings.size, settings.shape)
+    for (const mirrored of this.mirrors(center, settings))
+      for (const offset of footprint)
         points.push({ x: mirrored.x + offset.x, y: mirrored.y + offset.y })
     return points
   }
@@ -404,9 +406,9 @@ export class ToolSession {
         const corner = drag.perfect.push(step)
         this.stamp(drag.edit, step, color, erase, button, settings, selection, footprint)
         if (corner)
-          for (const mirrored of this.mirrors(corner))
+          for (const mirrored of this.mirrors(corner, settings))
             // A mirror of another stroke texel may land here; keep what it painted.
-            if (!this.mirrors(mirrored).some(point => drag.perfect!.covers(point)))
+            if (!this.mirrors(mirrored, settings).some(point => drag.perfect!.covers(point)))
               this.restore(drag.edit, mirrored)
       } else this.stamp(drag.edit, step, color, erase, button, settings, selection, footprint)
     }
@@ -595,15 +597,18 @@ export class ToolSession {
     if (edit.restore(point.x, point.y)) this.markPixel(point.x, point.y)
   }
 
-  private mirrors(point: PaintPoint, settings: ToolSettings = this.host.settings()): PaintPoint[] {
+  private mirrors(point: PaintPoint, settings: ToolSettings): PaintPoint[] {
     const sprite = this.host.document.sprite
     const points = [point]
-    if (settings.mirrorX) points.push({ x: sprite.width - 1 - point.x, y: point.y })
+    if (!settings.mirrorX && !settings.mirrorY) return points
+    // An even brush extends one texel farther right and down from its anchor.
+    const inset = brushSize(settings.size) % 2 ? 1 : 2
+    if (settings.mirrorX) points.push({ x: sprite.width - inset - point.x, y: point.y })
     if (settings.mirrorY) {
       const baseCount = points.length
       for (let i = 0; i < baseCount; i++) {
         const p = points[i]!
-        points.push({ x: p.x, y: sprite.height - 1 - p.y })
+        points.push({ x: p.x, y: sprite.height - inset - p.y })
       }
     }
     return points

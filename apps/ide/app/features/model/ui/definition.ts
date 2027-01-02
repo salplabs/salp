@@ -45,7 +45,10 @@ export const modelEditEditor = defineEditor({
         seedIdentifier: stringOrNull(seedIdentifier),
         animationPath: isRecoveryPath(animationPath) ? animationPath : null,
         initialTool: initialTool === 'animate' ? initialTool : null,
-        animateLaunchId: Number.isFinite(animateLaunchId) ? (animateLaunchId as number) : undefined
+        animateLaunchId:
+          typeof animateLaunchId === 'number' && Number.isFinite(animateLaunchId)
+            ? animateLaunchId
+            : undefined
       })
   },
   openers: modelFileOpeners,

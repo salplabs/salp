@@ -1,5 +1,5 @@
 import { prepareGraphs } from '~/features/shared/graphPreparation'
-import { watchGpuPreference } from '~/settings/idePreferences'
+import { watchGpuPreference } from '~/settings/preferences'
 import { NONE, SELECTED } from '@salplabs/catena/graph'
 import { GraphView, Minimap, type Host } from '@salplabs/catena'
 import { FlowActions, FlowDocument } from '@salplabs/editor-flow'
@@ -410,6 +410,7 @@ export class FlowPane implements Host {
       this.files.isClosing = true
       this.catalogs.dispose()
     },
+    hasPendingEdits: () => this.files.hasPendingPlaces,
     flush: () => this.files.flush(),
     persistTransientState: () => this.files.flush(),
     undo: () => this.moveHistory('undo'),
@@ -420,7 +421,7 @@ export class FlowPane implements Host {
     pasteClipboard: async () => this.clipboard.paste(),
     canCopySelection: () => this.selection.current.value.count > 0,
     canPasteClipboard: () => !this.files.isReadonly.value,
-    revert: () => this.files.revert(),
+    revert: () => this.files.revert(this.view),
     focusEditor: () => this.view.element.focus({ preventScroll: true })
   }
 

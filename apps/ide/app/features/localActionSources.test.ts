@@ -8,7 +8,7 @@ import { createModelEditTab } from '~/features/model/modelContracts'
 import { createTextureTab } from '~/features/texture/textureContracts'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { createDiffTab, createFileTab } from '~/workbench/tabs/ideTabs'
+import { createDiffTab, createFileTab } from '~/workbench/tabs/editorTabs'
 import { createRuntimeLocalActionGroups } from '~/workbench/editor/localActionSources'
 import { flattenActionGroups } from '~/workbench/editor/editorActions'
 import { clearBedrockFileTypeCache } from '~/files/bedrockFileTypes'

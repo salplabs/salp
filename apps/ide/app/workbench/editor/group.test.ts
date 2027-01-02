@@ -6,7 +6,7 @@ import { whenSettled } from '~/shared/settled'
 import { fileSessionDefinition } from './builtinSessionDefinitions'
 import type { EditorDefinition } from './defineEditor'
 import type { EditorPaneHandle } from './editorRegistry'
-import type { IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorTab } from '~/workbench/tabs/editorTabs'
 import type { SessionPane } from './paneInput'
 import { replaceEditors } from '../../../test/editors'
 import '../../../test/installEditors'
@@ -78,7 +78,7 @@ async function openGroup() {
     ...workspace,
     element: strip.pane,
     commands: { ...workspace.files, ...workspace.editor()! },
-    show(tab: IdeTab) {
+    show(tab: EditorTab) {
       documents.setActiveTab(documents.focusedGroupId(), tab.id)
       return whenSettled()
     },
@@ -116,7 +116,7 @@ it('saves what a hidden studio has not handed over, and asks it before it closes
   paneOf('form.json').connect({
     beforeClose,
     persistTransientState,
-    heldBytes: () => 0,
+    park: () => 0,
     hasPendingEdits: () => typed !== null,
     async flush() {
       if (typed === null) return
@@ -343,10 +343,10 @@ it.each([
   const { documents, first, show, group, openStudio } = await openGroup()
   const tab = await openStudio('form.json')
   const reload = vi.fn()
-  const heldBytes = () => 0
+  const park = () => 0
   const pane = paneOf('form.json')
   const isConnected = change === 'connected' || change.endsWith('before')
-  if (isConnected) pane.connect({ reload, heldBytes })
+  if (isConnected) pane.connect({ reload, park })
   await whenSettled()
   const action = group().toolbar()[0]!.actions[0]!
   if (!change.endsWith('before')) void action.run!()
@@ -356,7 +356,7 @@ it.each([
     documents.tabHost.acquire(tab)
   }
   if (change.endsWith('before')) void action.run!()
-  if (!isConnected) pane.connect({ reload, heldBytes })
+  if (!isConnected) pane.connect({ reload, park })
   await whenSettled()
   expect(reload).toHaveBeenCalledTimes(change.startsWith('connect') ? 1 : 0)
   if (!change.startsWith('tab left')) return

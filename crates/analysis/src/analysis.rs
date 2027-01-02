@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::queries::{
-    active_schema, project_index, validation_context_for_parsed, FunctionIndex, SalpDatabase,
-    SourceFile,
+    active_schema, project_index, validation_context_for_parsed, FunctionIndex, IndexInputs,
+    SalpDatabase, SourceFile,
 };
 use salp_bedrock::BedrockProjectIndex;
 use salp_bedrock_catalog::{BedrockCatalog, BedrockValidationContext};
@@ -59,6 +59,11 @@ pub struct WorkspaceChanges {
 }
 
 impl WorkspaceChanges {
+    /// Text paths affected so far, including children of deleted folders.
+    pub fn files(&self) -> &[String] {
+        &self.files
+    }
+
     /// Returns whether the host gave a revision.
     fn note_revision(&mut self, project: &mut Project, revision: Option<u64>) -> bool {
         if let Some(revision) = revision {
@@ -179,10 +184,7 @@ impl Analysis {
         let db = self.db.write();
         if let Some(project) = self.project.as_mut() {
             if let Some(path) = project.editor_path(uri).filter(|path| !path.is_empty()) {
-                if let Some(file) = self.detached.remove(uri) {
-                    file.set_revision(db, "".into());
-                    salp_source::set_parse_base(db, file, None);
-                }
+                Self::promote_document(db, &mut self.detached, uri);
                 return DocumentInput {
                     file: project
                         .set_overlay(db, path, content, base, due)
@@ -191,7 +193,17 @@ impl Analysis {
                 };
             }
         }
-        let file = match self.detached.get(uri) {
+        Self::write_detached(db, &mut self.detached, uri, content, base)
+    }
+
+    fn write_detached(
+        db: &mut IndexInputs,
+        detached: &mut BTreeMap<String, SourceFile>,
+        uri: &str,
+        content: salp_revision::Revision,
+        base: Option<salp_source::ParseBase>,
+    ) -> DocumentInput {
+        let file = match detached.get(uri) {
             Some(&file) => {
                 if !file.revision(db).same(&content) {
                     file.set_revision(db, content);
@@ -201,7 +213,7 @@ impl Analysis {
             }
             None => {
                 let file = SourceFile::new(db, uri_path_string(uri), content, true);
-                self.detached.insert(uri.to_owned(), file);
+                detached.insert(uri.to_owned(), file);
                 file
             }
         };
@@ -211,14 +223,26 @@ impl Analysis {
         }
     }
 
-    /// The database keeps file handles. Empty detached buffers on close or
-    /// promotion so the identity doesn't keep obsolete source bytes.
+    fn promote_document(
+        db: &mut IndexInputs,
+        detached: &mut BTreeMap<String, SourceFile>,
+        uri: &str,
+    ) {
+        if let Some(file) = detached.remove(uri) {
+            Self::empty_detached(db, file);
+        }
+    }
+
     pub(crate) fn release_detached(&mut self, uri: &str) {
         if let Some(&file) = self.detached.get(uri) {
-            let db = self.db.write();
-            file.set_revision(db, "".into());
-            salp_source::set_parse_base(db, file, None);
+            Self::empty_detached(self.db.write(), file);
         }
+    }
+
+    /// Keep a detached handle reusable without retaining the closed text.
+    fn empty_detached(db: &mut IndexInputs, file: SourceFile) {
+        file.set_revision(db, "".into());
+        salp_source::set_parse_base(db, file, None);
     }
 
     /// The input of an open document, carried on the document.
@@ -270,40 +294,37 @@ impl Analysis {
             );
             ProjectConfig::parse(&snapshot.config_source, &extensions)?
         };
-        let previous = self.project.take();
-        let root_uri = snapshot.root_uri.clone();
-        // Editors of one file bind in turn: the one that wrote it goes last.
-        let mut uris = self.documents.keys().cloned().collect::<Vec<_>>();
-        uris.sort_unstable_by_key(|uri| self.documents[uri].edited);
-        let overlays = uris
-            .iter()
-            .filter_map(|uri| {
-                let path = relative_path_in(&root_uri, uri, self.case_insensitive_paths)?;
-                (!path.is_empty()).then(|| (path, self.documents[uri].text.clone()))
-            })
-            .collect::<Vec<_>>();
+        let db = self.db.write();
+        let mut editors = Vec::with_capacity(self.documents.len());
+        for document in self.documents.values_mut() {
+            let uri = &document.uri;
+            match relative_path_in(&snapshot.root_uri, uri, self.case_insensitive_paths) {
+                Some(path) if !path.is_empty() => {
+                    Self::promote_document(db, &mut self.detached, uri);
+                    editors.push((path, document));
+                }
+                _ => {
+                    document.input = Some(Self::write_detached(
+                        db,
+                        &mut self.detached,
+                        uri,
+                        document.text.clone(),
+                        None,
+                    ));
+                }
+            }
+        }
         let project = Project::new(
-            self.db.write(),
+            db,
             snapshot,
             config_only,
             &config,
-            previous,
-            overlays,
+            self.project.take(),
+            editors,
             self.case_insensitive_paths,
         );
-        self.project = Some(project);
-        // Rebind every open document to its one input under the new project.
-        let now = Instant::now();
-        for uri in uris {
-            let text = self.documents[&uri].text.clone();
-            let input = self.write_document_input(&uri, text, None, now);
-            if let Some(document) = self.documents.get_mut(&uri) {
-                document.input = Some(input);
-            }
-        }
-        let project = self.project.as_mut().expect("installed above");
-        project.commit_due(self.db.write());
         let (input, source_revision) = (project.input, project.source_revision());
+        self.project = Some(project);
         // WASM has no threads to warm on; idle polls do it in steps.
         self.index_warmup =
             cfg!(target_arch = "wasm32").then(crate::index_warmup::IndexWarmup::default);

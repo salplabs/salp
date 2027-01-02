@@ -24,7 +24,7 @@ const MODES = [
 
 export function DialogueChoices(props: { api: DialogueController; readOnly?: boolean }) {
   const api = props.api
-  const count = () => api.selectedScene()?.buttons?.length ?? 0
+  const count = createMemo(() => api.selectedScene()?.buttons?.length ?? 0)
   return (
     <>
       <InspectorSection

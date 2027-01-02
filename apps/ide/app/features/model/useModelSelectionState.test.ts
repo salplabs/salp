@@ -1,8 +1,8 @@
-import { createEffect, createSignal as createCell, type Accessor } from '@solidjs/signals'
+import { type Accessor, createEffect, createSignal } from '@solidjs/signals'
 import { createLifetime } from '~/shared/owner'
 import { whenSettled } from '~/shared/settled'
 import { describe, expect, it, vi } from 'vitest'
-import { storedBooleanRecord, storedRecord } from './runtime/modelViewSettings'
+import { restoreModelView, storedBooleanRecord, storedRecord } from './runtime/modelViewSettings'
 import { useModelSelectionState } from './runtime/useModelSelectionState'
 import { createEditedGeometry } from './runtime/session/editedGeometry'
 import { createPreviewGeometry } from './runtime/edit/previewGeometry'
@@ -13,19 +13,12 @@ import type { GeometryDocument } from '@salplabs/editor-model'
 function selectionState(document: Accessor<GeometryDocument | null>) {
   return useModelSelectionState({
     document,
-    storedModelView: {},
+    restored: restoreModelView({}),
     sidePanel: () => 'none',
     isElementLocked: () => false,
     emitState: vi.fn(),
     getPreview: () => null,
-    getViewPersistExtras: () => ({
-      texturePath: null,
-      uvPxPerTexel: 4,
-      layout: { open: {}, collapsed: {}, sizes: {}, activeMobileTab: null },
-      selectedAnimation: null,
-      animateTime: 0
-    }),
-    writeSessionModelView: vi.fn()
+    persistModelViewState: vi.fn()
   })
 }
 
@@ -37,7 +30,7 @@ describe('useModelSelectionState helpers', () => {
   })
 
   it('opens and switches geometry without selecting an outliner element', async () => {
-    const [document] = createCell<GeometryDocument | null>({
+    const [document] = createSignal<GeometryDocument | null>({
       formatVersion: '1.21.0',
       extras: {},
       legacy: false,
@@ -78,7 +71,7 @@ describe('useModelSelectionState helpers', () => {
   })
 
   it('guards an atomic restored selection through native observer settlement', async () => {
-    const [document] = createCell<GeometryDocument | null>({
+    const [document] = createSignal<GeometryDocument | null>({
       formatVersion: '1.21.0',
       geometries: [],
       extras: {},
@@ -130,7 +123,7 @@ const twoBones: GeometryDocument = {
 }
 
 it('restores the selected geometry and preview before the previous document has settled', async () => {
-  const [document, setDocument] = createCell<GeometryDocument | null>(null)
+  const [document, setDocument] = createSignal<GeometryDocument | null>(null)
   const selection = selectionState(document)
   const scope = createLifetime()
   try {

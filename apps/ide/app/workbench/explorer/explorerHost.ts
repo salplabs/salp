@@ -30,8 +30,9 @@ export type ExplorerHost = PanelProject & {
   readonly projectPath: string | null
   readonly packRoots: Record<string, string>
   readonly worldRoots: readonly string[]
-  /** Bumped when files change outside the explorer (builds, generators, git). */
+  /** Changes when the project file list or ignore rules change. */
   readonly refreshRevision: number
+  revisionNow(): number
   listProjectFiles(): Promise<string[]> | string[]
   resolveFileIcon(path: string): FileIconAppearance
   readonly activePath: string | null

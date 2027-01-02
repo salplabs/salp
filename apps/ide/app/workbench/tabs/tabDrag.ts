@@ -2,7 +2,7 @@ import { createMemo } from '@solidjs/signals'
 import { announce } from '@salplabs/ui'
 import { salpDrag, type SalpDragPayload } from '~/workbench/editor/drag'
 import { salpDropHover } from '~/workbench/editor/dnd'
-import type { IdeTab } from './ideTabs'
+import type { EditorTab } from './editorTabs'
 import type { TabLabels } from './tabLabels'
 import type { EditorGroupActions, EditorGroupInput } from '~/workbench/editor/groupInput'
 
@@ -39,7 +39,7 @@ export function createTabDrag(
   }
 
   /** Moves a tab one position to the left or right. */
-  function moveTabBy(tab: IdeTab, delta: -1 | 1) {
+  function moveTabBy(tab: EditorTab, delta: -1 | 1) {
     const tabs = groupTabs()
     const index = tabs.findIndex(entry => entry.id === tab.id)
     const neighbour = tabs[index + delta]
@@ -55,7 +55,7 @@ export function createTabDrag(
   }
 
   /** Starts a drag once the pointer moves. Dropping a preview tab pins it. */
-  function startTabDrag(event: PointerEvent, tab: IdeTab) {
+  function startTabDrag(event: PointerEvent, tab: EditorTab) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
       return
     salpDrag.start(

@@ -236,3 +236,19 @@ it('offers project and vanilla file categories in Quick Open', () => {
     buttons.find(button => button.textContent?.includes('Project'))!.getAttribute('aria-pressed')
   ).toBe('true')
 })
+
+it('keeps the project symbol search visible while folding and replaces it on reopen', async () => {
+  const test = fixture({ query: '#', scope: 'workspaceSymbols', loading: true })
+  await settled()
+  const panel = document.querySelector('[data-morph-panel]')!
+  const before = panel.textContent
+  expect(before).toContain('Loading results')
+  test.publish({ ...initial, open: false })
+  flush()
+  expect(panel.textContent).toBe(before)
+  expect(test.input().value).toBe('#')
+  test.publish(initial)
+  await settled()
+  expect(panel.textContent).toContain('Vanilla')
+  expect(test.input().value).toBe('')
+})

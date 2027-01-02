@@ -1,4 +1,4 @@
-import type { AgentEffort, AgentProviderId } from '@salplabs/agent-host/protocol'
+import { isProvider, AGENT_PROVIDERS, type AgentProviderId } from '@salplabs/agent-host/protocol'
 import type { ToolResult } from '@salplabs/agent-host/toolBroker'
 import type { ThreadToolName } from '@salplabs/agent-host/tools'
 import type { ChangeAction } from '../changes/changeset'
@@ -29,7 +29,7 @@ export type AgentStartRequest = {
   prompt: string
   provider?: AgentProviderId
   model?: string
-  effort?: AgentEffort
+  effort?: string
   /** The rest is the Desk's: a job by id or title, how many takes, what to wait for and when. */
   job?: string
   takes?: number
@@ -138,9 +138,9 @@ export async function runThreadTool(
       const title = text(input.title).slice(0, 80)
       const prompt = text(input.prompt)
       if (!title || !prompt) return { ok: false, output: 'StartAgent needs a title and a prompt.' }
-      const provider = text(input.provider)
-      if (provider && provider !== 'claude' && provider !== 'codex')
-        return { ok: false, output: 'provider must be claude or codex.' }
+      const provider = text(input.provider) || undefined
+      if (provider !== undefined && !isProvider(provider))
+        return { ok: false, output: `provider must be ${AGENT_PROVIDERS.join(' or ')}.` }
       const takes = Number(input.takes) || 0
       const after = Array.isArray(input.after)
         ? input.after.filter((id): id is string => typeof id === 'string')
@@ -148,9 +148,9 @@ export async function runThreadTool(
       const agents = host.start({
         title,
         prompt,
-        ...(provider ? { provider: provider as AgentProviderId } : {}),
+        ...(provider ? { provider } : {}),
         ...(text(input.model) ? { model: text(input.model) } : {}),
-        ...(text(input.effort) ? { effort: text(input.effort) as AgentEffort } : {}),
+        ...(text(input.effort) ? { effort: text(input.effort) } : {}),
         ...(text(input.job) ? { job: text(input.job).slice(0, 80) } : {}),
         ...(takes > 1 ? { takes: Math.min(4, Math.floor(takes)) } : {}),
         ...(after.length ? { after } : {}),

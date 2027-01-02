@@ -11,12 +11,13 @@ export {
   type EditorResourceHandle
 } from './workspaceController'
 
-export type { WorkspaceAssetDocument } from './workspaceSources'
+export { WorkspaceMove, type PathMove, type WorkspaceAssetDocument } from './workspaceSources'
 
 export * from './authoredPreconditions'
 
 export {
   ResourceTransactions,
+  separateStep,
   resourceHistory,
   type ResourceTransaction,
   type TransactionResource,

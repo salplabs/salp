@@ -587,6 +587,26 @@ describe('shared Agent controls', () => {
     expect(f.actions).toHaveBeenLastCalledWith('answerQuestion', 'thread', 'question')
   })
 
+  it('shows an incomplete check without claiming success', async () => {
+    render(() => (
+      <AgentOutcome
+        part={{
+          type: 'check',
+          kind: 'lint',
+          status: 'done',
+          ok: null,
+          summary: 'Check result is partial',
+          raw: []
+        }}
+        onOpen={() => {}}
+      />
+    ))
+    await whenSettled()
+    const row = screen.getByRole('button', { name: 'Diagnostics · Check result is partial' })
+    expect(row.closest('[data-tone]')?.getAttribute('data-tone')).toBe('default')
+    expect(row.querySelector('[data-icon="info"]')).toBeTruthy()
+  })
+
   it('shows what a tool looked at as a small preview that expands on click', async () => {
     const image = { mimeType: 'image/png' as const, data: 'iVBORw0KGgo=' }
     render(() => (

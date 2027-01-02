@@ -53,11 +53,11 @@ const LIMIT = 100
 const holds = (member: TransactionResource, edited: ResourceTransaction, side: HistoryDirection) =>
   member.transactionEntries(side).includes(edited)
 
-/** A file of the step was reverted or read again from disk, which ends its undo history. */
+/** All files of the step were reverted or read again from disk, which ends their undo history. */
 const forgotten = ({ edited }: Step) =>
   !!edited &&
-  [...edited.members].some(
-    member => !holds(member, edited, 'undo') && !holds(member, edited, 'redo')
+  ![...edited.members].some(
+    member => holds(member, edited, 'undo') || holds(member, edited, 'redo')
   )
 
 export function createStudioFileHistory(access: () => StudioFileAccess | null) {
