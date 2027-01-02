@@ -113,7 +113,7 @@ jobs:
             node .github/scripts/changelog.mjs notes --tag "$TAG" > "$RUNNER_TEMP/notes.md"
             gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" --prerelease --latest=false \
-              --title "Nightly $TAG" --notes-file "$RUNNER_TEMP/notes.md"
+              --title "Salp ${TAG#v}" --notes-file "$RUNNER_TEMP/notes.md"
           fi
       - name: Point the nightly channel at it and keep the last 7 nightlies
         run: >-

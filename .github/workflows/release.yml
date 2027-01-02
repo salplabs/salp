@@ -150,7 +150,7 @@ jobs:
             node .github/scripts/changelog.mjs notes > "$RUNNER_TEMP/notes.md"
             gh release create "$TAG" dist/* "${flags[@]}" \
               --repo "$GITHUB_REPOSITORY" --verify-tag \
-              --notes-file "$RUNNER_TEMP/notes.md"
+              --title "Salp ${TAG#v}" --notes-file "$RUNNER_TEMP/notes.md"
           fi
           if [ "$channel" = beta ]; then
             node .github/scripts/publish-channel.mjs --channel beta --tag "$TAG" \
