@@ -1441,6 +1441,24 @@ export const text: string = {edit};
     }
 
     #[test]
+    fn generators_know_the_modules_salp_provides() {
+        let source = "import { Collection } from '@salp/generator-scripts';\nimport { parse } from '@salp/json';\nimport { resolve_relative } from '@salp/path';\nconst files = new Collection();\nfiles.add('./gem.json', parse('{}'), ['@extend(./base.json)']);\nfiles.add(resolve_relative('BP/a.gen.ts', './b.bin'), new Uint8Array());\nfiles.add(1, {});\nexport default files;\n";
+        let project = TypeScriptProject::new(Sources {
+            files: BTreeMap::from([("BP/items/gems.gen.ts".into(), source.into())]),
+            config: None,
+        })
+        .unwrap();
+        let codes = project
+            .diagnostics("BP/items/gems.gen.ts")
+            .unwrap()
+            .into_iter()
+            .map(|finding| (finding.range.start.line, finding.code))
+            .collect::<Vec<_>>();
+        // Only the number that isn't a path.
+        assert_eq!(codes, [(6, Some(lsp_types::NumberOrString::Number(2345)))]);
+    }
+
+    #[test]
     fn installed_script_api_completion_diagnostics_and_docs() {
         let source = "import { world } from '@minecraft/server';\nworld.sendMessage(123);\nworld.";
         let project = TypeScriptProject::new(Sources {
