@@ -160,7 +160,7 @@ pub enum ExtensionRequest {
         /// Trust it in this project, as the user chose it there.
         #[serde(default)]
         #[cfg_attr(feature = "typescript", ts(optional = nullable))]
-        trust_in: Option<String>,
+        root_path: Option<String>,
     },
     /// Delete all versions of an extension from this computer.
     Remove {

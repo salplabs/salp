@@ -101,7 +101,7 @@ async fn add(name: &str, global: bool, config: &str) -> Result<()> {
         id: id.to_owned(),
         version: version.map(str::to_owned),
         for_all_projects: global,
-        trust_in: project.as_ref().map(|project| project.path.to_string()),
+        root_path: project.as_ref().map(|project| project.path.to_string()),
     })
     .await?
     else {
@@ -171,7 +171,7 @@ pub(crate) async fn install_missing(project: &ProjectRoot) -> Result<bool> {
             id: missing.id.clone(),
             version: Some(missing.version.clone()),
             for_all_projects: false,
-            trust_in: None,
+            root_path: None,
         })
         .await;
         if let Err(error) = installed {

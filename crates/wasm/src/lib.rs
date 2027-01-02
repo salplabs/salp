@@ -15,7 +15,8 @@ pub use fsa::FsaFs;
 mod dispatch;
 #[cfg(target_arch = "wasm32")]
 pub use dispatch::{
-    dispatch, drain_service_events, protocol_info, register_project_root, unregister_project_root,
+    dispatch, drain_service_events, protocol_info, register_project_root, set_extension_store,
+    unregister_project_root,
 };
 
 /// Report Rust panics before the trap. A panic aborts as `unreachable` on

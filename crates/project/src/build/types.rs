@@ -323,6 +323,7 @@ impl From<&BuildStats> for salp_protocol::BuildStats {
                     reload: destination.reload,
                 })
                 .collect(),
+            unlisted_extensions: Vec::new(),
         }
     }
 }

@@ -26,7 +26,8 @@ use salp_pipeline::{
 };
 use salp_pipeline::{AppliedTransformer, FileGlobs, FinalizedFile, Finalizer};
 use salp_project_config::extension::{
-    ExtensionFinalizer, ExtensionLoader, ExtensionLoaders, ExtensionRule, ExtensionTransformer,
+    ExtensionFinalizer, ExtensionLoader, ExtensionLoaders, ExtensionOrigin, ExtensionRule,
+    ExtensionTransformer,
 };
 use salp_script::ScriptError;
 #[cfg(any(feature = "native-quickjs", feature = "wasm"))]
@@ -259,6 +260,12 @@ impl PluginRegistry {
         for prepared in &batch.plugins {
             loaders.add(&prepared.plugin.manifest);
         }
+        let unlisted = batch
+            .plugins
+            .iter()
+            .filter(|prepared| prepared.plugin.package.origin == ExtensionOrigin::Global)
+            .map(|prepared| prepared.plugin.manifest.id.clone())
+            .collect();
         registry.may_run_generators = found.may_run_generators;
         let project_global = registry.apply_prepared_batch(batch)?;
         registry.pipeline = registry
@@ -267,7 +274,8 @@ impl PluginRegistry {
             .set_cache_key(registry.compute_cache_key())
             .set_project_global_hooks(project_global)
             .set_project_transformers(own_transformers)
-            .set_extension_loaders(loaders);
+            .set_extension_loaders(loaders)
+            .set_unlisted_extensions(unlisted);
         registry.register_js_hooks();
         Ok(registry)
     }

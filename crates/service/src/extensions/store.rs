@@ -35,7 +35,7 @@ impl<H: Host + ?Sized> Store<'_, H> {
         id: &str,
         version: Option<&str>,
         for_all_projects: bool,
-        trust_in: Option<&str>,
+        root_path: Option<&str>,
     ) -> Result<String, HostError> {
         let index = StoreIndex::read(&*self.fs).await.map_err(error::fs)?;
         // A version never changes, so an installed one needs no network.
@@ -52,7 +52,7 @@ impl<H: Host + ?Sized> Store<'_, H> {
                 (version, files.map(|files| (build.installed, files)))
             }
         };
-        let project = match trust_in {
+        let project = match root_path {
             Some(root) => Some(self.project(root).await?),
             None => None,
         };

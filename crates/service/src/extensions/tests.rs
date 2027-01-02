@@ -284,7 +284,7 @@ async fn adding_it_to_a_project_is_consent_and_needs_no_second_download() {
     let config = r#"{"salp":{"extensions":{"demo":"1.0.0"}}}"#;
     let host = host(&[("config.json", config)]);
     let install = json!({
-        "type": "install", "id": "demo", "version": "1.0.0", "trustIn": "/project"
+        "type": "install", "id": "demo", "version": "1.0.0", "rootPath": "/project"
     });
     host.send(install.clone()).await.unwrap();
     let list = host.list(Some("/project")).await;
@@ -334,4 +334,52 @@ async fn icons_come_from_the_registry_only() {
 #[test]
 fn apis_match_the_guest_library_and_the_extension_sdk() {
     assert_eq!(WASM_ABI, salp_extension::wire::ABI_VERSION);
+    let shared = include_str!("../../../../packages/extension-sdk/shared-modules.json");
+    let shared: serde_json::Value = serde_json::from_str(shared).unwrap();
+    assert_eq!(shared["apiVersion"], UI_API);
+}
+
+#[tokio::test]
+async fn a_build_reports_the_global_extensions_it_ran() {
+    let loader = |name: &str| {
+        json!({
+            "id": name, "name": name, "version": "1.0.0",
+            "contributes": { "loaders": [{ "name": name, "path": "load.js" }] }
+        })
+        .to_string()
+    };
+    let packages = json!({ "packages": {
+        "gem": { "global": "1.0.0", "versions": { "1.0.0": { "build": 1 } } },
+        "idle": { "global": "1.0.0", "versions": { "1.0.0": { "build": 1 } } },
+    }});
+    let load = "export function load(path, source) { return { content: source } }";
+    let store = MemFs::with_files([
+        ("index.json", packages.to_string()),
+        ("gem/1.0.0-1/manifest.json", loader("gem")),
+        ("gem/1.0.0-1/load.js", load.to_owned()),
+        ("idle/1.0.0-1/manifest.json", loader("idle")),
+        ("idle/1.0.0-1/load.js", load.to_owned()),
+    ]);
+    let config = json!({
+        "name": "Demo", "packs": { "behaviorPack": "BP" },
+        "salp": { "build": { "loaders": [{ "name": "gem", "include": ["BP/*.gem"] }] } }
+    });
+    let files = MemFs::with_files([
+        ("config.json", config.to_string()),
+        ("BP/ruby.gem", "red".to_owned()),
+    ]);
+    let browser = BrowserHost::new(|| 0);
+    let files = files.with_extensions(InstalledExtensions {
+        fs: Arc::new(store),
+        scripts_need_trust: false,
+    });
+    browser.register_root("/project", Arc::new(files));
+    let sessions = crate::build::BuildSessions::default();
+    let options = Default::default();
+    let id = sessions
+        .open_session(&browser, "/project".into(), None, options)
+        .await
+        .unwrap();
+    let stats = sessions.build_session(&id).await.unwrap();
+    assert_eq!(stats.unlisted_extensions, ["gem"]);
 }

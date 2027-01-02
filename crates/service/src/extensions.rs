@@ -50,14 +50,14 @@ pub(crate) async fn handle<H: Host + ?Sized>(
             id,
             version,
             for_all_projects,
-            trust_in,
+            root_path,
         } => {
             let version = store
                 .install(
                     &id,
                     version.as_deref(),
                     for_all_projects,
-                    trust_in.as_deref(),
+                    root_path.as_deref(),
                 )
                 .await?;
             ExtensionResponse::Installed { version }

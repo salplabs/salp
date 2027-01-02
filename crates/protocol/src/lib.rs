@@ -1229,6 +1229,7 @@ mod tests {
             warnings: vec!["w".into()],
             profile: None,
             published: Vec::new(),
+            unlisted_extensions: Vec::new(),
         })
         .unwrap();
         assert_eq!(value["inputRevision"], 9);

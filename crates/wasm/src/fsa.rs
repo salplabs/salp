@@ -3,7 +3,7 @@
 use crate::handles::forget_subtree;
 use camino::{Utf8Path, Utf8PathBuf};
 use js_sys::{Array, Function, IteratorNext, Reflect, Uint8Array};
-use salp_fs::{DirEntry, FsError, FsFuture, FsMetadata, ProjectFs, WriteLock};
+use salp_fs::{DirEntry, FsError, FsFuture, FsMetadata, InstalledExtensions, ProjectFs, WriteLock};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use wasm_bindgen::JsCast;
@@ -34,6 +34,7 @@ pub struct FsaFs {
     files: RefCell<BTreeMap<String, FileSystemFileHandle>>,
     /// Whether this filesystem has checked `salp/.local` for its ignore file.
     internal_ignored: Cell<bool>,
+    extensions: Option<InstalledExtensions>,
 }
 
 // wasm32 is single-threaded; allow sharing handles across the async executor.
@@ -49,7 +50,13 @@ impl FsaFs {
             directories: RefCell::new(directories),
             files: RefCell::default(),
             internal_ignored: Cell::new(false),
+            extensions: None,
         }
+    }
+
+    pub fn with_extensions(mut self, extensions: Option<InstalledExtensions>) -> Self {
+        self.extensions = extensions;
+        self
     }
 
     async fn get_dir(
@@ -338,6 +345,10 @@ impl Drop for ExclusiveWriter {
 }
 
 impl ProjectFs for FsaFs {
+    fn installed_extensions(&self) -> Option<&InstalledExtensions> {
+        self.extensions.as_ref()
+    }
+
     fn lock_file<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, WriteLock> {
         Box::pin(async move {
             validate_relative_path(path)?;

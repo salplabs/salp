@@ -319,7 +319,12 @@ export type BuildStats = { filesWritten: number, filesCached: number, filesRebui
 /**
  * What a committed build changed in each destination.
  */
-published?: Array<PublishedDestination>, };
+published?: Array<PublishedDestination>,
+/**
+ * Extensions that the build needed and that are installed on this
+ * computer, but missing from `config.json`.
+ */
+unlistedExtensions?: Array<string>, };
 
 export type BuildWatchRequest = { sessionId: BuildSessionId, enabled: boolean, };
 
@@ -951,7 +956,7 @@ forAllProjects: boolean,
 /**
  * Trust it in this project, as the user chose it there.
  */
-trustIn?: string | null, } | { "type": "remove", id: string, } | { "type": "trust", rootPath: string,
+rootPath?: string | null, } | { "type": "remove", id: string, } | { "type": "trust", rootPath: string,
 /**
  * Extensions in the project's folder.
  */

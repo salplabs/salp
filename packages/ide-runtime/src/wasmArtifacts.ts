@@ -17,6 +17,8 @@ import {
   wasmFetchLock,
   wasmResponse
 } from './wasmModuleShare'
+import { STORAGE_AREAS } from '@salplabs/protocol'
+import { getOpfsRoot, getOrCreateChildDirectory } from './directoryHandles'
 import { assertProtocol, HostFailure, hostErrorFromUnknown, type HostCapability } from './protocol'
 /**
  * Lazy WASM artifact loaders (architecture Step 7 / Phase 2).
@@ -86,6 +88,7 @@ type WasmArtifactModule = {
   ) => Promise<unknown>
   protocolInfo: () => unknown
   initializeBedrockDataAsync: (bytes: Uint8Array) => Promise<void>
+  setExtensionStore: (folder: FileSystemDirectoryHandle) => void
 }
 
 /**
@@ -144,14 +147,16 @@ async function loadArtifact<T extends WasmArtifactModule>(
 ): Promise<T> {
   assertWasmWorkerContext(`load${kind[0]!.toUpperCase()}${kind.slice(1)}Wasm`)
   try {
-    const [wasm, bytes] = await Promise.all([
+    const [wasm, bytes, store] = await Promise.all([
       importer().then(async mod => {
         await instantiateArtifact(kind, mod)
         assertProtocol(mod.protocolInfo(), REQUIRED_CAPABILITIES[kind])
         return mod
       }),
-      loadSharedBedrockBytes()
+      loadSharedBedrockBytes(),
+      extensionStore()
     ])
+    if (store) wasm.setExtensionStore(store)
     try {
       await wasm.initializeBedrockDataAsync(bytes)
     } catch (error) {
@@ -223,6 +228,18 @@ function registerBuildPrograms(): void {
 export function loadWorkspaceWasm(): Promise<WorkspaceModule> {
   registerBuildPrograms()
   return workspaceLoader.load()
+}
+
+/** The `installedExtensions` area of this device, below OPFS `salp/` like every device area. */
+async function extensionStore(): Promise<FileSystemDirectoryHandle | undefined> {
+  try {
+    let folder = await getOpfsRoot()
+    for (const name of ['salp', ...STORAGE_AREAS.installedExtensions.path.split('/')])
+      folder = await getOrCreateChildDirectory(folder, name)
+    return folder
+  } catch {
+    // Without private storage (a private window), projects work without installed extensions.
+  }
 }
 
 /** World / structure preview artifact. */

@@ -1,7 +1,7 @@
 //! [`PluginRegistry`]: typed loader/transformer/encoder map with cancellation and profiling middleware.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
@@ -60,11 +60,20 @@ pub struct PluginRegistry {
     project_global: bool,
     project_transformers: bool,
     extension_loaders: Arc<ExtensionLoaders>,
+    unlisted_extensions: Arc<UnlistedExtensions>,
     hook_timings: HookTimings,
     profile_enabled: Arc<AtomicBool>,
     pub(crate) cancellation: Arc<AtomicBool>,
     /// What extension transformers accept and read, in manifest order.
     transformer_bindings: Arc<[TransformerBinding]>,
+}
+
+/// Extensions of this computer that the project doesn't list, and which of
+/// them ran. Others can't build a project that needs one.
+#[derive(Debug, Default)]
+struct UnlistedExtensions {
+    ids: BTreeSet<String>,
+    used: Mutex<BTreeSet<String>>,
 }
 
 /// An extension transformer's manifest metadata. A transformer runs only
@@ -224,6 +233,7 @@ impl PluginRegistry {
             project_global: false,
             project_transformers: false,
             extension_loaders: Arc::default(),
+            unlisted_extensions: Arc::default(),
             hook_timings: Arc::new(Mutex::new(HashMap::new())),
             profile_enabled: Arc::new(AtomicBool::new(false)),
             cancellation: Arc::new(AtomicBool::new(false)),
@@ -410,7 +420,7 @@ impl PluginRegistry {
         self
     }
 
-    /// Whether extensions of the project, not bundled ones, add transformers.
+    /// Whether extensions add transformers.
     pub fn set_project_transformers(mut self, enabled: bool) -> Self {
         self.project_transformers = enabled;
         self
@@ -419,6 +429,33 @@ impl PluginRegistry {
     pub fn set_extension_loaders(mut self, loaders: ExtensionLoaders) -> Self {
         self.extension_loaders = Arc::new(loaders);
         self
+    }
+
+    /// The extensions that are installed for all projects and that the
+    /// project doesn't list.
+    pub fn set_unlisted_extensions(mut self, ids: BTreeSet<String>) -> Self {
+        self.unlisted_extensions = Arc::new(UnlistedExtensions {
+            ids,
+            used: Mutex::default(),
+        });
+        self
+    }
+
+    /// The unlisted extensions that ran so far.
+    pub fn used_unlisted_extensions(&self) -> Vec<String> {
+        let used = self.unlisted_extensions.used.lock();
+        let used = used.expect("used extensions poisoned");
+        used.iter().cloned().collect()
+    }
+
+    fn note_extension(&self, extension: Option<&String>) {
+        let unlisted = &*self.unlisted_extensions;
+        if let Some(id) = extension.filter(|id| unlisted.ids.contains(*id)) {
+            let mut used = unlisted.used.lock().expect("used extensions poisoned");
+            if !used.contains(id) {
+                used.insert(id.clone());
+            }
+        }
     }
 
     /// The files that the loaders of extensions read.
@@ -512,6 +549,7 @@ impl PluginRegistry {
             Some(plugin) => format!("plugin/{plugin}"),
             None => format!("builtin/{name}"),
         };
+        self.note_extension(entry.plugin.as_ref());
         let started = Instant::now();
         let files = entry.finalizer.finalize(cx)?;
         self.check_cancelled()?;
@@ -653,7 +691,7 @@ impl PluginRegistry {
             .get(loader)
             .ok_or_else(|| PipelineError::other(match loader {
                 "typescript" => "unknown loader `typescript`; use `script`, with `\"options\": { \"bundle\": false }` to build each file on its own".into(),
-                _ => format!("unknown loader `{loader}`"),
+                _ => format!("unknown loader `{loader}`. If an extension provides it, add that to the project in the Extensions view or with `salp extension add`"),
             }))
     }
 
@@ -676,6 +714,7 @@ impl PluginRegistry {
             Some(plugin) => format!("plugin/{plugin}"),
             None => format!("builtin/{loader}"),
         };
+        self.note_extension(entry.plugin.as_ref());
         let started = Instant::now();
         let mut cx = LoadCx {
             mode,
@@ -712,6 +751,7 @@ impl PluginRegistry {
             Some(plugin) => format!("plugin/{plugin}"),
             None => format!("builtin/{name}"),
         };
+        self.note_extension(entry.plugin.as_ref());
         let started = Instant::now();
         let result = entry.transformer.transform(cx, content)?;
         self.check_cancelled()?;
