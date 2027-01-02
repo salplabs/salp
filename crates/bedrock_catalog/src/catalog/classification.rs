@@ -1,7 +1,7 @@
 //! Path classification, definitions, and embedded-language rules.
 
 use super::*;
-use salp_project_config::extension::{is_manifest_path, EXTENSION_ROOT};
+use salp_project_config::extension::{is_manifest_path, path_in_extensions};
 
 /// A path match, or the pack and extension constraints for content detection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,12 +32,6 @@ impl ControllerReference {
 
 /// The file type of an extension's manifest.
 const EXTENSION_MANIFEST: &str = "salpExtensionManifest";
-
-/// Whether a project-relative path is below the folder of the extensions.
-fn in_extension(path: &str) -> bool {
-    path.strip_prefix(EXTENSION_ROOT)
-        .is_some_and(|rest| rest.starts_with('/'))
-}
 
 /// Candidate definitions grouped by pack and extension in catalog priority order.
 #[derive(Debug)]
@@ -169,7 +163,7 @@ impl BedrockCatalog {
     ) -> FileClassification<'_> {
         // An extension belongs to no pack, also if a pack is the whole project.
         let path = path.strip_prefix("./").unwrap_or(path);
-        if in_extension(&crate::projection::forward_slashes(path)) {
+        if path_in_extensions(&crate::projection::forward_slashes(path)).is_some() {
             return self.classify_path(path);
         }
         let (routed, owned) = roots.classification_route(path);
@@ -306,7 +300,7 @@ impl BedrockCatalog {
         };
         // An extension is laid out as it likes: a folder `entities` in it
         // holds no entities. Only its manifest is of a known type.
-        if in_extension(path) {
+        if path_in_extensions(path).is_some() {
             return self
                 .definitions
                 .iter()

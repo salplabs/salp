@@ -191,12 +191,17 @@ impl LanguageContribution {
     }
 }
 
-/// The extension id of a path `<root>/<id>/manifest.json`, where the root is
-/// [`EXTENSION_ROOT`] or [`salp_fs::layout::INSTALLED_DIR`].
-pub fn manifest_id(path: &str) -> Option<&str> {
+/// `path` relative to the folder of the project's own or the installed
+/// extensions, [`EXTENSION_ROOT`] and [`salp_fs::layout::INSTALLED_DIR`].
+pub fn path_in_extensions(path: &str) -> Option<&str> {
     path.strip_prefix(EXTENSION_ROOT)
         .or_else(|| path.strip_prefix(salp_fs::layout::INSTALLED_DIR))?
-        .strip_prefix('/')?
+        .strip_prefix('/')
+}
+
+/// The extension id of a path `<id>/manifest.json` in one of these folders.
+pub fn manifest_id(path: &str) -> Option<&str> {
+    path_in_extensions(path)?
         .strip_suffix("/manifest.json")
         .filter(|name| !name.is_empty() && !name.contains('/'))
 }

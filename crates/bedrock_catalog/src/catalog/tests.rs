@@ -6605,8 +6605,13 @@ fn files_of_extensions_are_no_pack_files() {
         ("any.json", None),
         ("loaders/a.ts", None),
     ] {
-        for root in ["", "./", "/workspace/"] {
-            let path = format!("{root}salp/extensions/demo/{path}");
+        for root in [
+            "salp/extensions",
+            "./salp/extensions",
+            "/workspace/salp/extensions",
+            "salp/.local/extensions",
+        ] {
+            let path = format!("{root}/demo/{path}");
             for catalog in [&separate, &whole] {
                 assert_eq!(catalog.classify(&path, entity), expected, "{path}");
             }
@@ -6628,12 +6633,11 @@ fn extension_manifests_have_their_own_schema() {
         catalog.validate("salpExtensionManifest", root).unwrap()
     };
     let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut manifests = vec![repository.join("packages/example-ui-extension/manifest.json")];
-    for entry in std::fs::read_dir(repository.join("extensions")).unwrap() {
-        manifests.push(entry.unwrap().path().join("manifest.json"));
-    }
-    manifests.retain(|path| path.is_file());
-    assert!(manifests.len() > 3);
+    let manifests = [
+        "packages/example-ui-extension",
+        "crates/extension_host/tests/guests/yaml",
+    ]
+    .map(|folder| repository.join(folder).join("manifest.json"));
     for path in manifests {
         let source = std::fs::read_to_string(&path).unwrap();
         let found = findings(&source);

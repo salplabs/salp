@@ -99,6 +99,9 @@ export function ExtensionsPanel(props: { extensions: Extensions }) {
               title={section.title}
               icon={section.icon}
               count={props.extensions.rows()[section.id].length}
+              defaultOpen={
+                section.id === 'available' || props.extensions.rows()[section.id].length > 0
+              }
             >
               <Show when={section.id === 'available' && props.extensions.catalogError()}>
                 {error => <SidebarNotice tone="danger">{error()}</SidebarNotice>}
