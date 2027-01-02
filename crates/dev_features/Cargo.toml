@@ -29,10 +29,8 @@ salp_analysis = { workspace = true, features = ["default"] }
 salp_bds.workspace = true
 salp_bedrock = { workspace = true, features = ["compile", "molang"] }
 salp_bedrock_catalog = { workspace = true, features = ["compile"] }
-salp_bundled_extensions = { workspace = true, features = ["languages"] }
 salp_dash = { workspace = true, features = ["default"] }
 salp_extension_host = { workspace = true, features = ["testing"] }
-salp_extension_yaml = { workspace = true, features = ["default"] }
 salp_fs = { workspace = true, features = ["default", "test-support"] }
 salp_lint = { workspace = true, features = ["default"] }
 salp_lsp = { workspace = true, features = ["default"] }

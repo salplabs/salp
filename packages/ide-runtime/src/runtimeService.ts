@@ -3,7 +3,7 @@ import type { ResponseFor, ServiceClient } from './serviceClient'
 import { detectRuntimeKind } from './runtimeKind'
 
 type StatelessRequest =
-  | Extract<Request, { domain: 'knowledge' | 'storage' | 'vanilla' }>
+  | Extract<Request, { domain: 'extension' | 'knowledge' | 'storage' | 'vanilla' }>
   | { domain: 'project'; request: Extract<ProjectRequest, { type: 'parseConfig' }> }
   | {
       domain: 'language'

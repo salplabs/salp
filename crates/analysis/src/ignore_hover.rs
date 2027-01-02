@@ -76,6 +76,9 @@ mod tests {
     /// The card at `needle` and the text it is about.
     fn hover(path: &str, language: &str, source: &str, needle: &str) -> Option<(String, String)> {
         let mut analysis = Analysis::try_new().unwrap();
+        if language == "yaml" {
+            analysis.set_languages(crate::Languages::yaml());
+        }
         let uri = format!("file:///workspace/{path}");
         analysis.open_document(uri.clone(), language.into(), 1, source.into(), false);
         let lines = crate::LineIndex::new(source);

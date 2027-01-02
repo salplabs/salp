@@ -14,7 +14,6 @@ wasm = ["salp_fs/wasm"]
 [dependencies]
 salp_revision.workspace = true
 salp_syntax.workspace = true
-salp_bundled_extensions.workspace = true
 salp_protocol = { workspace = true }
 regex = { workspace = true }
 memchr = { workspace = true }

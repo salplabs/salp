@@ -86,6 +86,18 @@ Previews, studios and go-to-definition resolve a file in this order:
 
 Use `salp_bedrock::Layers` for this. The paths it returns are final and need no further lookup. `apps/ide/app/workbench/preview/layeredFiles.ts` does the same for images and other binary files in the app.
 
+## Extensions
+
+`salp_project_config::extension::installed::project_extensions` resolves each extension ID to a single whole package in order:
+
+1. `<project>/salp/extensions/<id>/`
+2. The exact version listed under `salp.extensions` in `config.json`
+3. The version installed for all projects
+
+2 and 3 share one store per computer (`extensions/` in the device data folder on desktop/CLI, browser storage in the web app), indexed by `index.json`, holding multiple versions side by side. The app, language server, CLI, builds and checks resolve extensions through the same code.
+
+`salp_extension_store` handles registry fetches from `https://extensions.salp.app` (cached up to a day and reused offline), verifies and unpacks npm tarballs from `@salplabs/extensions` with `salp_npm_archive` against the catalog's SHA-512 hash, and records per-project trust answers keyed by `salp/.local/project-id`. UI extensions are built to a single `extension.js` by `@salplabs/extension-sdk` and served to the app only after the user trusts them.
+
 ## App
 
 - `packages/ide-core` contains the workspace without UI. `packages/editor-*` and `packages/ui` don't import the app, `ide-core` or `ide-runtime`. They use wire types from `@salplabs/protocol`.

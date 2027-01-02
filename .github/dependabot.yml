@@ -3,27 +3,27 @@
 version: 2
 updates:
   - package-ecosystem: cargo
-    directory: "/"
+    directory: '/'
     labels:
-      - "type: dependencies"
-      - "lang: rust"
+      - 'type: dependencies'
+      - 'lang: rust'
     schedule:
       interval: weekly
   - package-ecosystem: npm
-    directory: "/"
+    directory: '/'
     labels:
-      - "type: dependencies"
-      - "lang: javascript"
+      - 'type: dependencies'
+      - 'lang: javascript'
     schedule:
       interval: weekly
     # New VS Code API versions require an intentional engines.vscode update.
     ignore:
-      - dependency-name: "@types/vscode"
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: '@types/vscode'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
   - package-ecosystem: github-actions
-    directory: "/"
+    directory: '/'
     labels:
-      - "type: dependencies"
-      - "area: ci"
+      - 'type: dependencies'
+      - 'area: ci'
     schedule:
       interval: weekly

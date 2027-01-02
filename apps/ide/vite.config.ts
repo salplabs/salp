@@ -14,6 +14,7 @@ import { webAssetName, webWasm, webWasmPreview } from './build/webWasm.ts'
 import { webVersion } from './build/webVersion.ts'
 import { withStaticImports } from './build/startupModules.ts'
 import { iconPlugin } from './build/iconPlugin.mjs'
+import { sharedModulesPlugin } from './build/sharedModules.mjs'
 import { inlineStartupScripts } from './build/inlineStartupAssets.mjs'
 
 const root = dirname(fileURLToPath(import.meta.url))
@@ -110,6 +111,7 @@ export default defineConfig(({ mode, command }) => ({
     !desktopBuild && webVersion({ root }),
     // Icon literals must be owned before the Solid compiler lowers their JSX props.
     iconPlugin({ root }),
+    sharedModulesPlugin(),
     bundledNotices({ root: join(root, '../..') }),
     solid({
       performanceTracks:

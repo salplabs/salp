@@ -327,25 +327,23 @@ fn path_completion_schema(analysis: &crate::Analysis) -> serde_json::Value {
         let id = &language.contribution.id;
         let extension = &language.extension;
         let is_active = |name: &str| active.is_none_or(|active| active.contains(name));
-        let installed = analysis
-            .project
-            .as_ref()
-            .and_then(|project| {
-                project.shared_revision(&format!(
-                    "{}/{extension}/manifest.json",
-                    salp_project_config::extension::EXTENSION_ROOT
-                ))
-            })
-            .and_then(|source| ExtensionManifest::parse(&source, extension).ok());
-        let applies =
-            installed.map_or_else(
-                || salp_bundled_extensions::language_loaders(extension, id).any(is_active),
-                |manifest| {
-                    manifest.contributes.loaders.iter().any(|loader| {
-                        loader.language.as_ref() == Some(id) && is_active(&loader.name)
-                    })
-                },
-            );
+        let manifest = analysis.project.as_ref().and_then(|project| {
+            let roots = [
+                salp_project_config::extension::EXTENSION_ROOT,
+                salp_fs::layout::INSTALLED_DIR,
+            ];
+            let source = roots.iter().find_map(|root| {
+                project.shared_revision(&format!("{root}/{extension}/manifest.json"))
+            })?;
+            ExtensionManifest::parse(&source, extension).ok()
+        });
+        let applies = manifest.is_some_and(|manifest| {
+            manifest
+                .contributes
+                .loaders
+                .iter()
+                .any(|loader| loader.language.as_ref() == Some(id) && is_active(&loader.name))
+        });
         if applies {
             extensions.extend(language.contribution.extensions.iter().map(String::as_str));
         }

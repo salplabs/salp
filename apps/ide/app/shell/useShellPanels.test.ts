@@ -183,10 +183,11 @@ describe('useShellPanels', () => {
   })
 })
 
-it('admits bundled panes on the preferred side and retains their moved docking across unload and reload', async () => {
+it('admits extension panes on the preferred side and retains their moved docking across unload and reload', async () => {
   const storage = panelStorage()
   const scope = createLifetime()
-  const panels = scope.run(() => useShellPanels({ storage, primarySide: () => 'right' }))!
+  const panels = scope.run(() => createShellPanels({ storage, primarySide: () => 'right' }))!
+  panels.onProjectOpened()
   const pane = {
     id: 'extension.test.notes' as const,
     label: 'Notes',
@@ -203,17 +204,23 @@ it('admits bundled panes on the preferred side and retains their moved docking a
     expect(panels.regionPanes().left).toBe(pane.id)
     unregister()
     await whenSettled()
-    expect(panels.regionPanes().left).toBeNull()
+    expect(panels.regionPanes().left).toBe('agent')
     expect(panels.activePanel()).toBe('editor')
     expect(panels.layout().left.views).toContain(pane.id)
+    expect(panels.layout().left.active).toBe(pane.id)
     expect(panels.regionViews().left).not.toContain(pane.id)
     expect(panels.regionReopenPane('left')).not.toBe(pane.id)
+    panels.hideSidebarForLibrary()
     unregister = registerSidebarPane(pane)
     await whenSettled()
-    expect(panels.paneRegion(pane.id)).toBe('left')
-    panels.showSidebar(pane.id)
+    expect(panels.regionPanes()).toEqual({ left: null, right: null })
+    expect(panels.layout().left.active).toBeNull()
+    expect(JSON.parse(storage.read()!).left.active).toBe(pane.id)
+    panels.onProjectOpened()
     await whenSettled()
-    const restored = scope.run(() => useShellPanels({ storage, primarySide: () => 'right' }))!
+    expect(panels.paneRegion(pane.id)).toBe('left')
+    expect(panels.regionPanes().left).toBe(pane.id)
+    const restored = scope.run(() => createShellPanels({ storage, primarySide: () => 'right' }))!
     await whenSettled()
     expect(restored.paneRegion(pane.id)).toBe('left')
     expect(restored.regionPanes().left).toBe(pane.id)
@@ -226,6 +233,178 @@ it('admits bundled panes on the preferred side and retains their moved docking a
     scope.dispose()
     unregister()
   }
+})
+
+it('preserves unregistered extension panes across reload and shows fallbacks until registered', async () => {
+  const storage = panelStorage()
+  storage.write(
+    JSON.stringify({
+      version: 1,
+      left: {
+        views: ['explorer', 'removed-pane', 'extension.acme.notes', 'search', 'extension.'],
+        active: 'extension.acme.notes',
+        last: 'extension.acme.notes'
+      },
+      right: {
+        views: ['extension.acme.inspector'],
+        active: 'extension.acme.inspector',
+        last: 'extension.acme.inspector'
+      }
+    })
+  )
+  const panels = useShellPanels({ storage })
+  await whenSettled()
+
+  // Unknown non-extension ids and empty extension prefix are dropped.
+  expect(panels.layout().left.views).not.toContain('removed-pane')
+  expect(panels.layout().left.views).not.toContain('extension.')
+
+  // Unknown extension ids keep their region, order, active and last state.
+  expect(panels.layout().left.views.slice(0, 3)).toEqual([
+    'explorer',
+    'extension.acme.notes',
+    'search'
+  ])
+  expect(panels.layout().left.active).toBe('extension.acme.notes')
+  expect(panels.layout().right).toEqual({
+    views: ['extension.acme.inspector', 'agent'],
+    active: 'extension.acme.inspector',
+    last: 'extension.acme.inspector'
+  })
+
+  // Unregistered panes are omitted from regionViews and fall back to the next available pane.
+  expect(panels.regionViews().left).not.toContain('extension.acme.notes')
+  expect(panels.regionViews().right).toEqual(['agent'])
+  expect(panels.regionPanes()).toEqual({ left: 'search', right: 'agent' })
+  expect(panels.isPaneVisible('extension.acme.notes')).toBe(false)
+  expect(panels.isPaneVisible('search')).toBe(true)
+
+  // Layout edits while unregistered keep the unknown extension ids persisted.
+  panels.movePane('worlds', 'right')
+  await whenSettled()
+  const persisted = JSON.parse(storage.read()!)
+  expect(persisted.left.views.slice(0, 3)).toEqual(['explorer', 'extension.acme.notes', 'search'])
+  expect(persisted.left.active).toBe('extension.acme.notes')
+  expect(persisted.right.views).toEqual(['extension.acme.inspector', 'agent', 'worlds'])
+  expect(persisted.right.active).toBe('extension.acme.inspector')
+
+  // Registering after start restores the panes in their exact stored place and active state,
+  // ignoring their defaultRegion when a stored placement exists.
+  const unregisterNotes = registerSidebarPane({
+    id: 'extension.acme.notes',
+    label: 'Notes',
+    icon: 'notebook',
+    defaultRegion: 'right'
+  })
+  const unregisterInspector = registerSidebarPane({
+    id: 'extension.acme.inspector',
+    label: 'Inspector',
+    icon: 'search',
+    defaultRegion: 'left'
+  })
+  const unregisterFresh = registerSidebarPane({
+    id: 'extension.acme.fresh',
+    label: 'Fresh',
+    icon: 'sparkles',
+    defaultRegion: 'right'
+  })
+  try {
+    await whenSettled()
+    expect(panels.regionViews().left.slice(0, 3)).toEqual([
+      'explorer',
+      'extension.acme.notes',
+      'search'
+    ])
+    expect(panels.regionViews().right).toEqual([
+      'extension.acme.inspector',
+      'agent',
+      'worlds',
+      'extension.acme.fresh'
+    ])
+    expect(panels.regionPanes()).toEqual({
+      left: 'extension.acme.notes',
+      right: 'extension.acme.inspector'
+    })
+    expect(panels.isPaneVisible('extension.acme.notes')).toBe(true)
+    expect(panels.isPaneVisible('search')).toBe(false)
+  } finally {
+    unregisterFresh()
+    unregisterInspector()
+    unregisterNotes()
+  }
+})
+
+it('hides an empty extension-only region until registered and hides cleanly when unregistering', async () => {
+  const storage = panelStorage()
+  storage.write(
+    JSON.stringify({
+      version: 1,
+      left: {
+        views: ['explorer', 'search', 'sourceControl', 'agent', 'worlds', 'extensions'],
+        active: 'explorer',
+        last: 'explorer'
+      },
+      right: {
+        views: ['extension.solo.panel'],
+        active: 'extension.solo.panel',
+        last: 'extension.solo.panel'
+      }
+    })
+  )
+  const panels = useShellPanels({ storage })
+  await whenSettled()
+
+  expect(panels.regionViews().right).toEqual([])
+  expect(panels.regionPanes()).toEqual({ left: 'explorer', right: null })
+  expect(panels.regionReopenPane('right')).toBeNull()
+
+  const unregister = registerSidebarPane({
+    id: 'extension.solo.panel',
+    label: 'Solo',
+    icon: 'box',
+    defaultRegion: 'left'
+  })
+  try {
+    await whenSettled()
+    expect(panels.regionViews().right).toEqual(['extension.solo.panel'])
+    expect(panels.regionPanes().right).toBe('extension.solo.panel')
+    unregister()
+    await whenSettled()
+    expect(panels.regionViews().right).toEqual([])
+    expect(panels.regionPanes().right).toBeNull()
+    expect(panels.layout().right.active).toBe('extension.solo.panel')
+  } finally {
+    unregister()
+  }
+})
+
+it('toggles off a region that is displaying a fallback pane while keeping the unregistered pane stored', async () => {
+  const storage = panelStorage()
+  storage.write(
+    JSON.stringify({
+      version: 1,
+      left: {
+        views: ['explorer', 'extension.acme.notes', 'search'],
+        active: 'extension.acme.notes',
+        last: 'extension.acme.notes'
+      },
+      right: { views: ['agent'], active: null, last: null }
+    })
+  )
+  const panels = useShellPanels({ storage })
+  await whenSettled()
+  expect(panels.regionPanes().left).toBe('search')
+
+  const { toggleSidebarPane } = useSidebarLayout({ panels, canOpen: () => true })
+  toggleSidebarPane('search')
+  await whenSettled()
+  expect(panels.regionPanes().left).toBeNull()
+  expect(panels.layout().left.views.slice(0, 3)).toEqual([
+    'explorer',
+    'extension.acme.notes',
+    'search'
+  ])
+  expect(panels.layout().left.last).toBe('extension.acme.notes')
 })
 
 it('restores both active islands across closing a project and a fresh session instead of forcing Explorer', async () => {

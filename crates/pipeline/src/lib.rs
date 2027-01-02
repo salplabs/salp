@@ -29,9 +29,7 @@ pub use loaders::{
     BuiltinLoadError,
 };
 pub use merge::{deep_merge_into, ArrayMerge};
-pub use plugins::{
-    discover_build_extensions, resolve_plugin_path, DiscoveredExtension, PluginError,
-};
+pub use plugins::{discover_build_extensions, BuildExtensions, DiscoveredExtension, PluginError};
 pub use registry::{
     unknown_transformer, PluginRegistry, RegistrationKind, SchemaCheck, TransformerBinding,
     TransformerChecks, TransformerReads, TransformerSource,

@@ -49,12 +49,12 @@ pub(super) async fn json_of(output: &MemFs, path: &str) -> serde_json::Value {
     serde_json::from_str(&text).unwrap()
 }
 
-pub(super) async fn build_plugin(
-    files: &[(&str, &str)],
+pub(super) async fn build_files(
+    files: MemFs,
     config: &str,
     mode: BuildMode,
 ) -> Result<Arc<MemFs>, String> {
-    let source = Arc::new(MemFs::with_files(files.iter().copied()));
+    let source = Arc::new(files);
     let output = Arc::new(MemFs::new());
     let pipeline = plugin_pipeline(&source).await;
     build_project(

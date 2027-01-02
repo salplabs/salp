@@ -2156,12 +2156,8 @@ mod document_cache_tests {
     #[test]
     fn cancelled_yaml_preparation_can_retry_and_reuse_the_accepted_projection() {
         let yaml = || {
-            let languages = crate::Languages::bundled();
-            Arc::clone(
-                languages
-                    .detect("file:///a.yaml", "")
-                    .expect("bundled YAML"),
-            )
+            let languages = crate::Languages::yaml();
+            Arc::clone(languages.detect("file:///a.yaml", "").unwrap())
         };
         let extension = |version, source: &str, previous| {
             DocumentSnapshot::extension(

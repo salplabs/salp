@@ -1,0 +1,13 @@
+[package]
+name = "salp_npm_archive"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Verifies and unpacks npm package archives"
+
+[dependencies]
+base64.workspace = true
+flate2.workspace = true
+sha2.workspace = true
+tar = "0.4.47"

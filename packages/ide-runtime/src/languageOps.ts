@@ -19,6 +19,23 @@ export function registerActiveLanguageWorkerClient(client: ServiceClient): () =>
   }
 }
 
+/** Workers that have a project open, and the root they know it by. */
+const projectWorkers = new Map<string, { client: ServiceClient; root: string }>()
+
+export function registerProjectLanguageWorker(
+  projectId: string,
+  client: ServiceClient,
+  root: string
+): () => void {
+  const entry = { client, root }
+  projectWorkers.set(projectId, entry)
+  return () => {
+    if (projectWorkers.get(projectId) === entry) projectWorkers.delete(projectId)
+  }
+}
+
+export const projectLanguageWorker = (projectId: string) => projectWorkers.get(projectId)
+
 export function statelessLanguageService(): ServiceClient {
   return sharedLanguageClient ?? languageService()
 }

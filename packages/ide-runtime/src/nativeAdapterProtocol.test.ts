@@ -192,33 +192,6 @@ it('routes filesystem, byte writes and library data through the service', async 
   )
 })
 
-it('reads global extensions through the service at the shell-provided root', async () => {
-  ports.invoke.mockImplementation(async (command, args) => {
-    if (command === 'global_extension_root') return '/data/salp/extensions'
-    const { domain, request } = args.request
-    if (request.type === 'protocolInfo')
-      return protocolInfoEnvelope({ protocolVersion: PROTOCOL_VERSION, capabilities: [] })
-    return { domain, response: { type: 'text', contents: '{}' } }
-  })
-  const { createNativeExtensionFileSystem } = await import('./tauriAdapter')
-  const store = createNativeExtensionFileSystem()
-  await expect(store.readText('themes/manifest.json')).resolves.toBe('{}')
-  expect(ports.invoke).toHaveBeenLastCalledWith(
-    'salp_dispatch',
-    {
-      request: {
-        domain: 'fs',
-        request: {
-          type: 'readText',
-          rootPath: '/data/salp/extensions',
-          path: 'themes/manifest.json'
-        }
-      }
-    },
-    undefined
-  )
-})
-
 it('sends a whole binary write batch in one framed service request', async () => {
   ports.invoke.mockImplementation(async (_command, args) =>
     args.request.request.type === 'protocolInfo'

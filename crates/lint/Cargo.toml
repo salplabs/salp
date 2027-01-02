@@ -43,6 +43,7 @@ futures-util = { workspace = true }
 web-time = { workspace = true }
 
 [dev-dependencies]
+salp_extension_host = { workspace = true, features = ["testing"] }
 salp_fs = { workspace = true, features = ["native"] }
 salp_analysis = { workspace = true, features = ["native"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

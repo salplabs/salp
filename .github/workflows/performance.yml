@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       enforce_thresholds:
-        description: "Enforce stabilized interactive/cold-build thresholds"
+        description: 'Enforce stabilized interactive/cold-build thresholds'
         required: false
         default: false
         type: boolean

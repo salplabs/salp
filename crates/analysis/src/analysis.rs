@@ -157,7 +157,7 @@ impl Analysis {
             outside_services: services,
             bedrock: Some(bedrock),
             transformers: load_transformers().into(),
-            languages: Languages::bundled(),
+            languages: Languages::default(),
             rules: Arc::default(),
             functions: Mutex::default(),
             last_edit: 0,

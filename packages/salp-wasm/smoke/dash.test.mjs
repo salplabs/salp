@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import dash from '../../../crates/dash/js/main'
 import { decodeFrame, encodeFrame } from './support/frames.mjs'
 import { loadBuild } from './support/bedrockData.mjs'
-import { memoryProject } from './support/memoryProject.mjs'
+import { allowScripts, memoryProject } from './support/memoryProject.mjs'
 
 const component = health => `export default defineComponent(({ name, template }) => {
   name('demo:health')
@@ -54,6 +54,7 @@ test('the build artifact compiles bridge. projects with the registered Dash prog
   for (const [path, source] of Object.entries(files)) await write(path, source)
 
   const build = await loadBuild()
+  await allowScripts(build, { root, file })
   build.registerProjectRoot('dash-fixture', root)
   const request = async (request, expected) => {
     const result = decodeFrame(await build.dispatch(encodeFrame({ domain: 'build', request })))

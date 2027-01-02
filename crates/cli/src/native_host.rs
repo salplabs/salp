@@ -57,7 +57,7 @@ impl ProjectAdmit for CliHost {
     fn admit_project(&self, root_path: &str) -> Result<AdmittedProject, HostError> {
         Ok(AdmittedProject::retained(
             root_path,
-            Arc::new(NativeFs::new(root_path)) as Arc<dyn ProjectFs>,
+            Arc::new(salp_service::native_project(root_path)) as Arc<dyn ProjectFs>,
             root_path,
         ))
     }
@@ -96,6 +96,10 @@ impl Host for CliHost {
 
     fn http(&self) -> Option<&dyn HttpClient> {
         Some(&self.http)
+    }
+
+    fn installed_extensions(&self) -> Option<salp_fs::InstalledExtensions> {
+        Some(salp_service::native_extensions())
     }
 
     fn config(&self) -> &HostConfig {

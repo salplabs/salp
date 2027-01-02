@@ -22,7 +22,7 @@ import type { MinecraftSyncController } from '~/minecraft/useMinecraftSync'
 import type { Accessor } from '@solidjs/signals'
 import type { PanelHost } from '~/workbench/output/panelHost'
 import type { WorkspaceDocuments } from '~/files/useWorkspaceDocuments'
-import type { ExtensionHost } from '~/extensions/useExtensions'
+import type { InstalledExtensions } from '~/extensions/installedExtensions'
 import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
 import type { ActionRegistry } from '~/shell/actions/actions'
 import type { createLayoutDialogs } from '~/session/layout'
@@ -64,8 +64,8 @@ export type SettingsDependencies = {
     >
     readonly hasProject: Accessor<boolean>
     readonly appActions: { readonly registry: ActionRegistry }
-    readonly extensions: Pick<
-      ExtensionHost,
+    readonly themes: Pick<
+      InstalledExtensions,
       'themeOptions' | 'globalThemes' | 'workspaceThemes' | 'setTheme'
     >
     /** Where this computer's development builds go in Minecraft; desktop only. */
@@ -363,10 +363,10 @@ export function createSettings(
       else if (isPreference(id)) writePreference(id, APP_PREFERENCES[id].default, true)
     },
     hasProject: shell.hasProject,
-    themes: shell.extensions.themeOptions,
-    globalThemes: shell.extensions.globalThemes,
-    workspaceThemes: shell.extensions.workspaceThemes,
-    setTheme: shell.extensions.setTheme,
+    themes: shell.themes.themeOptions,
+    globalThemes: shell.themes.globalThemes,
+    workspaceThemes: shell.themes.workspaceThemes,
+    setTheme: shell.themes.setTheme,
     colorMode: () => colorMode.preference,
     setColorMode(value: string) {
       if (['system', 'light', 'dark'].includes(value)) colorMode.preference = value

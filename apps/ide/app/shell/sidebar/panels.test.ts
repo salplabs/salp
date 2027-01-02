@@ -25,40 +25,9 @@ import { createSearch } from '~/workbench/search/search'
 import { createSourceControl } from '~/workbench/sourceControl/sourceControl'
 import { followChanges } from '../../../test/testState'
 import { createAgentThreads } from '~/workbench/agent/threads/agentThreads'
-import { bundledExtensions } from '~/extensions/bundled'
 import { createExtensions } from '~/extensions/extensions'
 import { createPanels } from './panels'
 import { createWorlds } from '~/minecraft/worlds/worlds'
-import { createUiExtensionHost } from '@salplabs/ide-extension-api'
-
-it('lists built-in UI extensions in Extensions and controls their existing lifetime', async () => {
-  const test = fixture()
-  const ui = createUiExtensionHost()
-  ui.install(
-    {
-      id: 'vanilla',
-      name: 'Vanilla packs',
-      version: '1',
-      icon: 'i-mdi-minecraft',
-      contributes: { ui: { path: 'extension.ts' } }
-    },
-    () => {}
-  )
-  await ui.enable('vanilla')
-  const { model } = test.setup(() => createExtensions({ ...test.options, uiExtensions: ui }))
-  await whenSettled()
-  expect(model.rows().bundled).toContainEqual(
-    expect.objectContaining({
-      key: 'bundled:vanilla',
-      icon: 'i-mdi-minecraft',
-      enabled: true
-    })
-  )
-  model.enable('bundled:vanilla', false)
-  await whenSettled()
-  expect(ui.getSnapshot().extensions[0]?.enabled).toBe(false)
-  ui.dispose()
-})
 
 const runtime = vi.hoisted(() => ({
   list: vi.fn(),
@@ -186,24 +155,28 @@ function fixture() {
     })),
     publish: vi.fn(async (): Promise<GitPublishOutcome> => ({ type: 'published', output: '' }))
   }
-  const extensions = {
-    records: () => [
-      {
-        scope: 'workspace',
-        directory: 'ext',
-        enabled: true,
-        manifest: { id: 'example', name: 'Example' },
-        themes: [{ label: 'Dark', document: { mode: 'dark' } }],
-        errors: []
-      }
-    ],
+  const installed = {
+    project: () => workspace.project(),
+    listedProject: () => undefined,
+    list: () => ({
+      extensions: [
+        {
+          id: 'example',
+          source: 'project',
+          name: 'Example',
+          version: '1.0.0',
+          contributes: [],
+          themes: [],
+          errors: []
+        }
+      ],
+      missing: [],
+      global: {}
+    }),
     loading: () => false,
     error: () => null,
-    setEnabled: vi.fn(async () => {}),
-    deleteExtension: vi.fn(async () => {}),
-    refresh: vi.fn(async () => {}),
-    setTheme: vi.fn(),
-    themeKey: vi.fn(() => 'theme')
+    scriptsBlocked: () => false,
+    deleteFromProject: vi.fn(async () => {})
   }
   const host = {
     get fs() {
@@ -227,9 +200,8 @@ function fixture() {
       return status
     },
     git,
-    get extensionHost() {
-      return extensions
-    },
+    installed,
+    prompts: {},
     resolveFileIcon: vi.fn(() => ({ icon: 'file-code' })),
     find: vi.fn(async () => {}),
     replace: vi.fn(async () => {}),
@@ -269,7 +241,12 @@ function fixture() {
     ExtensionsHost &
     ExplorerHost
   const toast = { add: vi.fn() }
-  const options = { host, toast, ownerRevision: () => workspace.project().revision }
+  const options = {
+    host,
+    toast,
+    ownerRevision: () => workspace.project().revision,
+    uiErrors: () => ({})
+  }
   function setup<T>(factory: () => T) {
     const scope = createLifetime()
 
@@ -277,7 +254,7 @@ function fixture() {
 
     return { model: scope.run(factory)!, scope }
   }
-  return { host, options, setup, workspace, setSearch, git, status, extensions, toast }
+  return { host, options, setup, workspace, setSearch, git, status, installed, toast }
 }
 
 describe('sidebar panels', () => {
@@ -352,7 +329,7 @@ describe('sidebar panels', () => {
       else Reflect.deleteProperty(navigator, 'clipboard')
     }
   })
-  it('projects capabilities and installed counts from actual owners without inferring them from the runtime name', async () => {
+  it('projects capabilities from actual owners without inferring them from the runtime name', async () => {
     const test = fixture()
     const scm = test.setup(() => createSourceControl(test.options)).model
     expect(scm.hasGit()).toBe(true)
@@ -362,14 +339,6 @@ describe('sidebar panels', () => {
     expect(unavailable.setup(() => createSourceControl(unavailable.options)).model.hasGit()).toBe(
       false
     )
-    const extensions = test.setup(() => createExtensions(test.options)).model
-    extensions.setFilter('no-match')
-    await whenSettled()
-    expect(extensions.available()).toBe(true)
-    expect(extensions.installedCount()).toBe(
-      1 + bundledExtensions.filter(manifest => !manifest.contributes?.ui).length
-    )
-    expect(extensions.rows()).toEqual({ bundled: [], workspace: [], global: [] })
     test.workspace.select(previous => ({ ...previous, kind: 'tauri', projectPath: '/project' }))
     await whenSettled()
     runtime.list.mockResolvedValue([{ name: 'World', path: '/project/worlds/World' }])
@@ -387,35 +356,6 @@ describe('sidebar panels', () => {
     expect(worlds.canSync()).toBe(true)
     expect(worlds.rows().project[0]!.subtitle).toBe('worlds/World')
   })
-  it('offers theme selection but no Disable action when build hooks keep running', async () => {
-    const test = fixture()
-    const record = test.extensions.records()[0]!
-    Object.assign(record.manifest, { contributes: { loaders: [{ path: 'loader.js' }] } })
-    test.extensions.records = () => [record]
-    const { model } = test.setup(() => createExtensions(test.options))
-    await whenSettled()
-    const id = 'workspace:ext'
-    expect(model.rows().workspace.find(row => row.key === id)?.controllable).toBe(false)
-    const labels = model
-      .rowMenu(id)
-      .flat()
-      .map(item => item.label)
-    expect(labels).toContain('Set Color Theme')
-    expect(labels).not.toContain('Disable')
-    model.enable(id, false)
-    expect(test.extensions.setEnabled).not.toHaveBeenCalled()
-
-    // Previously disabled extensions must still be able to restore their themes.
-    record.enabled = false
-    const restore = model
-      .rowMenu(id)
-      .flat()
-      .find(item => item.label === 'Enable Themes')
-    expect(restore).toBeDefined()
-    restore!.onSelect!()
-    expect(test.extensions.setEnabled).toHaveBeenCalledWith(record, true)
-  })
-
   it('can confirm Delete in a new project while the previous world export is finishing', async () => {
     const test = fixture()
     test.workspace.select(previous => ({ ...previous, kind: 'tauri', projectPath: '/first' }))
@@ -983,7 +923,7 @@ describe('sidebar panels', () => {
     scope.dispose()
   })
 
-  it('keeps ExtensionHost refs intact and rejects stale deletion after the dirty guard hands off projects', async () => {
+  it('rejects a stale deletion after the dirty guard hands off projects', async () => {
     const test = fixture()
     const gate = deferred<boolean>()
     let deleteWork!: () => unknown
@@ -992,11 +932,10 @@ describe('sidebar panels', () => {
 
       return gate.promise
     })
-    const { model } = test.setup(() => createExtensions(test.options))
-    model.enable('workspace:ext', false)
-    expect(test.extensions.setEnabled).toHaveBeenCalledWith(test.extensions.records()[0], false)
+    const { model } = test.setup(() => createExtensions({ ...test.options, visible: () => false }))
+    await whenSettled()
     const remove = model
-      .rowMenu('workspace:ext')
+      .rowMenu('project:example')
       .flat()
       .find(item => item.label === 'Delete…')!
     remove.onSelect!()
@@ -1012,9 +951,7 @@ describe('sidebar panels', () => {
     gate.resolve(true)
 
     await pending
-    expect(test.extensions.deleteExtension).not.toHaveBeenCalled()
-
-    expect(model.busy()).toBe(false)
+    expect(test.installed.deleteFromProject).not.toHaveBeenCalled()
   })
 
   it.each(['push', 'pull'] as const)(

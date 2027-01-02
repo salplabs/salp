@@ -1,0 +1,46 @@
+{
+  "name": "@salplabs/extension-sdk",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "bin": {
+    "salp-extension": "./bin/salp-extension.mjs"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.mts",
+      "default": "./src/index.mjs"
+    },
+    "./shared-modules.json": "./shared-modules.json",
+    "./icons": {
+      "types": "./src/icons.d.mts",
+      "default": "./src/icons.mjs"
+    }
+  },
+  "scripts": {
+    "test": "vp test --fsModuleCachePath=node_modules/.cache/vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@iconify-json/lucide": "^1.2.169",
+    "@iconify-json/mdi": "^1.2.3",
+    "@iconify-json/simple-icons": "^1.2.107",
+    "@salplabs/ui": "workspace:*",
+    "@solidjs/vite-plugin": "3.0.1",
+    "@tailwindcss/vite": "4.3.5",
+    "tailwindcss": "4.3.5",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "vite": "catalog:vite-plus"
+  },
+  "devDependencies": {
+    "@salplabs/ide-extension-api": "workspace:*",
+    "@solidjs/signals": "2.0.4",
+    "@solidjs/web": "2.0.4",
+    "@types/node": "^26.6.12",
+    "@typescript/native": "npm:typescript@7.1.2",
+    "jsdom": "31.3.0",
+    "solid-js": "2.0.4",
+    "vite-plus": "catalog:vite-plus"
+  }
+}

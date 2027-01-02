@@ -69,3 +69,14 @@ export function memoryProject(name, onWrite = () => {}) {
   }
   return { root, file }
 }
+
+/** As if the user had allowed the scripts of the project and its extensions `ids`. */
+export async function allowScripts(build, { root, file }, ids = []) {
+  const encode = text => new TextEncoder().encode(text)
+  ;(await file('salp/.local/project-id', true)).bytes = encode('known')
+  const local = Object.fromEntries(ids.map(id => [id, true]))
+  const store = new root.constructor('extensions')
+  const index = await store.getFileHandle('index.json', { create: true })
+  index.bytes = encode(JSON.stringify({ projects: { known: { local, scripts: true } } }))
+  build.setExtensionStore(store)
+}

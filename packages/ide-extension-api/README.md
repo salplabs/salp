@@ -1,8 +1,8 @@
 # UI extension API
 
-The app APIs available to extensions. The [public guide](../../apps/site/content/docs/7.extensions/5.app-ui.md) documents each call, and [`example-ui-extension`](../example-ui-extension) is an example.
+The app APIs available to extensions. The [public guide](../../apps/site/content/docs/7.extensions/6.app-ui.md) documents each call, and [`example-ui-extension`](../example-ui-extension) is an example.
 
-UI extensions are compiled into the app and aren't sandboxed.
+UI extensions are built into `extension.js` with `@salplabs/extension-sdk` and aren't sandboxed.
 
 ## Rules
 

@@ -1078,9 +1078,9 @@ pub enum WorkspacePathKind {
 /// guest is loaded.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExtensionFiles {
-    /// File name endings of their languages, beyond the built-in and bundled ones.
+    /// File name endings of their languages.
     suffixes: Vec<String>,
-    /// What their loaders read, the bundled ones included.
+    /// What their loaders read.
     pub loaders: ExtensionLoaders,
 }
 
@@ -1104,9 +1104,6 @@ impl ExtensionFiles {
         manifests: impl Iterator<Item = &'a salp_project_config::extension::ExtensionManifest>,
     ) -> Self {
         let mut loaders = ExtensionLoaders::default();
-        for manifest in salp_bundled_extensions::manifests() {
-            loaders.add(manifest);
-        }
         let mut suffixes: Vec<String> = manifests
             .inspect(|manifest| loaders.add(manifest))
             .flat_map(|manifest| &manifest.contributes.languages)
@@ -1145,7 +1142,7 @@ impl PartialEq for ProjectLoaders {
 
 #[derive(Debug, Clone)]
 struct ProjectLoader {
-    /// Neither built in nor bundled.
+    /// Not built in.
     own: bool,
     include: GlobSet,
     exclude: GlobSet,
@@ -1154,10 +1151,8 @@ struct ProjectLoader {
 impl ProjectLoaders {
     /// A loader whose globs are invalid stops the build and matches nothing.
     pub fn new(config: &ProjectConfig, extensions: &ExtensionFiles) -> Self {
-        let own = |name: &str| {
-            salp_project_config::builtins::BuiltinLoader::from_name(name).is_none()
-                && !salp_bundled_extensions::is_loader(name)
-        };
+        let own =
+            |name: &str| salp_project_config::builtins::BuiltinLoader::from_name(name).is_none();
         let loaders = config.loaders(&extensions.loaders);
         if !loaders.iter().any(|loader| own(&loader.name)) {
             return Self::default();
@@ -1218,57 +1213,53 @@ pub struct ExtensionManifests {
 
 #[derive(Debug)]
 pub struct CapturedExtensionManifest {
+    pub package: salp_project_config::extension::ExtensionPackage,
+    /// [`ExtensionPackage::project_manifest_path`].
+    ///
+    /// [`ExtensionPackage::project_manifest_path`]: salp_project_config::extension::ExtensionPackage::project_manifest_path
     pub path: Utf8PathBuf,
     pub source: Result<salp_revision::Revision, salp_fs::FsError>,
-    /// What [`ExtensionManifest::parse_project`] made of `source`.
+    /// What [`ExtensionManifest::parse_checked`] made of `source`.
     ///
-    /// [`ExtensionManifest::parse_project`]: salp_project_config::extension::ExtensionManifest::parse_project
+    /// [`ExtensionManifest::parse_checked`]: salp_project_config::extension::ExtensionManifest::parse_checked
     pub manifest: Result<Option<salp_project_config::extension::ExtensionManifest>, String>,
 }
 
 impl CapturedExtensionManifest {
-    /// The languages of a valid manifest, each with the path of its guest.
+    /// The languages of a valid manifest, each with the path of its guest in
+    /// the package's filesystem.
     pub fn languages(
         &self,
     ) -> Vec<(
         &salp_project_config::extension::LanguageContribution,
         Utf8PathBuf,
     )> {
-        let root = self.path.parent().expect("manifest directory");
         let manifest = self.manifest.iter().flatten();
         manifest
             .flat_map(|manifest| &manifest.contributes.languages)
             .filter_map(|language| {
-                let guest = language.path.as_deref()?.trim_start_matches("./");
-                let path = salp_fs::project_child(root, guest);
-                Some((language, path))
+                let guest = language.path.as_deref()?;
+                Some((language, self.package.path(guest)))
             })
             .collect()
     }
 }
 
 impl ExtensionManifests {
-    /// The sorted ids of every installed extension, the bundled ones and those
-    /// with an invalid manifest included. `None` when they could not be listed.
+    /// The sorted ids of every extension the project uses, those with an
+    /// invalid manifest included. `None` when they could not be listed.
     pub fn installed(&self) -> Option<Vec<String>> {
-        use salp_project_config::extension::manifest_id;
-
-        let project = self.entries.iter().filter_map(|entry| {
-            let id = manifest_id(entry.path.as_str())?;
-            Some(id.to_owned())
-        });
-        let mut ids: Vec<String> = salp_bundled_extensions::extension_ids()
-            .map(str::to_owned)
-            .chain(project)
+        let mut ids: Vec<String> = self
+            .entries
+            .iter()
+            .map(|entry| entry.package.id.clone())
             .collect();
         ids.sort_unstable();
-        ids.dedup();
         self.listed.then_some(ids)
     }
 
-    /// The check rules in every valid manifest of the project, sorted by their
-    /// ids such as `todo/no-todo`, with their descriptions. Bundled extensions
-    /// have none.
+    /// The check rules in every valid manifest, sorted by their ids such as
+    /// `todo/no-todo`, with their descriptions.
     pub fn rules(&self) -> Vec<(String, Option<String>)> {
         let manifests = self
             .entries
@@ -1288,7 +1279,7 @@ impl ExtensionManifests {
         rules
     }
 
-    /// Identifies the project's manifests and their text, for cache keys.
+    /// Identifies the manifests and their text, for cache keys.
     /// Empty without any. The guests they name are not part of it.
     pub fn fingerprint(&self) -> String {
         if !self.listed {
@@ -1302,7 +1293,7 @@ impl ExtensionManifests {
                     Ok(text) => text.as_ref(),
                     Err(_) => "<err>",
                 };
-                (entry.path.as_str(), body)
+                (entry.package.root.as_str(), body)
             })
             .collect();
         parts.sort_unstable();
@@ -1323,16 +1314,22 @@ impl ExtensionManifests {
     /// Read through the source owner when building a workspace snapshot.
     pub async fn capture(fs: &dyn ProjectFs, sources: Option<&crate::WorkspaceSources>) -> Self {
         use crate::SourceContent;
-        use salp_project_config::extension::{project_manifests, ExtensionManifest};
+        use salp_project_config::extension::{
+            project_extensions, ExtensionManifest, ExtensionOrigin,
+        };
 
         use futures_util::{stream, StreamExt};
-        let manifests = project_manifests(fs).await;
-        let listed = manifests.is_ok();
-        let entries: Vec<_> = stream::iter(manifests.unwrap_or_default())
-            .map(|(_, path)| async move {
+        let found = project_extensions(fs).await;
+        let listed = found.is_ok();
+        let entries: Vec<_> = stream::iter(found.unwrap_or_default().packages)
+            .map(|package| async move {
+                let path = package.manifest_path();
                 let source = match sources {
-                    Some(sources) => sources.read_shared(fs, &path).await,
-                    None => fs.read(&path).await.map(SourceContent::from),
+                    // The source owner holds files of the project only.
+                    Some(sources) if package.origin == ExtensionOrigin::Project => {
+                        sources.read_shared(fs, &path).await
+                    }
+                    _ => package.fs(fs).read(&path).await.map(SourceContent::from),
                 }
                 .and_then(|source| match source {
                     SourceContent::Text(text) => Ok(text),
@@ -1350,9 +1347,12 @@ impl ExtensionManifests {
                 let manifest = source
                     .as_deref()
                     .map_err(|error| error.to_string())
-                    .and_then(|source| ExtensionManifest::parse_project(&path, source));
+                    .and_then(|source| {
+                        ExtensionManifest::parse_checked(&package.id, &path, source)
+                    });
                 Some(CapturedExtensionManifest {
-                    path,
+                    path: package.project_manifest_path(),
+                    package,
                     source,
                     manifest,
                 })
@@ -1373,14 +1373,11 @@ impl ExtensionManifests {
     }
 }
 
-/// Built-in and bundled file types. Use [`ProjectLoaders::classify`] for a project.
+/// Built-in file types. Use [`ProjectLoaders::classify`] for a project.
 pub fn classify_workspace_path(path: &Utf8Path) -> WorkspacePathKind {
     let Some(extension) = path.extension() else {
         return WorkspacePathKind::Skip;
     };
-    if salp_bundled_extensions::is_language_path(path.as_str()) {
-        return WorkspacePathKind::Text;
-    }
     let lower;
     let extension = if extension.bytes().any(|byte| byte.is_ascii_uppercase()) {
         lower = extension.to_ascii_lowercase();
@@ -1452,15 +1449,12 @@ mod tests {
             "BP/old/ruby.gem",
             "RP/ruby.gem",
             "BP/items/ruby.json",
-            "BP/items/ruby.yaml",
             "BP/items/ruby.png",
         ] {
             assert!(!loaders.reads(path.into()), "{path}");
         }
         let first = format!(r#"{{"name":"bytes","include":["**/*.gem"]}},{GEM}"#);
         assert!(!config(&first).reads("BP/items/ruby.gem".into()));
-        let bundled = r#"{"name":"yaml","include":["BP/**"]}"#;
-        assert!(!config(bundled).reads("BP/items/ruby.gem".into()));
     }
 
     #[tokio::test]

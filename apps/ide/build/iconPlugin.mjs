@@ -2,7 +2,19 @@ import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import ts from 'typescript'
-import { semanticIconNames, semanticIconReferences } from './semanticIcons.mjs'
+import {
+  ICON_NAME,
+  LOCAL_PREFIXES,
+  iconData,
+  localIconCollection,
+  qualifiedName,
+  selectedIconCollections as resolveSelectedIconCollections,
+  semanticIconNames,
+  semanticIconReferences,
+  withoutLineStyle
+} from '../../../packages/extension-sdk/src/icons.mjs'
+
+export { localIconCollection }
 
 const PUBLIC_ID = 'virtual:salp-icons'
 const RESOLVED_ID = `\0${PUBLIC_ID}`
@@ -10,9 +22,7 @@ const LOADER_ID = 'virtual:salp-icon-loader'
 const RESOLVED_LOADER_ID = `\0${LOADER_ID}`
 const GLYPH_ID = 'virtual:salp-glyph/'
 const RESOLVED_GLYPH_ID = `\0${GLYPH_ID}`
-const LOCAL_PREFIXES = ['lucide', 'mdi', 'simple-icons']
 const SOURCE_EXTENSIONS = /(?:\.[cm]?[jt]sx?|\.json)$/
-const ICON_NAME = /\bi-(lucide|mdi|simple-icons)-([a-z0-9]+(?:-[a-z0-9]+)*)(?![a-z0-9-])/g
 /** App sources whose icon names are bundled; `sidecar` is the device page Send to Device serves. */
 const SOURCE_DIRECTORIES = ['app', 'sidecar', '../../packages']
 const EXCLUDED_DIRECTORIES = new Set([
@@ -24,16 +34,6 @@ const EXCLUDED_DIRECTORIES = new Set([
   '.vite',
   'gallery'
 ])
-
-/** Bundled UI extensions are app dependencies named `@salplabs/extension-*`; scan where they are installed. */
-function extensionPackageDirectories(root) {
-  const manifest = join(root, 'package.json')
-  if (!existsSync(manifest)) return []
-  const { dependencies = {} } = JSON.parse(readFileSync(manifest, 'utf8'))
-  return Object.keys(dependencies)
-    .filter(name => name.startsWith('@salplabs/extension-'))
-    .map(name => realpathSync(join(root, 'node_modules', name)))
-}
 
 /** Icon names in data are as significant as the ones in TSX presentations. */
 export function discoverIcons(root) {
@@ -69,7 +69,6 @@ export function discoverIcons(root) {
   }
   for (const directory of SOURCE_DIRECTORIES)
     if (existsSync(resolve(root, directory))) visit(resolve(root, directory))
-  for (const directory of extensionPackageDirectories(root)) visit(directory)
   return { names: [...names].sort(), files }
 }
 
@@ -144,102 +143,9 @@ function builtinMarkup(root) {
   return result
 }
 
-function qualifiedName(name) {
-  const match = name.match(/^(?:i-)?(lucide|mdi|simple-icons)[-:](.+)$/)
-  return match ? { prefix: match[1], name: match[2] } : { prefix: 'lucide', name }
-}
-
-/** Resolve inherited Iconify geometry and alias transforms into trusted local SVG. */
-function iconData(collection, name, ancestors = new Set()) {
-  if (ancestors.has(name)) throw new Error(`Circular icon alias: ${collection.prefix}:${name}`)
-  const icon = collection.icons[name]
-  if (icon)
-    return {
-      body: icon.body,
-      width: icon.width ?? collection.width ?? 24,
-      height: icon.height ?? collection.height ?? 24,
-      ...(icon.left ? { left: icon.left } : {}),
-      ...(icon.top ? { top: icon.top } : {})
-    }
-  const alias = collection.aliases?.[name]
-  if (!alias) return null
-  ancestors.add(name)
-  const parent = iconData(collection, alias.parent, ancestors)
-  if (!parent) return null
-  let body = parent.body
-  let width = alias.width ?? parent.width,
-    height = alias.height ?? parent.height
-  let left = alias.left ?? parent.left ?? 0,
-    top = alias.top ?? parent.top ?? 0
-  if (alias.hFlip) body = `<g transform="translate(${2 * left + width} 0) scale(-1 1)">${body}</g>`
-  if (alias.vFlip) body = `<g transform="translate(0 ${2 * top + height}) scale(1 -1)">${body}</g>`
-  const rotation = (((alias.rotate ?? 0) % 4) + 4) % 4
-  if (rotation === 2)
-    body = `<g transform="translate(${2 * left + width} ${2 * top + height}) rotate(180)">${body}</g>`
-  else if (rotation) {
-    body =
-      rotation === 1
-        ? `<g transform="translate(${top + height} ${-left}) rotate(90)">${body}</g>`
-        : `<g transform="translate(${-top} ${left + width}) rotate(-90)">${body}</g>`
-    ;[width, height] = [height, width]
-    left = 0
-    top = 0
-  }
-  return { body, width, height, ...(left ? { left } : {}), ...(top ? { top } : {}) }
-}
-
-const LINE =
-  ' fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"'
-
-/** Line icons repeat how they are drawn in every body, often more than their shape. `Icon` draws it. */
-function withoutLineStyle(icon) {
-  if (!icon?.body.includes(LINE)) return icon
-  const [, group] = icon.body.match(/^<g([^>]*)>(?:(?!<g).)*<\/g>$/) ?? []
-  if (group === LINE)
-    return { ...icon, body: icon.body.slice(`<g${LINE}>`.length, -'</g>'.length), isLine: true }
-  const body = icon.body.replaceAll(LINE, '')
-  const styled = (icon.body.length - body.length) / LINE.length
-  return styled === icon.body.match(/<[a-z]/g).length ? { ...icon, body, isLine: true } : icon
-}
-
 /** Build only the selected SVG bodies; entire Iconify collections never reach the browser. */
 export function selectedIconCollections(root, names = discoverIcons(root).names) {
-  const require = createRequire(join(root, 'package.json'))
-  const sources = new Map()
-  const result = new Map()
-  const missing = []
-  for (const identifier of names) {
-    const separator = identifier.indexOf(':')
-    const prefix = identifier.slice(0, separator)
-    const name = identifier.slice(separator + 1)
-    if (!sources.has(prefix)) sources.set(prefix, require(`@iconify-json/${prefix}/icons.json`))
-    const source = sources.get(prefix)
-    const icon = withoutLineStyle(iconData(source, name))
-    if (!icon) {
-      missing.push(identifier)
-      continue
-    }
-    if (!result.has(prefix)) result.set(prefix, { prefix, icons: {} })
-    result.get(prefix).icons[name] = icon
-  }
-  if (missing.length) throw new Error(`Missing local icons: ${missing.join(', ')}`)
-  return [...result.values()]
-}
-
-/** Complete installed collections are local fallback assets, never startup modules. */
-export function localIconCollection(root, prefix) {
-  if (!LOCAL_PREFIXES.includes(prefix)) return undefined
-  const require = createRequire(join(root, 'package.json'))
-  const source = require(`@iconify-json/${prefix}/icons.json`)
-  return {
-    prefix,
-    icons: Object.fromEntries(
-      [...Object.keys(source.icons), ...Object.keys(source.aliases ?? {})].map(name => [
-        name,
-        withoutLineStyle(iconData(source, name))
-      ])
-    )
-  }
+  return resolveSelectedIconCollections(root, names)
 }
 
 /** The browser chooses only from emitted same-origin assets, with retry after failures. */
@@ -268,7 +174,6 @@ export async function loadIcon(name) {
 export function iconPlugin({ root }) {
   root = realpathSync(root)
   const sources = SOURCE_DIRECTORIES.map(directory => resolve(root, directory)).concat(
-    extensionPackageDirectories(root),
     metadataIconSources(root)
   )
   const selections = new Map()

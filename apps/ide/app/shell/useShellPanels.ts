@@ -2,10 +2,9 @@ import { createEffect, createMemo, getOwner, onCleanup } from '@solidjs/signals'
 import { Cell } from '~/shared/cell'
 import {
   hideRegion,
-  hideView,
-  isViewVisible,
   moveView,
   regionOf,
+  resolveActiveView,
   restoreShellLayout,
   serializeShellLayout,
   showView,
@@ -13,8 +12,10 @@ import {
 } from '@salplabs/ide-core/layout'
 import {
   IDE_SHELL_VIEWS,
+  isExtensionSidebarPaneId,
   isSidebarPaneId,
   onSidebarPanesChanged,
+  trackSidebarPanes,
   type SidebarPaneId
 } from './sidebar/sidebarPanes'
 
@@ -45,7 +46,10 @@ export function useShellPanels(
           ? ('left' as const)
           : ('right' as const)
   })
-  const defaultViews = IDE_SHELL_VIEWS.map(defaultView)
+  const restore = (saved: string | null | undefined) =>
+    restoreShellLayout(saved, IDE_SHELL_VIEWS.map(defaultView), {
+      retain: isExtensionSidebarPaneId
+    })
   const savedLayout = options.storage?.read()
   let initialized = false
   try {
@@ -55,7 +59,7 @@ export function useShellPanels(
     /* Invalid persisted layout uses first-project defaults. */
   }
   const panel = new Cell<ContentPanelId>('library')
-  const projectLayout = new Cell(restoreShellLayout(savedLayout, defaultViews))
+  const projectLayout = new Cell(restore(savedLayout))
   projectLayout.onChange = next => options.storage?.write(serializeShellLayout(next))
   const hiddenForLibrary = new Cell(false)
   const hideBoth = (value: typeof projectLayout.now) =>
@@ -71,35 +75,31 @@ export function useShellPanels(
   if (getOwner())
     onCleanup(
       onSidebarPanesChanged(() => {
-        const retained = (['left', 'right'] as const).flatMap(region =>
-          projectLayout.now[region].views.map(id => ({ id, defaultRegion: region }))
-        )
-        const known = new Set(retained.map(view => view.id))
-        const added = IDE_SHELL_VIEWS.filter(view => !known.has(view.id)).map(defaultView)
-        let next = restoreShellLayout(serializeShellLayout(projectLayout.now), [
-          ...retained,
-          ...added
-        ])
-        for (const region of ['left', 'right'] as const) {
-          const active = next[region].active
-          if (active && !isSidebarPaneId(active)) next = hideRegion(next, region)
-        }
-        projectLayout.set(next)
-        if (panel.now.startsWith('extension.') && !isSidebarPaneId(panel.now)) panel.set('editor')
+        projectLayout.set(restore(serializeShellLayout(projectLayout.now)))
+        if (isExtensionSidebarPaneId(panel.now) && !isSidebarPaneId(panel.now)) panel.set('editor')
       })
     )
-  const regionPanes = createMemo<Record<ShellRegionId, SidebarPaneId | null>>(() => ({
-    left: layout().left.active,
-    right: layout().right.active
-  }))
+  const regionPanes = createMemo<Record<ShellRegionId, SidebarPaneId | null>>(
+    () => {
+      trackSidebarPanes()
+      return {
+        left: resolveActiveView(layout().left, isSidebarPaneId),
+        right: resolveActiveView(layout().right, isSidebarPaneId)
+      }
+    },
+    { equals: (a, b) => a.left === b.left && a.right === b.right }
+  )
   const samePanes = (a: readonly SidebarPaneId[], b: readonly SidebarPaneId[]) =>
     a.length === b.length && a.every((id, index) => id === b[index])
   // Showing or hiding a pane makes a new layout with the same panes in the same places.
   const regionViews = createMemo<Record<ShellRegionId, readonly SidebarPaneId[]>>(
-    () => ({
-      left: layout().left.views.filter(isSidebarPaneId),
-      right: layout().right.views.filter(isSidebarPaneId)
-    }),
+    () => {
+      trackSidebarPanes()
+      return {
+        left: layout().left.views.filter(isSidebarPaneId),
+        right: layout().right.views.filter(isSidebarPaneId)
+      }
+    },
     { equals: (a, b) => samePanes(a.left, b.left) && samePanes(a.right, b.right) }
   )
   function showSidebar(id: SidebarPaneId) {
@@ -108,14 +108,25 @@ export function useShellPanels(
     projectLayout.set(showView(projectLayout.now, id))
     panel.set(id)
   }
+  function panelVisibleNow() {
+    const id = panel.now
+    if (!isSidebarPaneId(id)) return false
+    const region = regionOf(projectLayout.now, id)
+    return region !== null && resolveActiveView(projectLayout.now[region], isSidebarPaneId) === id
+  }
   function hideSidebar(id?: SidebarPaneId) {
+    if (id ? panel.now === id : panelVisibleNow()) panel.set('editor')
+    const current = projectLayout.now
+    if (!id) {
+      projectLayout.set(hideBoth(current))
+      return
+    }
+    const region = regionOf(current, id)
     if (
-      id
-        ? panel.now === id
-        : isSidebarPaneId(panel.now) && isViewVisible(projectLayout.now, panel.now)
+      region &&
+      (current[region].active === id || resolveActiveView(current[region], isSidebarPaneId) === id)
     )
-      panel.set('editor')
-    projectLayout.set(id ? hideView(projectLayout.now, id) : hideBoth(projectLayout.now))
+      projectLayout.set(hideRegion(current, region))
   }
   function regionReopenPane(region: ShellRegionId): SidebarPaneId | null {
     const state = projectLayout.now[region]
@@ -127,8 +138,7 @@ export function useShellPanels(
     projectLayout.set(moveView(projectLayout.now, id, region, index))
   }
   function hideSidebarForLibrary() {
-    if (isSidebarPaneId(panel.now) && isViewVisible(projectLayout.now, panel.now))
-      panel.set('editor')
+    if (panelVisibleNow()) panel.set('editor')
     hiddenForLibrary.set(true)
   }
   function onProjectOpened() {
@@ -143,7 +153,10 @@ export function useShellPanels(
     layout,
     regionPanes,
     regionViews,
-    isPaneVisible: (id: SidebarPaneId) => isViewVisible(layout(), id),
+    isPaneVisible: (id: SidebarPaneId) => {
+      const panes = regionPanes()
+      return panes.left === id || panes.right === id
+    },
     paneRegion: (id: SidebarPaneId): ShellRegionId => regionOf(projectLayout.now, id) ?? 'left',
     regionReopenPane,
     showPanel: (id: ContentPanelId) => panel.set(id),

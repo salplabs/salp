@@ -65,11 +65,14 @@ it('constructs the empty IDE session before publishing its eager diagnostics and
 it('runs the command palette and settings through the mounted window', async () => {
   localStorage.clear()
   let documents: WorkspaceDocuments | null = null
-  const owner = createWorkbenchHost(createUiExtensions(), extensions => {
-    const host = mountWorkbenchSession(extensions, editorCatalog().definitions)
-    documents = getContext(WorkspaceDocumentsKey)
-    return host
-  })
+  const owner = createWorkbenchHost(
+    createUiExtensions({ register: () => () => {} }),
+    extensions => {
+      const host = mountWorkbenchSession(extensions, editorCatalog().definitions)
+      documents = getContext(WorkspaceDocumentsKey)
+      return host
+    }
+  )
   const { state, commands, windows } = owner.host
   try {
     await whenSettled()
@@ -96,7 +99,7 @@ it('keeps one workspace for editors, with the agent and Create Feature of the wi
   installEditors((await import('~/features/editors')).editors)
   const scope = createLifetime()
   const session = scope.run(() => createSession(editorCatalog().definitions))
-  const extensions = createUiExtensions()
+  const extensions = createUiExtensions({ register: () => () => {} })
   scope.run(() => createShell(session, extensions))
   const { documents } = session.editor
   try {

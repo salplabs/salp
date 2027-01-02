@@ -42,13 +42,15 @@ use camino::Utf8PathBuf;
 use salp_fs::{DirEntry, FsFuture, FsMetadata, PathMapExt, SharedRead, SharedSource};
 use salp_fs::{PathKey, ProjectFs};
 use salp_project::{BuildChange, BuildOptions, ProjectBuildHost};
+use salp_project_config::extension::{installed::ProjectExtensions, project_extensions};
 use salp_project_config::BuildMode;
 use salp_protocol::{HostError, WorkspaceFileChange};
-use salp_std::{BuiltinPipeline, PluginRegistry};
+use salp_std::BuiltinPipeline;
 use salp_workspace::{SourceContent, WorkspaceSources};
 
 #[cfg(feature = "lint")]
 use crate::build::dash::DashBuild;
+use crate::build::load_pipeline;
 use crate::host::Host;
 use crate::runtime::Actor;
 
@@ -147,6 +149,8 @@ enum Graph {
 struct SpeculativeBuild {
     session: ProjectBuildHost,
     pipeline: BuiltinPipeline,
+    /// The extensions that `pipeline` has.
+    extensions: ProjectExtensions,
     /// The root's filesystem, unwrapped and wrapped by `sources`.
     admitted_fs: Arc<dyn ProjectFs>,
     source_fs: Arc<dyn ProjectFs>,
@@ -263,7 +267,8 @@ impl Speculation {
         let queue_artifacts = Arc::clone(&artifacts);
         let (actor, ()) = Actor::spawn(host, "salp-speculation", move || {
             Box::pin(async move {
-                let pipeline = load_pipeline(&source_fs, &cancel_for_init).await?;
+                let (pipeline, extensions) =
+                    load_pipeline(source_fs.as_ref(), &cancel_for_init).await?;
                 let options = memory_options();
                 let mut session = ProjectBuildHost::open(
                     Arc::clone(&source_fs),
@@ -278,6 +283,7 @@ impl Speculation {
                     SpeculativeBuild {
                         session,
                         pipeline,
+                        extensions,
                         admitted_fs,
                         source_fs,
                         config_source: Some(config_source),
@@ -419,16 +425,6 @@ fn is_broken_json(path: &PathKey, text: &salp_revision::Revision) -> bool {
         }
 }
 
-async fn load_pipeline(
-    source_fs: &Arc<dyn ProjectFs>,
-    cancel: &Arc<AtomicBool>,
-) -> Result<BuiltinPipeline, HostError> {
-    let plugins = PluginRegistry::load(source_fs.as_ref())
-        .await
-        .map_err(crate::error::internal)?;
-    Ok(BuiltinPipeline::with_plugins(plugins).with_cancellation(Arc::clone(cancel)))
-}
-
 impl SpeculativeBuild {
     /// Reopen the session and pipeline after the saved `config.json` changes.
     /// `false` while it does not read, parse or open, so nothing runs on the
@@ -479,7 +475,8 @@ impl SpeculativeBuild {
         else {
             return false;
         };
-        let Ok(pipeline) = load_pipeline(&self.source_fs, &self.cancel).await else {
+        let loaded = load_pipeline(self.source_fs.as_ref(), &self.cancel).await;
+        let Ok((pipeline, extensions)) = loaded else {
             return false;
         };
         if self
@@ -498,6 +495,7 @@ impl SpeculativeBuild {
         }
         self.session.skip_script_output(&pipeline);
         self.pipeline = pipeline;
+        self.extensions = extensions;
         // The reopened session holds no graph and no overlays.
         self.graph = Graph::Cold;
         self.applied.clear();
@@ -730,8 +728,13 @@ impl SpeculativeBuild {
         if self.cancel.load(Ordering::Acquire) {
             return;
         }
+        // Another window or process can change the installed extensions.
+        let Ok(extensions) = project_extensions(self.source_fs.as_ref()).await else {
+            return;
+        };
         // A saved file, such as a plugin, can be what kept it from opening.
         if self.saved.everything
+            || extensions != self.extensions
             || self.removed_path_remains().await
             || (!ready && !self.saved.is_empty())
         {
@@ -843,7 +846,7 @@ impl<'a, H: Host> CheckBuild<'a, H> {
             Box::pin(async move {
                 let cancel = Arc::default();
                 salp_std::reset_script_hosts();
-                let pipeline = load_pipeline(&source_fs, &cancel).await?;
+                let (pipeline, _) = load_pipeline(source_fs.as_ref(), &cancel).await?;
                 let options = BuildOptions {
                     evaluate_only: true,
                     ..memory_options()
@@ -935,6 +938,10 @@ impl HeldSources {
 
 #[cfg(feature = "lint")]
 impl ProjectFs for HeldSources {
+    fn installed_extensions(&self) -> Option<&salp_fs::InstalledExtensions> {
+        self.inner.installed_extensions()
+    }
+
     fn read<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<u8>> {
         match self.inputs.get_path(path) {
             Some(SharedSource::Binary(bytes)) => Box::pin(async move { Ok(bytes.to_vec()) }),
@@ -1616,5 +1623,18 @@ mod tests {
             .save("salp/extensions/x/index.js", "export const x = 1;")
             .await;
         assert_eq!(project.full_builds().await, 2);
+    }
+
+    #[tokio::test]
+    async fn extensions_that_another_process_adds_are_loaded() {
+        let project = Project::open(r#"{"own":0}"#).await;
+        project.request().await;
+        let manifest = r#"{"id":"xx","name":"X","version":"1.0.0","contributes":{}}"#;
+        let path = Utf8Path::new("salp/extensions/xx/manifest.json");
+        project.fs.write(path, manifest.as_bytes()).await.unwrap();
+        for _ in 0..2 {
+            project.request().await;
+            assert_eq!(project.full_builds().await, 2);
+        }
     }
 }

@@ -38,7 +38,6 @@ import type {
   ScaffoldResult,
   ScaffoldLibraryResult
 } from './contracts'
-import type { ExtensionFileStore } from './extensions'
 import { tauriServiceRequest } from './tauriServiceTransport'
 
 async function invoke<T>(...args: Parameters<typeof nativeInvoke>): Promise<T> {
@@ -451,44 +450,6 @@ export async function revealNativeProjectPath(rootPath: string, path: string): P
     .filter(Boolean)
     .join(separator)
   await revealNativePath(absolute)
-}
-
-/** Global extension store: the shell names its root, the service `fs` domain reads it. */
-export function createNativeExtensionFileSystem(): ExtensionFileStore {
-  let root: Promise<string> | undefined
-  const rootPath = () => {
-    if (root) return root
-    const pending = invoke<string>('global_extension_root').catch(error => {
-      if (root === pending) root = undefined
-      throw error
-    })
-    root = pending
-    return pending
-  }
-  return {
-    async list(path = '') {
-      return (
-        await tauriServiceRequest({
-          domain: 'fs',
-          request: { type: 'listEntries', rootPath: await rootPath(), path }
-        })
-      ).entries
-    },
-    async readText(path: string) {
-      return (
-        await tauriServiceRequest({
-          domain: 'fs',
-          request: { type: 'readText', rootPath: await rootPath(), path }
-        })
-      ).contents
-    },
-    async remove(path: string) {
-      await tauriServiceRequest({
-        domain: 'fs',
-        request: { type: 'removePath', rootPath: await rootPath(), path }
-      })
-    }
-  }
 }
 
 export async function loadNativeRecentProjects(): Promise<RecentProject[]> {

@@ -644,7 +644,7 @@ async fn run_once(
                 severity: LintSeverity::Error,
                 path: None,
                 message: error.to_string(),
-                help: Some("fix the extension manifest or hook under salp/extensions".into()),
+                help: Some("fix the manifest or hook that the message names".into()),
                 range: None,
                 fixes: Vec::new(),
             }),

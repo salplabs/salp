@@ -10,6 +10,7 @@ use salp_project::{
     build_stats_wire, mctemplate_files, mcworld_files, world_zip_options, BuildChange,
     BuildOptions, MctemplateMetadata, ProjectBuildHost,
 };
+use salp_project_config::extension::{installed::ProjectExtensions, project_extensions};
 use salp_project_config::output::find_pack_id;
 use salp_project_config::{
     archive_name, parse_project_config, strip_pack_root, ArchiveName, ArchivePack, BuildMode,
@@ -242,6 +243,7 @@ impl BuildSessions {
                         source_id,
                         config: entry.session.config().clone(),
                         config_source: Arc::clone(&entry.config_source),
+                        extensions: entry.extensions.clone(),
                         overlays: entry.overlays(),
                         built: entry
                             .dash
@@ -269,6 +271,8 @@ pub(crate) struct SessionSources {
     /// The text of `config`, which Dash plugins read as written.
     pub config_source: Arc<str>,
     pub overlays: BTreeMap<PathKey, SourceContent>,
+    /// The extensions of `built`.
+    pub extensions: ProjectExtensions,
     /// The session's built packs and the mode they compiled in, when it has
     /// built every output of the project.
     pub built: Option<(BuildMode, BuiltPacks)>,
@@ -881,14 +885,19 @@ async fn build<H: Host + ?Sized>(
         Box::pin(async move {
             let (config, config_source, mut overlays, built) = match session {
                 // Built packs answer for this export only when built the same way.
-                Some(session) => (
-                    session.config,
-                    session.config_source,
-                    session.overlays,
-                    session
-                        .built
-                        .filter(|_| session.profile == request_profile(&request)),
-                ),
+                Some(session) => {
+                    let current = project_extensions(source_fs.as_ref())
+                        .await
+                        .map_err(error::fs)?;
+                    let same = session.profile == request_profile(&request)
+                        && session.extensions == current;
+                    (
+                        session.config,
+                        session.config_source,
+                        session.overlays,
+                        session.built.filter(|_| same),
+                    )
+                }
                 None => {
                     let source = source_fs
                         .read_to_string(&config_path)

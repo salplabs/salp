@@ -143,24 +143,31 @@ const initial = () => ({
   },
   extensions: {
     ...base,
-    available: true,
-    installedCount: 1,
-    busy: false,
+    busy: null as string | null,
+    catalogError: null as string | null,
+    stale: false,
+    scriptsBlocked: false,
     filter: '',
     rows: {
-      bundled: [] as ExtensionRow[],
-      workspace: [
+      project: [] as ExtensionRow[],
+      global: [] as ExtensionRow[],
+      available: [
         {
-          key: 'workspace:ext',
+          key: 'available:example',
+          id: 'example',
+          section: 'available',
           name: 'Example extension',
           description: 'A theme',
           icon: 'puzzle',
-          enabled: true,
-          controllable: true,
-          errors: []
+          iconUrl: null,
+          version: '1.0.0',
+          action: 'add',
+          target: undefined,
+          off: false,
+          errors: [],
+          installed: null
         }
-      ] as ExtensionRow[],
-      global: [] as ExtensionRow[]
+      ] as ExtensionRow[]
     },
     confirmation: null
   }
@@ -293,7 +300,10 @@ function fixture(configure?: (state: State, scm: SourceControl) => void) {
       })
     ),
     extensions: testModel<Panels['extensions']>(() => state().extensions, {
-      enable: vi.fn(),
+      act: vi.fn(),
+      open: vi.fn(),
+      icon: () => undefined,
+      details: { id: () => null },
       rowMenu: menu()
     })
   }
@@ -843,15 +853,14 @@ describe('native activity panels', () => {
     expect(browser.view.queryByText('Minecraft worlds folder not found')).toBeNull()
     finish(browser)
   })
-  it('keeps extension scope headers and filtered emptiness when installed records are not visible', () => {
+  it('keeps the sections of extensions when nothing matches the search', () => {
     const test = mount('extensions', state => {
-      state.extensions.rows.workspace = []
+      state.extensions.rows.available = []
       state.extensions.filter = 'unmatched'
     })
-    expect(test.view.getByRole('button', { name: /This Project/ })).toBeDefined()
-    expect(test.view.getByRole('button', { name: /Global/ })).toBeDefined()
-    expect(test.view.getAllByText('No matching extensions')).toHaveLength(2)
-    expect(test.view.queryByText('No extensions installed')).toBeNull()
+    for (const name of [/This project/, /All projects/, /Available/])
+      expect(test.view.getByRole('button', { name })).toBeDefined()
+    expect(test.view.getAllByText('No matching extensions')).toHaveLength(3)
     finish(test)
   })
   it('offers the canonical summon action for empty Agent threads without showing a redundant search field', () => {
@@ -919,10 +928,15 @@ describe('native activity panels', () => {
     )
     finish(test)
   })
-  it('renders extension validation/enabled state and delegates its switch to ExtensionHost', () => {
+  it('adds an extension with its button and opens its details with its row', () => {
     const test = mount('extensions')
-    fireEvent.click(test.view.getByRole('switch', { name: 'Disable Example extension' }))
-    expect(test.panels.extensions.enable).toHaveBeenCalledWith('workspace:ext', false)
+    fireEvent.click(test.view.getByRole('button', { name: 'Add Example extension' }))
+    expect(test.panels.extensions.act).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'example' })
+    )
+    expect(test.panels.extensions.open).not.toHaveBeenCalled()
+    fireEvent.click(test.view.getByText('Example extension'))
+    expect(test.panels.extensions.open).toHaveBeenCalledWith('available:example')
     finish(test)
   })
   function branchPicker() {

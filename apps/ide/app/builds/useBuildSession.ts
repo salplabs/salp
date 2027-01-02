@@ -323,6 +323,11 @@ export function useBuildSession(options: {
     setProfile,
     /** Another source builds from now on. */
     sourceChanged: forgetLastBuild,
+    /** The next build starts over, because what it works with changed outside of the project. */
+    startOver() {
+      fullPending = true
+      forgetLastBuild()
+    },
     setWatchEnabled,
     scheduleWatchBuild
   }

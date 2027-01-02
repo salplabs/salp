@@ -22,7 +22,7 @@ const AREA_FILES = [
 const MODES = ['quick', 'full', 'release']
 /** What the engines of the IDE are built from, for the cache in CI. */
 const ENGINE_FILES =
-  /^(?:crates|extensions|\.cargo)\/|^(?:Cargo\.(?:toml|lock)|rust-toolchain\.toml|data\.json)$|^packages\/(?:salp-wasm\/|(?:molang|image-codec)\/scripts\/|protocol\/src\/frame\.ts$)/
+  /^(?:crates|\.cargo)\/|^(?:Cargo\.(?:toml|lock)|rust-toolchain\.toml|data\.json)$|^packages\/(?:salp-wasm\/|(?:molang|image-codec)\/scripts\/|protocol\/src\/frame\.ts$)/
 const ENGINE_PACKAGE = 'packages/salp-wasm'
 /** Also compiles the data, like the script that prepares the desktop app. */
 const RUST_TESTS = '.github/scripts/test-rust.mjs'

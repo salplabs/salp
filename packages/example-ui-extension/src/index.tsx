@@ -72,7 +72,7 @@ function Notes(props: {
     <SidebarView
       title="Example Notes"
       icon="notebook-pen"
-      description="Bundled extension example"
+      description="Example extension"
       actions={[
         {
           id: 'window',

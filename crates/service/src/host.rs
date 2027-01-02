@@ -11,7 +11,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use camino::Utf8PathBuf;
-use salp_fs::ProjectFs;
+use salp_fs::{InstalledExtensions, ProjectFs};
 use salp_project_config::target::NoTargetResolver;
 use salp_project_config::{ProjectConfig, TargetPlan, TargetResolver};
 #[cfg(not(target_arch = "wasm32"))]
@@ -279,6 +279,25 @@ pub trait Host: ProjectAdmit + HostFs + MaybeSend + MaybeSync + 'static {
     fn project_store(&self) -> Option<&dyn ProjectStore> {
         None
     }
+
+    /// The extensions installed on this computer.
+    fn installed_extensions(&self) -> Option<InstalledExtensions> {
+        None
+    }
+}
+
+/// The extensions installed on this computer, for native hosts.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn native_extensions() -> InstalledExtensions {
+    InstalledExtensions::native(salp_host::device_dir(
+        salp_protocol::StorageArea::InstalledExtensions.path(),
+    ))
+}
+
+/// The files of the project at `root`, for native hosts.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn native_project(root: impl Into<PathBuf>) -> salp_fs::NativeFs {
+    salp_fs::NativeFs::new(root).with_extensions(native_extensions())
 }
 
 #[cfg(not(target_arch = "wasm32"))]

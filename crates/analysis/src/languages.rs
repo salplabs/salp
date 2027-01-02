@@ -1,5 +1,4 @@
-//! The extension languages one analysis knows: the bundled ones and those
-//! the project's extensions contribute.
+//! The languages that the project's extensions contribute.
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -8,8 +7,8 @@ use salp_extension_host::{ExtensionModule, LanguageDefinition};
 use salp_fs::ProjectFs;
 use salp_workspace::ExtensionManifests;
 
-/// Extension languages, project languages before bundled ones so a project
-/// can replace a bundled language.
+/// Extension languages. Those of the project's own extensions come first, so
+/// that they can replace others.
 #[derive(Clone)]
 pub struct Languages {
     entries: Arc<[Arc<LanguageDefinition>]>,
@@ -27,7 +26,13 @@ pub struct Languages {
 
 impl Default for Languages {
     fn default() -> Self {
-        Self::bundled()
+        Self {
+            entries: Arc::from([]),
+            errors: Arc::from([]),
+            fingerprint: 0,
+            installed: None,
+            rules: Arc::from([]),
+        }
     }
 }
 
@@ -86,20 +91,7 @@ impl Languages {
         }
     }
 
-    pub fn bundled() -> Self {
-        Self {
-            entries: salp_bundled_extensions::languages()
-                .iter()
-                .cloned()
-                .collect(),
-            errors: Arc::from([]),
-            fingerprint: 0,
-            installed: None,
-            rules: Arc::from([]),
-        }
-    }
-
-    /// The bundled languages and those of the project's extensions. Guests
+    /// The languages of the project's extensions. Guests
     /// compile through the user cache; a language that fails to load is
     /// recorded in [`Languages::errors`] and left out.
     pub async fn load(fs: &dyn ProjectFs) -> Self {
@@ -116,7 +108,7 @@ impl Languages {
 
     /// Load guest modules for a captured set of manifests.
     pub async fn load_captured(
-        fs: &(impl ProjectFs + ?Sized),
+        fs: &dyn ProjectFs,
         manifests: &ExtensionManifests,
         compiling: &mut (dyn FnMut(&str) + Send),
     ) -> Self {
@@ -125,7 +117,7 @@ impl Languages {
         let mut entries = Vec::new();
         let mut errors = Vec::new();
         let mut fingerprint = std::collections::hash_map::DefaultHasher::new();
-        for captured in &manifests.entries {
+        for captured in manifests.entries.iter().rev() {
             let manifest = match &captured.manifest {
                 Ok(Some(manifest)) => manifest,
                 Ok(None) => continue,
@@ -136,7 +128,8 @@ impl Languages {
             };
             for (contribution, path) in captured.languages() {
                 let id = &manifest.id;
-                match ExtensionModule::load_file(fs, id, &path, || compiling(id)).await {
+                let files = captured.package.fs(fs);
+                match ExtensionModule::load_file(files, id, &path, || compiling(id)).await {
                     Ok((module, bytes)) => {
                         let declared = serde_json::to_string(contribution).unwrap_or_default();
                         (id, &declared, &bytes).hash(&mut fingerprint);
@@ -150,13 +143,12 @@ impl Languages {
                 }
             }
         }
-        // Only the bundled languages: the same registry as `bundled()`.
+        // None: the same registry as the default one.
         let fingerprint = if entries.is_empty() && errors.is_empty() {
             0
         } else {
             fingerprint.finish()
         };
-        entries.extend(salp_bundled_extensions::languages().iter().cloned());
         Self {
             entries: entries.into(),
             errors: errors.into(),
@@ -195,20 +187,30 @@ impl Languages {
     pub fn errors(&self) -> &[String] {
         &self.errors
     }
+
+    /// The test language, compiled once.
+    #[cfg(test)]
+    pub(crate) fn yaml() -> Self {
+        static YAML: std::sync::LazyLock<Languages> = std::sync::LazyLock::new(|| {
+            let files = salp_extension_host::testing::yaml_extension().expect("the wasm32 target");
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            runtime.block_on(Languages::load(&salp_fs::MemFs::with_files(files)))
+        });
+        YAML.clone()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A project without extension languages loads the bundled ones, so
-    /// installing them keeps every document's analysis.
+    /// Loading a project without extensions keeps every document's analysis.
     #[tokio::test]
-    async fn a_project_without_languages_loads_the_bundled_registry() {
+    async fn a_project_without_extensions_loads_the_default_registry() {
         let fs = salp_fs::MemFs::with_files([("config.json", b"{}".as_slice())]);
         let loaded = Languages::load(&fs).await;
-        assert!(loaded.same_languages(&Languages::bundled()));
-        assert!(loaded.installed().unwrap().contains(&"yaml".to_owned()));
+        assert!(loaded.same_languages(&Languages::default()));
+        assert!(loaded.installed().unwrap().is_empty());
         assert_eq!(loaded, Languages::load(&fs).await);
     }
 
@@ -227,7 +229,7 @@ mod tests {
         let mut fingerprint = |guest| {
             analysis.set_languages(Languages {
                 fingerprint: guest,
-                ..Languages::bundled()
+                ..Languages::default()
             });
             analysis.project_sweep_fingerprint().unwrap()
         };

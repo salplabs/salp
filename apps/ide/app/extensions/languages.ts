@@ -1,6 +1,5 @@
 import type { LexerSpec } from '@salplabs/pegea/lexer/spec'
 import type { ExtensionLanguageIndentation } from '@salplabs/ide-runtime/protocol'
-import { bundledExtensions } from './bundled'
 
 /** A language an extension contributes, as the language server reads it. */
 export type ContributedLanguage = {
@@ -12,20 +11,13 @@ export type ContributedLanguage = {
   indentation?: ExtensionLanguageIndentation | null
 }
 
-export const bundledLanguages: readonly ContributedLanguage[] = bundledExtensions.flatMap(
-  manifest => manifest.contributes?.languages ?? []
-)
-
-export function contributedLanguage(
-  id: string,
-  languages: readonly ContributedLanguage[] = bundledLanguages
-) {
+export function contributedLanguage(id: string, languages: readonly ContributedLanguage[] = []) {
   return languages.find(language => language.id === id)
 }
 
 export function contributedLanguageForPath(
   path: string,
-  languages: readonly ContributedLanguage[] = bundledLanguages
+  languages: readonly ContributedLanguage[] = []
 ) {
   const lower = path.toLowerCase()
   return languages.find(language =>
@@ -33,7 +25,7 @@ export function contributedLanguageForPath(
   )
 }
 
-/** Local discovery also runs when the language service is offline. */
+/** Those of the installed extensions, also while the language server is offline. */
 let local: readonly ContributedLanguage[] = []
 const listeners = new Set<() => void>()
 export function setEditorLanguages(next: readonly ContributedLanguage[]) {
@@ -48,6 +40,6 @@ export function followEditorLanguages(listener: () => void) {
 }
 
 /** Keep these out of the list used for server requests. */
-export function editorLanguages(server: readonly ContributedLanguage[] = bundledLanguages) {
+export function editorLanguages(server: readonly ContributedLanguage[] = []) {
   return local.length ? [...local, ...server] : server
 }

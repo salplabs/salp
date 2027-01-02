@@ -509,6 +509,11 @@ pub struct BuildStats {
         ts(as = "Option<Vec<PublishedDestination>>", optional)
     )]
     pub published: Vec<PublishedDestination>,
+    /// Extensions that the build needed and that are installed on this
+    /// computer, but missing from `config.json`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "typescript", ts(as = "Option<Vec<String>>", optional))]
+    pub unlisted_extensions: Vec<String>,
 }
 
 /// Files one build wrote to and removed from one destination.

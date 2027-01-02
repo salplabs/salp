@@ -43,6 +43,7 @@ pub use test_support::CaselessFs;
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use futures_util::stream::{FuturesUnordered, StreamExt};
@@ -71,6 +72,33 @@ async fn in_flight<T>(calls: Vec<FsFuture<'_, T>>) -> Vec<Result<T, FsError>> {
 /// One file of a [`ProjectFs::read_batch_with_metadata`] batch.
 pub type FileRead = Result<(Vec<u8>, FsMetadata), FsError>;
 
+/// Where the extensions installed on this computer are.
+#[derive(Clone)]
+pub struct InstalledExtensions {
+    pub fs: Arc<dyn ProjectFs>,
+    /// This host runs scripts without a sandbox, so those of a project need
+    /// the user's consent.
+    pub scripts_need_trust: bool,
+}
+
+impl InstalledExtensions {
+    /// The extensions in a folder of this computer. Native hosts run scripts
+    /// in a sandbox.
+    #[cfg(feature = "native")]
+    pub fn native(folder: impl Into<std::path::PathBuf>) -> Self {
+        Self {
+            fs: Arc::new(NativeFs::new(folder)),
+            scripts_need_trust: false,
+        }
+    }
+}
+
+impl std::fmt::Debug for InstalledExtensions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("InstalledExtensions")
+    }
+}
+
 /// One file of a [`ProjectFs::read_shared_sources`] batch.
 pub type SharedRead = Result<(SharedSource, FsMetadata), FsError>;
 
@@ -91,7 +119,7 @@ impl WriteLock {
     pub async fn virtual_path(path: &Utf8Path) -> Self {
         use futures_util::lock::Mutex;
         use std::collections::BTreeMap;
-        use std::sync::{Arc, Weak};
+        use std::sync::Weak;
 
         static WRITERS: std::sync::Mutex<BTreeMap<PathKey, Weak<Mutex<()>>>> =
             std::sync::Mutex::new(BTreeMap::new());
@@ -114,6 +142,11 @@ impl WriteLock {
 /// Paths are UTF-8 and treated as pack-/project-relative with `/` separators
 /// where possible (Minecraft pack layouts are posix-style).
 pub trait ProjectFs: Send + Sync {
+    /// The installed extensions that this project can use. Wrappers must forward it.
+    fn installed_extensions(&self) -> Option<&InstalledExtensions> {
+        None
+    }
+
     /// Exclude other writers of the same storage path until the guard drops.
     /// Two virtual views can refer to the same storage. Without a backend
     /// identity, queue writers of the same path across views. Unrelated projects

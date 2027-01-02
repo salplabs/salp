@@ -9,6 +9,7 @@ description = "Portable type-aware JavaScript and TypeScript analysis over captu
 [dependencies]
 salp_revision.workspace = true
 salp_host.workspace = true
+salp_npm_archive.workspace = true
 salp_protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -26,7 +27,6 @@ base64.workspace = true
 flate2.workspace = true
 sha2.workspace = true
 semver = "1.0.28"
-tar = "0.4.47"
 oxc = { workspace = true, features = ["ast_visit"] }
 oxc_formatter.workspace = true
 oxc_formatter_core.workspace = true
@@ -49,5 +49,6 @@ tsrs_vfs = { git = "https://github.com/oxc-project/tsrs", rev = "a4d40558433b227
 
 [dev-dependencies]
 salp_fs = { workspace = true, features = ["test-support"] }
+tar = "0.4.47"
 tempfile = "3.27.0"
 tokio.workspace = true

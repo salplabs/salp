@@ -1,5 +1,6 @@
-import { createSignal, For, Show } from 'solid-js'
+import { createMemo, createSignal, For, lazy, Loading, Show } from 'solid-js'
 import {
+  Button,
   ConfirmationDialog,
   Popover,
   TreeActionButton,
@@ -10,31 +11,33 @@ import {
   SidebarSection,
   SidebarSections,
   SidebarView,
-  Switch,
   type SidebarAction
 } from '@salplabs/ui'
-import type { Extensions } from '../extensions'
+import type { ExtensionAction, ExtensionRow, Extensions } from '../extensions'
 import { useSidebarPanelFocus } from '~/shell/sidebar/ui/SidebarContext'
 import { PanelLoading } from '~/shell/sidebar/ui/PanelLoading'
 import { PanelTree } from '~/shell/sidebar/ui/PanelTree'
 
-const SCOPES = [
-  { id: 'bundled', title: 'Built in', icon: 'globe', label: 'Built-in extensions', empty: '' },
+const ExtensionDetails = lazy(() =>
+  import('./ExtensionDetails').then(module => ({ default: module.ExtensionDetails }))
+)
+
+const SECTIONS = [
   {
-    id: 'workspace',
-    title: 'This Project',
+    id: 'project',
+    title: 'This project',
     icon: 'folder-cog',
-    label: 'Project extensions',
     empty: 'No extensions in this project'
   },
-  {
-    id: 'global',
-    title: 'Global',
-    icon: 'globe',
-    label: 'Global extensions',
-    empty: 'No global extensions'
-  }
+  { id: 'global', title: 'All projects', icon: 'globe', empty: 'None installed for all projects' },
+  { id: 'available', title: 'Available', icon: 'puzzle', empty: 'No other extensions' }
 ] as const
+const ACTIONS: Record<ExtensionAction, string> = {
+  add: 'Add',
+  install: 'Install',
+  update: 'Update',
+  allow: 'Allow'
+}
 
 export function ExtensionsPanel(props: { extensions: Extensions }) {
   let filter: HTMLInputElement | undefined
@@ -42,13 +45,13 @@ export function ExtensionsPanel(props: { extensions: Extensions }) {
   const actions: SidebarAction[] = [
     {
       id: 'refresh',
-      label: 'Refresh Extensions',
+      label: 'Refresh extensions',
       icon: 'refresh-cw',
       get loading() {
         return props.extensions.loading()
       },
       get disabled() {
-        return props.extensions.busy() || !props.extensions.available()
+        return !!props.extensions.busy()
       },
       run: () => props.extensions.refresh()
     }
@@ -58,17 +61,12 @@ export function ExtensionsPanel(props: { extensions: Extensions }) {
       title="Extensions"
       icon="puzzle"
       eyebrow="Salp"
-      description="Tools, themes and pack contributions"
-      meta={
-        <Show when={props.extensions.available() && props.extensions.installedCount()}>
-          <span>{`${props.extensions.installedCount()} installed`}</span>
-        </Show>
-      }
+      description="Tools, themes, languages and build steps"
       busy={props.extensions.loading()}
       actions={actions}
       toolbar={
         <SidebarFilterInput
-          label="Search installed extensions"
+          label="Search extensions"
           placeholder="Search extensions"
           value={props.extensions.filter()}
           onValueChange={value => props.extensions.setFilter(value)}
@@ -81,110 +79,146 @@ export function ExtensionsPanel(props: { extensions: Extensions }) {
       <Show when={props.extensions.error()}>
         <SidebarNotice tone="danger">{props.extensions.error()}</SidebarNotice>
       </Show>
-      <Show
-        when={props.extensions.installedCount() > 0 || props.extensions.loading()}
-        fallback={
-          <Empty
-            variant="sidebar"
-            compact
-            icon="puzzle"
-            title={props.extensions.filter() ? 'No matching extensions' : 'No extensions installed'}
-            description="Extensions add themes and data-only contributions. Place them in the global or project extension folder."
-          />
-        }
-      >
-        <SidebarSections storageKey="extensions">
-          <For each={SCOPES}>
-            {scope => (
-              <Show when={scope.id !== 'bundled' || props.extensions.rows().bundled.length}>
-                <SidebarSection
-                  id={scope.id}
-                  title={scope.title}
-                  icon={scope.icon}
-                  count={props.extensions.rows()[scope.id].length}
-                >
-                  <Show
-                    when={props.extensions.rows()[scope.id].length}
-                    fallback={
-                      <Show
-                        when={props.extensions.installedCount() || !props.extensions.loading()}
-                        fallback={<PanelLoading label="Loading extensions" />}
-                      >
-                        <Empty
-                          variant="inline"
-                          title={props.extensions.filter() ? 'No matching extensions' : scope.empty}
-                        />
-                      </Show>
-                    }
-                  >
-                    <PanelTree
-                      revision={props.extensions.revision()}
-                      label={scope.label}
-                      items={props.extensions.rows()[scope.id]}
-                      itemKey={row => row.key}
-                      rowHeight={52}
-                      typeAheadLabel={row => row.name}
-                      prepareMenu={key => props.extensions.rowMenu(key)}
-                      renderRow={context => (
-                        <SidebarMediaRow
-                          title={context.item.name}
-                          subtitle={context.item.description}
-                          icon={context.item.icon}
-                          selected={context.selected}
-                          focused={context.focused}
-                          muted={!context.item.enabled}
-                          badges={
-                            <>
-                              <Show when={context.item.version}>
-                                <span class="text-3xs text-[var(--salp-text-dimmed)]">
-                                  {`v${context.item.version}`}
-                                </span>
-                              </Show>
-                              <Show when={context.item.errors.length}>
-                                <ExtensionErrors errors={context.item.errors} />
-                              </Show>
-                            </>
-                          }
-                          trailing={
-                            <Show when={context.item.controllable}>
-                              <span
-                                onMouseDown={event => event.stopPropagation()}
-                                onClick={event => event.stopPropagation()}
-                              >
-                                <Switch
-                                  size="xs"
-                                  ariaLabel={`${context.item.enabled ? 'Disable' : 'Enable'} ${context.item.name}`}
-                                  checked={context.item.enabled}
-                                  disabled={props.extensions.loading() || props.extensions.busy()}
-                                  onCheckedChange={enabled =>
-                                    props.extensions.enable(context.item.key, enabled)
-                                  }
-                                />
-                              </span>
-                            </Show>
-                          }
-                        />
-                      )}
-                    />
-                  </Show>
-                </SidebarSection>
+      <Show when={props.extensions.scriptsBlocked()}>
+        <SidebarNotice
+          tone="warning"
+          actions={
+            <Button size="xs" variant="soft" onClick={() => props.extensions.allowScripts()}>
+              Allow…
+            </Button>
+          }
+        >
+          This project has scripts that don’t run until you allow them.
+        </SidebarNotice>
+      </Show>
+      <SidebarSections storageKey="extensions">
+        <For each={SECTIONS}>
+          {section => (
+            <SidebarSection
+              id={section.id}
+              title={section.title}
+              icon={section.icon}
+              count={props.extensions.rows()[section.id].length}
+              defaultOpen={
+                section.id === 'available' ||
+                props.extensions.rows()[section.id].length > 0 ||
+                !!props.extensions.filter()
+              }
+            >
+              <Show when={section.id === 'available' && props.extensions.catalogError()}>
+                {error => <SidebarNotice tone="danger">{error()}</SidebarNotice>}
               </Show>
-            )}
-          </For>
-        </SidebarSections>
+              <Show when={section.id === 'available' && props.extensions.stale()}>
+                <SidebarNotice>
+                  The registry can’t be reached, so this list may be outdated.
+                </SidebarNotice>
+              </Show>
+              <Show
+                when={props.extensions.rows()[section.id].length}
+                fallback={
+                  <Show
+                    when={!props.extensions.loading()}
+                    fallback={<PanelLoading label="Loading extensions" />}
+                  >
+                    <Show when={section.id !== 'available' || !props.extensions.catalogError()}>
+                      <Empty
+                        variant="inline"
+                        title={props.extensions.filter() ? 'No matching extensions' : section.empty}
+                      />
+                    </Show>
+                  </Show>
+                }
+              >
+                <PanelTree
+                  revision={props.extensions.revision()}
+                  label={section.title}
+                  items={props.extensions.rows()[section.id]}
+                  itemKey={row => row.key}
+                  rowHeight={52}
+                  typeAheadLabel={row => row.name}
+                  onOpen={row => props.extensions.open(row.key)}
+                  prepareMenu={key => props.extensions.rowMenu(key)}
+                  renderRow={context => (
+                    <SidebarMediaRow
+                      title={context.item.name}
+                      subtitle={context.item.description}
+                      icon={context.item.icon}
+                      image={props.extensions.icon(context.item.iconUrl)}
+                      selected={context.selected}
+                      focused={context.focused}
+                      muted={context.item.off}
+                      badges={
+                        <>
+                          <Show when={context.item.version}>
+                            <span class="text-3xs text-[var(--salp-text-dimmed)]">
+                              {`v${context.item.version}`}
+                            </span>
+                          </Show>
+                          <Show when={context.item.errors.length}>
+                            <ExtensionErrors errors={context.item.errors} />
+                          </Show>
+                        </>
+                      }
+                      trailing={
+                        <Show when={context.item.action}>
+                          {action => (
+                            <RowAction
+                              extensions={props.extensions}
+                              row={context.item}
+                              action={action()}
+                            />
+                          )}
+                        </Show>
+                      }
+                    />
+                  )}
+                />
+              </Show>
+            </SidebarSection>
+          )}
+        </For>
+      </SidebarSections>
+      <Show when={props.extensions.details.id()}>
+        <Loading>
+          <ExtensionDetails extensions={props.extensions} />
+        </Loading>
       </Show>
       <ConfirmationDialog
         ticket={props.extensions.confirmation()}
-        pending={props.extensions.busy()}
         onResolve={(id, confirmed) => props.extensions.settle(id, confirmed)}
       />
     </SidebarView>
   )
 }
 
-function ExtensionErrors(props: { errors: string[] }) {
+/** A press on the button doesn't open the row that it is on. */
+function RowAction(props: { extensions: Extensions; row: ExtensionRow; action: ExtensionAction }) {
+  return (
+    <span
+      onMouseDown={event => event.stopPropagation()}
+      onPointerDown={event => event.stopPropagation()}
+      onClick={event => event.stopPropagation()}
+      onDblClick={event => event.stopPropagation()}
+    >
+      <Button
+        size="2xs"
+        variant="soft"
+        tone="primary"
+        aria-label={`${ACTIONS[props.action]} ${props.row.name}`}
+        loading={props.extensions.busy() === props.row.id}
+        disabled={!!props.extensions.busy()}
+        onClick={() => props.extensions.act(props.row)}
+      >
+        {ACTIONS[props.action]}
+      </Button>
+    </span>
+  )
+}
+
+function ExtensionErrors(props: { errors: readonly string[] }) {
   // The list reuses the row for other extensions, which start closed.
-  const [open, setOpen] = createSignal(() => (props.errors, false))
+  const text = createMemo(() => props.errors.join('\n'))
+  const [open, setOpen] = createSignal(() => (text(), false))
   return (
     <Popover
       open={open()}
@@ -196,6 +230,7 @@ function ExtensionErrors(props: { errors: string[] }) {
           {...attributes}
           icon="circle-alert"
           label="Extension errors"
+          reveal="always"
           class="text-[var(--salp-danger)]"
         />
       )}

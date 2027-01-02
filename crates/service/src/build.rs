@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 #[cfg(test)]
 use salp_fs::ProjectFs;
 use salp_project::{BuildChange, PreparedBuild, ProjectBuildHost};
+use salp_project_config::extension::{installed::ProjectExtensions, project_extensions};
 use salp_project_config::DEV_PROFILE;
 use salp_protocol::{
     BuildOptions as BuildOptionsDto, BuildRequest, BuildResponse, BuildRunRequest, BuildSessionId,
@@ -126,6 +127,8 @@ impl Refresh {
 struct BuildSession {
     session: ProjectBuildHost,
     pipeline: BuiltinPipeline,
+    /// The extensions that `pipeline` has.
+    extensions: ProjectExtensions,
     closed: bool,
     saved_source: Arc<SavedSessionSource>,
     /// The root's parse store; prepared outputs are published to it.
@@ -187,14 +190,16 @@ fn closed_session(session_id: &BuildSessionId) -> HostError {
 }
 
 /// The build pipeline with the extensions `source_fs` holds now.
-async fn load_pipeline(
+pub(crate) async fn load_pipeline(
     source_fs: &dyn salp_fs::ProjectFs,
     cancel: &Arc<AtomicBool>,
-) -> Result<BuiltinPipeline, HostError> {
+) -> Result<(BuiltinPipeline, ProjectExtensions), HostError> {
+    let extensions = project_extensions(source_fs).await.map_err(error::fs)?;
     let plugins = PluginRegistry::load(source_fs)
         .await
         .map_err(error::internal)?;
-    Ok(BuiltinPipeline::with_plugins(plugins).with_cancellation(Arc::clone(cancel)))
+    let pipeline = BuiltinPipeline::with_plugins(plugins).with_cancellation(Arc::clone(cancel));
+    Ok((pipeline, extensions))
 }
 
 impl<H: Host> crate::Service<H> {

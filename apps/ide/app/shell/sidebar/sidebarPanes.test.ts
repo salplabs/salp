@@ -4,6 +4,7 @@ import {
   registerSidebarPane,
   IDE_SIDEBAR_PANE_ORDER,
   canOpenSidebarPane,
+  isExtensionSidebarPaneId,
   isSidebarPaneId
 } from './sidebarPanes'
 
@@ -50,4 +51,14 @@ it('rejects inherited properties as sidebar ids', () => {
   for (const id of ['constructor', 'toString', '__proto__']) {
     expect(isSidebarPaneId(id)).toBe(false)
   }
+})
+
+it('recognizes extension sidebar ids and rejects empty or built-in ids', () => {
+  expect(isExtensionSidebarPaneId('extension.acme.notes')).toBe(true)
+  expect(isExtensionSidebarPaneId('extension.')).toBe(false)
+  expect(isExtensionSidebarPaneId('explorer')).toBe(false)
+  expect(isExtensionSidebarPaneId('other.acme.notes')).toBe(false)
+  expect(() =>
+    registerSidebarPane({ id: 'extension.' as const, label: 'Empty', icon: 'box' })
+  ).toThrow()
 })

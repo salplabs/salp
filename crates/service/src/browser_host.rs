@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use salp_fs::ProjectFs;
+use salp_fs::{InstalledExtensions, ProjectFs};
 use salp_protocol::{BuildMode, ErrorCode, Event, HostError, SalpCapabilities};
 
 use crate::host::{AdmittedProject, Host, HostConfig, HostFs, ProjectAdmit};
@@ -16,6 +16,7 @@ pub struct BrowserHost {
     roots: Mutex<BTreeMap<String, SourceRegistration>>,
     events: Mutex<Vec<Event>>,
     clock: fn() -> u64,
+    extensions: Mutex<Option<InstalledExtensions>>,
 }
 
 impl BrowserHost {
@@ -25,7 +26,27 @@ impl BrowserHost {
             roots: Mutex::new(BTreeMap::new()),
             events: Mutex::new(Vec::new()),
             clock,
+            extensions: Mutex::default(),
         }
+    }
+
+    /// Set where installed extensions are. Projects registered later use them.
+    pub fn set_extensions(&self, extensions: InstalledExtensions) {
+        *self
+            .extensions
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(extensions);
+    }
+
+    /// What projects get. Without a store, as in some private windows, it is
+    /// empty and the scripts of projects still need consent.
+    #[cfg(feature = "build")]
+    pub fn project_extensions(&self) -> InstalledExtensions {
+        self.installed_extensions()
+            .unwrap_or_else(|| InstalledExtensions {
+                fs: Arc::new(salp_fs::MemFs::new()),
+                scripts_need_trust: true,
+            })
     }
 
     pub fn register_root(&self, root_path: impl Into<String>, fs: Arc<dyn ProjectFs>) {
@@ -103,6 +124,13 @@ impl Host for BrowserHost {
         &self.config
     }
 
+    fn installed_extensions(&self) -> Option<InstalledExtensions> {
+        self.extensions
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+    }
+
     fn emit(&self, event: Event) {
         self.events
             .lock()
@@ -165,6 +193,7 @@ mod tests {
             (Domain::World, r#"{"type":"closeSession","sessionId":"s"}"#),
             (Domain::Lint, r#"{"type":"run","rootPath":"/p"}"#),
             (Domain::Vanilla, r#"{"type":"releases"}"#),
+            (Domain::Extension, r#"{"type":"list"}"#),
         ] {
             if crate::CompiledDomains::DOMAINS.contains(&domain) {
                 continue;

@@ -31,7 +31,7 @@ impl BuildSession {
         }
         #[cfg(not(target_arch = "wasm32"))]
         super::after_commit(_root_path, &committed);
-        Ok(self.with_dash_warnings(committed.report()))
+        Ok(self.with_findings(committed.report()))
     }
 }
 
@@ -63,7 +63,7 @@ impl BuildSessions {
                 Box::pin(async move {
                     let prepared = entry.prepare(work, &handles).await?;
                     Ok((
-                        entry.with_dash_warnings(prepared.report()),
+                        entry.with_findings(prepared.report()),
                         prepared.into_permit(),
                     ))
                 })

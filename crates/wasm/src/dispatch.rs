@@ -34,8 +34,27 @@ fn service() -> Rc<Service<BrowserHost>> {
 /// Register a File System Access directory as the project root for later requests.
 #[wasm_bindgen(js_name = registerProjectRoot)]
 pub fn register_project_root(root_path: String, root: web_sys::FileSystemDirectoryHandle) {
-    let fs: std::sync::Arc<dyn salp_fs::ProjectFs> = std::sync::Arc::new(FsaFs::new(root));
-    service().host().register_root(root_path, fs);
+    let service = service();
+    let host = service.host();
+    #[cfg(feature = "build")]
+    let extensions = Some(host.project_extensions());
+    // Nothing runs the scripts of a project.
+    #[cfg(not(feature = "build"))]
+    let extensions = None;
+    let fs = FsaFs::new(root).with_extensions(extensions);
+    host.register_root(root_path, std::sync::Arc::new(fs));
+}
+
+/// Set the folder that extensions are installed to. Projects registered later use it.
+#[wasm_bindgen(js_name = setExtensionStore)]
+pub fn set_extension_store(folder: web_sys::FileSystemDirectoryHandle) {
+    service()
+        .host()
+        .set_extensions(salp_fs::InstalledExtensions {
+            fs: std::sync::Arc::new(FsaFs::new(folder)),
+            // Hooks run with `eval`, next to the page's data.
+            scripts_need_trust: true,
+        });
 }
 
 #[wasm_bindgen(js_name = unregisterProjectRoot)]

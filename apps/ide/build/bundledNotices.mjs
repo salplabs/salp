@@ -21,8 +21,7 @@ export const KNOWN_NOTICES = [
   'packages/data/source/LICENSE-DOCS',
   'crates/typescript/licenses/LICENSE.tsrs',
   'crates/typescript/licenses/NOTICE.tsrs',
-  'apps/ide/public/licenses/vgmstream.txt',
-  'apps/desktop/src-tauri/src/dev_extensions/bridge.core.themes/LICENSE.txt'
+  'apps/ide/public/licenses/vgmstream.txt'
 ]
 
 /** Full available texts for modules actually emitted, plus repository asset notices. */

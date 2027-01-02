@@ -1,8 +1,10 @@
 //! Build hook validation for discovered packages.
 
-use camino::{Utf8Path, Utf8PathBuf};
-use salp_fs::{project_child, ProjectFs};
-use salp_project_config::extension::{project_manifests, ExtensionManifest};
+use camino::Utf8Path;
+use salp_fs::ProjectFs;
+use salp_project_config::extension::{
+    project_extensions, ExtensionManifest, ExtensionOrigin, ExtensionPackage, ProjectExtensions,
+};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -13,47 +15,80 @@ pub enum PluginError {
 
 #[derive(Debug, Clone)]
 pub struct DiscoveredExtension {
-    pub root: Utf8PathBuf,
+    pub package: ExtensionPackage,
     pub manifest: ExtensionManifest,
+    /// Why its JavaScript must not run.
+    pub blocked: Option<String>,
 }
 
-pub async fn discover_build_extensions(
-    fs: &dyn ProjectFs,
-) -> Result<Vec<DiscoveredExtension>, PluginError> {
-    let manifests = project_manifests(fs)
-        .await
-        .map_err(|error| PluginError::Message(error.to_string()))?;
+/// The extensions that a build or check uses.
+#[derive(Debug)]
+pub struct BuildExtensions {
+    pub extensions: Vec<DiscoveredExtension>,
+    pub may_run_generators: bool,
+}
+
+pub async fn discover_build_extensions(fs: &dyn ProjectFs) -> Result<BuildExtensions, PluginError> {
+    let message = |error: salp_fs::FsError| PluginError::Message(error.to_string());
+    let found = project_extensions(fs).await.map_err(message)?;
+    if let Some(error) = missing_extensions(&found) {
+        return Err(PluginError::Message(error));
+    }
+    let may_run_generators = found.may_run_generators();
     let mut extensions = Vec::new();
-    for (_, path) in manifests {
-        let bytes = fs
-            .read(&path)
-            .await
-            .map_err(|error| PluginError::Message(error.to_string()))?;
+    for package in &found.packages {
+        let files = package.fs(fs);
+        let path = package.manifest_path();
+        let bytes = files.read(&path).await.map_err(message)?;
         let source =
             std::str::from_utf8(&bytes).map_err(|error| PluginError::Message(error.to_string()))?;
-        let Some(manifest) =
-            ExtensionManifest::parse_project(&path, source).map_err(PluginError::Message)?
+        let Some(manifest) = ExtensionManifest::parse_checked(&package.id, &path, source)
+            .map_err(PluginError::Message)?
         else {
             continue;
         };
-        let root = path.parent().expect("manifest directory").to_owned();
         let contributions = &manifest.contributes;
         for hook in contributions
             .loaders
             .iter()
             .filter_map(|entry| entry.path.as_ref())
             .chain(contributions.transformers.iter().map(|entry| &entry.path))
+            .chain(contributions.finalizers.iter().map(|entry| &entry.path))
             .chain(contributions.rules.iter().map(|entry| &entry.path))
         {
-            ensure_file(fs, &resolve_plugin_path(&root, hook)).await?;
+            ensure_file(files, &package.path(hook)).await?;
         }
-        extensions.push(DiscoveredExtension { root, manifest });
+        extensions.push(DiscoveredExtension {
+            blocked: (!found.may_run_scripts(package)).then(|| {
+                format!(
+                    "extension `{}` has scripts that you haven't allowed yet: allow them in the Extensions view",
+                    package.id
+                )
+            }),
+            package: package.clone(),
+            manifest,
+        });
     }
-    Ok(extensions)
+    Ok(BuildExtensions {
+        extensions,
+        may_run_generators,
+    })
 }
 
-pub fn resolve_plugin_path(plugin_root: &Utf8Path, relative: &str) -> Utf8PathBuf {
-    project_child(plugin_root, relative.trim_start_matches("./"))
+/// An error for versions in `salp.extensions` that aren't installed.
+fn missing_extensions(found: &ProjectExtensions) -> Option<String> {
+    let listed = found
+        .missing
+        .iter()
+        .filter(|missing| missing.origin == ExtensionOrigin::Listed)
+        .map(|missing| format!("`{}` {}", missing.id, missing.version))
+        .collect::<Vec<_>>();
+    (!listed.is_empty()).then(|| {
+        format!(
+            "extensions in config.json are not installed: {}. Install them in the Extensions view or with `salp extension install`",
+            listed.join(", ")
+        )
+    })
 }
 
 async fn ensure_file(fs: &dyn ProjectFs, path: &Utf8Path) -> Result<(), PluginError> {
@@ -107,7 +142,10 @@ mod tests {
                 br#"{"id":"theme-only","name":"Theme only","version":"1","contributes":{"themes":[{"id":"dark","label":"Dark","path":"themes/dark.json"}]}}"#.as_slice(),
             ),
         ]));
-        let plugins = discover_build_extensions(fs.as_ref()).await.unwrap();
+        let plugins = discover_build_extensions(fs.as_ref())
+            .await
+            .unwrap()
+            .extensions;
         assert_eq!(plugins.len(), 1);
         assert_eq!(plugins[0].manifest.id, "hello");
     }

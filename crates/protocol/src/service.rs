@@ -231,6 +231,7 @@ service_domains! {
     Vanilla(VanillaRequest => VanillaResponse) => "vanilla",
     Storage(StorageRequest => StorageResponse) => "storage",
     Draft(DraftRequest => DraftResponse) => "draft",
+    Extension(ExtensionRequest => ExtensionResponse) => "extension",
 }
 
 impl Domain {
@@ -1134,6 +1135,17 @@ routes!(enum DraftRequest => DraftResponse {
     Materialize(ProjectRootRequest) => Materialized,
 });
 
+routes!(ExtensionRequest => ExtensionResponse {
+    List => List,
+    Catalog => Catalog,
+    Details => Details,
+    Icon => Icon,
+    Install => Installed,
+    Remove => Empty,
+    Trust => Empty,
+    AcceptNotice => Empty,
+    Ui => Ui,
+});
 routes!(KnowledgeRequest => KnowledgeResponse {
     SearchDocs => Docs,
     ReadDoc => Doc,

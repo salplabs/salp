@@ -271,7 +271,7 @@ mod startup_tests {
         state
             .install_seed(
                 snapshot(),
-                salp_lsp::Languages::bundled(),
+                salp_lsp::Languages::default(),
                 Default::default(),
                 1,
             )
@@ -329,7 +329,7 @@ mod startup_tests {
         state
             .install_seed(
                 project.clone(),
-                salp_lsp::Languages::bundled(),
+                salp_lsp::Languages::default(),
                 Default::default(),
                 1,
             )
@@ -386,7 +386,7 @@ mod startup_tests {
             project.root_uri.clone(),
         );
         state.set_seed_snapshot_meta(&project, captured.clone());
-        let languages = salp_lsp::Languages::bundled();
+        let languages = salp_lsp::Languages::default();
         state
             .install_seed(project, languages, Default::default(), 1)
             .unwrap();
@@ -474,7 +474,7 @@ mod startup_tests {
             state
                 .install_seed(
                     snapshot(),
-                    salp_lsp::Languages::bundled(),
+                    salp_lsp::Languages::default(),
                     Default::default(),
                     1,
                 )
@@ -536,7 +536,7 @@ mod startup_tests {
             state
                 .install_seed(
                     project,
-                    salp_lsp::Languages::bundled(),
+                    salp_lsp::Languages::default(),
                     Default::default(),
                     1,
                 )

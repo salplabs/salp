@@ -187,13 +187,13 @@ fn bench_encode_lang(c: &mut Criterion) {
     });
 }
 
-/// M6: the YAML loader plugin (it replaced a native serde_yml loader that
-/// measured 19.6 us at 1 KB and 1.71 ms at 100 KB on the same documents).
+/// The loader of a language extension.
 fn bench_yaml(c: &mut Criterion) {
+    let files = salp_extension_host::testing::yaml_extension().expect("the wasm32 target");
     let registry = tokio::runtime::Runtime::new()
         .unwrap()
-        .block_on(PluginRegistry::load(&salp_fs::MemFs::new()))
-        .expect("bundled plugins");
+        .block_on(PluginRegistry::load(&salp_fs::MemFs::with_files(files)))
+        .expect("the extension loads");
     let entity = |index: usize| {
         format!(
             "  demo:component_{index}:\n    value: {index}\n    list: [1, 2, 3]\n    name: \"value {index}\"\n"

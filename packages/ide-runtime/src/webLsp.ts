@@ -1,6 +1,6 @@
 import { deliverBedrockDataToWorker } from './bedrockDataShare'
 import { shareWorkspaceWasmWithWorker } from './wasmModuleShare'
-import { registerActiveLanguageWorkerClient } from './languageOps'
+import { registerActiveLanguageWorkerClient, registerProjectLanguageWorker } from './languageOps'
 import { STORAGE_AREAS, type Request } from '@salplabs/protocol'
 import { untilAborted } from '@salplabs/task-queue'
 import type { LanguageServerConnection, OpenLanguageServerOptions } from './languageServer'
@@ -406,6 +406,12 @@ async function openWebLanguageServerInternal(
         }
       }).then(resolve, reject)
     })
+    const unregisterProject = registerProjectLanguageWorker(
+      options.projectId,
+      client,
+      WORKER_ROOT_PATH
+    )
+    channel.signal.addEventListener('abort', unregisterProject, { once: true })
     return session.connection
   } catch (error) {
     const releaseError = channel.terminate()

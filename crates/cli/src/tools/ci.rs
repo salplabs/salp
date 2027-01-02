@@ -56,6 +56,7 @@ pub async fn run(args: CiArgs) -> Result<()> {
 
 async fn run_in(args: CiArgs, context: Context) -> Result<()> {
     let project = project_root(&args.config)?;
+    super::extension::install_missing(&project).await?;
     let source = project
         .fs
         .read_to_string(&project.config_file)

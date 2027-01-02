@@ -2,7 +2,7 @@ import { isOpenedFilePath } from '~/files/openedFiles'
 import type { FileWorkspace, ActiveWorkspace } from './fileWorkspace'
 import { createExtensionFiles } from './files'
 import type { useEditorPrefs } from '~/settings/useEditorPrefs'
-import type { useExtensions } from '~/extensions/useExtensions'
+import type { InstalledExtensions } from '~/extensions/installedExtensions'
 import type { useProjectDocumentServices } from '~/files/useProjectDocumentServices'
 import type { Features } from './features'
 import { createExtensionTabs } from '~/extensions/uiExtensionTabs'
@@ -188,13 +188,13 @@ export function createEditor(
     git: ReturnType<typeof useGitStatus>
     fileIntake: ActiveWorkspace['fileIntake']
     editorPrefs: ReturnType<typeof useEditorPrefs>
-    extensions: ReturnType<typeof useExtensions>
+    themes: Pick<InstalledExtensions, 'resolvedTheme'>
     languageService: ReturnType<typeof useLanguageService>
     revealPath(path: string): void
   }
 ) {
   const { config } = project
-  const { extensions, languageService } = options
+  const { themes, languageService } = options
   const { git, fileIntake } = options
   const { projectFiles, projectDocuments, previewServices, fileOpeners, files, mutations } = access
   const { refreshGitStatusQuietly } = git
@@ -230,7 +230,7 @@ export function createEditor(
   const toFileUri = createMemo(() =>
     languageService.connection() ? (path: string) => languageService.toFileUri(path) ?? path : null
   )
-  const colorMode = createMemo(() => extensions.resolvedTheme().mode)
+  const colorMode = createMemo(() => themes.resolvedTheme().mode)
   return {
     readonlyResources: vanillaResources.host,
     projectFiles: extensionProjectFiles,
@@ -243,7 +243,7 @@ export function createEditor(
       return colorMode()
     },
     get theme() {
-      return extensions.resolvedTheme()
+      return themes.resolvedTheme()
     },
     get toFileUri() {
       return toFileUri()

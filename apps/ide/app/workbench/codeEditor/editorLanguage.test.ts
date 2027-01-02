@@ -13,11 +13,12 @@ describe('editorLanguage path helpers', () => {
     expect(isSalpLspLanguage('plaintext')).toBe(false)
   })
 
-  it('routes YAML source to Salp', () => {
+  it('routes files of an extension’s language to Salp', () => {
+    const languages = [{ id: 'yaml', extensions: ['.yaml', '.yml'] }]
     for (const path of ['BP/entities/example.yaml', 'BP/entities/example.YML']) {
-      expect(languageFromPath(path)).toBe('yaml')
-      expect(lspLanguageIdFromPath(path)).toBe('yaml')
-      expect(isSalpLspLanguage(lspLanguageIdFromPath(path))).toBe(true)
+      expect(languageFromPath(path, languages)).toBe('yaml')
+      expect(lspLanguageIdFromPath(path, undefined, languages)).toBe('yaml')
+      expect(isSalpLspLanguage('yaml', languages)).toBe(true)
     }
   })
 })

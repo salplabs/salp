@@ -13,7 +13,9 @@ use salp_analysis::{Analysis, SweepInputs, WorkspaceChanges, WorkspaceInput};
 use salp_fs::ProjectFs;
 use salp_project_config::{parse_project_config, ProjectConfig, RuleSet};
 use salp_protocol::{LintDiagnostic, LintRunRequest};
-use salp_workspace::{ExtensionFiles, ProjectLoaders, SourceContent, SourceExclusions};
+use salp_workspace::{
+    ExtensionFiles, ExtensionManifests, ProjectLoaders, SourceContent, SourceExclusions,
+};
 
 use crate::{language, normalize_path, read_all, LintEnvironment, LintError, PathFilter, Sources};
 
@@ -33,6 +35,8 @@ pub struct OverlayLint {
     analysis: Analysis,
     environment: LintEnvironment,
     extension_files: ExtensionFiles,
+    /// [`ExtensionManifests::fingerprint`] of the extensions in use.
+    extensions: String,
     loaders: ProjectLoaders,
     /// Saved contents to restore when a draft is discarded.
     base: BTreeMap<String, SourceContent>,
@@ -83,7 +87,7 @@ impl OverlayLint {
             .ok_or_else(|| LintError::Config("config.json is missing or not UTF-8".into()))?;
         let config = parse_project_config(&config_source)
             .map_err(|error| LintError::Config(error.to_string()))?;
-        let manifests = salp_workspace::ExtensionManifests::load(fs).await;
+        let manifests = ExtensionManifests::load(fs).await;
         let discovered = salp_workspace::discover_source_files(fs, &config)
             .await
             .map_err(|error| LintError::Discover(error.to_string()))?;
@@ -116,6 +120,7 @@ impl OverlayLint {
         .await?;
         let loaders = files.loaders;
         let languages = salp_analysis::Languages::from_manifests(fs, &manifests).await;
+        let extensions = manifests.fingerprint();
         let extension_files = manifests.files;
         let mut exclusions = None;
         let mut configs = BTreeMap::new();
@@ -159,6 +164,7 @@ impl OverlayLint {
             analysis,
             environment,
             extension_files,
+            extensions,
             loaders,
             base,
             compiler_configs: configs,
@@ -189,7 +195,9 @@ impl OverlayLint {
                 .and_then(SourceContent::text);
         // The compiler configuration chain can live outside the pack scan.
         // Changes can also select different declarations and dependencies.
-        let mut reopen = config_changed;
+        // Another process can install extensions.
+        let mut reopen =
+            config_changed || ExtensionManifests::load(fs).await.fingerprint() != self.extensions;
         let mut exclusions = None;
         for (path, previous) in &self.compiler_configs {
             if read_config(fs, config.as_ref(), &mut exclusions, path).await != *previous {
@@ -750,6 +758,18 @@ mod tests {
         allow(0o644);
         lint.refresh(&fs).await.unwrap();
         assert!(finds_road(&lint));
+    }
+
+    #[tokio::test]
+    async fn refresh_follows_the_extensions() {
+        let fs = project();
+        let mut lint = lint(&fs).await;
+        let manifest = br#"{"id":"notes","name":"Notes","version":"1.0.0","contributes":{"languages":[{"id":"notes","extensions":[".note"],"path":"notes.wasm"}]}}"#;
+        fs.write("salp/extensions/notes/manifest.json".into(), manifest)
+            .await
+            .unwrap();
+        lint.refresh(&fs).await.unwrap();
+        assert_ne!(lint.extension_files, ExtensionFiles::default());
     }
 
     #[tokio::test]

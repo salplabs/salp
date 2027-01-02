@@ -66,7 +66,7 @@ export function useUiExtensions(page: UiExtensionDependencies, runtime?: UiExten
     }
   })
   const unbindFiles = bindUiFileContributions(runtime)
-  const unregister = page.shell.appActions.registry.registerSource('bundled-ui-extensions', {
+  const unregister = page.shell.appActions.registry.registerSource('ui-extensions', {
     actions: () => {
       void revision()
       return runtime.getSnapshot().commands.map(command => {

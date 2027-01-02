@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*", "extensions/yaml", "extensions/blockbench", "apps/desktop/src-tauri"]
+members = ["crates/*", "apps/desktop/src-tauri"]
 # Plain `cargo build` and `cargo run` build the CLI. The feature anchor compiles
 # nothing itself; it lets them share dependencies with `cargo test-crate`.
 # salp_wasm is built with: cargo build -p salp_wasm --target wasm32-unknown-unknown
@@ -23,6 +23,8 @@ oxc_formatter_core = { git = "https://github.com/salplabs/oxc", rev = "cde570005
 
 salp_editor_types = { path = "crates/editor_types" }
 salp_host = { path = "crates/host" }
+salp_npm_archive = { path = "crates/npm_archive" }
+salp_extension_store = { path = "crates/extension_store" }
 salp_image_codec = { path = "crates/image_codec" }
 salp_bundler = { path = "crates/bundler" }
 salp_language_analysis = { path = "crates/language_analysis" }
@@ -37,10 +39,7 @@ salp_fs = { path = "crates/fs", default-features = false }
 salp_cache = { path = "crates/cache", default-features = false }
 salp_json = { path = "crates/json" }
 salp_extension = { path = "crates/extension" }
-salp_extension_yaml = { path = "extensions/yaml", default-features = false }
-salp_extension_blockbench = { path = "extensions/blockbench" }
 salp_extension_host = { path = "crates/extension_host" }
-salp_bundled_extensions = { path = "crates/bundled_extensions" }
 salp_bedrock = { path = "crates/bedrock" }
 salp_bedrock_bundle = { path = "crates/bedrock_bundle", default-features = false }
 salp_bedrock_catalog = { path = "crates/bedrock_catalog" }
@@ -131,6 +130,10 @@ opt-level = 3
 # The command tree and CLI glue ship in the same executable as the LSP.
 # Keep the server, parsers and type checker at the release defaults.
 [profile.release.package.salp_cli]
+opt-level = "z"
+
+# Waits for downloads and the disk.
+[profile.release.package.salp_extension_store]
 opt-level = "z"
 
 # Compiles Salp's data, once per `salp data` command. Its docs say how the

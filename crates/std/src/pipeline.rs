@@ -75,6 +75,11 @@ impl BuildPipeline for BuiltinPipeline {
             && matches!(path.extension(), Some("js" | "mjs" | "ts" | "mts"))
         {
             return Box::pin(async move {
+                if !self.plugins.may_run_generators() {
+                    return Err(PipelineError::other(
+                        salp_project_config::extension::SCRIPTS_BLOCKED,
+                    ));
+                }
                 let source = std::str::from_utf8(bytes)
                     .map_err(|error| PipelineError::Other(error.to_string()))?;
                 let prepared =

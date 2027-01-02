@@ -41,6 +41,7 @@ export function testSidebar(
       fileIntake: {},
       revealPath: async () => {},
       projectExport: {},
+      extensions: {},
       worldRoots: () => [],
       problems: () => new Map(),
       creation: { texture: {}, structure: {}, jigsaw: {}, world: {} }

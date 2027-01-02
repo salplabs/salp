@@ -252,7 +252,7 @@ pub enum Commands {
         #[arg(long, global = true)]
         accept_eula: bool,
     },
-    /// Inspect or scaffold Salp extensions under `salp/extensions/`
+    /// Add, list and create extensions
     Extension {
         #[command(subcommand)]
         action: ExtensionAction,
@@ -669,13 +669,35 @@ pub enum DataAction {
 
 #[derive(Subcommand, Debug)]
 pub enum ExtensionAction {
+    /// Add an extension from the registry to the project, or change its version
+    Add {
+        /// `<id>` for the newest version, or `<id>@<version>`
+        name: String,
+        /// Install it for all projects on this computer instead
+        #[arg(long)]
+        global: bool,
+    },
+    /// Remove an extension from the project
+    Remove {
+        id: String,
+        /// Delete it from this computer instead
+        #[arg(long)]
+        global: bool,
+    },
+    /// Download the extensions that config.json lists. Builds do this too.
+    Install,
+    /// List the extensions that the project uses
+    List,
     /// Create `salp/extensions/<name>/` with a hello loader stub
     Create {
         /// Extension directory and id
         name: String,
     },
-    /// List the extensions installed in the project
-    List,
+    /// Check a built extension before publishing it
+    Check {
+        /// Folder with its manifest.json
+        dir: PathBuf,
+    },
 }
 
 /// Each channel also receives newer releases of the more stable channels.

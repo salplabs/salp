@@ -913,6 +913,7 @@ mod project_diagnostic_tests {
             ("BP/entities/ext.yaml", "format_version: 1.21.0\n"),
         ];
         let mut analysis = Analysis::try_new().unwrap();
+        analysis.set_languages(crate::Languages::yaml());
         analysis
             .install_project(crate::WorkspaceSnapshot {
                 root_uri: "file:///workspace".into(),

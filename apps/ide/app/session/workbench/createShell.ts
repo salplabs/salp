@@ -2,6 +2,7 @@ import { createEffect, createMemo, setContext, untrack } from '@solidjs/signals'
 import { createNotifications } from '~/shell/notifications/toasts'
 import { AgentViewKey } from '~/workbench/agent/agentViewKey'
 import { createNotices } from '~/shell/notifications/notices'
+import { loadUiModules } from '~/extensions/uiModules'
 import { useUiExtensions } from '~/extensions/ui/useUiExtensions'
 import { createFeatureStudioModel } from '~/features/featureStudio/featureStudio'
 
@@ -24,6 +25,7 @@ import { createWorkbenchWorkspace } from './workspace'
 
 export function createShell(session: Session, extensions: UiExtensionHost): WorkbenchHost {
   useUiExtensions(session, extensions)
+  const uiModules = loadUiModules(extensions, session.extensions.installed)
   const { files, shell, sidebar, editor, output, closing, folderSetup, layout } = session
   const { sidebarLayout } = layout
   const commandBar = createCommandBar(session, reportError)
@@ -88,7 +90,7 @@ export function createShell(session: Session, extensions: UiExtensionHost): Work
   }
 
   const panels = createPanels({
-    uiExtensions: extensions,
+    uiErrors: uiModules.errors,
     sidebar,
     toast,
     agent: session.agent,
@@ -125,6 +127,7 @@ export function createShell(session: Session, extensions: UiExtensionHost): Work
   const { library, creation, exportDialog, deviceLink, buildMethod } = session
   const windows = {
     session: {
+      extensions: { prompts: session.extensions.prompts },
       shell,
       layout,
       library,

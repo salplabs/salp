@@ -17,6 +17,9 @@ const CreationWindows = lazy(() =>
 const ExportWindow = lazy(() =>
   import('~/builds/ui/ExportWindow').then(module => ({ default: module.ExportWindow }))
 )
+const ExtensionPrompts = lazy(() =>
+  import('~/extensions/ui/ExtensionPrompts').then(module => ({ default: module.ExtensionPrompts }))
+)
 const DeviceLinkWindow = lazy(() =>
   import('~/minecraft/ui/DeviceLinkWindow').then(module => ({ default: module.DeviceLinkWindow }))
 )
@@ -50,6 +53,7 @@ function Opened(props: { when: boolean; children: JSX.Element }) {
 /** The windows of a session. They load after the first screen, and with them all that only they need. */
 export function Windows(props: { windows: WindowsModel }) {
   const session = () => props.windows.session
+  const prompts = () => session().extensions.prompts
   const { settings, tours } = untrack(() => ({
     settings: createSettings(props.windows.session, props.windows.colorMode),
     tours: createSessionTours(props.windows)
@@ -68,6 +72,9 @@ export function Windows(props: { windows: WindowsModel }) {
       </Opened>
       <Opened when={session().exportDialog.open}>
         <ExportWindow dialog={session().exportDialog} />
+      </Opened>
+      <Opened when={!!prompts().notice() || !!prompts().question()}>
+        <ExtensionPrompts prompts={prompts()} />
       </Opened>
       <Opened when={session().deviceLink.open()}>
         <DeviceLinkWindow link={session().deviceLink} />

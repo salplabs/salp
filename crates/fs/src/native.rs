@@ -19,6 +19,7 @@ pub struct NativeFs {
     /// `salp/.local/.gitignore` is known to exist, so writes below `salp/.local` skip
     /// the check. Shared by clones, which have the same root.
     internal_ignored: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    extensions: Option<crate::InstalledExtensions>,
 }
 
 impl NativeFs {
@@ -27,7 +28,13 @@ impl NativeFs {
             root: root.into(),
             emit_roots: Vec::new(),
             internal_ignored: Default::default(),
+            extensions: None,
         }
+    }
+
+    pub fn with_extensions(mut self, extensions: crate::InstalledExtensions) -> Self {
+        self.extensions = Some(extensions);
+        self
     }
 
     /// A filesystem for build outputs under `roots`, relative to the project or
@@ -817,6 +824,10 @@ impl NativeFs {
 }
 
 impl ProjectFs for NativeFs {
+    fn installed_extensions(&self) -> Option<&crate::InstalledExtensions> {
+        self.extensions.as_ref()
+    }
+
     fn lock_file<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, crate::WriteLock> {
         Box::pin(async move {
             let full = self.resolve_mut(path)?;

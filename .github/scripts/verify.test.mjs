@@ -108,7 +108,7 @@ test('the cached engines change with their sources only', () => {
     'crates/json/src/lib.rs',
     'Cargo.lock',
     'data.json',
-    'extensions/blockbench/manifest.json',
+    'crates/extension_host/tests/guests/yaml/manifest.json',
     'packages/salp-wasm/scripts/order.mjs'
   ])
     assert.notEqual(

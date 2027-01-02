@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'vite-plus/test'
-import { checkIdeStartup, EXTENSION_IMPLEMENTATIONS, STUDIO_PARTS } from './checkWebBuild.mjs'
+import { checkIdeStartup, STUDIO_PARTS } from './checkWebBuild.mjs'
 
 function fixture() {
   const manifest = {
@@ -23,13 +23,6 @@ function fixture() {
     'app/shell/ui/mountShell.tsx',
     'app/extensions/createUiExtensions.ts'
   ]) {
-    manifest[source] = {
-      src: source,
-      file: `assets/${source.split('/').at(-1)}.js`,
-      isDynamicEntry: true
-    }
-  }
-  for (const source of EXTENSION_IMPLEMENTATIONS) {
     manifest[source] = {
       src: source,
       file: `assets/${source.split('/').at(-1)}.js`,
@@ -140,10 +133,4 @@ test('accepts reachable per-glyph registrations and rejects name-only icon inven
   assert.throws(() => checkIdeStartup(input), /folder-tree must be bundled/)
   input.readChunk = () => 'const names=["folder-tree","hard-drive","file-code"];'
   assert.throws(() => checkIdeStartup(input), /folder-tree must be bundled/)
-})
-
-test('keeps extension implementations out of the eager registration chunk', () => {
-  const input = fixture()
-  input.manifest['app/extensions/createUiExtensions.ts'].imports = [EXTENSION_IMPLEMENTATIONS[0]]
-  assert.throws(() => checkIdeStartup(input), /unwrap.ts leaked/)
 })

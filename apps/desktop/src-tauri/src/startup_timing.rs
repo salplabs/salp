@@ -168,9 +168,6 @@ pub mod phase {
     pub const BEDROCK_WARMUP: &str = "bedrock_warmup";
     /// Background thread finished `bedrock_data()` (success or logged failure).
     pub const BEDROCK_WARMUP_DONE: &str = "bedrock_warmup_done";
-    /// Used from `lib.rs` under `#[cfg(debug_assertions)]` only.
-    #[allow(dead_code)]
-    pub const DEV_EXTENSIONS: &str = "dev_extensions";
     /// Building the `main` webview window (counted inside `setup_return`).
     pub const WINDOW_BUILD: &str = "window_build";
     pub const SETUP_RETURN: &str = "setup_return";

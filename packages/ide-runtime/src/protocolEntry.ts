@@ -150,21 +150,12 @@ export type {
 } from './jsonEditor'
 export type { JsonTransformers } from './jsonTransformers'
 
-export type { ExtensionError } from './extensionJson'
 export type {
-  ExtensionManifest,
-  ExtensionLanguageContribution,
-  ExtensionLanguageIndentation
-} from './extensionManifest'
-export type { ThemeDocument } from './extensionTheme'
-export type {
-  ExtensionFileStore,
-  ExtensionRecord,
-  ExtensionScope,
-  ExtensionSnapshot,
-  ExtensionSource,
-  ExtensionTheme
-} from './extensions'
+  ExtensionLanguageIndentation,
+  InstalledExtension,
+  InstalledExtensions,
+  ThemeDocument
+} from './extensionService'
 
 export type { FileIconAppearance, PackTypeInfo } from './fileTypeIcons'
 

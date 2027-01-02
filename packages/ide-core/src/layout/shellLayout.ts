@@ -27,6 +27,11 @@ export type ShellViewDescriptor<V extends string> = {
   defaultRegion: ShellRegionId
 }
 
+export type RestoreShellLayoutOptions = {
+  /** Retain persisted ids that are not registered yet (e.g. deferred extension panes). */
+  retain?: (id: string) => boolean
+}
+
 const STORAGE_VERSION = 1
 
 function emptyRegion<V extends string>(): ShellRegionState<V> {
@@ -63,6 +68,26 @@ export function regionOf<V extends string>(layout: ShellLayout<V>, view: V): She
 
 export function isViewVisible<V extends string>(layout: ShellLayout<V>, view: V): boolean {
   return SHELL_REGIONS.some(region => layout[region].active === view)
+}
+
+/**
+ * The view to display for a region: its stored active view when available,
+ * otherwise the next available view in rail order, or null if the region is
+ * hidden or has no available views.
+ */
+export function resolveActiveView<V extends string>(
+  state: ShellRegionState<V>,
+  isAvailable: (view: V) => boolean
+): V | null {
+  if (!state.active) return null
+  if (isAvailable(state.active)) return state.active
+  const { views } = state
+  const start = Math.max(0, views.indexOf(state.active))
+  for (let offset = 1; offset <= views.length; offset++) {
+    const candidate = views[(start + offset) % views.length]
+    if (candidate !== undefined && isAvailable(candidate)) return candidate
+  }
+  return null
 }
 
 /** Show a view in the region it is docked in, replacing that region's active view. */
@@ -126,12 +151,14 @@ export function serializeShellLayout<V extends string>(layout: ShellLayout<V>): 
 
 /**
  * Restore a persisted layout against the views that exist now: unknown views
- * are dropped, new views join their default region, and stale active/last
- * pointers are cleared. Corrupt input yields the default layout.
+ * are dropped unless `options.retain` accepts them, new views join their
+ * default region, and stale active/last pointers are cleared. Corrupt input
+ * yields the default layout.
  */
 export function restoreShellLayout<V extends string>(
   raw: string | null | undefined,
-  views: readonly ShellViewDescriptor<V>[]
+  views: readonly ShellViewDescriptor<V>[],
+  options?: RestoreShellLayoutOptions
 ): ShellLayout<V> {
   const defaults = createShellLayout(views)
   if (!raw) return defaults
@@ -149,6 +176,7 @@ export function restoreShellLayout<V extends string>(
     return defaults
   }
   const known = new Set(views.map(view => view.id))
+  const retain = options?.retain
   const placed = new Set<V>()
   const layout: Record<ShellRegionId, ShellRegionState<V>> = {
     left: emptyRegion(),
@@ -161,7 +189,8 @@ export function restoreShellLayout<V extends string>(
     const ids = Array.isArray(stored?.views) ? stored.views : []
     const regionViews: V[] = []
     for (const id of ids) {
-      if (typeof id !== 'string' || !known.has(id as V) || placed.has(id as V)) continue
+      if (typeof id !== 'string' || (!known.has(id as V) && !retain?.(id)) || placed.has(id as V))
+        continue
       placed.add(id as V)
       regionViews.push(id as V)
     }

@@ -173,6 +173,9 @@ fn is_default<T: Default + PartialEq>(value: &T) -> bool {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SalpConfig {
+    /// The installed extensions this project uses, with their exact versions.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub extensions: BTreeMap<String, String>,
     /// How files are processed.
     #[serde(default, skip_serializing_if = "is_default")]
     pub build: BuildConfig,
@@ -911,6 +914,14 @@ pub fn validate_project_config(root: JsonNode<'_>) -> Result<ProjectConfig, Proj
     let build = &config.salp.build;
     let check = &config.salp.check;
     // What the shape alone does not say.
+    for (id, version) in &config.salp.extensions {
+        if !crate::extension::installed::valid_listing(id, version) {
+            return Err(at(
+                format!("/salp/extensions/{}", id.replace('~', "~0").replace('/', "~1")),
+                format!("Invalid project config: salp.extensions needs extension ids with exact versions such as \"1.0.0\", not `{id}` with `{version}`."),
+            ));
+        }
+    }
     if let Some(loaders) = &build.loaders {
         for (i, loader) in loaders.iter().enumerate() {
             if loader.name.is_empty() {

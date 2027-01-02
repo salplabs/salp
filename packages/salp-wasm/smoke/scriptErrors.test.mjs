@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'vite-plus/test'
 import { loadBuild } from './support/bedrockData.mjs'
 import { decodeFrame, encodeFrame } from './support/frames.mjs'
-import { memoryProject } from './support/memoryProject.mjs'
+import { allowScripts, memoryProject } from './support/memoryProject.mjs'
 
 test('script failures keep their message and location across builds', async () => {
   const { root, file } = memoryProject('script-errors')
@@ -30,6 +30,7 @@ test('script failures keep their message and location across builds', async () =
   await write('BP/first.src', 'first')
 
   const build = await loadBuild()
+  await allowScripts(build, { root, file }, ['fixture'])
   build.registerProjectRoot('script-errors', root)
   const request = async request =>
     decodeFrame(await build.dispatch(encodeFrame({ domain: 'build', request })))

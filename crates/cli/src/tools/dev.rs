@@ -38,6 +38,7 @@ pub async fn run(
         super::draft::enter(&service, &mut project, name).await?;
         super::draft::take_folder_changes(&service, &project).await?;
     }
+    super::extension::install_missing(&project).await?;
     let mut entries = target_entries(&project, &flags).await?;
     // Only the built-in target: a profile that also builds elsewhere, or a
     // `--target`, already says where to test.

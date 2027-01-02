@@ -191,7 +191,9 @@ mod tests {
     /// The suggestions at `|` in `marked`, in their order, each with the line
     /// it leaves.
     fn complete(path: &str, language: &str, marked: &str) -> Vec<(String, String)> {
-        complete_in(&mut Analysis::try_new().unwrap(), path, language, marked)
+        let mut analysis = Analysis::try_new().unwrap();
+        analysis.set_languages(crate::Languages::yaml());
+        complete_in(&mut analysis, path, language, marked)
     }
 
     fn complete_in(

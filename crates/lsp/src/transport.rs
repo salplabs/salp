@@ -53,11 +53,12 @@ impl ServerError {
 
 /// Run the server on standard input/output until an `exit` notification or EOF.
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-pub async fn run_stdio() -> Result<(), ServerError> {
+/// Projects use `extensions` besides their own.
+pub async fn run_stdio(extensions: salp_fs::InstalledExtensions) -> Result<(), ServerError> {
     let stdout = std::io::stdout();
     let mut output = stdout.lock();
     let mut server = Dispatcher::try_new()?;
-    let mut workspace = crate::native_workspace::NativeWorkspace::default();
+    let mut workspace = crate::native_workspace::NativeWorkspace::new(extensions);
     enum Incoming {
         Message(Result<Option<Value>, ServerError>),
         Wake,

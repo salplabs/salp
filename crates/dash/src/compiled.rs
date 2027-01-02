@@ -157,6 +157,10 @@ fn untimed(metadata: FsMetadata) -> FsMetadata {
 }
 
 impl ProjectFs for CompiledFs {
+    fn installed_extensions(&self) -> Option<&salp_fs::InstalledExtensions> {
+        self.inner.installed_extensions()
+    }
+
     fn read<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<u8>> {
         Box::pin(async move { Ok(self.read_with_metadata(path).await?.0) })
     }

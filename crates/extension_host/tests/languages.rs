@@ -1,4 +1,4 @@
-//! The YAML extension, linked and as a WebAssembly guest, through the host.
+//! Guests through the host.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -7,8 +7,6 @@ use salp_extension_host::{
     Candidate, CompiledModules, CompletionKind, ExtensionError, ExtensionModule, PathSegment,
     ProjectedDocument,
 };
-
-static YAML: salp_extension_yaml::Yaml = salp_extension_yaml::Yaml;
 
 const SOURCE: &str = "# @import(./base.json)\nformat_version: 1.21.0\nminecraft:entity:\n  description:\n    identifier: 'demo:é😀'\n  components:\n    minecraft:health: {value: 20, max: 20}\n";
 
@@ -20,10 +18,6 @@ fn observed(document: &salp_json::JsonDocument) -> Vec<String> {
         .collect()
 }
 
-fn linked() -> ExtensionModule {
-    ExtensionModule::linked(&YAML)
-}
-
 fn guest_bytes() -> Option<&'static [u8]> {
     salp_extension_host::testing::yaml_guest()
 }
@@ -33,13 +27,10 @@ fn guest() -> Option<ExtensionModule> {
 }
 
 #[test]
-fn a_guest_projects_like_the_linked_language() {
+fn a_guest_projects_its_source() {
     let Some(guest) = guest() else { return };
     let source: Arc<str> = Arc::from(SOURCE);
-    let linked = linked().project(Arc::clone(&source), None).unwrap();
     let guest = guest.project(Arc::clone(&source), None).unwrap();
-    assert_eq!(observed(&linked.document), observed(&guest.document));
-    assert_eq!(&*guest.transformer_header, &*linked.transformer_header);
     assert_eq!(guest.transformer_header.len(), 1);
     assert_eq!(
         &source[guest.transformer_header[0].range()],
@@ -59,12 +50,12 @@ fn a_guest_projects_like_the_linked_language() {
 }
 
 #[test]
-fn guests_complete_and_format_like_the_linked_language() {
+fn guests_complete_and_format() {
     let Some(guest) = guest() else { return };
     let source = "minecraft:entity:\n  components:\n    minecraft:he\n";
     let offset = source.find("minecraft:he").unwrap() + "minecraft:he".len();
-    for language in [linked(), guest] {
-        let completion = language.complete(source, offset).unwrap().unwrap();
+    {
+        let completion = guest.complete(source, offset).unwrap().unwrap();
         assert_eq!(completion.kind, CompletionKind::Property);
         assert_eq!(
             completion.path,
@@ -73,7 +64,7 @@ fn guests_complete_and_format_like_the_linked_language() {
                 PathSegment::Key("components".into())
             ]
         );
-        let edits = language
+        let edits = guest
             .completion_edits(
                 &completion,
                 &[Candidate {
@@ -90,7 +81,7 @@ fn guests_complete_and_format_like_the_linked_language() {
 
 #[test]
 fn a_scalar_edit_reuses_the_previous_document() {
-    for language in [Some(linked()), guest()].into_iter().flatten() {
+    if let Some(language) = guest() {
         let first = ProjectedDocument::parse(&language, Arc::from(SOURCE), None, None).unwrap();
         let edited: Arc<str> = Arc::from(SOURCE.replace("value: 20", "value: 25"));
         let second =
@@ -138,7 +129,7 @@ fn a_scalar_edit_reuses_the_previous_document() {
 #[test]
 fn an_edit_inside_an_anchor_updates_its_aliases() {
     let source = "before: 1\nhealth: &health {value: 20}\nmax: *health\nafter: 2\n";
-    for language in [Some(linked()), guest()].into_iter().flatten() {
+    if let Some(language) = guest() {
         let first = ProjectedDocument::parse(&language, Arc::from(source), None, None).unwrap();
         let anchored = source.find("{value").unwrap();
         assert_eq!(

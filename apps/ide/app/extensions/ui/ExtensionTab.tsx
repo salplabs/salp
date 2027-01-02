@@ -2,15 +2,20 @@ import { createSignal, Errored, Show, untrack } from 'solid-js'
 import { Dynamic } from '@solidjs/web'
 import { Empty } from '@salplabs/ui'
 import type { TabContribution } from '@salplabs/ide-extension-api'
+import { ExtensionRoot } from './ExtensionRoot'
 import type { DocumentStudioModel } from '~/workbench/studio/ui/documentStudio'
 import { useDocumentStudio } from '~/workbench/studio/ui/useDocumentStudio'
 
 export function ExtensionTab(props: {
-  model: DocumentStudioModel<{ path: string; render: TabContribution['render'] }>
+  model: DocumentStudioModel<{
+    path: string
+    extensionId: string
+    render: TabContribution['render']
+  }>
 }) {
   const model = untrack(() => props.model)
   const feature = useDocumentStudio(model)
-  let root: HTMLDivElement | undefined
+  let root: HTMLElement | undefined
   const [revision, setRevision] = createSignal(1)
   feature.connect({
     focusEditor: () => root?.focus(),
@@ -19,7 +24,14 @@ export function ExtensionTab(props: {
     }
   })
   return (
-    <div ref={root} tabindex="-1" class="h-full min-h-0 outline-none">
+    <ExtensionRoot
+      id={feature.props.extensionId}
+      ref={element => {
+        root = element
+      }}
+      tabindex="-1"
+      class="h-full min-h-0 outline-none"
+    >
       <Show when={revision()} keyed>
         {_revision => (
           <Errored fallback={() => <Empty title="Extension view failed" />}>
@@ -27,6 +39,6 @@ export function ExtensionTab(props: {
           </Errored>
         )}
       </Show>
-    </div>
+    </ExtensionRoot>
   )
 }

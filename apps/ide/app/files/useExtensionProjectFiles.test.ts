@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 
 const applied = vi.fn(async (_plan: { writes: Array<{ path: string; text?: string }> }) => {})
 let disk: Uint8Array | null = null
@@ -123,56 +123,4 @@ it('refuses edits typed while the file was being read', async () => {
     'Save or revert salp/notes.txt first.'
   )
   expect(applied).not.toHaveBeenCalled()
-})
-
-describe('Blockbench unwrap', () => {
-  const path = 'RP/models/entity/cow.bbmodel'
-  async function unwrap(outliner: object[], change = true) {
-    const { unwrapProject } = await import('../../../../extensions/blockbench/unwrap')
-    const signal = new AbortController().signal
-    const project = host([])
-    const files: Parameters<typeof unwrapProject>[0] = {
-      icon: vi.fn(),
-      exists: async () => disk !== null,
-      read: async () => disk,
-      readText: async () => source,
-      editText: vi.fn(),
-      write: outputs => project.write(outputs, signal),
-      open: vi.fn(),
-      remove: vi.fn()
-    }
-    const confirm = vi.fn(async () => {
-      if (change) disk = new TextEncoder().encode('created while the dialog was open')
-      return true
-    })
-    const source = JSON.stringify({ meta: { format_version: '5.0' }, elements: [], outliner })
-    const result = unwrapProject(files, { confirm }, path, true, source)
-    return { result, files, confirm }
-  }
-
-  it('keeps the original and refuses to unwrap an empty project', async () => {
-    const { result, files, confirm } = await unwrap([])
-    await expect(result).rejects.toThrow(/nothing to unwrap/i)
-    expect(confirm).not.toHaveBeenCalled()
-    expect(applied).not.toHaveBeenCalled()
-    expect(files.remove).not.toHaveBeenCalled()
-  })
-
-  it('opens the geometry after replacing the confirmed version', async () => {
-    disk = new Uint8Array([1, 2])
-    const { result, files, confirm } = await unwrap([{ name: 'cow', children: [] }], false)
-    await result
-    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ danger: true }))
-    expect(applied).toHaveBeenCalledOnce()
-    expect(files.remove).toHaveBeenCalledWith(path)
-    expect(files.open).toHaveBeenCalledWith('RP/models/entity/cow.geo.json', { with: 'model-edit' })
-  })
-
-  it('does not replace a file missing from the confirmation', async () => {
-    const { result, files } = await unwrap([{ name: 'cow', children: [] }])
-    await expect(result).rejects.toThrow('cow.geo.json')
-    expect(applied).not.toHaveBeenCalled()
-    expect(files.remove).not.toHaveBeenCalled()
-    expect(files.open).not.toHaveBeenCalled()
-  })
 })

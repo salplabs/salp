@@ -24,7 +24,7 @@ async fn a_project_extension_language_is_loaded_listed_and_used() {
         "before initialize"
     );
     server.handle(request(0, "initialize", json!({"capabilities": {}})));
-    let listed = server.set_languages(salp_lsp::Languages::bundled());
+    let listed = server.set_languages(salp_lsp::Languages::default());
     assert_eq!(listed.len(), 1);
     let listed = server.set_languages(languages);
     let notes = listed[0]["params"]["languages"]
@@ -79,51 +79,6 @@ async fn broken_extensions_are_reported_and_left_out() {
     let listed = server.handle(request(0, "initialize", json!({"capabilities": {}})));
     let listed = &listed[1..];
     let error = |index: usize| listed[0]["params"]["errors"][index].as_str().unwrap();
-    assert!(error(0).starts_with("invalid salp/extensions/broken/manifest.json: "));
-    assert!(error(1).starts_with("extension `notes`: salp/extensions/notes/notes.wasm: "));
-}
-
-#[tokio::test]
-async fn the_yaml_guest_loads_with_its_standalone_manifest() {
-    let Some(guest) = salp_extension_host::testing::yaml_guest() else {
-        return;
-    };
-    let source = include_str!("../../../../extensions/yaml/manifest.json");
-    let manifest =
-        salp_project_config::extension::ExtensionManifest::parse(source, "yaml").unwrap();
-    let path = format!(
-        "salp/extensions/yaml/{}",
-        manifest.contributes.languages[0].path.as_deref().unwrap()
-    );
-    assert_eq!(path, "salp/extensions/yaml/salp_extension_yaml.wasm");
-    let fs = salp_fs::MemFs::with_files([
-        ("salp/extensions/yaml/manifest.json", source.as_bytes()),
-        (path.as_str(), guest),
-    ]);
-    let languages = salp_lsp::Languages::load(&fs).await;
-    assert!(languages.errors().is_empty(), "{:?}", languages.errors());
-    let language = languages.detect("example.YML", "").unwrap();
-    let projection = language
-        .module
-        .project("num: 9007199254740993", None)
-        .unwrap();
-    assert_eq!(
-        projection
-            .document
-            .root()
-            .unwrap()
-            .get("num")
-            .unwrap()
-            .as_u64(),
-        Some(9007199254740993)
-    );
-    let source = "value: TRUE";
-    let request = salp_extension_host::QuickFixRequest {
-        kind: salp_extension_host::QuickFixKind::ExpectedString,
-        message: "Expected string, found boolean.",
-        range: 7..source.len(),
-    };
-    let fix = language.quick_fix(source, request).unwrap();
-    assert_eq!(fix.text, "'TRUE'");
-    assert_eq!(&source[fix.range], "TRUE");
+    assert!(error(1).starts_with("invalid salp/extensions/broken/manifest.json: "));
+    assert!(error(0).starts_with("extension `notes`: salp/extensions/notes/notes.wasm: "));
 }

@@ -26,7 +26,8 @@
 | [`salp_dash`](dash/README.md) | bridge.'s Dash compiler |
 | [`salp_extension`](extension/README.md) | SDK for extensions in Rust. Published without dependencies |
 | `salp_extension_host` | WebAssembly runtime for extensions |
-| `salp_bundled_extensions` | Extensions included with Salp |
+| `salp_extension_store` | Installs extensions from the registry and lists those of a project |
+| `salp_npm_archive` | Verifies and unpacks npm packages |
 
 **Languages**
 
