@@ -451,7 +451,19 @@ impl TypeScriptProject {
                     self.prepare_auto_imports(&p.text_document.uri.file_name());
                     list = complete();
                 }
-                result!(list)
+                let list = list.map_err(|e| TypeScriptError::Analysis(e.to_string()))?;
+                let mut list = json_value(list.to_json());
+                if !typings::is_generator(&p.text_document.uri.file_name()) {
+                    if let Some(items) = list["items"].as_array_mut() {
+                        items.retain(|item| {
+                            let module = &item["data"]["autoImport"]["moduleSpecifier"];
+                            !module
+                                .as_str()
+                                .is_some_and(|name| name.starts_with("@salp/"))
+                        });
+                    }
+                }
+                Ok(list)
             }
             "textDocument/hover" => {
                 let p = parse!(protocol::HoverParams);
@@ -1442,7 +1454,7 @@ export const text: string = {edit};
 
     #[test]
     fn generators_know_the_modules_salp_provides() {
-        let source = "import { Collection } from '@salp/generator-scripts';\nimport { parse } from '@salp/json';\nimport { resolve_relative } from '@salp/path';\nconst files = new Collection();\nfiles.add('./gem.json', parse('{}'), ['@extend(./base.json)']);\nfiles.add(resolve_relative('BP/a.gen.ts', './b.bin'), new Uint8Array());\nfiles.add(1, {});\nexport default files;\n";
+        let source = "import { Collection } from '@salp/generator-scripts';\nimport { parse } from '@salp/json';\nimport { resolve_relative } from '@salp/path';\nconst files = new Collection();\nfiles.add('./gem.json', parse('{}'), ['@extend(./base.json)'] as const);\nfiles.add(resolve_relative('BP/a.gen.ts', './b.bin'), new Uint8Array());\nfiles.add(1, {});\nexport default files;\n";
         let project = TypeScriptProject::new(Sources {
             files: BTreeMap::from([("BP/items/gems.gen.ts".into(), source.into())]),
             config: None,
@@ -1456,6 +1468,67 @@ export const text: string = {edit};
             .collect::<Vec<_>>();
         // Only the number that isn't a path.
         assert_eq!(codes, [(6, Some(lsp_types::NumberOrString::Number(2345)))]);
+    }
+
+    #[test]
+    fn game_scripts_are_not_offered_the_modules_of_generators() {
+        let script = "import { parse } from '@salp/json';\nconst x = \n";
+        let offers = |project: &TypeScriptProject, path: &str| {
+            let list = project.request("textDocument/completion", serde_json::json!({"textDocument":{"uri":format!("file:///{path}")},"position":{"line":1,"character":10}})).unwrap();
+            let items = list["items"].as_array().unwrap();
+            assert!(items.iter().any(|item| item["label"] == "helper"));
+            items.iter().any(|item| item["label"] == "Collection")
+        };
+        let unresolved = |project: &TypeScriptProject| {
+            let findings = project.diagnostics("BP/scripts/main.ts").unwrap();
+            findings
+                .iter()
+                .any(|finding| finding.code == Some(lsp_types::NumberOrString::Number(2307)))
+        };
+        let mut files = BTreeMap::from([
+            ("BP/scripts/main.ts".into(), script.into()),
+            (
+                "BP/scripts/helper.ts".into(),
+                "export const helper = 1;".into(),
+            ),
+        ]);
+        let game = TypeScriptProject::new(Sources {
+            files: files.clone(),
+            config: None,
+        })
+        .unwrap();
+        assert!(unresolved(&game));
+        assert!(!offers(&game, "BP/scripts/main.ts"));
+
+        files.insert("BP/items/gems.gen.ts".into(), script.into());
+        let mixed = TypeScriptProject::new(Sources {
+            files,
+            config: None,
+        })
+        .unwrap();
+        // A generator could import this script, which then may use the modules.
+        assert!(!unresolved(&mixed));
+        assert!(!offers(&mixed, "BP/scripts/main.ts"));
+        assert!(offers(&mixed, "BP/items/gems.gen.ts"));
+    }
+
+    #[test]
+    fn declarations_of_the_project_replace_those_of_salp() {
+        let project = TypeScriptProject::new(Sources {
+            files: BTreeMap::from([
+                (
+                    "types/salp.d.ts".into(),
+                    "declare module '@salp/generator-scripts' { export const own: number; }".into(),
+                ),
+                (
+                    "BP/items/gems.gen.ts".into(),
+                    "import { own } from '@salp/generator-scripts';\nexport default own;\n".into(),
+                ),
+            ]),
+            config: None,
+        })
+        .unwrap();
+        assert_eq!(project.diagnostics("BP/items/gems.gen.ts").unwrap(), []);
     }
 
     #[test]

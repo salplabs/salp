@@ -39,11 +39,7 @@ pub(super) fn valid_name(name: &str) -> bool {
 }
 
 pub(crate) fn package_name(specifier: &str) -> Option<String> {
-    // Salp provides the modules of its own scope, so npm never has them.
-    if specifier.starts_with(['.', '/', '#'])
-        || specifier.starts_with("@salp/")
-        || specifier.contains(':')
-    {
+    if specifier.starts_with(['.', '/', '#']) || specifier.contains(':') {
         return None;
     }
     let mut parts = specifier.split('/');
@@ -617,7 +613,8 @@ fn request_with_configs(
     if is_local_alias(sources, configs, specifier) {
         return None;
     }
-    let name = package_name(specifier)?;
+    // Salp provides the modules of its own scope, so npm never has them.
+    let name = package_name(specifier).filter(|name| !name.starts_with("@salp/"))?;
     let mut selected = None;
     let mut install = String::new();
     let mut manifest = false;

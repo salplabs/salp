@@ -41,6 +41,12 @@ pub(crate) fn manifest_version_matches(actual: &str, selected: &str) -> bool {
     actual == selected || (selected.contains('-') && actual.starts_with(&format!("{selected}.")))
 }
 
+pub(crate) fn is_generator(path: &str) -> bool {
+    [".gen.js", ".gen.mjs", ".gen.ts", ".gen.mts"]
+        .iter()
+        .any(|ending| path.ends_with(ending))
+}
+
 /// Modules that Salp provides to generators and build hooks. An extension brings
 /// its own declarations of `@salp/build`.
 const SALP_MODULES: [(&str, &str); 3] = [
@@ -52,7 +58,7 @@ export class Collection {
    * Adds a file. Paths that start with `.` are relative to the generator, others to the project.
    * The content is JSON, text or bytes. `transformers` lists statements such as `"@extend(./base.json)"`.
    */
-  add(path: string, content: unknown, transformers?: string[]): void;
+  add(path: string, content: unknown, transformers?: readonly string[]): void;
 }
 "#,
     ),
@@ -119,10 +125,16 @@ pub(super) fn inject(files: &mut BTreeMap<String, Revision>) -> Vec<crate::TypeC
         }
     }
     files.entry("/.salp-script-runtime.d.ts".into()).or_insert_with(|| "declare const console: { log(...data: unknown[]): void; warn(...data: unknown[]): void; error(...data: unknown[]): void; info(...data: unknown[]): void; debug(...data: unknown[]): void };".into());
-    for (path, declarations) in SALP_MODULES {
-        files
-            .entry(path.into())
-            .or_insert_with(|| declarations.into());
+    // The build rejects these modules in game scripts, so projects with nothing else don't get them.
+    // Others do for every script, as generators can import any of them.
+    if files.iter().any(|(path, source)| {
+        is_generator(path) || (crate::is_authored_script(path) && source.contains("@salp/build"))
+    }) {
+        for (path, declarations) in SALP_MODULES {
+            files
+                .entry(path.into())
+                .or_insert_with(|| declarations.into());
+        }
     }
     diagnostics
 }
