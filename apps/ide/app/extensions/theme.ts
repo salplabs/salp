@@ -68,13 +68,17 @@ const DARK_EDITOR = {
   }
 }
 
+/** The colors of the logo. */
+const LOGO = { salp: '#f79a35', salpFar: '#b32a4d' }
 /** Salp's ember glow; the first-paint backdrop (public/salp-startup.css) uses the same hues. */
 const BUILTIN_CHROME = {
   light: {
+    ...LOGO,
     glow: 'color-mix(in oklab, #efaa22 26%, transparent)',
     glowFar: 'color-mix(in oklab, #db3828 12%, transparent)'
   },
   dark: {
+    ...LOGO,
     glow: 'color-mix(in oklab, #efaa22 13%, transparent)',
     glowFar: 'color-mix(in oklab, #db3828 11%, transparent)'
   }
@@ -151,7 +155,9 @@ function applyThemeScope(scope: ReturnType<typeof createThemeScope>, theme: Them
         (editor.brackets ?? []).map((color, depth) => [`--salp-editor-bracket-${depth + 1}`, color])
       ),
       ...(theme.chrome?.glow ? { '--salp-shell-glow': theme.chrome.glow } : {}),
-      ...(theme.chrome?.glowFar ? { '--salp-shell-glow-far': theme.chrome.glowFar } : {})
+      ...(theme.chrome?.glowFar ? { '--salp-shell-glow-far': theme.chrome.glowFar } : {}),
+      ...(theme.chrome?.salp ? { '--salp-chain': theme.chrome.salp } : {}),
+      ...(theme.chrome?.salpFar ? { '--salp-chain-far': theme.chrome.salpFar } : {})
     }
   })
 }
@@ -168,7 +174,8 @@ export function mergeTheme(base: ThemeDocument, selected: ThemeDocument): ThemeD
   return {
     ...selected,
     ui,
-    chrome: { ...base.chrome, ...selected.chrome },
+    // The salp chain follows the glows of the selected theme instead of the logo.
+    chrome: { ...base.chrome, salp: undefined, salpFar: undefined, ...selected.chrome },
     editor: {
       ...base.editor,
       ...selected.editor,

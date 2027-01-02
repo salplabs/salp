@@ -108,6 +108,13 @@ export function ListExample() {
               description="Pick a project folder on this device."
               onClick={() => setOpened('Open requested')}
             />
+            <ActionCard
+              variant="row"
+              icon="file-input"
+              title="Import an add-on"
+              description="A row without a frame, for a short list of actions."
+              onClick={() => setOpened('Import requested')}
+            />
           </div>
         </PageSection>
       </div>

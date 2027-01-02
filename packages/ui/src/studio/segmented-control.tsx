@@ -26,6 +26,8 @@ type SegmentedControlProps<T extends string> = {
    * moves the rest into a trailing "More options" menu.
    */
   overflow?: 'truncate' | 'menu'
+  /** `fill` shares the whole row equally and raises the selected option, for a choice on a page. */
+  layout?: 'fit' | 'fill'
   class?: string
 }
 
@@ -37,6 +39,8 @@ type Step = 'both' | 'labels' | 'icons' | 'truncate' | 'menu'
 const PADDING = 4
 const GAP = 2
 const TRIGGER = 24
+const RAISED =
+  'bg-[var(--salp-surface)]! text-[var(--salp-text-highlighted)]! shadow-[var(--salp-shadow-raised)]! dark:bg-[var(--salp-surface-accented)]!'
 
 /**
  * A compact exclusive choice, independent of tab panels. It is as wide as its
@@ -169,6 +173,7 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
     }
   })
   const truncating = () => step() === 'truncate'
+  const fills = () => props.layout === 'fill'
   return (
     // The row spans the room it has (shrinking beside siblings), so it measures what would fit.
     <div ref={row} class="w-full min-w-0">
@@ -181,11 +186,16 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
         aria-disabled={props.disabled ? 'true' : undefined}
         onKeyDown={stepRadio}
         class={classes(
-          'items-center gap-0.5 rounded-md bg-[var(--salp-surface-muted)] p-0.5 align-middle',
+          'items-center gap-0.5 p-0.5 align-middle',
+          fills()
+            ? 'rounded-lg bg-[var(--salp-surface-elevated)]'
+            : 'rounded-md bg-[var(--salp-surface-muted)]',
           // Truncating, the options share the whole row; otherwise the track is as wide as they are.
           truncating()
             ? 'flex w-full overflow-hidden'
-            : 'inline-flex max-w-full overflow-x-auto [scrollbar-width:none]',
+            : fills()
+              ? 'flex w-full overflow-x-auto [scrollbar-width:none]'
+              : 'inline-flex max-w-full overflow-x-auto [scrollbar-width:none]',
           props.class
         )}
       >
@@ -204,14 +214,16 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
                 tabindex={stop() === option.value ? 0 : -1}
                 disabled={disabled()}
                 active={checked()}
-                tone={checked() ? 'primary' : 'default'}
+                tone={checked() && !fills() ? 'primary' : 'default'}
                 variant="ghost"
-                size="xs"
+                size={fills() ? 'sm' : 'xs'}
                 icon={showIcon() ? option.icon : undefined}
                 aria-label={showLabel() ? undefined : option.label}
-                class={
-                  truncating() ? 'min-w-0 flex-1! whitespace-nowrap' : 'shrink-0 whitespace-nowrap'
-                }
+                class={classes(
+                  'whitespace-nowrap',
+                  truncating() ? 'min-w-0 flex-1!' : fills() ? 'min-w-fit flex-1!' : 'shrink-0',
+                  fills() && (checked() ? RAISED : 'text-[var(--salp-text-muted)]!')
+                )}
                 onClick={() =>
                   untrack(() => {
                     if (!checked()) props.onValueChange(option.value)

@@ -1,26 +1,15 @@
-import { For, Show } from 'solid-js'
-import { ActionCard, Button, Icon } from '@salplabs/ui'
+import { Show } from 'solid-js'
+import { ActionCard, SegmentedControl } from '@salplabs/ui'
 import type { ProjectHubCapabilities } from '@salplabs/ide-runtime/protocol'
+import { EDITOR_WORKFLOWS } from '~/files/editorDefaults'
+import { updatePreference, usePreferenceValues } from '~/settings/idePreferences'
+import { SalpChain } from './SalpChain'
 
-const features: { icon: string; title: string; text: string; nativeText?: string }[] = [
-  {
-    icon: 'boxes',
-    title: 'One workspace',
-    text: 'Behavior and resource packs together, under source control.'
-  },
-  {
-    icon: 'eye',
-    title: 'Live previews',
-    text: 'Models, particles, and structures update as you edit.'
-  },
-  {
-    icon: 'hammer',
-    title: 'Build ready',
-    text: 'Validate and package when your idea is ready to ship.',
-    // A browser can't reach Minecraft.
-    nativeText: 'Your world in Minecraft reloads as you build.'
-  }
-]
+/** Choosing Custom needs the list of file types, which is in the settings. */
+const WORKFLOWS = EDITOR_WORKFLOWS.filter(workflow => workflow.value !== 'custom').map(
+  ({ value, label }) => ({ value, label })
+)
+
 export function LibraryWelcome(props: {
   hub: ProjectHubCapabilities
   busy: boolean
@@ -31,83 +20,81 @@ export function LibraryWelcome(props: {
   onImport(): void
   onLink(): void
 }) {
+  const { editorWorkflow } = usePreferenceValues()
   return (
-    <section
-      class="mx-auto flex max-w-2xl flex-col items-center pt-4 text-center md:pt-10"
-      data-testid="library-content"
-    >
-      <img src="/pwa-192.png" width="64" height="64" alt="Salp" class="size-16 object-contain" />
-      <h1 class="mt-6 text-3xl leading-tight font-semibold tracking-tight text-balance text-[var(--salp-text-highlighted)] sm:text-4xl">
-        Build something worth opening in Minecraft.
-      </h1>
-      <p class="mt-4 max-w-md text-sm leading-6 text-balance text-[var(--salp-text-muted)] sm:text-base sm:leading-7">
-        Keep every pack, file, and build of your add-on in one focused workspace.
-      </p>
-      <div class="mt-10 grid w-full gap-3 text-start sm:grid-cols-[1.2fr_1fr]">
-        <ActionCard
-          data-testid="hub-create"
-          class="sm:p-5"
-          emphasis="primary"
-          icon="plus"
-          title="Create a new project"
-          description="Start with empty packs that are ready to build."
-          disabled={!props.canCreate}
-          loading={props.preparing}
-          onClick={() => props.onCreate()}
-        />
-        <div class="grid gap-3">
-          <ActionCard
-            data-testid="hub-open"
-            icon="folder-open"
-            title="Open an existing project"
-            description="Pick a project folder on this device."
-            disabled={props.busy || !(props.hub.canOpenFolder || props.hub.canUseNative)}
-            onClick={() => props.onOpen()}
-          />
-          <Show when={props.hub.canLinkLibrary}>
+    <main class="@container grid min-h-full" data-testid="library-content">
+      <div class="relative flex px-5 pt-36 pb-8 @2xl:items-center @2xl:ps-[11%] @2xl:pt-8">
+        <SalpChain />
+        <div class="relative w-full max-w-100">
+          <h1 class="text-3xl font-semibold tracking-tight text-[var(--salp-text-highlighted)]">
+            Welcome to Salp
+          </h1>
+          <p class="mt-1.5 text-sm text-[var(--salp-text-muted)]">The IDE for Minecraft add-ons.</p>
+          <div class="-mx-3 mt-6 grid">
             <ActionCard
-              data-testid="hub-link"
-              icon="folder-tree"
-              title="Link a projects folder"
-              description="List every project inside automatically."
-              disabled={props.busy}
-              onClick={() => props.onLink()}
+              data-testid="hub-create"
+              variant="row"
+              emphasis="primary"
+              icon="plus"
+              title="New project"
+              description="Start with empty behavior and resource packs"
+              disabled={!props.canCreate}
+              loading={props.preparing}
+              onClick={() => props.onCreate()}
             />
-          </Show>
+            <Show when={props.hub.canOpenFolder || props.hub.canUseNative}>
+              <ActionCard
+                data-testid="hub-open"
+                variant="row"
+                icon="folder-open"
+                title="Open folder"
+                description="Work on one add-on that is already on this device"
+                disabled={props.busy}
+                onClick={() => props.onOpen()}
+              />
+            </Show>
+            <Show when={props.hub.canLinkLibrary}>
+              <ActionCard
+                data-testid="hub-link"
+                variant="row"
+                icon="folder-tree"
+                title="Link a projects folder"
+                description="Open a folder to store all of your add-ons in"
+                disabled={props.busy}
+                onClick={() => props.onLink()}
+              />
+            </Show>
+            <ActionCard
+              data-testid="hub-import"
+              variant="row"
+              icon="file-input"
+              title="Import add-on"
+              description="Open .mcaddon, .mcpack or single files"
+              disabled={props.busy}
+              onClick={() => props.onImport()}
+            />
+          </div>
+          <div class="mt-5 border-t border-[var(--salp-divider-color)] pt-5">
+            <p class="mb-2 text-sm font-medium text-[var(--salp-text-highlighted)]">
+              Open files in
+            </p>
+            <SegmentedControl
+              label="Open files in"
+              layout="fill"
+              value={editorWorkflow()}
+              options={WORKFLOWS}
+              onValueChange={value => updatePreference('editorWorkflow', value)}
+            />
+            {/* Room for two lines, so that choosing another option moves nothing. */}
+            <p class="mt-2 min-h-10 text-xs leading-5 text-[var(--salp-text-muted)]">
+              {EDITOR_WORKFLOWS.find(({ value }) => value === editorWorkflow())?.description}
+            </p>
+            <p class="text-xs leading-5 text-[var(--salp-text-muted)]">
+              You can change this later in Settings.
+            </p>
+          </div>
         </div>
       </div>
-      <Button
-        data-testid="hub-import"
-        class="mt-4"
-        size="sm"
-        variant="ghost"
-        icon="file-input"
-        disabled={props.busy}
-        onClick={props.onImport}
-      >
-        Open files or import project
-      </Button>
-      <ul class="mt-12 grid w-full gap-5 border-t border-[var(--salp-divider-color)] pt-8 text-start sm:grid-cols-3">
-        <For each={features}>
-          {feature => (
-            <li class="flex gap-3">
-              <Icon
-                name={feature.icon}
-                size={16}
-                class="mt-0.5 shrink-0 text-[var(--salp-accent)]"
-              />
-              <div>
-                <p class="text-sm font-medium text-[var(--salp-text-highlighted)]">
-                  {feature.title}
-                </p>
-                <p class="mt-1 text-xs leading-5 text-[var(--salp-text-muted)]">
-                  {props.hub.canUseNative && feature.nativeText ? feature.nativeText : feature.text}
-                </p>
-              </div>
-            </li>
-          )}
-        </For>
-      </ul>
-    </section>
+    </main>
   )
 }

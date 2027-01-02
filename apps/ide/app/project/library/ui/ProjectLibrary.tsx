@@ -207,24 +207,27 @@ export function ProjectLibrary(props: { session: LibraryDependencies }) {
       data-salp-drop-zone="library"
       onDrop={dropFolder}
     >
-      <main class="mx-auto flex max-w-4xl flex-col gap-8 px-4 py-8 sm:px-6 md:py-12">
-        <Show
-          when={
-            workspace().catalogProjects().length || workspace().catalogBusy() || workspace().error()
-          }
-          fallback={
-            <LibraryWelcome
-              hub={workspace().hub()}
-              busy={workspace().loading()}
-              preparing={isPending(prepared)}
-              canCreate={canCreate()}
-              onCreate={() => openCreate()}
-              onOpen={() => openFolder()}
-              onImport={openFiles}
-              onLink={linkLibrary}
-            />
-          }
-        >
+      <Show
+        when={
+          workspace().catalogProjects().length ||
+          workspace().libraries().length ||
+          workspace().catalogBusy() ||
+          workspace().error()
+        }
+        fallback={
+          <LibraryWelcome
+            hub={workspace().hub()}
+            busy={workspace().loading()}
+            preparing={isPending(prepared)}
+            canCreate={canCreate()}
+            onCreate={() => openCreate()}
+            onOpen={() => openFolder()}
+            onImport={openFiles}
+            onLink={linkLibrary}
+          />
+        }
+      >
+        <main class="mx-auto flex max-w-4xl flex-col gap-8 px-4 py-8 sm:px-6 md:py-12">
           <header class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <div class="min-w-0">
               <h1 class="text-2xl font-semibold tracking-tight text-[var(--salp-text-highlighted)]">
@@ -500,8 +503,8 @@ export function ProjectLibrary(props: { session: LibraryDependencies }) {
               </Show>
             </PageSection>
           </Show>
-        </Show>
-      </main>
+        </main>
+      </Show>
       <LibraryFolderDrop
         folder={droppedFolder()}
         onClose={() => setDroppedFolder(null)}

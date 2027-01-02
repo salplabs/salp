@@ -1,5 +1,4 @@
 import { supportedOpeners, type FileOpenerDefinition } from './fileOpeners'
-import { createSignal } from '@solidjs/signals'
 import { Cell } from '~/shared/cell'
 import type { FileOpenTarget } from '@salplabs/ide-core'
 import {
@@ -107,9 +106,8 @@ export function editorChoices(
 }
 
 const OVERRIDES_KEY = 'salp-ide-editor-defaults'
-const ONBOARDED_KEY = 'salp-ide-editor-workflow-chosen'
 
-/** Custom per-category editors plus whether the first-run workflow choice was made. */
+/** The editors that the user chose for each category. */
 export function createEditorDefaultsStore(storage: PersistentStorage | null = browserStorage()) {
   const parse = (): Record<string, string> => {
     try {
@@ -124,19 +122,13 @@ export function createEditorDefaultsStore(storage: PersistentStorage | null = br
     }
   }
   const overrides = new Cell<Readonly<Record<string, string>>>(parse())
-  const [onboarded, setOnboarded] = createSignal(readStored(storage, ONBOARDED_KEY) === 'true')
   return {
     overrides: () => overrides.value,
     snapshot: () => overrides.now,
-    onboarded,
     /** Replaces every custom choice at once, for example when leaving a preset. */
     replace(next: Record<string, string>) {
       overrides.set({ ...next })
       writeStored(storage, OVERRIDES_KEY, JSON.stringify(overrides.now))
-    },
-    markOnboarded() {
-      writeStored(storage, ONBOARDED_KEY, 'true')
-      setOnboarded(true)
     }
   }
 }

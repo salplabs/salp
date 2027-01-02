@@ -17,35 +17,24 @@ export type ActiveGuidedTour = { id: GuidedTourId; step: number; stepId?: string
 export type GuidedTourOfferInput = {
   offered: ReadonlySet<string>
   active: boolean
-  /** The first-run workflow choice is made; tours never stack on that window. */
-  onboarded: boolean
   restoring: boolean
   mobile: boolean
   hasProject: boolean
-  libraryVisible: boolean
   catalogLoading: boolean
   projectCount: number
 }
 
 /**
- * Each tour offers itself once: Get Started on an empty Library, then Your First Mob
- * when the first project opens. Someone who opens a project first skips Get Started.
+ * Your First Mob offers itself once, when the first project opens. The welcome screen of the Library
+ * already lists what Get Started explains, so that tour only starts from Help.
  */
 export function guidedTourOffer(input: GuidedTourOfferInput): GuidedTourId | null {
   // Until the saved projects load, a returning user looks like a first-time one.
-  if (input.active || !input.onboarded || input.restoring || input.mobile || input.catalogLoading)
-    return null
+  if (input.active || input.restoring || input.mobile || input.catalogLoading) return null
   // Someone with several projects already knows their way around; Help still lists the tour.
-  if (input.hasProject)
-    return input.offered.has('first-mob') || input.projectCount > 1 ? null : 'first-mob'
-  if (
-    input.libraryVisible &&
-    input.projectCount === 0 &&
-    !input.offered.has('get-started') &&
-    !input.offered.has('first-mob')
-  )
-    return 'get-started'
-  return null
+  return input.hasProject && input.projectCount <= 1 && !input.offered.has('first-mob')
+    ? 'first-mob'
+    : null
 }
 
 export function readOfferedTours(storage: PersistentStorage | null): Set<string> {
@@ -79,16 +68,15 @@ export type GuidedTours = ReturnType<typeof createGuidedTours>
 
 export function createGuidedTours(options: GuidedToursOptions) {
   let offered = readOfferedTours(options.storage)
-  const markOffered = (...ids: GuidedTourId[]) => {
-    offered = new Set([...offered, ...ids])
+  const markOffered = (id: GuidedTourId) => {
+    offered = new Set([...offered, id])
     writeStored(options.storage, GUIDED_TOURS_OFFERED_KEY, JSON.stringify([...offered]))
   }
   createEffect(
     () => guidedTourOffer({ ...options.offer(), offered, active: !!options.active() }),
     id => {
       if (!id) return
-      // Opening a project retires the Library tour, so it never appears after the fact.
-      markOffered(id, ...(id === 'first-mob' ? (['get-started'] as const) : []))
+      markOffered(id)
       options.setActive({ id, step: 0 })
     }
   )

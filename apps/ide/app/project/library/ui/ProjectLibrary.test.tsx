@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-lib
 import { flush } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { testScaffoldCatalog } from '../../../../test/scaffoldCatalog'
+import { preferenceSnapshot, resetPreference } from '~/settings/idePreferences'
 import { useToast } from '~/shell/notifications/useToast'
 import type { LibraryDependencies, CreateProjectResult } from '../libraryTypes'
 import { testState } from '../../../../test/testState'
@@ -148,10 +149,8 @@ describe('native project library', () => {
     const initial = snapshot()
     initial.hub = { ...initial.hub, canOpenFolder: false, canUseNative: false }
     const f = fixture(initial, { prepareCreate: prepare })
-    expect(f.view.getByRole('button', { name: /^Open an existing project/ })).toHaveProperty(
-      'disabled',
-      true
-    )
+    expect(f.view.getByRole('button', { name: /^Link a projects folder/ })).toBeTruthy()
+    expect(f.view.queryByRole('button', { name: /^Open folder/ })).toBeNull()
     f.update({ ...initial, createRequest: 1 })
     expect(prepare).toHaveBeenCalledOnce()
     f.view.unmount()
@@ -182,7 +181,7 @@ describe('native project library', () => {
       }
     ]
     const f = fixture(initial)
-    fireEvent.click(f.view.getByRole('button', { name: /Create a new project/ }))
+    fireEvent.click(f.view.getByRole('button', { name: /^New project/ }))
     flush()
     const dialog = await screen.findByRole('dialog', { name: 'New project' })
     const input = within(dialog).getByRole('textbox', { name: /Project name/ })
@@ -269,7 +268,7 @@ describe('native project library', () => {
 
 it('protects a dirty project draft when the window is cancelled', async () => {
   const f = fixture()
-  fireEvent.click(f.view.getByRole('button', { name: /Create a new project/ }))
+  fireEvent.click(f.view.getByRole('button', { name: /^New project/ }))
   flush()
   const dialog = await screen.findByRole('dialog', { name: 'New project' })
   const input = within(dialog).getByRole('textbox', { name: /Project name/ }) as HTMLInputElement
@@ -379,19 +378,49 @@ it.each([
   flags => {
     const initial = { ...snapshot(), ...flags }
     const f = fixture(initial)
-    expect(screen.queryByRole('button', { name: /Create a new project/ })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Welcome to Salp' })).toBeNull()
     expect(screen.getByText(flags.catalogLabel)).toBeTruthy()
     f.update({ ...initial, projects: [project('Saved', 1)] })
     fireEvent.click(screen.getByRole('button', { name: 'Open Saved' }))
     expect(f.commands.openRecent).toHaveBeenCalledExactlyOnceWith('Saved')
     f.update(snapshot())
-    expect(screen.getByRole('button', { name: /Create a new project/ })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Welcome to Salp' })).toBeTruthy()
     expect(f.commands.prepareCreate).not.toHaveBeenCalled()
   }
 )
 
+it('shows a linked folder in the Library even while it is empty', () => {
+  const initial = snapshot()
+  const f = fixture(initial)
+  f.update({
+    ...initial,
+    libraries: [
+      {
+        id: 'addons',
+        name: 'My add-ons',
+        locationKey: '/home/demo/addons',
+        permission: 'granted',
+        createdAt: 1,
+        lastUsedAt: 1
+      }
+    ]
+  })
+  expect(screen.queryByRole('heading', { name: 'Welcome to Salp' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Unlink My add-ons' })).toBeTruthy()
+})
+
+it('sets the default editors from the welcome screen', () => {
+  fixture()
+  cleanup.push(() => resetPreference('editorWorkflow'))
+  expect(screen.getByRole('radio', { name: 'Hybrid' }).getAttribute('aria-checked')).toBe('true')
+  fireEvent.click(screen.getByRole('radio', { name: 'Code' }))
+  flush()
+  expect(preferenceSnapshot().editorWorkflow).toBe('coder')
+  expect(screen.getByText(/^Text editors for every file/)).toBeTruthy()
+})
+
 async function openNewProject(f: ReturnType<typeof fixture>) {
-  fireEvent.click(f.view.getAllByRole('button', { name: /Create a new project|^New project$/ })[0]!)
+  fireEvent.click(f.view.getAllByRole('button', { name: /^New project/ })[0]!)
   flush()
   const dialog = await screen.findByRole('dialog', { name: 'New project' })
   const name = () =>

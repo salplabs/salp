@@ -73,11 +73,13 @@
     },
     "chrome": {
       "type": "object",
-      "description": "Soft light behind the workbench chrome. glow sits top-left, glowFar bottom-right; use transparent to turn one off.",
+      "description": "Soft light behind the workbench chrome. glow sits top-left, glowFar bottom-right; use transparent to turn one off. salp and salpFar color the salp chain of the welcome screen from top to bottom; they default to the glow colors without their transparency.",
       "additionalProperties": false,
       "properties": {
         "glow": { "$ref": "#/$defs/color" },
-        "glowFar": { "$ref": "#/$defs/color" }
+        "glowFar": { "$ref": "#/$defs/color" },
+        "salp": { "$ref": "#/$defs/color" },
+        "salpFar": { "$ref": "#/$defs/color" }
       }
     }
   },

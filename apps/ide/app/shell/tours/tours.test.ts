@@ -16,11 +16,9 @@ import {
 const base: GuidedTourOfferInput = {
   offered: new Set(),
   active: false,
-  onboarded: true,
   restoring: false,
   mobile: false,
   hasProject: false,
-  libraryVisible: true,
   catalogLoading: false,
   projectCount: 0
 }
@@ -36,11 +34,9 @@ const environment: TourEnvironment = {
 }
 
 describe('guidedTourOffer', () => {
-  it('offers Get Started on an empty Library and Your First Mob once a project opens', () => {
-    expect(guidedTourOffer(base)).toBe('get-started')
-    expect(guidedTourOffer({ ...base, offered: new Set(['get-started']), hasProject: true })).toBe(
-      'first-mob'
-    )
+  it('offers Your First Mob once a project opens, and nothing on the welcome screen', () => {
+    expect(guidedTourOffer(base)).toBeNull()
+    expect(guidedTourOffer({ ...base, hasProject: true })).toBe('first-mob')
     expect(
       guidedTourOffer({ ...base, offered: new Set(['first-mob']), hasProject: true })
     ).toBeNull()
@@ -57,18 +53,11 @@ describe('guidedTourOffer', () => {
     expect(guidedTourOffer({ ...base, hasProject: true, projectCount: 4 })).toBeNull()
   })
 
-  it('never offers Get Started to someone who already has projects or saw the mob tour', () => {
-    expect(guidedTourOffer({ ...base, projectCount: 2 })).toBeNull()
-    expect(guidedTourOffer({ ...base, offered: new Set(['first-mob']) })).toBeNull()
-  })
-
-  it('waits for the workflow choice, restores, the Library to load, and wide windows', () => {
-    expect(guidedTourOffer({ ...base, onboarded: false })).toBeNull()
-    expect(guidedTourOffer({ ...base, restoring: true })).toBeNull()
-    expect(guidedTourOffer({ ...base, catalogLoading: true })).toBeNull()
-    expect(guidedTourOffer({ ...base, libraryVisible: false })).toBeNull()
-    expect(guidedTourOffer({ ...base, mobile: true })).toBeNull()
-    expect(guidedTourOffer({ ...base, active: true })).toBeNull()
+  it('waits for restores and wide windows', () => {
+    const open = { ...base, hasProject: true }
+    expect(guidedTourOffer({ ...open, restoring: true })).toBeNull()
+    expect(guidedTourOffer({ ...open, mobile: true })).toBeNull()
+    expect(guidedTourOffer({ ...open, active: true })).toBeNull()
   })
 })
 
@@ -84,7 +73,7 @@ describe('createGuidedTours', () => {
       setEnvironment = value => setEnv(previous => ({ ...previous, ...value }))
       const [tour, setTour] = createSignal<ActiveGuidedTour | null>(null, { ownedWrite: true })
       const [offer, setOfferState] = createSignal<Omit<GuidedTourOfferInput, 'offered' | 'active'>>(
-        { ...base, onboarded: false },
+        { ...base },
         { ownedWrite: true }
       )
       setOffer = value => setOfferState(previous => ({ ...previous, ...value }))
@@ -103,35 +92,26 @@ describe('createGuidedTours', () => {
     return { model, run, setOffer, setEnvironment, active, dispose, storage }
   }
 
-  it('starts Get Started on the first empty Library, once, and remembers it', () => {
+  it('starts Your First Mob when the first project opens, once, and remembers it', () => {
     const view = mount()
     expect(view.active()).toBeNull()
-    view.setOffer({ onboarded: true })
-    flush()
-    expect(view.active()).toEqual({ id: 'get-started', step: 0 })
-    expect(JSON.parse(view.storage.values.get(GUIDED_TOURS_OFFERED_KEY)!)).toEqual(['get-started'])
-    view.model.close()
-    flush()
-    expect(view.active()).toBeNull()
-    view.setOffer({ catalogLoading: true })
-    view.setOffer({ catalogLoading: false })
-    flush()
-    expect(view.active()).toBeNull()
-    view.dispose()
-  })
-
-  it('starts Your First Mob when the first project opens and retires Get Started', () => {
-    const view = mount()
-    view.setOffer({ onboarded: true, hasProject: true, libraryVisible: false })
+    view.setOffer({ hasProject: true })
     flush()
     expect(view.active()).toEqual({ id: 'first-mob', step: 0 })
-    expect(readOfferedTours(view.storage)).toEqual(new Set(['first-mob', 'get-started']))
+    expect(readOfferedTours(view.storage)).toEqual(new Set(['first-mob']))
+    view.model.close()
+    flush()
+    view.setOffer({ hasProject: false })
+    flush()
+    view.setOffer({ hasProject: true })
+    flush()
+    expect(view.active()).toBeNull()
     view.dispose()
   })
 
   it('keeps steps within the tour and routes commands', () => {
     const view = mount(memoryStorage({ [GUIDED_TOURS_OFFERED_KEY]: '["get-started"]' }))
-    view.setOffer({ onboarded: true, hasProject: true })
+    view.setOffer({ hasProject: true })
     flush()
     view.model.setStep(99)
     flush()
@@ -146,7 +126,7 @@ describe('createGuidedTours', () => {
 
   it('stays on the same step when another step comes or goes', () => {
     const view = mount(memoryStorage({ [GUIDED_TOURS_OFFERED_KEY]: '["get-started"]' }))
-    view.setOffer({ onboarded: true, hasProject: true })
+    view.setOffer({ hasProject: true })
     flush()
     view.model.setStep(7)
     flush()
