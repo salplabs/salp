@@ -80,7 +80,7 @@ Some more things that help with releases:
 
 ## See what an artist changed
 
-GitHub can compare two versions of a script. For a model, it shows you two walls of numbers.
+GitHub can compare two versions of a text file. For visual changes, it shows you two walls of numbers.
 
 Click **Before and after** and open the downloaded HTML file to see both versions of the model. Turn one, and the other one turns with it:
 
@@ -95,13 +95,13 @@ Click **Before and after** and open the downloaded HTML file to see both version
 - **Particles**, both versions playing at the same time.
 - **Sounds**, to listen to one after the other.
 
-A lead can review art without starting the game, and notice when a "small texture fix" touched more than it should. The page is made in your own CI and stored in your own repository. Salp never gets to see it.
+This way, a reviewer can see what an artist changed without having to open the add-on in Minecraft.
 
 The guide to [pull request previews](/guides/pull-request-previews) sets all of this up.
 
 ## Catch broken references in review
 
-Files in an add-on refer to each other by name, and Minecraft often says little when a name is wrong. Someone renames a geometry, and a mob turns invisible in a part of the add-on nobody opened that week.
+Files in an add-on refer to each other by name, and Minecraft often says little when a name is wrong. Someone renames a geometry, and a mob turns invisible in the game because one reference wasn't updated.
 
 Salp checks those names across the whole project and against the vanilla packs. For a renamed geometry and a typo in an animation, it reports this (shortened):
 
@@ -122,7 +122,7 @@ The same rules run in the editor, in the terminal and in CI, so a pull request d
 
 Build settings live in [profiles](/docs/configuration/profiles-and-targets) next to your packs. A new colleague installs Salp, clones the repository and builds, with `salp build` or the **Build** button in the app. There is no page of setup steps to keep up to date.
 
-A profile can send a build to Minecraft or Minecraft Preview, to an export file or to a [Bedrock Dedicated Server](/docs/app/dedicated-server). Salp downloads and runs the server, and phones, tablets and consoles on your network can join it. Pin the server version, and the whole team tests on the same one.
+A profile can send a build directly to Minecraft or Minecraft Preview, to one of Minecraft's add-on file formats or to a [Bedrock Dedicated Server](/docs/app/dedicated-server). Salp downloads and runs the server, and phones, tablets and consoles on your network can join it. Pin the server version, and the whole team tests on the same one.
 
 ## Keep your editor
 
