@@ -100,7 +100,9 @@ export function ExtensionsPanel(props: { extensions: Extensions }) {
               icon={section.icon}
               count={props.extensions.rows()[section.id].length}
               defaultOpen={
-                section.id === 'available' || props.extensions.rows()[section.id].length > 0
+                section.id === 'available' ||
+                props.extensions.rows()[section.id].length > 0 ||
+                !!props.extensions.filter()
               }
             >
               <Show when={section.id === 'available' && props.extensions.catalogError()}>
