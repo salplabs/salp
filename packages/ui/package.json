@@ -26,7 +26,7 @@
     "preview:gallery": "vp preview --config gallery/vite.config.mjs"
   },
   "dependencies": {
-    "@solidjs/signals": "2.0.4",
+    "@solidjs/signals": "2.0.6",
     "@ui-sdk/core": "0.1.0-beta.26",
     "@ui-sdk/solid": "0.1.0-beta.26",
     "@xterm/addon-fit": "^0.11.0",

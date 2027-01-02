@@ -20,7 +20,7 @@
     "@salplabs/protocol": "workspace:*",
     "@salplabs/pyrosome": "workspace:*",
     "@salplabs/ui": "workspace:*",
-    "@solidjs/signals": "2.0.4",
+    "@solidjs/signals": "2.0.6",
     "@solidjs/vite-plugin": "3.0.1",
     "@solidjs/web": "2.0.4",
     "@tailwindcss/vite": "4.3.5",
