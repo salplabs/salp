@@ -30,7 +30,7 @@ Each archive contains the program, its data file `salp-bedrock-<version>.bin`, a
 `.github/scripts/changelog.mjs` writes the notes of each release from the commit titles on `main` since the last one:
 
 - The scope in the title decides the product, or else the changed files. Only `feat`, `upd`, `perf`, `fix`, `revert` and breaking changes (`!`) are listed, and nothing about the website or CI.
-- A section for the version in `CHANGELOG.md` comes first, and the [release notice](release-notice.md) last. The first release has only these two. A prerelease without a section of its own shows that of the coming version.
+- A section for the version in `CHANGELOG.md` comes first. The first release has only this section. A prerelease without a section of its own shows that of the coming version.
 - Stable releases list changes since the last stable release. Beta and nightly releases start from the last release on their channel or the last stable release, whichever is newer.
 - Pegea and the VS Code extension ship a changelog with only their own changes.
 

@@ -13,7 +13,7 @@ const NO_NETWORK =
 /** What a step printed right before it failed. Earlier problems were retried with success. */
 export function lastLines(log) {
   const lines = log.split('\n')
-  const end = lines.findIndex(line => line.includes('##[error]'))
+  const end = lines.findLastIndex(line => line.includes('##[error]'))
   return lines.slice(Math.max(0, end - 60), end + 1).join('\n')
 }
 

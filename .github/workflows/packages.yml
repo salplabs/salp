@@ -58,14 +58,13 @@ jobs:
       - run: >-
           node apps/desktop/scripts/build-frontend.mjs --targets
           aarch64-apple-darwin,x86_64-unknown-linux-gnu,x86_64-pc-windows-msvc
-      - uses: actions/upload-artifact@v7
+      - uses: ./.github/actions/upload
         with:
           name: parts
           path: |
             target/agent-host
             target/bedrock-data
             target/desktop-frontends
-          if-no-files-found: error
           retention-days: 7
 
   # The WASM engines for the websites. The app has native ones, so its packages don't wait for them.
@@ -95,11 +94,10 @@ jobs:
       - run: >-
           tar -czPf engines.tar.gz packages/salp-wasm/generated packages/molang/src/generated
           packages/image-codec/src/generated packages/data/source ~/.local/share/salp/cache/data
-      - uses: actions/upload-artifact@v7
+      - uses: ./.github/actions/upload
         with:
           name: engines
           path: engines.tar.gz
-          if-no-files-found: error
           retention-days: 7
 
   native:
@@ -153,11 +151,10 @@ jobs:
       - if: ${{ contains(matrix.products, 'CLI') }}
         run: node .github/scripts/package-cli.mjs --platform ${{ matrix.asset }}
       - if: ${{ contains(matrix.products, 'CLI') }}
-        uses: actions/upload-artifact@v7
+        uses: ./.github/actions/upload
         with:
           name: salp-cli-${{ matrix.asset }}
           path: dist/salp-${{ matrix.asset }}.tar.gz
-          if-no-files-found: error
       - if: ${{ contains(matrix.products, 'desktop') }}
         run: node .github/scripts/package-desktop.mjs --platform ${{ matrix.asset }}
         env:
@@ -172,11 +169,10 @@ jobs:
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       - if: ${{ contains(matrix.products, 'desktop') }}
-        uses: actions/upload-artifact@v7
+        uses: ./.github/actions/upload
         with:
           name: salp-desktop-${{ matrix.asset }}
           path: dist/salp-ide-*
-          if-no-files-found: error
 
   # Around the packaged CLI, so nothing is compiled and no Mac is needed.
   vscode:
@@ -203,11 +199,10 @@ jobs:
           path: dist
           merge-multiple: true
       - run: node apps/vscode/scripts/package-platform.mjs --archives dist
-      - uses: actions/upload-artifact@v7
+      - uses: ./.github/actions/upload
         with:
           name: salp-vscode
           path: apps/vscode/salp-vscode-*.vsix
-          if-no-files-found: error
 
   test:
     if: ${{ inputs.test }}
