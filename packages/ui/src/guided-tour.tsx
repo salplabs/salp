@@ -16,7 +16,7 @@ type GuidedTourAction = {
   onSelect(): void
 }
 
-/** An element on the page, found by selector or by a function, that may mount after the step opens. */
+/** An element on the page, the first visible match of a selector or found by a function, that may mount after the step opens. */
 type GuidedTourTarget = string | (() => Element | null | undefined)
 
 export type GuidedTourStep = {
@@ -50,7 +50,12 @@ function visibleElement(found: Element | null | undefined): HTMLElement | null {
 
 function findTarget(target: GuidedTourTarget): HTMLElement | null {
   try {
-    return visibleElement(typeof target === 'string' ? document.querySelector(target) : target())
+    if (typeof target !== 'string') return visibleElement(target())
+    for (const match of document.querySelectorAll(target)) {
+      const visible = visibleElement(match)
+      if (visible) return visible
+    }
+    return null
   } catch {
     return null
   }

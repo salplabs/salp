@@ -82,6 +82,7 @@ export function createWorkbenchWorkspace(session: EditorWorkspaceDependencies): 
     let currentGroup = api.groups().find(group => group?.id === id)!
     const props = {
       editors: editor.documents.editors,
+      recentFiles: editor.documents.recentFiles.paths,
       store: editor.documents.groupStore,
       preservesFocus: () => editor.preservesFocus?.() ?? false,
       get group() {

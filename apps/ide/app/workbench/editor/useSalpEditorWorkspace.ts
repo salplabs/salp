@@ -5,6 +5,7 @@ import { untrack } from '@solidjs/signals'
 import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
 import type { AppLanguageClient } from '~/language/client/appLanguageClient'
 import type { EditorDocuments } from './useWorkspace'
+import { recentFilePath } from './recentFiles'
 import { TabGroupsKey } from '~/workbench/tabs/tabGroups'
 import { useHorizontalSplitSizes } from '~/workbench/editorPanels/useHorizontalSplitSizes'
 import { MAX_EDITOR_GROUPS } from '~/workbench/tabs/editorGroups'
@@ -46,6 +47,13 @@ export function useSalpEditorWorkspace(
   setContext(TabGroupsKey, () => docs.tabGroups)
 
   const { groups, tabs, focusedGroupId, tabHost } = docs
+
+  createEffect(
+    createMemo(() => recentFilePath(docs.activeTab(), docs.editors.tabs)),
+    path => {
+      if (path) docs.recentFiles.add(path)
+    }
+  )
 
   const paneCount = createMemo(() => groups().length)
   const splits = useHorizontalSplitSizes({

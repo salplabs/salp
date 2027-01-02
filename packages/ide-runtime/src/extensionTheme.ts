@@ -20,10 +20,15 @@ export type ThemeDocument = {
     /** Bracket pair colors by nesting depth, outermost first; deeper pairs cycle. */
     brackets?: string[]
   }
-  /** Soft light behind the workbench chrome: `glow` sits top-left, `glowFar` bottom-right. `transparent` turns one off. */
-  chrome?: { glow?: string; glowFar?: string }
+  /**
+   * Soft light behind the workbench chrome: `glow` sits top-left, `glowFar` bottom-right.
+   * `transparent` turns one off. `salp` and `salpFar` color the salp chain of the welcome screen
+   * from top to bottom, and default to the opaque colors of the glows.
+   */
+  chrome?: Partial<Record<(typeof CHROME_ROLES)[number], string>>
 }
 
+const CHROME_ROLES = ['glow', 'glowFar', 'salp', 'salpFar'] as const
 const COLOR_NAME = /^[a-z]+$/i
 const COLOR_FUNCTION = /^(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color|color-mix)\([^{};]+\)$/i
 const HEX_COLOR = /^#[0-9a-f]{3,8}$/i
@@ -178,7 +183,7 @@ export function validateTheme(
       errors.push(error('Theme chrome must be an object.', `${path}.chrome`))
     } else {
       for (const [key, color] of Object.entries(chrome)) {
-        if (key !== 'glow' && key !== 'glowFar')
+        if (!(CHROME_ROLES as readonly string[]).includes(key))
           errors.push(error(`Unsupported chrome role '${key}'.`, `${path}.chrome.${key}`))
         else if (typeof color !== 'string' || !validColor(color))
           errors.push(error('Invalid CSS color.', `${path}.chrome.${key}`))

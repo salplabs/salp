@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-lib
 import { flush } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { testScaffoldCatalog } from '../../../../test/scaffoldCatalog'
+import { preferenceSnapshot, resetPreference } from '~/settings/preferences'
 import { useToast } from '~/shell/notifications/useToast'
 import type { LibraryDependencies, CreateProjectResult } from '../libraryTypes'
 import { testState } from '../../../../test/testState'
@@ -118,20 +119,17 @@ function fixture(
     update: live.update
   }
 }
+/** A button on the welcome screen and a row in the Library. */
+const newProject = (f: ReturnType<typeof fixture>) =>
+  f.view.queryByRole('menuitem', { name: 'New project' }) ??
+  f.view.getByRole('button', { name: /^New project/ })
 describe('native project library', () => {
-  it('preserves search input ownership across catalog updates and routes the ranked first result on Enter', () => {
-    const initial = { ...snapshot(), projects: [project('One', 2), project('Two', 1)] }
-    const f = fixture(initial)
-    const input = f.view.getByRole('textbox', { name: 'Search projects' })
-    fireEvent.input(input, { target: { value: 'two' } })
-    flush()
-    expect(f.view.queryByRole('button', { name: 'Open One' })).toBeNull()
-    f.update({
-      ...initial,
-      projects: initial.projects.map(project => ({ ...project, favorite: true }))
+  it('opens a project and removes it from the favorites', () => {
+    const f = fixture({
+      ...snapshot(),
+      projects: [project('One', 2), { ...project('Two', 1), favorite: true }]
     })
-    expect(f.view.getByRole('textbox', { name: 'Search projects' })).toBe(input)
-    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.click(f.view.getByRole('button', { name: 'Open Two' }))
     expect(f.commands.openRecent).toHaveBeenCalledWith('Two')
     fireEvent.click(f.view.getByRole('button', { name: 'Remove from favorites' }))
     expect(f.commands.favorite).toHaveBeenCalledWith('Two')
@@ -148,10 +146,8 @@ describe('native project library', () => {
     const initial = snapshot()
     initial.hub = { ...initial.hub, canOpenFolder: false, canUseNative: false }
     const f = fixture(initial, { prepareCreate: prepare })
-    expect(f.view.getByRole('button', { name: /^Open an existing project/ })).toHaveProperty(
-      'disabled',
-      true
-    )
+    expect(f.view.getByRole('button', { name: /^Link a projects folder/ })).toBeTruthy()
+    expect(f.view.queryByRole('button', { name: /^Open folder/ })).toBeNull()
     f.update({ ...initial, createRequest: 1 })
     expect(prepare).toHaveBeenCalledOnce()
     f.view.unmount()
@@ -182,7 +178,7 @@ describe('native project library', () => {
       }
     ]
     const f = fixture(initial)
-    fireEvent.click(f.view.getByRole('button', { name: /Create a new project/ }))
+    fireEvent.click(newProject(f))
     flush()
     const dialog = await screen.findByRole('dialog', { name: 'New project' })
     const input = within(dialog).getByRole('textbox', { name: /Project name/ })
@@ -269,7 +265,7 @@ describe('native project library', () => {
 
 it('protects a dirty project draft when the window is cancelled', async () => {
   const f = fixture()
-  fireEvent.click(f.view.getByRole('button', { name: /Create a new project/ }))
+  fireEvent.click(newProject(f))
   flush()
   const dialog = await screen.findByRole('dialog', { name: 'New project' })
   const input = within(dialog).getByRole('textbox', { name: /Project name/ }) as HTMLInputElement
@@ -379,19 +375,85 @@ it.each([
   flags => {
     const initial = { ...snapshot(), ...flags }
     const f = fixture(initial)
-    expect(screen.queryByRole('button', { name: /Create a new project/ })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Welcome to Salp' })).toBeNull()
     expect(screen.getByText(flags.catalogLabel)).toBeTruthy()
     f.update({ ...initial, projects: [project('Saved', 1)] })
     fireEvent.click(screen.getByRole('button', { name: 'Open Saved' }))
     expect(f.commands.openRecent).toHaveBeenCalledExactlyOnceWith('Saved')
     f.update(snapshot())
-    expect(screen.getByRole('button', { name: /Create a new project/ })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Welcome to Salp' })).toBeTruthy()
     expect(f.commands.prepareCreate).not.toHaveBeenCalled()
   }
 )
 
+it('shows a linked folder in the Library even while it is empty', () => {
+  const initial = snapshot()
+  const f = fixture(initial)
+  const linked: Snapshot = {
+    ...initial,
+    libraries: [
+      {
+        id: 'addons',
+        name: 'My add-ons',
+        locationKey: '/home/demo/addons',
+        permission: 'granted',
+        createdAt: 1,
+        lastUsedAt: 1
+      }
+    ]
+  }
+  f.update(linked)
+  expect(screen.queryByRole('heading', { name: 'Welcome to Salp' })).toBeNull()
+  expect(screen.getByText('Projects in My add-ons show up here.')).toBeTruthy()
+  fireEvent.click(screen.getByRole('menuitem', { name: 'My add-ons' }))
+  flush()
+  const unlink = screen.getByRole('menuitem', { name: 'Unlink folder…' })
+  expect(unlink.textContent).toContain('~/addons')
+  f.update({
+    ...linked,
+    projects: [
+      { ...project('Ruby', 1), origin: 'fsa-library', libraryId: 'addons' },
+      project('Own', 2)
+    ]
+  })
+  const row = (name: string) => screen.getByRole('button', { name }).closest('article')!
+  expect(within(row('Open Ruby')).getByText('My add-ons')).toBeTruthy()
+  expect(within(row('Open Own')).queryByText('My add-ons')).toBeNull()
+})
+
+it('lists the favorites and then the rest, each with the last opened first', () => {
+  fixture({
+    ...snapshot(),
+    projects: [
+      project('Old', 1),
+      { ...project('Starred', 2), favorite: true },
+      project('Newer', 3),
+      { ...project('Starred last', 4), favorite: true }
+    ]
+  })
+  const rows = screen.getAllByRole('button', { name: /^Open \w/ })
+  expect(rows.map(row => row.getAttribute('aria-label'))).toEqual([
+    'Open Starred last',
+    'Open Starred',
+    'Open Newer',
+    'Open Old'
+  ])
+  const favorites = within(screen.getByRole('region', { name: 'Favorites' }))
+  expect(favorites.getAllByRole('article')).toHaveLength(2)
+})
+
+it('sets the default editors from the welcome screen', () => {
+  fixture()
+  cleanup.push(() => resetPreference('editorWorkflow'))
+  expect(screen.getByRole('radio', { name: 'Hybrid' }).getAttribute('aria-checked')).toBe('true')
+  fireEvent.click(screen.getByRole('radio', { name: 'Code' }))
+  flush()
+  expect(preferenceSnapshot().editorWorkflow).toBe('coder')
+  expect(screen.getByText(/^Text editors for every file/)).toBeTruthy()
+})
+
 async function openNewProject(f: ReturnType<typeof fixture>) {
-  fireEvent.click(f.view.getAllByRole('button', { name: /Create a new project|^New project$/ })[0]!)
+  fireEvent.click(newProject(f))
   flush()
   const dialog = await screen.findByRole('dialog', { name: 'New project' })
   const name = () =>

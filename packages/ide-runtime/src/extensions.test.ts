@@ -241,14 +241,18 @@ describe('extension discovery', () => {
       snapshot.records.map(record => [record.manifest?.id ?? record.directory, record])
     )
   }
-  it('accepts chrome glow colors and rejects unknown chrome roles', async () => {
+  it('accepts chrome colors and rejects unknown chrome roles', async () => {
     const withChrome = (chrome: unknown) => JSON.stringify({ ...JSON.parse(theme), chrome })
     const snapshot = await discoverExtensions([
       {
         scope: 'global',
         store: memoryStore({
           'glow/manifest.json': manifest('glow'),
-          'glow/themes/theme.json': withChrome({ glow: '#8b5cf633', glowFar: 'transparent' }),
+          'glow/themes/theme.json': withChrome({
+            glow: '#8b5cf633',
+            glowFar: 'transparent',
+            salp: '#8b5cf6'
+          }),
           'bad/manifest.json': manifest('bad'),
           'bad/themes/theme.json': withChrome({ halo: '#fff' })
         })
@@ -258,7 +262,8 @@ describe('extension discovery', () => {
     expect(byId.glow?.errors).toEqual([])
     expect(byId.glow?.themes[0]?.document.chrome).toEqual({
       glow: '#8b5cf633',
-      glowFar: 'transparent'
+      glowFar: 'transparent',
+      salp: '#8b5cf6'
     })
     expect(
       byId.bad?.errors.some(error => error.message.includes("Unsupported chrome role 'halo'"))

@@ -170,15 +170,9 @@ export function ShellLayout(props: { host: WorkbenchHost; outlets: WorkbenchOutl
             <main class={s.main} hidden={mobileSidebar()}>
               {props.outlets.notices}
               <div class={s.surfaces} hidden={outputFull()}>
-                <Surface
-                  as="section"
-                  variant="floating"
-                  class={s.surface}
-                  aria-label="Project library"
-                  hidden={!libraryVisible()}
-                >
+                <section class={s.surface} aria-label="Project library" hidden={!libraryVisible()}>
                   {props.outlets.library}
-                </Surface>
+                </section>
                 <Show when={openingUnplanned()}>
                   <Surface
                     as="section"
@@ -295,7 +289,11 @@ export function ShellLayout(props: { host: WorkbenchHost; outlets: WorkbenchOutl
           </nav>
           <Show when={editorMounted()}>
             <Portal mount={props.outlets.editor}>
-              <EditorWorkspaceView workspace={state.editor} runAction={commands.runAction} />
+              <EditorWorkspaceView
+                workspace={state.editor}
+                newFileShortcut={state.shortcuts.newFile}
+                runAction={commands.runAction}
+              />
             </Portal>
           </Show>
           <Show when={outputMounted()}>
@@ -313,7 +311,8 @@ export function ShellLayout(props: { host: WorkbenchHost; outlets: WorkbenchOutl
           <Show when={libraryMounted() && props.host.windows}>
             {windows => (
               <Portal mount={props.outlets.library}>
-                <Loading>
+                {/* The Library draws its own panel, which has a hole. */}
+                <Loading fallback={<Surface variant="floating" class="h-full" />}>
                   <ProjectLibrary session={windows().session} />
                 </Loading>
               </Portal>

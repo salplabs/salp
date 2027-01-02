@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
-import { applyTheme, builtinTheme } from './theme'
+import { applyTheme, builtinTheme, mergeTheme } from './theme'
 
 const root = document.documentElement
 const originalStyle = root.getAttribute('style')
@@ -43,6 +43,18 @@ describe('applyTheme', () => {
       delete root.dataset.salpRestoring
       Reflect.deleteProperty(document, 'startViewTransition')
     }
+  })
+
+  it('colors the salp chain like the logo, and like the glows in themes that leave it out', () => {
+    const chain = () => root.style.getPropertyValue('--salp-chain')
+    const base = builtinTheme('dark')
+    applyTheme(base)
+    expect(chain()).toBe('#f79a35')
+    // Without a value, the stylesheet derives it from the glow.
+    applyTheme(mergeTheme(base, { ...base, chrome: { glow: '#2f97c138' } }))
+    expect(chain()).toBe('')
+    applyTheme(mergeTheme(base, { ...base, chrome: { salp: '#2f97c1' } }))
+    expect(chain()).toBe('#2f97c1')
   })
 
   it('derives the built-in editor colors from the Salp brand palette', () => {

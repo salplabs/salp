@@ -66,6 +66,31 @@ function setup() {
   }
 }
 describe('native editor workspace presentation', () => {
+  it('offers the last file and new content while no file is open', () => {
+    const run = vi.fn()
+    const commands = editorGroupActions()
+    const workspace = testEditorWorkspace(
+      () => ({
+        groups: [
+          {
+            id: 'main',
+            kind: 'empty',
+            sections: [],
+            lastFile: { path: 'BP/items/ruby.json', name: 'ruby.json' }
+          }
+        ],
+        widths: ['100%']
+      }),
+      { group: commands as never }
+    )
+    render(() => <EditorWorkspaceView workspace={workspace} runAction={run} />)
+    flush()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Reopen ruby.json' }))
+    expect(commands.openFile).toHaveBeenCalledExactlyOnceWith('BP/items/ruby.json')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Create feature' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'New file' }))
+    expect(run.mock.calls).toEqual([['file.createFeature'], ['file.newFile']])
+  })
   it('binds inactive splits after paint, using the latest pane and retaining the focused owner', async () => {
     const idle = vi.fn((_callback: IdleRequestCallback) => 1)
     vi.stubGlobal('requestIdleCallback', idle)

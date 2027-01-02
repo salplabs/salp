@@ -37,6 +37,8 @@ async function fixture(options: { open?: boolean; mode?: 'quickOpen' | 'commands
     setReplacementOpen(() => true)
   })
   const openFile = vi.fn()
+  const openRecent = vi.fn()
+  const [libraryVisible, setLibraryVisible] = createSignal(false)
   const openSymbol = vi.fn()
   const searchSymbols = vi.fn()
   const [color, setColor] = createSignal('#00aa00')
@@ -60,6 +62,23 @@ async function fixture(options: { open?: boolean; mode?: 'quickOpen' | 'commands
       dirtyCount: () => 0,
       appActions: { registry, run: runAction },
       actionContext: () => ({})
+    },
+    library: {
+      visible: libraryVisible,
+      workspace: {
+        catalogProjects: () =>
+          ['Ruby Tools', 'Mob Arena'].map((name, index) => ({
+            id: name,
+            name,
+            origin: 'opfs' as const,
+            locationKey: `opfs:${name}`,
+            createdAt: 1,
+            lastOpenedAt: index,
+            permission: 'granted' as const,
+            valid: true
+          }))
+      },
+      openRecent
     },
     command: {
       open,
@@ -104,6 +123,8 @@ async function fixture(options: { open?: boolean; mode?: 'quickOpen' | 'commands
     bar,
     runAction,
     replacementOpen,
+    openRecent,
+    setLibraryVisible,
     openSymbol,
     searchSymbols,
     resolveIcon,
@@ -114,6 +135,21 @@ async function fixture(options: { open?: boolean; mode?: 'quickOpen' | 'commands
 }
 
 describe('command bar', () => {
+  it('searches the projects while the Library shows', async () => {
+    const test = await fixture({ mode: 'quickOpen' })
+    test.setLibraryVisible(true)
+    await whenSettled()
+    expect(rows(test).map(item => item.label)).toEqual(['Mob Arena', 'Ruby Tools'])
+    test.bar.setQuery('ruby')
+    await whenSettled()
+    expect(rows(test).map(item => item.label)).toEqual(['Ruby Tools'])
+    test.bar.select('project:Ruby Tools')
+    test.bar.afterClose()
+    await whenSettled()
+    await whenSettled()
+    expect(test.openRecent).toHaveBeenCalledExactlyOnceWith('Ruby Tools')
+  })
+
   it('does not build the commands again while it is closed', async () => {
     const test = await fixture({ open: false })
     const title = vi.fn(() => 'Counted')

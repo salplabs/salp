@@ -117,6 +117,5 @@ export async function createProject(name, count, more = []) {
     })
   )
   localStorage.setItem('salp-ide-editor-workflow', 'coder')
-  localStorage.setItem('salp-ide-editor-workflow-chosen', 'true')
   localStorage.setItem('salp-ide-guided-tours-offered', '["first-mob","get-started"]')
 }

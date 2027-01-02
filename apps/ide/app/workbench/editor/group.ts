@@ -15,7 +15,7 @@ import type { EditorPaneActionBridge, EditorPaneEvent, EditorPaneServices } from
 import { useEditorSessionBinding } from './editorSessionContext'
 import type { EditorGroupActions, EditorGroupInput, MountedGroup } from './groupInput'
 import { createHistoryController } from './history'
-import { isSourceDocumentTab, type EditorTab } from '~/workbench/tabs/editorTabs'
+import { isSourceDocumentTab, titleFromPath, type EditorTab } from '~/workbench/tabs/editorTabs'
 import { externalImportGroups } from './localActionSources'
 import { claimFocus } from './openingFocus'
 import type { EditorGroupElements } from './paneInput'
@@ -389,6 +389,12 @@ export function createEditorGroup(
       if (!current) return 'empty'
       return current.kind === 'file' ? 'file' : 'feature'
     },
+    /** The file to go back to while it is empty. */
+    lastFile: () => {
+      const path = props.recentFiles()[0]
+      return path ? { path, name: titleFromPath(path) } : null
+    },
+    openFile: (path: string) => actions.openPath({ path, preview: false }),
     /** What its active tab opens in, such as `file` or `agent`. */
     editor: () => activeTab()?.kind ?? null,
     /** What the shared pane shows. A studio has its own, and this one is empty meanwhile. */

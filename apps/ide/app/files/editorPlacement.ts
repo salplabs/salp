@@ -238,8 +238,10 @@ export function createEditorPlacement(
         }
       }
     } catch (error) {
-      if (isCurrent())
+      if (isCurrent()) {
+        documents.recentFiles.remove(path)
         fail(kind === 'audio' ? 'Could not open media' : 'Could not open file', error)
+      }
     }
     return isCurrent() ? openedTabId(path, started) : null
   }

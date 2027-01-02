@@ -74,6 +74,10 @@ export function describeTabs(tabDefinition: (kind: string) => TabDefinition | un
   /** Whether the tab moves with its file, and closes when that is deleted. */
   const followsFile = (tab: EditorTab): boolean => definitionOf(tab).followsFile !== false
 
+  /** Whether opening the path of the tab shows its file again. */
+  const reopensByPath = (tab: EditorTab): boolean =>
+    !!tab.path && followsFile(tab) && !definitionOf(tab).opensFolder
+
   /** Changes all paths of a tab after a file or folder was moved. Returns whether it had any. */
   function moveTabPaths(tab: EditorTab, change: WorkspaceMove): boolean {
     if (!followsFile(tab)) return false
@@ -153,6 +157,7 @@ export function describeTabs(tabDefinition: (kind: string) => TabDefinition | un
     tabSourcePaths,
     tabGroupMemberPath,
     followsFile,
+    reopensByPath,
     moveTabPaths,
     isRestorable,
     restoredTab,

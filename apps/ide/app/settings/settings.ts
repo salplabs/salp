@@ -402,8 +402,6 @@ export function createSettings(
     updateChannel: preferences.updateChannel,
     /** Default editor per Minecraft file type under the current workflow. */
     editorDefaults: editorRows,
-    /** The first-run workflow choice is still outstanding. */
-    workflowPending: () => !editorDefaults.onboarded(),
     clearEditorPanelCache: () => editorPanelLayoutCache().clear(),
     /** Sets one file type's editor; leaves a preset for Custom while keeping the other rows. */
     setEditorDefault(categoryId: string, editor: string) {
@@ -417,18 +415,6 @@ export function createSettings(
             )
       editorDefaults.replace({ ...base, [categoryId]: editor })
       if (workflow !== 'custom') updatePreference('editorWorkflow', 'custom')
-    },
-    /** First-run workflow choice; Custom continues in Settings. */
-    chooseWorkflow(workflow: string) {
-      const choice = APP_PREFERENCES.editorWorkflow.options.find(
-        option => option.value === workflow
-      )
-      if (!choice) return
-      updatePreference('editorWorkflow', choice.value)
-      editorDefaults.markOnboarded()
-      if (workflow === 'custom') {
-        shell.dialogs.showSettings('editors')
-      }
     },
     profileEdits: {
       /** Save `draft`, which was named `previous`; resolves to the error, or null. */

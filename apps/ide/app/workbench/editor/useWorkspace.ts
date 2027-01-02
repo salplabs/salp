@@ -19,6 +19,8 @@ import {
   type SourceDocumentTab
 } from '~/workbench/tabs/editorTabs'
 import { documentPathSuffix, sameDocumentPath } from './documentIdentity'
+import { RecentFiles } from './recentFiles'
+import { browserStorage } from '~/shared/persistentStorage'
 import { studioFileMoves } from './studioFiles'
 import type { TabHost } from './tabHost'
 import { flushResourceWork, hasRunningWorkNow } from '~/workbench/resources/resourcePendingWork'
@@ -73,6 +75,9 @@ export function createEditorWorkspace(tabHost: TabHost, releaseFiles?: (opening:
     if (createServices) resources.bindServices(createServices(controller))
     changedHistory()
   })
+
+  const recentFiles = new RecentFiles(browserStorage())
+  activeProject.subscribeProjectChange((_, project) => recentFiles.openProject(project?.id ?? null))
 
   resources.onFileClosed = path => activeProject.controller.sources.invalidate(path)
 
@@ -242,6 +247,7 @@ export function createEditorWorkspace(tabHost: TabHost, releaseFiles?: (opening:
   /** Keep edits to a deleted file visible until the user decides what to do with them. */
   function closeDeleted(path: string, discarded?: DiscardedEdits): void {
     resources.removed(path)
+    recentFiles.remove(path)
     const isUndecided = (scope: UnsavedScope) =>
       unsavedWork.filesNow(scope).some(file => !discarded?.includes(file))
     for (const tab of groups.listTabs()) {
@@ -317,6 +323,7 @@ export function createEditorWorkspace(tabHost: TabHost, releaseFiles?: (opening:
     update(() => {
       drafts = controller.sources.remap(move)
     })
+    update(() => recentFiles.move(move))
     for (const listener of moveListeners) update(() => listener(move))
     return { drafts, errors }
   }
@@ -353,6 +360,7 @@ export function createEditorWorkspace(tabHost: TabHost, releaseFiles?: (opening:
     tabs: tabList,
     focusedGroupId,
     activeTab,
+    recentFiles,
     open,
     openInBackground,
     openDiff,

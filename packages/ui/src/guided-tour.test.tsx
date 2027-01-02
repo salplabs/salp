@@ -150,6 +150,17 @@ describe('GuidedTour', () => {
   })
 })
 
+it('points at the first visible match of a selector', async () => {
+  const hidden = document.createElement('button')
+  const target = withBox(document.createElement('button'))
+  for (const element of [hidden, target]) {
+    element.dataset.testTarget = ''
+    document.body.append(element)
+  }
+  mountTour([{ id: 'one', title: 'Here', content: <p>Look</p>, target: '[data-test-target]' }])
+  await waitFor(() => expect(document.querySelector('[data-slot="tour-spotlight"]')).not.toBeNull())
+})
+
 it('moves the spotlight when its target moves without resizing', async () => {
   const target = withBox(document.createElement('button'))
   target.dataset.testTarget = ''

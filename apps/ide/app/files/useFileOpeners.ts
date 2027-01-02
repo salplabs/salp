@@ -320,7 +320,9 @@ export function useFileOpeners(options: FileOpenersOptions) {
         if (target) history.record(origin, target)
       }
     } catch (cause) {
-      if (isCurrent()) fail('Could not open file', cause)
+      if (!isCurrent()) return
+      documents.recentFiles.remove(path)
+      fail('Could not open file', cause)
     }
   }
 
