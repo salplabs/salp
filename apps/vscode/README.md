@@ -1,8 +1,15 @@
-![Salp: VS Code, now with teeth. A blocky mob bites into an editor window, where Salp marks a wrong damage value until it is fixed.](media/hero.webp)
+[![Salp: VS Code, now with teeth. A blocky mob bites into an editor window, where Salp marks a wrong damage value until it is fixed.](media/hero.webp)](https://salp.app)
 
 # Salp for VS Code
 
 Make Minecraft Bedrock add-ons in VS Code. Salp finds mistakes while you type, suggests what comes next and builds your add-on when you save.
+
+[**salp.app**](https://salp.app) ·
+[Docs](https://salp.app/docs/getting-started/introduction) ·
+[Guides](https://salp.app/guides) ·
+[Web app](https://edit.salp.app)
+
+The extension is part of [Salp](https://salp.app), a free studio for Minecraft Bedrock add-ons. Its app opens the same projects and also lets you model, paint and animate your mobs.
 
 ![Salp points out a missing equals sign in a translation file and two packs without a manifest](media/problems.png)
 
