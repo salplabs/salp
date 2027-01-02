@@ -144,8 +144,7 @@ export function releaseNotes(tag, root = ROOT) {
   const version = tag.slice(1)
   return [
     written(changelog, version) || written(changelog, version.split('-')[0]),
-    from && `## Changes since ${from}\n\n${changes(commitsBetween(from, 'HEAD', root)) || 'None.'}`,
-    readFileSync(join(root, 'docs/release-notice.md'), 'utf8').trim()
+    from && `## Changes since ${from}\n\n${changes(commitsBetween(from, 'HEAD', root)) || 'None.'}`
   ]
     .filter(Boolean)
     .join('\n\n')
