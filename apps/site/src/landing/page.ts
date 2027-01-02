@@ -1,6 +1,6 @@
 /** Drives the landing page's scroll story. Without it the page reads as plain sections. */
 import type { Placement, StageModel, Viewport } from '../scenes/modelStage'
-import { clamp, ease, mix, stepProgress, whileVisible } from '../scenes/progress'
+import { clamp, ease, mix, whileVisible } from '../scenes/progress'
 import type { MobName } from './mobs'
 
 const root = document.documentElement
@@ -26,25 +26,17 @@ const settle = () => {
 /** Scrolling moves the same project from the desktop to the browser to the terminal. */
 function watchEngine() {
   const engine = find('places')
-  const pinned = matchMedia('(min-width: 51.01rem)')
   const places = [...engine.querySelectorAll<HTMLElement>('[data-place]')]
   const views = places.map(place => [...place.querySelectorAll<HTMLElement>('[data-view]')])
   const moments = views.flatMap((shots, place) => shots.map((_, view) => ({ place, view })))
   let shown = ''
   return () => {
+    // On a phone everything is on show, one below the other.
+    if (phone.matches) return
     const track = engine.getBoundingClientRect()
     if (track.top > innerHeight || track.bottom < 0) return
-    let now: { place: number; view: number }
-    if (pinned.matches) {
-      const passed = clamp(-track.top / (track.height - innerHeight))
-      now = moments[Math.min(moments.length - 1, Math.floor(passed * moments.length))]!
-    } else {
-      // On a phone the pictures pass by, and the terminal's moments follow each other as it rises.
-      const { top, height } = places.at(-1)!.querySelector('.views')!.getBoundingClientRect()
-      const passed = clamp((innerHeight * 0.42 - top) / (height * 0.9))
-      const last = views.at(-1)!.length
-      now = { place: places.length - 1, view: Math.min(last - 1, Math.floor(passed * last)) }
-    }
+    const passed = clamp(-track.top / (track.height - innerHeight))
+    const now = moments[Math.min(moments.length - 1, Math.floor(passed * moments.length))]!
     const moment = `${now.place} ${now.view}`
     if (moment === shown) return
     shown = moment
@@ -123,27 +115,14 @@ function directSwamp(): Direct {
 function watchStory() {
   const story = find('story')
   const pin = find('pin')
-  const screen = find('screen')
   const steps = [...document.querySelectorAll<HTMLElement>('[data-step]')]
-  const reel = find('reel')
-  const panels = [...reel.children] as HTMLElement[]
   return () => {
     const track = story.getBoundingClientRect()
-    const height = screen.clientHeight
-    const passed = -track.top
-    let at: number
-    if (reel.offsetHeight > 0) {
-      // On a phone a step begins when its panel comes up from below.
-      const starts = panels.map((panel, index) =>
-        index ? panel.getBoundingClientRect().top - track.top - height * 0.8 : 0
-      )
-      at = stepProgress(starts, track.height - height, passed)
-    } else at = clamp(passed / (track.height - pin.clientHeight)) * steps.length
+    const at = clamp(-track.top / (track.height - pin.clientHeight)) * steps.length
     const active = Math.min(steps.length - 1, Math.floor(at))
     for (const [index, step] of steps.entries()) {
       step.toggleAttribute('data-active', index === active)
-      for (const element of [step, panels[index]!])
-        element.toggleAttribute('data-done', at >= index + DONE)
+      step.toggleAttribute('data-done', at >= index + DONE)
     }
     return at
   }
@@ -165,8 +144,8 @@ function jumpHeight(clock: number): number {
 /** The mobs do what the code says: the first one grows, two more join it, and they all walk and then jump. */
 function directStory(showStory: () => number): Direct {
   const pin = find('pin')
-  const reel = find('reel')
   const texts = [...pin.querySelectorAll<HTMLElement>('.step-text')]
+  const panel = pin.querySelector<HTMLElement>('.panel')!
   /** Progress in steps. It glides, because the steps of a mouse wheel would look jerky. */
   let at: number | undefined
   return (bounds, { width, height }, delta, clock) => {
@@ -174,9 +153,9 @@ function directStory(showStory: () => number): Direct {
     at = at === undefined ? wanted : mix(at, wanted, 1 - Math.exp(-delta * 9))
     /** How far the code of a step has taken effect. */
     const done = (step: number, speed = 4) => ease(clamp((at! - step - DONE) * speed))
-    // On a phone the mobs stand between the longest text and the end of the pinned part.
-    const narrow = reel.offsetHeight > 0
-    const floor = pin.clientHeight
+    // On a phone the mobs stand between the longest text and the code.
+    const narrow = phone.matches
+    const floor = panel.offsetTop
     const ceiling = narrow ? Math.max(...texts.map(text => text.offsetTop + text.offsetHeight)) : 0
     const x = narrow ? 0.5 : 0.25
     const y = (bounds.top + (narrow ? (ceiling + floor) / 2 : bounds.height * 0.42)) / height

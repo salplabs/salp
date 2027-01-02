@@ -206,8 +206,7 @@ html:not(.is-live) [data-mobs] {
     0 0 0 1px var(--line),
     0 40px 80px -30px #000;
 }
-.panel img,
-.reel img {
+.panel img {
   width: 100%;
   height: auto;
 }
@@ -228,24 +227,6 @@ html:not(.is-live) .done {
 .screen {
   position: absolute;
   height: 100svh;
-}
-/*
- * Scrolling moves a wide picture through its frame, up to its right edge. Its uses
- * set longhands: the build folds `animation-timeline` into an `animation` shorthand,
- * which browsers reject. Without scroll timelines the picture stays at its left edge.
- */
-@media (prefers-reduced-motion: no-preference) {
-  @supports (animation-timeline: view()) {
-    @keyframes pan {
-      to {
-        translate: calc(100vw - 2 * var(--gutter) - 100%);
-      }
-    }
-  }
-}
-/* The panels once more, for phones. */
-.reel {
-  display: none;
 }
 .is-live .story {
   height: calc(var(--steps) * 110svh);
@@ -323,7 +304,6 @@ html:not(.is-live) .done {
   padding: 1.4rem;
   font-size: clamp(0.8rem, 1.15vw, 1.05rem);
   line-height: 1.65;
-  background: none !important;
 }
 .made ul {
   display: grid;
@@ -516,9 +496,6 @@ html:not(.is-live) .done {
     0 0 0 1px var(--line),
     0 60px 120px -30px #000;
 }
-.is-live .views > * {
-  grid-area: 1 / 1;
-}
 .views img {
   width: 100%;
   height: auto;
@@ -593,14 +570,15 @@ html:not(.is-live) .done {
 .cli .bad {
   color: #ff6b62;
 }
-/* Without scrolling to change it, the terminal's output stands below each other. */
-html:not(.is-live) .cli .views {
+/* The terminal's two moments stand below each other, unless the section is pinned. */
+.cli .views {
   gap: 1.5rem;
   border-radius: 0;
   box-shadow: none;
 }
-html:not(.is-live) .cli pre {
+.cli pre {
   border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--line);
 }
 .bar + .views {
   border-radius: 0 0 12px 12px;
@@ -648,6 +626,20 @@ html:not(.is-live) .cli pre {
   }
   .is-live .views {
     border-radius: 12px;
+    box-shadow:
+      0 0 0 1px var(--line),
+      0 60px 120px -30px #000;
+  }
+  .is-live .views > * {
+    grid-area: 1 / 1;
+  }
+  .is-live [data-view] {
+    opacity: 0;
+    transition: opacity 350ms;
+  }
+  .is-live [data-view]:first-child,
+  .is-live [data-view][data-shown] {
+    opacity: 1;
   }
   .is-live .web .bar {
     position: absolute;
@@ -687,15 +679,6 @@ html:not(.is-live) .cli pre {
     box-shadow: none;
   }
 }
-.is-live [data-view] {
-  opacity: 0;
-  transition: opacity 350ms;
-}
-.is-live [data-view]:first-child,
-.is-live [data-view][data-shown] {
-  opacity: 1;
-}
-
 /* ---- Review: a pull request comes with something to play. ---- */
 .review {
   display: grid;
@@ -844,8 +827,8 @@ html:not(.is-live) .cli pre {
 @media (max-width: 51rem) {
   .swamp {
     --title: clamp(2.6rem, min(14.5vw, 8svh), 4.6rem);
-    /* Right below the text, so the flower and the face under it clear a phone's address bar. */
-    --surface: max(74svh, calc(2.85 * var(--title) + 28rem));
+    /* The flower rises 15svh above the surface and starts right below the links. */
+    --surface: calc(2.85 * var(--title) + 25.5rem + 15svh);
   }
   .hero {
     height: calc(var(--surface) + 24svh);
@@ -874,25 +857,17 @@ html:not(.is-live) .cli pre {
   }
   .dive {
     --below-text: max(92svh, calc(48svh + 19rem));
-    height: calc(var(--below-text) + 36rem);
+    --window: min(100vw - 2 * var(--gutter), 30rem);
+    /* The picture is 1.41 times as high as it is wide. */
+    height: calc(var(--below-text) + 1.41 * var(--window) + 6rem);
     align-content: start;
     padding-top: 48svh;
   }
   .dive-window {
     top: var(--below-text);
     left: var(--gutter);
-    width: calc(100vw - 2 * var(--gutter));
+    width: var(--window);
     transform: rotate(2deg);
-    view-timeline: --window;
-  }
-  /* Wider than the phone, so scrolling pans across it. */
-  .dive-window img {
-    width: 56rem;
-    animation-name: pan;
-    animation-timing-function: linear;
-    animation-fill-mode: both;
-    animation-timeline: --window;
-    animation-range: cover 40% cover 70%;
   }
   .swamp .stand-in {
     right: 0;
@@ -908,31 +883,34 @@ html:not(.is-live) .cli pre {
     width: 70vw;
   }
   /*
-   * Only the words and the mob are pinned, and the panels scroll by below them as
-   * ordinary content. Safari paints a solid bar behind its floating controls when
-   * something pinned reaches the bottom of the screen.
+   * The pinned part ends above the bottom of the screen: Safari paints a solid bar
+   * behind its floating controls when something pinned reaches it.
    */
   .is-live .story {
-    height: auto;
+    height: calc(var(--steps) * 85svh + 88svh);
   }
   .is-live .story-pin {
-    height: 57svh;
-    background: var(--night);
+    height: 88svh;
   }
-  .is-live .step .panel {
-    display: none;
+  .is-live .panel,
+  .is-live .step:nth-of-type(even) .panel {
+    top: auto;
+    right: var(--gutter);
+    bottom: 0;
+    width: auto;
+    left: var(--gutter);
+    height: min(76vw, 40svh);
+    rotate: none;
+    translate: 0 1.5rem;
   }
-  .is-live .reel {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 22svh;
-    padding: 2svh var(--gutter) 0;
+  /* Zoomed in, so the code is readable. */
+  .is-live .panel img {
+    width: 160%;
+    max-width: none;
+    translate: 0 calc(var(--focus) * -1%);
   }
-  .reel > div {
-    position: relative;
-    overflow: hidden;
-    border-radius: 14px;
-    box-shadow: 0 0 0 1px var(--line);
+  .is-live .done {
+    bottom: auto;
   }
   .is-live .step-text {
     top: max(11svh, 4.75rem);
@@ -981,18 +959,8 @@ html:not(.is-live) .cli pre {
     border-width: 6px;
     border-radius: 20px;
   }
-  /* The headline stays while the three apps pass below it. */
   .engine h2 {
-    position: sticky;
-    top: 0;
-    z-index: 5;
-    margin-inline: calc(var(--gutter) * -1);
-    padding: 5rem var(--gutter) 1.25rem;
     font-size: clamp(2rem, 9.6vw, 4.6rem);
-    background: var(--night);
-  }
-  .engine-pin > p {
-    margin-top: 0;
   }
   .place {
     margin-top: 5rem;

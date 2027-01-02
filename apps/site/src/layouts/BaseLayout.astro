@@ -46,6 +46,7 @@ const image = new URL(`/og/${page}.png`, Astro.site)
     <meta property="og:image:alt" content={title} />
     <meta property="og:url" content={url} />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:site" content="@salplabs" />
     {data && <script is:inline type="application/ld+json" set:html={JSON.stringify(data)} />}
   </head>
   <body class="min-h-svh antialiased">

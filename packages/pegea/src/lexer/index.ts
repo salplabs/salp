@@ -40,6 +40,7 @@ export {
   runRole,
   TOKEN_ROLES
 } from '../language/tokens'
+export { readLine } from '../language/readLine'
 export { withContext }
 
 type Trigger = (text: string, at: number, runs: TokenRuns) => number

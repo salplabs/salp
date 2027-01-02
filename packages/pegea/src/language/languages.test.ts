@@ -47,6 +47,16 @@ describe('JavaScript', () => {
     ])
   })
 
+  it('colors `from` as a keyword only in front of a file', () => {
+    expect(tokens(javascript, "import { a } from 'b'")).toEqual([
+      'keyword import',
+      'name a',
+      'keyword from',
+      "string 'b'"
+    ])
+    expect(tokens(javascript, 'from = 1')).toEqual(['name from', 'operator =', 'number 1'])
+  })
+
   it('tells regular expressions from divisions', () => {
     expect(tokens(javascript, 'a / b / c')).toEqual([
       'name a',
