@@ -9,6 +9,7 @@ export const worldEditor = defineEditor({
     icon: 'i-lucide-globe',
     titlePrefix: 'World',
     editable: true,
+    opensFolder: true,
     restore: createWorldTab,
     openDraft: draft =>
       draft.kind === 'session' && draft.type === WORLD_DRAFT

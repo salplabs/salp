@@ -9,45 +9,32 @@ import {
   untrack
 } from 'solid-js'
 import {
-  Badge,
+  ActionList,
   Button,
-  ButtonGroup,
   ConfirmationDialog,
   Empty,
-  Icon,
-  Input,
-  ListGroup,
-  ListItem,
   LoadingState,
   Menu,
-  PageSection,
-  ToolbarButton
+  type MenuItem
 } from '@salplabs/ui'
 import type { ProjectCatalogEntry } from '@salplabs/ide-runtime/protocol'
 import { useToast } from '~/shell/notifications/useToast'
-import {
-  canRemoveFromCatalog,
-  displayProjectLocation,
-  filterCatalogProjects,
-  projectNeedsAttention,
-  selectRecentProjects
-} from '../libraryCatalog'
+import { canRemoveFromCatalog, displayProjectLocation, sortProjects } from '../libraryCatalog'
 import type {
   CreateProjectResult,
   LibraryCreateRequest,
   LibraryDependencies
 } from '../libraryTypes'
 import { LibraryWelcome } from './LibraryWelcome'
+import { LibraryPanel } from './LibraryPanel'
 import { LibraryRename } from './LibraryRename'
 import { LibraryFolderDrop } from './LibraryFolderDrop'
 import { ProjectCard } from './ProjectCard'
 import { NewProjectWindow } from './NewProjectWindow'
 
-const count = (value: number, noun: string) => `${value} ${noun}${value === 1 ? '' : 's'}`
 export function ProjectLibrary(props: { session: LibraryDependencies }) {
   const library = () => props.session.library
   const workspace = () => library().workspace
-  const [query, setQuery] = createSignal('')
   const [createOpen, setCreateOpen] = createSignal(false)
   const [intent, setIntent] = createSignal<{
     serial: number
@@ -152,25 +139,14 @@ export function ProjectLibrary(props: { session: LibraryDependencies }) {
       }
     }
   )
-  const ordered = createMemo(() =>
-    selectRecentProjects([...workspace().catalogProjects()], Infinity)
-  )
-  const hero = createMemo(() => ordered()[0])
-  const favorites = createMemo(() =>
-    ordered().filter(project => project.favorite && project.id !== hero()?.id)
-  )
-  const recent = createMemo(() =>
-    ordered().filter(project => !project.favorite && project.id !== hero()?.id)
-  )
-  const results = createMemo(() =>
-    selectRecentProjects(
-      filterCatalogProjects([...workspace().catalogProjects()], query()),
-      Infinity
-    )
-  )
-  const attention = createMemo(
-    () => workspace().catalogProjects().filter(projectNeedsAttention).length
-  )
+  const projects = () => workspace().catalogProjects()
+  const groups = createMemo(() => {
+    const ordered = sortProjects(projects())
+    return [
+      { label: 'Favorites', projects: ordered.filter(project => project.favorite) },
+      { label: 'Recent', projects: ordered.filter(project => !project.favorite) }
+    ].filter(group => group.projects.length)
+  })
   const canCreate = () =>
     workspace().hub().canCreateOpfs ||
     workspace().hub().canUseNative ||
@@ -200,18 +176,102 @@ export function ProjectLibrary(props: { session: LibraryDependencies }) {
     pending = undefined
     setCreateOpen(false)
   }
+  const unlink = (folder: { id: string; name: string; locationKey: string }) =>
+    setConfirmation({
+      id: ++ticket,
+      kind: 'unlink',
+      target: folder.id,
+      name: displayProjectLocation(folder.locationKey) ?? folder.name,
+      deleteFiles: false
+    })
+  /** The ways to get another project, and the linked folders. */
+  const actions = createMemo((): MenuItem[][] => {
+    const disabled = workspace().loading()
+    const { canOpenFolder, canUseNative, canLinkLibrary } = workspace().hub()
+    return [
+      [
+        {
+          id: 'hub-create',
+          label: 'New project',
+          iconName: 'plus',
+          tone: 'primary',
+          disabled: disabled || !canCreate(),
+          loading: isPending(prepared),
+          onSelect: () => openCreate()
+        },
+        ...(canOpenFolder || canUseNative
+          ? [
+              {
+                id: 'hub-open',
+                label: 'Open folder',
+                iconName: 'folder-open',
+                disabled,
+                onSelect: () => openFolder()
+              }
+            ]
+          : []),
+        ...(canLinkLibrary
+          ? [
+              {
+                id: 'hub-link',
+                label: 'Link a projects folder',
+                iconName: 'folder-tree',
+                disabled,
+                onSelect: linkLibrary
+              }
+            ]
+          : []),
+        {
+          id: 'hub-import',
+          label: 'Import add-on',
+          iconName: 'file-input',
+          disabled,
+          onSelect: openFiles
+        }
+      ],
+      workspace()
+        .libraries()
+        .map(folder => ({
+          id: `folder:${folder.id}`,
+          label: folder.name,
+          iconName: 'folder',
+          ...(folder.permission === 'granted'
+            ? {}
+            : {
+                badge: folder.permission === 'missing' ? 'Missing' : 'Needs access',
+                badgeTone: 'warning' as const
+              }),
+          children: [
+            [
+              {
+                id: `unlink:${folder.id}`,
+                label: 'Unlink folder…',
+                description: displayProjectLocation(folder.locationKey) ?? undefined,
+                iconName: 'unlink',
+                disabled,
+                onSelect: () => unlink(folder)
+              }
+            ]
+          ]
+        }))
+    ]
+  })
+  const welcome = () =>
+    !projects().length &&
+    !workspace().libraries().length &&
+    !workspace().catalogBusy() &&
+    !workspace().error()
   return (
     <div
-      class="relative h-full overflow-auto bg-[var(--salp-surface)]"
+      class="@container-size relative isolate h-full p-px"
       data-native-project-library
       data-salp-drop-zone="library"
       onDrop={dropFolder}
     >
-      <main class="mx-auto flex max-w-4xl flex-col gap-8 px-4 py-8 sm:px-6 md:py-12">
+      <LibraryPanel cutout={!welcome()} />
+      <div class="h-full overflow-auto rounded-[calc(var(--salp-floating-radius)-1px)]">
         <Show
-          when={
-            workspace().catalogProjects().length || workspace().catalogBusy() || workspace().error()
-          }
+          when={!welcome()}
           fallback={
             <LibraryWelcome
               hub={workspace().hub()}
@@ -225,283 +285,79 @@ export function ProjectLibrary(props: { session: LibraryDependencies }) {
             />
           }
         >
-          <header class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div class="min-w-0">
-              <h1 class="text-2xl font-semibold tracking-tight text-[var(--salp-text-highlighted)]">
-                Library
-              </h1>
-              <p class="mt-1 text-sm text-[var(--salp-text-muted)]">
-                {count(workspace().catalogProjects().length, 'project')}
-                <Show when={attention()}>
-                  <span aria-hidden="true"> · </span>
-                  <span class="text-[var(--salp-warning)]">{`${attention()} need${attention() === 1 ? 's' : ''} attention`}</span>
-                </Show>
-              </p>
-            </div>
-            <div class="flex min-w-0 items-center gap-2">
-              <Input
-                class="min-w-0 flex-1 sm:w-56 sm:flex-none"
-                size="sm"
-                ariaLabel="Search projects"
-                placeholder="Search projects…"
-                leading={<Icon name="search" />}
-                clearable
-                value={query()}
-                onValueChange={setQuery}
-                inputProps={{
-                  onKeyDown: event => {
-                    if (event.key === 'Enter') {
-                      const first = results()[0]
-                      if (first) void library().openRecent(first.id)
-                    } else if (event.key === 'Escape') setQuery('')
-                  }
-                }}
-              />
-              <ButtonGroup ariaLabel="Open project">
-                <Button
-                  data-testid="hub-open"
-                  variant="outline"
-                  icon="folder-open"
-                  loading={workspace().loading()}
-                  disabled={!(workspace().hub().canOpenFolder || workspace().hub().canUseNative)}
-                  onClick={() => openFolder()}
-                >
-                  Open
-                </Button>
+          <main
+            class="mx-auto grid max-w-3xl gap-x-16 px-5 py-8 @6xl:ms-[11%] @6xl:ps-0 @3xl:grid-cols-[minmax(0,1fr)_13.5rem] @3xl:py-20"
+            data-testid="library-content"
+          >
+            <header class="flex h-8 items-center justify-between">
+              <h1 class="text-xl font-semibold text-[var(--salp-text-highlighted)]">Projects</h1>
+              <div class="@3xl:hidden">
                 <Menu
-                  ariaLabel="More ways to open projects"
+                  ariaLabel="Add project"
                   placement="bottom-end"
-                  groups={[
-                    [
-                      {
-                        id: 'import',
-                        label: 'Open files or import project',
-                        iconName: 'file-input',
-                        disabled: workspace().loading(),
-                        onSelect: openFiles
-                      },
-                      ...(workspace().hub().canLinkLibrary
-                        ? [
-                            {
-                              id: 'link',
-                              label: 'Link a projects folder',
-                              iconName: 'folder-tree',
-                              disabled: workspace().loading(),
-                              onSelect: linkLibrary
-                            }
-                          ]
-                        : [])
-                    ]
-                  ]}
+                  groups={actions()}
                   renderTrigger={attributes => (
-                    <ToolbarButton
-                      {...attributes}
-                      icon="chevron-down"
-                      label="More ways to open projects"
-                      tooltip="More"
-                      variant="outline"
-                    />
+                    <Button {...attributes} variant="outline" icon="plus" data-tour="add-project">
+                      Add project
+                    </Button>
                   )}
                 />
-              </ButtonGroup>
-              <Button
-                data-testid="hub-create"
-                icon="plus"
-                tone="primary"
-                variant="solid"
-                loading={isPending(prepared)}
-                disabled={!canCreate()}
-                onClick={() => openCreate()}
-              >
-                New project
-              </Button>
+              </div>
+            </header>
+            <div class="mt-4 min-w-0">
+              <Show when={workspace().catalogBusy() && workspace().catalogLabel()}>
+                <LoadingState class="mb-4" variant="inline" label={workspace().catalogLabel()!} />
+              </Show>
+              <For each={groups()} keyed={group => group.label}>
+                {group => (
+                  <section class="-mx-3 not-first:mt-6" aria-label={group().label}>
+                    <Show when={groups().length > 1}>
+                      <h2 class="px-3 pb-1 text-xs font-medium text-[var(--salp-text-dimmed)]">
+                        {group().label}
+                      </h2>
+                    </Show>
+                    <For each={group().projects} keyed={project => project.id}>
+                      {project => (
+                        <ProjectCard
+                          {...cardActions}
+                          project={project()}
+                          icon={library().icons()[project().id]}
+                          folder={
+                            workspace()
+                              .libraries()
+                              .find(folder => folder.id === project().libraryId)?.name
+                          }
+                          current={project().id === workspace().project()?.id}
+                          loading={workspace().loading()}
+                        />
+                      )}
+                    </For>
+                  </section>
+                )}
+              </For>
+              <Show when={!projects().length && !workspace().catalogBusy()}>
+                <Empty
+                  icon="folder-tree"
+                  title="No projects yet"
+                  description={
+                    workspace().libraries().length
+                      ? `Projects in ${workspace()
+                          .libraries()
+                          .map(folder => folder.name)
+                          .join(', ')} show up here.`
+                      : undefined
+                  }
+                />
+              </Show>
             </div>
-          </header>
-          <Show when={workspace().catalogBusy() && workspace().catalogLabel()}>
-            <LoadingState variant="inline" label={workspace().catalogLabel()!} />
-          </Show>
-          <Show
-            when={query().trim()}
-            fallback={
-              <>
-                <Show when={hero()}>
-                  {project => (
-                    <ProjectCard
-                      {...cardActions}
-                      project={project()}
-                      icon={library().icons()[project().id]}
-                      current={project().id === workspace().project()?.id}
-                      loading={workspace().loading()}
-                      variant="hero"
-                    />
-                  )}
-                </Show>
-                <Show when={favorites().length}>
-                  <PageSection title="Favorites" count={favorites().length}>
-                    <div class="grid gap-2 sm:grid-cols-2">
-                      <For each={favorites()} keyed={project => project.id}>
-                        {project => (
-                          <ProjectCard
-                            {...cardActions}
-                            project={project()}
-                            icon={library().icons()[project().id]}
-                            current={project().id === workspace().project()?.id}
-                            loading={workspace().loading()}
-                            variant="tile"
-                          />
-                        )}
-                      </For>
-                    </div>
-                  </PageSection>
-                </Show>
-                <Show when={recent().length}>
-                  <PageSection title="Recent" count={recent().length}>
-                    <ListGroup>
-                      <For each={recent()} keyed={project => project.id}>
-                        {project => (
-                          <ProjectCard
-                            {...cardActions}
-                            project={project()}
-                            icon={library().icons()[project().id]}
-                            current={project().id === workspace().project()?.id}
-                            loading={workspace().loading()}
-                          />
-                        )}
-                      </For>
-                    </ListGroup>
-                  </PageSection>
-                </Show>
-              </>
-            }
-          >
-            <PageSection title={count(results().length, 'result')}>
-              <Show
-                when={results().length}
-                fallback={
-                  <Empty
-                    icon="search-x"
-                    title={`No projects match “${query().trim()}”`}
-                    actions={
-                      <Button variant="ghost" onClick={() => setQuery('')}>
-                        Clear search
-                      </Button>
-                    }
-                  />
-                }
-              >
-                <ListGroup>
-                  <For each={results()} keyed={project => project.id}>
-                    {project => (
-                      <ProjectCard
-                        {...cardActions}
-                        project={project()}
-                        icon={library().icons()[project().id]}
-                        current={project().id === workspace().project()?.id}
-                        loading={workspace().loading()}
-                      />
-                    )}
-                  </For>
-                </ListGroup>
-              </Show>
-            </PageSection>
-          </Show>
-          <Show when={!query().trim() && workspace().hub().canLinkLibrary}>
-            <PageSection
-              title="Linked folders"
-              count={workspace().libraries().length || undefined}
-              actions={
-                <Show when={workspace().libraries().length}>
-                  <Button
-                    icon="link"
-                    size="xs"
-                    variant="ghost"
-                    disabled={workspace().loading()}
-                    onClick={linkLibrary}
-                  >
-                    Link folder
-                  </Button>
-                </Show>
-              }
-            >
-              <Show
-                when={workspace().libraries().length}
-                fallback={
-                  <Empty
-                    variant="inline"
-                    class="rounded-xl border border-dashed border-[var(--salp-border-accented)] px-4 py-3"
-                    icon="folder-tree"
-                    title="Link a projects folder"
-                    description="Every project inside shows up here automatically."
-                    actions={
-                      <Button
-                        variant="outline"
-                        size="xs"
-                        icon="link"
-                        disabled={workspace().loading()}
-                        onClick={linkLibrary}
-                      >
-                        Link folder
-                      </Button>
-                    }
-                  />
-                }
-              >
-                <ListGroup>
-                  <For each={workspace().libraries()} keyed={library => library.id}>
-                    {library => (
-                      <ListItem
-                        leading={
-                          <span class="grid size-9 place-items-center rounded-lg bg-[var(--salp-surface-elevated)] text-[var(--salp-text-muted)]">
-                            <Icon name="folder-tree" size={16} />
-                          </span>
-                        }
-                        title={library().name}
-                        meta={
-                          <span class="truncate">
-                            {displayProjectLocation(library().locationKey)}
-                          </span>
-                        }
-                        actions={
-                          <>
-                            <Show when={library().permission !== 'granted'}>
-                              <Badge
-                                class="me-1"
-                                tone="warning"
-                                variant="soft"
-                                size="xs"
-                                icon="shield-alert"
-                                label={
-                                  library().permission === 'missing' ? 'Missing' : 'Needs access'
-                                }
-                              />
-                            </Show>
-                            <ToolbarButton
-                              icon="unlink"
-                              size="sm"
-                              label={`Unlink ${library().name}`}
-                              tooltip="Unlink"
-                              disabled={workspace().loading()}
-                              onClick={() =>
-                                setConfirmation({
-                                  id: ++ticket,
-                                  kind: 'unlink',
-                                  target: library().id,
-                                  name: library().name,
-                                  deleteFiles: false
-                                })
-                              }
-                            />
-                          </>
-                        }
-                      />
-                    )}
-                  </For>
-                </ListGroup>
-              </Show>
-            </PageSection>
-          </Show>
+            <ActionList
+              ariaLabel="Add project"
+              class="sticky top-18.5 col-start-2 row-span-2 row-start-1 -mt-1.5 self-start text-[var(--salp-text-muted)]! @max-3xl:hidden [&_[data-tone=primary]]:text-[var(--salp-text-highlighted)]"
+              groups={actions()}
+            />
+          </main>
         </Show>
-      </main>
+      </div>
       <LibraryFolderDrop
         folder={droppedFolder()}
         onClose={() => setDroppedFolder(null)}

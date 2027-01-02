@@ -31,7 +31,7 @@ export function initialWorkbenchState(): WorkbenchState {
     hasProject: false,
     project: null,
     recentProjects: [],
-    shortcuts: { quickOpen: [], build: [] },
+    shortcuts: { quickOpen: [], build: [], newFile: [] },
     dirtyCount: 0,
     runtimeKind: 'browser',
     platform: 'other',

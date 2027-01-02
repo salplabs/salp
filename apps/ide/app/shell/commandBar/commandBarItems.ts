@@ -1,4 +1,11 @@
 import { resolveFileIcon } from '@salplabs/ide-runtime/browser/shell'
+import type { ProjectCatalogEntry } from '@salplabs/ide-runtime/protocol'
+import {
+  displayProjectLocation,
+  filterCatalogProjects,
+  projectOriginIcon,
+  selectRecentProjects
+} from '~/project/library/libraryCatalog'
 import type { FileSearch } from './fileSearch'
 import { commandBarScope, commandBarSearchText } from './commandBarText'
 import type { FeatureGroupView } from '~/workbench/tabs/featureGroups'
@@ -18,6 +25,7 @@ type CommandBarItem =
   | { kind: 'file'; path: string; label: string }
   | { kind: 'symbol'; symbol: CommandBarSymbol }
   | { kind: 'feature'; feature: FeatureGroupView }
+  | { kind: 'project'; project: ProjectCatalogEntry }
 
 export function resolveCommandBarItems(input: {
   mode?: 'quickOpen' | 'commands'
@@ -155,7 +163,14 @@ export function commandBarFiles(
   }
 }
 
-/** Commands, symbols and features as palette rows. They are already filtered and in order. */
+/** The projects that match, the last opened first. */
+export function commandBarProjects(projects: readonly ProjectCatalogEntry[], text: string) {
+  return selectRecentProjects(filterCatalogProjects([...projects], text), Infinity).map(
+    project => ({ kind: 'project' as const, project })
+  )
+}
+
+/** Commands, symbols, features and projects as palette rows. They are already filtered and in order. */
 export function commandBarResults(input: {
   items: Exclude<CommandBarItem, { kind: 'file' }>[]
   resolveAction: (action: AppAction) => { title: string; icon?: string; disabled?: boolean }
@@ -169,6 +184,15 @@ export function commandBarResults(input: {
         suffix: entry.feature.category,
         description: entry.feature.seedPath ?? undefined,
         icon: resolveFileIcon(entry.feature.seedPath ?? '', null, entry.feature.kind).icon,
+        kbds: [],
+        disabled: false
+      }
+    if (entry.kind === 'project')
+      return {
+        id: `project:${entry.project.id}`,
+        label: entry.project.name,
+        description: displayProjectLocation(entry.project.locationKey) ?? undefined,
+        icon: projectOriginIcon(entry.project),
         kbds: [],
         disabled: false
       }

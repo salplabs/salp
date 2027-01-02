@@ -57,9 +57,8 @@ export function viewActions(
       menuGroup: 'View',
       menuSection: 'Navigation',
       icon: 'i-lucide-search',
-      keywords: ['quick open', 'files', 'symbols'],
+      keywords: ['quick open', 'files', 'symbols', 'projects'],
       defaultKeybind: { key: 'p', primary: true },
-      when: inProject,
       run: () => openCommandBar('quickOpen')
     },
     {

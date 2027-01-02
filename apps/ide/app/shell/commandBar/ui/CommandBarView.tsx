@@ -17,6 +17,7 @@ import type { CommandBarPaletteItem } from '../commandBarItems'
 
 /** The title bar pill that this palette grows from. */
 type CommandBarPill = {
+  label: string
   placeholder: string
   shortcuts: readonly string[]
   disabled: boolean
@@ -28,6 +29,12 @@ type CommandBarViewProps = {
 }
 
 const SCOPES = {
+  projects: {
+    icon: 'search',
+    title: 'Open Project',
+    placeholder: 'Search projects by name…',
+    empty: 'No projects match your search.'
+  },
   files: {
     icon: 'search',
     title: 'Quick Open',
@@ -124,7 +131,7 @@ export function CommandBarView(props: CommandBarViewProps) {
     <MorphCommandPalette
       open={props.bar.open()}
       onPhaseChange={phase => setPresent(phase !== 'collapsed')}
-      pillLabel="Search files and commands"
+      pillLabel={props.pill?.label ?? 'Search files and commands'}
       pillPlaceholder={props.pill?.placeholder ?? 'Search files and commands…'}
       shortcuts={props.pill?.shortcuts}
       disabled={props.pill?.disabled}
@@ -137,7 +144,13 @@ export function CommandBarView(props: CommandBarViewProps) {
       placeholder={current().placeholder}
       emptyText={emptyMessage()}
       error={error()}
-      description={mode() === 'commands' ? 'Run an IDE action' : 'Open a file, feature, or symbol'}
+      description={
+        mode() === 'commands'
+          ? 'Run an IDE action'
+          : scope() === 'projects'
+            ? 'Open a project'
+            : 'Open a file, feature, or symbol'
+      }
       surfaceClass="salp-ide-command-bar"
       onQueryChange={query => props.bar.setQuery(query)}
       onOpenChange={open => (open ? props.bar.show('quickOpen') : props.bar.close())}
@@ -273,7 +286,13 @@ export function CommandBarView(props: CommandBarViewProps) {
             <>
               <Divider decorative spacing="none" />
               <div class="salp-command-prefix-hints flex items-center gap-1 [&_.salp-button]:font-normal">
-                <For each={PREFIX_HINTS}>
+                <For
+                  each={
+                    props.bar.hasProject()
+                      ? PREFIX_HINTS
+                      : PREFIX_HINTS.filter(hint => hint.prefix === '>')
+                  }
+                >
                   {hint => (
                     <Button
                       size="xs"

@@ -123,6 +123,7 @@ export function WindowExample() {
           >
             <SegmentedControl
               label="Line spacing"
+              layout="fill"
               value={spacing()}
               onValueChange={setSpacing}
               options={[

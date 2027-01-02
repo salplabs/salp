@@ -89,6 +89,24 @@ export function ListExample() {
               }
             />
           </ListGroup>
+          <div class="mt-4 grid">
+            <ListItem
+              variant="plain"
+              onActivate={() => setOpened('Opened Ruby Tools')}
+              activateLabel="Open Ruby Tools"
+              leading={<Monogram label="RT" hue={140} />}
+              title="Ruby Tools"
+              meta="Just now"
+            />
+            <ListItem
+              variant="plain"
+              onActivate={() => setOpened('Opened Mob Arena')}
+              activateLabel="Open Mob Arena"
+              leading={<Monogram label="MA" hue={200} />}
+              title="Mob Arena"
+              meta="~/addons/mob-arena"
+            />
+          </div>
           <p role="status" class="mt-2 text-xs text-[var(--salp-text-muted)]">
             {opened()}
           </p>
@@ -107,6 +125,13 @@ export function ListExample() {
               title="Open an existing project"
               description="Pick a project folder on this device."
               onClick={() => setOpened('Open requested')}
+            />
+            <ActionCard
+              variant="row"
+              icon="file-input"
+              title="Import an add-on"
+              description="A row without a frame, for a short list of actions."
+              onClick={() => setOpened('Import requested')}
             />
           </div>
         </PageSection>

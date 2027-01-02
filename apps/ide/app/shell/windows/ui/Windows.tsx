@@ -9,9 +9,6 @@ import { vanillaPacks } from '~/vanillaPacks'
 const SettingsWindow = lazy(() =>
   import('~/settings/ui/SettingsWindow').then(module => ({ default: module.SettingsWindow }))
 )
-const WorkflowWelcome = lazy(() =>
-  import('~/settings/ui/WorkflowWelcome').then(module => ({ default: module.WorkflowWelcome }))
-)
 const CreationWindows = lazy(() =>
   import('~/workbench/creation/ui/CreationWindows').then(module => ({
     default: module.CreationWindows
@@ -66,9 +63,6 @@ export function Windows(props: { windows: WindowsModel }) {
       <AboutLauncher session={session()} />
       <Opened when={settings.open()}>
         <SettingsWindow settings={settings} />
-      </Opened>
-      <Opened when={settings.workflowPending() && !settings.open()}>
-        <WorkflowWelcome settings={settings} />
       </Opened>
       <Opened when={Object.values(session().creation).some(dialog => dialog.isOpen())}>
         <CreationWindows creation={session().creation} />

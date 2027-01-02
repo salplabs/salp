@@ -88,9 +88,6 @@ describe('default editors per file type', () => {
     expect(
       defaultEditorFor({ path: 'g.json', fileType: 'geometry' }, 'custom', restored.snapshot())
     ).toBe('model-edit')
-    expect(restored.onboarded()).toBe(false)
-    restored.markOnboarded()
-    expect(createEditorDefaultsStore(storage).onboarded()).toBe(true)
   })
 
   it('lists text first and only editors that support the file type', () => {

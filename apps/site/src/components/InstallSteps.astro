@@ -1,0 +1,10 @@
+---
+import { SYSTEMS } from '../lib/release'
+
+/** How to install the desktop app and get past the system's warnings. */
+interface Props {
+  system: (typeof SYSTEMS)[number]['id']
+}
+const { steps } = SYSTEMS.find(({ id }) => id === Astro.props.system)!
+---
+<ol data-steps={Astro.props.system}>{steps.map(step => <li set:html={step} />)}</ol>

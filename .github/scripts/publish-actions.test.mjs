@@ -54,6 +54,16 @@ test('the actions repository becomes a tagged copy of the release', () => {
   assert.ok(!existsSync(join(checkout, 'page')))
 })
 
+test('main follows the prereleases until there is a stable release', () => {
+  const { root, source, remote, checkout, git } = fixture()
+  writeFileSync(join(source, 'dist/visuals.js'), 'page')
+  for (const tag of ['v0.1.0-alpha.1', 'v0.1.0-alpha.2', 'v0.1.0']) {
+    writeFileSync(join(source, 'README.md'), tag)
+    assert.equal(publishActions(checkout, tag, root), true)
+    assert.equal(git(remote, 'show', 'main:README.md'), tag)
+  }
+})
+
 test('a prerelease gets a tag, but main stays at the stable release', () => {
   const { root, source, remote, checkout, git } = fixture()
   writeFileSync(join(source, 'dist/visuals.js'), 'page')

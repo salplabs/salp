@@ -152,7 +152,7 @@ function firstMobSteps(env: TourEnvironment): TourStepSpec[] {
     {
       id: 'open-create-feature',
       title: 'Open Create Feature',
-      target: '[data-tour="create-feature"]',
+      target: '[data-tour="empty-editor"] [data-action-id="create-feature"]',
       placement: 'bottom',
       blocks: [
         text(
@@ -313,6 +313,10 @@ const NEW_PROJECT = {
 } as const
 
 /** Every way into Salp side by side; nothing opens until the user picks one. */
+/** The action on the welcome screen, in the Library, or the menu that has it in a narrow one. */
+const hubTarget = (action: string) =>
+  `[data-testid="hub-${action}"], [data-action-id="hub-${action}"], [data-tour="add-project"]`
+
 function getStartedSteps(env: TourEnvironment): TourStepSpec[] {
   const library = env.hasProject
     ? [
@@ -340,7 +344,7 @@ function getStartedSteps(env: TourEnvironment): TourStepSpec[] {
     {
       id: 'open',
       title: 'Open a project you have',
-      target: '[data-testid="hub-open"]',
+      target: hubTarget('open'),
       placement: 'bottom',
       blocks: [
         text(
@@ -349,7 +353,7 @@ function getStartedSteps(env: TourEnvironment): TourStepSpec[] {
         ...(env.desktop
           ? [
               note(
-                '**Link a projects folder** lists every project inside one, such as your add-ons folder.'
+                '**Link a projects folder** opens a folder that stores all of your add-ons, and lists every project inside.'
               )
             ]
           : [])
@@ -359,11 +363,11 @@ function getStartedSteps(env: TourEnvironment): TourStepSpec[] {
     {
       id: 'import',
       title: 'Import or open files',
-      target: '[data-testid="hub-import"]',
+      target: hubTarget('import'),
       placement: 'top',
       blocks: [
         text(
-          '**Open files or import project** takes `.mcaddon` and `.mcpack` files, or a few files you just want to look at.'
+          '**Import add-on** takes `.mcaddon` and `.mcpack` files, or a few files you just want to look at.'
         )
       ],
       actions: [IMPORT]
@@ -371,11 +375,11 @@ function getStartedSteps(env: TourEnvironment): TourStepSpec[] {
     {
       id: 'create',
       title: 'Start something new',
-      target: '[data-testid="hub-create"]',
+      target: hubTarget('create'),
       placement: 'bottom',
       blocks: [
         text(
-          '**Create a new project** sets up an empty behavior pack, an empty resource pack and the `config.json` that ties them together.'
+          '**New project** sets up an empty behavior pack, an empty resource pack and the `config.json` that ties them together.'
         ),
         note('Once a project is open, the **Your First Mob** tour shows how to fill it.')
       ],

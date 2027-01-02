@@ -296,6 +296,8 @@ const RESTORING: Omit<
   code: none,
   bind: () => nothing,
   dropHint: none,
+  lastFile: none,
+  openFile: nothing,
   select: nothing,
   pin: nothing,
   close: nothing,

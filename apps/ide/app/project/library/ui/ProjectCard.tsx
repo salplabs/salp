@@ -1,8 +1,6 @@
 import { createMemo, Show } from 'solid-js'
 import {
   Badge,
-  Button,
-  Icon,
   ListItem,
   ListItemSeparator,
   Menu,
@@ -22,7 +20,6 @@ import {
   projectAttentionLabel,
   projectHue,
   projectInitials,
-  projectOriginIcon,
   projectOriginLabel
 } from '../libraryCatalog'
 import { formatRelativeTime } from '~/shared/relativeTime'
@@ -30,10 +27,11 @@ import { formatRelativeTime } from '~/shared/relativeTime'
 type ProjectCardProps = {
   project: ProjectCatalogEntry
   icon?: ProjectPackIcon
+  /** The linked folder the project is in. */
+  folder?: string
   current?: boolean
   loading?: boolean
   catalogBusy: boolean
-  variant?: 'row' | 'tile' | 'hero'
   onOpen(id: string): void
   onFavorite(id: string): void
   onRename(project: ProjectCatalogEntry): void
@@ -68,7 +66,11 @@ export function ProjectIcon(props: { name: string; icon?: ProjectPackIcon; class
 export function ProjectCard(props: ProjectCardProps) {
   const attention = createMemo(() => projectAttentionLabel(props.project))
   const location = createMemo(
-    () => displayProjectLocation(props.project.locationKey) ?? projectOriginLabel(props.project)
+    () =>
+      props.folder ??
+      displayProjectLocation(props.project.locationKey) ??
+      // Salp's own storage is where projects are unless something else is said.
+      (props.project.origin === 'opfs' ? null : projectOriginLabel(props.project))
   )
   const menu = createMemo<MenuItem[][]>(() =>
     [
@@ -115,61 +117,48 @@ export function ProjectCard(props: ProjectCardProps) {
       ]
     ].filter(group => group.length)
   )
-  const hero = () => props.variant === 'hero'
-  const tile = () => props.variant === 'tile'
+  const opened = createMemo(() =>
+    formatRelativeTime(new Date(props.project.lastOpenedAt).toISOString())
+  )
   return (
     <ListItem
       as="article"
-      variant={hero() ? 'featured' : tile() ? 'card' : 'row'}
-      data-current={props.current ? '' : undefined}
+      variant="plain"
       headingLevel={3}
       onActivate={() => props.onOpen(props.project.id)}
       activateLabel={`Open ${props.project.name}`}
       activateDisabled={props.loading}
-      leading={
-        <ProjectIcon
-          name={props.project.name}
-          icon={props.icon}
-          class={
-            hero() ? 'size-16 rounded-xl text-xl' : tile() ? 'size-10 text-sm' : 'size-9 text-xs'
-          }
-        />
-      }
-      eyebrow={props.current ? 'Currently open' : 'Jump back in'}
+      leading={<ProjectIcon name={props.project.name} icon={props.icon} class="size-10 text-xs" />}
       title={props.project.name}
       titleExtra={
-        <Show when={props.current && !hero()}>
-          <Badge label="Open" size="xs" tone="primary" />
+        <Show when={attention()}>
+          {label => (
+            <Badge tone="warning" variant="soft" size="xs" icon="shield-alert" label={label()} />
+          )}
         </Show>
       }
       meta={
         <>
-          <TooltipArea
-            content={location()}
-            class="pointer-events-auto flex min-w-0 items-center gap-1.5"
-          >
-            <Icon name={projectOriginIcon(props.project)} size={12} class="shrink-0 opacity-75" />
-            <span class="truncate">{location()}</span>
-          </TooltipArea>
-          <ListItemSeparator />
-          <span class="shrink-0">{`Opened ${formatRelativeTime(new Date(props.project.lastOpenedAt).toISOString())}`}</span>
+          <span class="shrink-0 first-letter:uppercase">
+            {props.current ? 'Open now' : opened()}
+          </span>
+          <Show when={location()}>
+            {location => (
+              <>
+                <ListItemSeparator />
+                <TooltipArea
+                  content={displayProjectLocation(props.project.locationKey) ?? location()}
+                  class="pointer-events-auto block min-w-0 truncate"
+                >
+                  {location()}
+                </TooltipArea>
+              </>
+            )}
+          </Show>
         </>
-      }
-      footer={
-        attention() ? (
-          <Badge tone="warning" variant="soft" size="xs" icon="shield-alert" label={attention()!} />
-        ) : undefined
       }
       actions={
         <>
-          <ToolbarToggleButton
-            size="sm"
-            icon="star"
-            label={props.project.favorite ? 'Remove from favorites' : 'Add to favorites'}
-            pressed={!!props.project.favorite}
-            onPressedChange={() => props.onFavorite(props.project.id)}
-            class={props.project.favorite || hero() ? undefined : 'salp-hover-actions'}
-          />
           <Menu
             groups={menu()}
             ariaLabel={`More actions for ${props.project.name}`}
@@ -181,20 +170,18 @@ export function ProjectCard(props: ProjectCardProps) {
                 label={`More actions for ${props.project.name}`}
                 tooltip="More actions"
                 size="sm"
+                class="salp-hover-actions"
               />
             )}
           />
-          <Show when={hero()}>
-            <Button
-              class="ms-2"
-              variant="outline"
-              trailingIcon="arrow-right"
-              label={props.current ? 'Show' : 'Continue'}
-              aria-label={`Continue ${props.project.name}`}
-              loading={props.loading}
-              onClick={() => props.onOpen(props.project.id)}
-            />
-          </Show>
+          <ToolbarToggleButton
+            size="sm"
+            icon="star"
+            label={props.project.favorite ? 'Remove from favorites' : 'Add to favorites'}
+            pressed={!!props.project.favorite}
+            onPressedChange={() => props.onFavorite(props.project.id)}
+            class="salp-hover-actions aria-pressed:bg-transparent! aria-pressed:text-[var(--salp-text-muted)]! aria-pressed:shadow-none! aria-pressed:[&_path]:fill-current"
+          />
         </>
       }
     />

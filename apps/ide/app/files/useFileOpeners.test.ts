@@ -1474,3 +1474,33 @@ it('offers and opens jigsaw previews under the configured behavior pack', async 
     await documents.dispose()
   }
 })
+
+it('keeps the recent files of projects with the same location apart, and forgets a missing one', async () => {
+  const stored = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => stored.set(key, value),
+    removeItem: (key: string) => stored.delete(key)
+  })
+  const documents = createWorkspaceDocuments()
+  const fs = { readText: vi.fn(() => Promise.reject(new Error('missing'))) }
+  const project = createTestProjectWorkspace(
+    { id: 'first', locationKey: 'fsa:pack', fs },
+    documents
+  )
+  try {
+    documents.recentFiles.add('BP/kept.txt')
+    documents.recentFiles.add('BP/gone.txt')
+    project.select(() => ({ id: 'second', locationKey: 'fsa:pack', fs }))
+    await whenSettled()
+    expect(documents.recentFiles.paths()).toEqual([])
+    project.select(() => ({ id: 'first', locationKey: 'fsa:pack', fs }))
+    await whenSettled()
+    await fileOpeners(project, documents).openExplorerFile('BP/gone.txt', { forceText: true })
+    await whenSettled()
+    expect(documents.recentFiles.paths()).toEqual(['BP/kept.txt'])
+  } finally {
+    await documents.dispose()
+    vi.unstubAllGlobals()
+  }
+})

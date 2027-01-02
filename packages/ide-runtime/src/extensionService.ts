@@ -32,8 +32,12 @@ export type ThemeDocument = {
     /** Bracket pair colors by nesting depth, outermost first; deeper pairs cycle. */
     brackets?: string[]
   }
-  /** Soft light behind the workbench chrome: `glow` sits top-left, `glowFar` bottom-right. `transparent` turns one off. */
-  chrome?: { glow?: string; glowFar?: string }
+  /**
+   * Soft light behind the workbench chrome: `glow` sits top-left, `glowFar` bottom-right.
+   * `transparent` turns one off. `salp` and `salpFar` color the salp chain of the welcome screen
+   * from top to bottom, and default to the opaque colors of the glows.
+   */
+  chrome?: Partial<Record<'glow' | 'glowFar' | 'salp' | 'salpFar', string>>
 }
 
 export type ExtensionLanguageIndentation = {

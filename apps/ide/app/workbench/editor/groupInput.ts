@@ -15,6 +15,8 @@ export type EditorGroupInput = {
   /** The group as published. Commands ask the store, which changes first. */
   readonly group: EditorGroup
   readonly tabs: readonly EditorTab[]
+  /** The files that were open last in the project, newest first. */
+  recentFiles(): readonly string[]
   editors: EditorCatalog
   store: EditorGroupStore
   readonly focused: boolean

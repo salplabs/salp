@@ -2,7 +2,6 @@ import { createMemo } from '@solidjs/signals'
 import type { WindowsModel } from '../windows/contracts'
 import type { TourEnvironment } from './guidedTourSteps'
 import { compactKeybind, resolveKeybind } from '../actions/keybinds'
-import { editorDefaultsStore } from '~/files/editorDefaults'
 import { browserStorage } from '~/shared/persistentStorage'
 import type { WorkbenchCommands } from '../host'
 import { tourOs, createGuidedTours } from './tours'
@@ -14,7 +13,6 @@ export function createSessionTours(options: {
 }) {
   const { session, commands } = options
   const os = tourOs()
-  const editorDefaults = editorDefaultsStore()
   // Narrow reads, so a running build's output ticks never rebuild the open step.
   const { server } = session.output.host
   const serverRuntime = createMemo(() => server.status?.runtime ?? 'unknown')
@@ -52,11 +50,9 @@ export function createSessionTours(options: {
     setActive: session.shell.dialogs.setGuidedTour,
     environment,
     offer: () => ({
-      onboarded: editorDefaults.onboarded(),
       restoring: session.shell.restorePhase() !== 'idle',
       mobile: session.layout.mobileViewport(),
       hasProject: session.shell.hasProject(),
-      libraryVisible: session.library.visible(),
       catalogLoading: session.library.workspace.catalog() === 'loading',
       projectCount: session.library.workspace.catalogProjects().length
     }),

@@ -32,6 +32,16 @@
   /* The first-paint backdrop (public/salp-startup.css) uses the same hues and anchors, so the shell lands on it seamlessly. */
   --salp-shell-glow: color-mix(in oklab, #efaa22 26%, transparent);
   --salp-shell-glow-far: color-mix(in oklab, #db3828 12%, transparent);
+  /*
+   * The salp chain of the welcome screen, for themes that don't color it: the glows without their
+   * transparency. The trace of the accent replaces a glow that is turned off.
+   */
+  --salp-chain: oklab(
+    from color-mix(in oklab, var(--salp-shell-glow) 99.5%, var(--salp-accent)) l a b / 1
+  );
+  --salp-chain-far: oklab(
+    from color-mix(in oklab, var(--salp-shell-glow-far) 99.5%, var(--salp-accent)) l a b / 1
+  );
   --salp-shell-backdrop:
     radial-gradient(72rem 26rem at 12% 0, var(--salp-shell-glow), transparent 70%),
     radial-gradient(64rem 30rem at 92% 100%, var(--salp-shell-glow-far), transparent 70%),

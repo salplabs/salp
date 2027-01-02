@@ -167,7 +167,7 @@ pub fn theme_errors(theme: &Value) -> Vec<String> {
             .flatten()
         {
             let path = format!("chrome.{key}");
-            if matches!(key.as_str(), "glow" | "glowFar") {
+            if matches!(key.as_str(), "glow" | "glowFar" | "salp" | "salpFar") {
                 check.color(&path, Some(color));
             } else {
                 check.error(&path, "is not a role of the window");
@@ -263,7 +263,7 @@ mod tests {
                 "activeLine": "#222", "cursor": "#fff", "gutter": "#333",
                 "syntax": { "string": "green" }, "brackets": ["red", "green", "blue"]
             },
-            "chrome": { "glow": "transparent" }
+            "chrome": { "glow": "transparent", "salp": "#8b5cf6" }
         })
     }
 
