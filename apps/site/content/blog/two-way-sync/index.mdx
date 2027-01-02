@@ -1,0 +1,133 @@
+---
+title: Two-way sync
+headline: 'How Salp keeps code and visual editors in sync'
+description: 'In Salp, Flow Studio, the Visual Editor and Pegea all edit the same live text file. Comments and formatting stay untouched, broken JSON while typing never blanks out the graph, and undo works across every view.'
+publishedAt: 2027-01-02
+author:
+  name: solvedDev
+  role: Creator of Salp
+eyebrow: Under the hood
+tags:
+  - Engineering
+  - Architecture
+  - Performance
+cover: cover.webp
+coverAlt: 'SharedTape cover reading "One file, every view" beside a graph where an overbite.json text card branches via glowing colored wires into Flow Studio, the Visual Editor and a 3D Preview.'
+---
+
+Most tools that offer both a visual editor and a code view pick one of two painful designs. Either the visual editor saves its own proprietary file and exports generated JSON you can't safely edit by hand, or it runs `JSON.parse`, mutates a JavaScript object and calls `JSON.stringify` back to disk.
+
+That second approach breaks down fast on real projects. Every click in the visual editor wipes out comments, reformats unrelated lines and blows up pull-request diffs. Typing in the code editor makes the visual view flash blank the moment you delete a comma, and switching between views loses your selection and splits undo history in two.
+
+In Salp, the text file inside [Pegea](/blog/pegea) is always the single source of truth. [Flow Studio](/docs/app/studios/flow-studio), the [Visual Editor](/docs/app/studios/visual-editor) and 3D previews all sit on top of a shared incremental JSON structure called **SharedTape** (in `@salplabs/json-source`).
+
+<figure class="blog-figure">
+  <video
+    src="/blog/two-way-sync.mp4"
+    poster="/blog/two-way-sync-poster.webp"
+    autoplay
+    loop
+    muted
+    playsinline
+    controls
+    aria-label="Pegea and Flow Studio open side by side on the same entity file. Changing Health in Flow Studio from 36 to 50 updates only that number in the JSON while keeping the comment and single-line layout intact. Editing 50 to 40 directly in Pegea updates the Health card in Flow Studio immediately."
+  />
+  <figcaption>
+    Pegea and Flow Studio editing the same file side by side. Comments and single-line formatting stay intact, and edits in either view update the other right away.
+  </figcaption>
+</figure>
+
+Look closely at what happens in the clip:
+
+- Changing **Health** from `36` to `50` in Flow Studio replaces only those two characters in Pegea. The comment above it (`// comment stays, formatting too`) and the single-line layout (`"value": 50, "max": 36`) stay untouched.
+- Clicking straight into Pegea and editing `50` to `40` updates the **Health** card in Flow Studio immediately, while keeping the card selected and the rest of the graph untouched.
+- Both edits happen on the exact same live document and share one undo stack.
+
+<div class="post-actions">
+  <a class="button main" href="https://edit.salp.app">Try it in Salp</a>
+  <a class="button" href="https://github.com/salplabs/salp/tree/main/packages/json-source">Read the code on GitHub</a>
+</div>
+
+## One shared structure for every view
+
+A single Minecraft entity file can be open in Pegea, Flow Studio, the Visual Editor and a 3D preview at the same time. Parsing the file separately in each view would waste both CPU time and memory.
+
+Instead, `SharedTape` attaches one live JSONC structure directly to Pegea's document. Every visual editor and preview subscribes to that single instance.
+
+<BlogFigure
+  src="/blog/two-way-sync-flow.svg"
+  alt="Diagram of SharedTape: one Pegea document on the left feeds SharedTape in the middle (incremental parse, calm when broken, surgical edits, stable IDs), which keeps Flow Studio, the Visual Editor and 3D previews in sync on the right."
+  caption="Every visual view reads and writes through one SharedTape attached to Pegea's document."
+/>
+
+When no visual view is open, `SharedTape` stops listening and does zero work while you type in Pegea. When you open Flow Studio or a preview later, it catches up by comparing only the region that changed between Pegea's text trees (skipping untouched chunks) instead of starting from scratch.
+
+## How incremental reparsing works
+
+Rather than allocating thousands of nested JavaScript objects, a `Tape` stores the structure of a JSON file in flat arrays in file order: one slot per value with its kind (object, array, string or literal), where it starts in the text, its length, its parent and how many entries live inside it. Comment positions are recorded alongside it.
+
+When you type in Pegea, the tape tries the cheapest update first:
+
+1. **Value-only edits:** if you only changed characters inside a number or string (like turning `50` into `40`), the tape rereads just that one value and shifts the offsets behind it. The rest of the file isn't even looked at.
+2. **Structural edits:** if you added, removed or split a property, the tape starts reading right after the last intact entry before your edit and stops as soon as it lines up with an unchanged entry behind it.
+3. **Trivia-only edits:** adding whitespace or editing a comment outside a value updates positions without marking any JSON values as changed.
+
+On a 2,000-bone Minecraft geometry file, updating a value in the middle and publishing a fresh object snapshot is nearly 50× faster than calling `JSON.parse`:
+
+<figure>
+
+| 2,000-bone geometry JSON (mean, lower is better) | Time |
+| --- | ---: |
+| `JSON.parse` (full reparse) | 0.89 ms |
+| First open (`new Tape` + snapshot) | 2.67 ms |
+| Edit 1 value + publish snapshot | 0.018 ms |
+| Edit 2 distant bones on `SharedTape` | 0.020 ms |
+
+  <figcaption>
+    Measured with <code>packages/json-source/src/tape.bench.ts</code> (Vitest bench on an Apple M1). First open pays a one-time setup cost; every edit after that runs in about 20 microseconds.
+  </figcaption>
+</figure>
+
+## Staying calm while JSON is broken
+
+While you edit code by hand, your file spends half its time syntactically broken: a missing comma, an unclosed quote, a half-typed key.
+
+When `Tape` hits a syntax error during an update, it doesn't throw away the structure it already built. It keeps the last valid entries intact and records only the broken range. As you keep typing, visual editors continue showing the last good state with your selection preserved. The moment you put the comma back, the tape repairs just the region that was broken and every open view catches up.
+
+## Surgical text edits and shared undo
+
+Going in the other direction (from a visual editor back to the file) is where `JSON.stringify` usually wrecks everything.
+
+Because the tape already knows the exact character offsets of every key, value, comma and comment in the file, Salp's `Edits` builder writes minimal text patches straight into Pegea's document:
+
+- **Replacing a value** overwrites only that value's characters. Surrounding comments, blank lines and formatting stay as you wrote them.
+- **Adding a property** detects the file's indentation and line endings (`\r\n` or `\n`), keeps single-line objects on one line when a short value fits, and leaves end-of-line comments attached to the property they described.
+- **Reordering or duplicating items** carries comments above and beside an item along with it.
+- **One undo stack:** because visual changes are ordinary edits on Pegea's document, pressing **Ctrl+Z** (**⌘Z** on a Mac) in the code editor undoes a value you changed or a wire you pulled in Flow Studio, and undoing in Flow Studio restores text you typed in Pegea.
+
+## Keeping selections and 3D previews cheap
+
+Two small pieces finish the loop between the tape and the views on top of it:
+
+- **Stable IDs per view:** each visual editor can attach its own lightweight column of IDs (`Tags`) to the tape. When text edits insert or delete entries above a card or form row, the tape moves those IDs along with the surviving entries and reports only the deleted ones. Flow Studio cards stay selected and Visual Editor sections stay open instead of resetting.
+- **Partial object snapshots:** parts of Salp that want a plain JavaScript object (such as 3D model and particle previews) read through `Snapshot`. After an edit, `Snapshot` only builds new objects along the short path from the changed value to the root. Every untouched bone, component group or array stays the exact same object in memory, so downstream views skip unchanged parts with a single reference check.
+
+## Trade-offs
+
+- **First open costs more than `JSON.parse`.** Building the flat tape and recording comment positions takes longer up front (2.67 ms vs 0.89 ms on the 2,000-bone test). The win is on every edit after that, where updates drop to ~0.02 ms.
+- **JSON and JSONC only.** `SharedTape` is built specifically for Bedrock's JSON and JSON-with-comments files, not for general programming languages like TypeScript or Molang.
+- **Visual edits pause on syntax errors.** While the JSON is broken, visual views stay readable, but structured edits wait until the syntax error is fixed so they can't corrupt the file further.
+- **Internal package.** Like Catena and Pyrosome, `@salplabs/json-source` has no third-party dependencies (only Salp's internal `@salplabs/columns` and `@salplabs/pegea`) and lives in the Salp repository under the [GNU AGPL 3.0](https://github.com/salplabs/salp/blob/main/LICENSE) license rather than on npm.
+
+## Try it side by side
+
+Open any entity in Salp ([in your browser](https://edit.salp.app) or the [desktop app](/download)), split the pane with the code editor on one side and Flow Studio or the Visual Editor on the other, and edit from either side.
+
+If you want to inspect the tape implementation or run the benchmark yourself:
+
+```sh
+pnpm install
+pnpm -C packages/json-source test
+```
+
+If you find an edit that loses a comment or breaks formatting, [open an issue on GitHub](https://github.com/salplabs/salp/issues).

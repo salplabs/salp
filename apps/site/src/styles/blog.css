@@ -280,12 +280,16 @@
   margin-top: 2.75rem;
   margin-bottom: 2.75rem;
 }
-.blog-figure img {
+.blog-figure :is(img, video) {
+  display: block;
   width: 100%;
   margin: 0;
   border-radius: 14px;
 }
-.blog-figure figcaption {
+.blog-figure video {
+  border: 1px solid var(--line);
+}
+.post figcaption {
   max-width: 44rem;
   margin: 0.9rem auto 0;
   font-size: 0.92rem;
