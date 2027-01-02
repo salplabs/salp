@@ -5788,19 +5788,55 @@ fn revision_ownership_across_sessions_deleting_the_latest_save() {
                 revision: None,
             })
             .unwrap();
+        for state in [&mut first, &mut second] {
+            state
+                .install_seed(
+                    test_snapshot(root, &[(path, "original")]),
+                    salp_lsp::Languages::bundled(),
+                    Default::default(),
+                    1,
+                )
+                .unwrap();
+            assert!(
+                state.server.analysis().saved_project_source(path).is_none(),
+                "{folded} {latest}"
+            );
+        }
+        assert!(sources.saved_text(path.into()).is_none());
+        assert!(sources.saved_text(latest.into()).is_none());
+    }
+}
+
+#[test]
+fn revision_ownership_across_sessions_after_watcher_update() {
+    let path = "BP/scripts/main.ts";
+    for folded in [true, false] {
+        let (mut first, mut second, sources) = pending_sessions(folded);
+        save_before_seed(&mut first, path, "A");
+        first
+            .apply_file_change(WorkspaceFileChangeDto {
+                path: path.into(),
+                source: Some("watcher".into()),
+                revision: None,
+            })
+            .unwrap();
+        save_before_seed(&mut second, path, "B");
         first
             .install_seed(
-                test_snapshot(root, &[(path, "original")]),
+                test_snapshot("file:///Work/Pack", &[(path, "original")]),
                 salp_lsp::Languages::bundled(),
                 Default::default(),
                 1,
             )
             .unwrap();
-        assert!(
-            first.server.analysis().saved_project_source(path).is_none(),
-            "{folded} {latest}"
+        assert_eq!(sources.saved_text(path.into()).as_deref(), Some("B"));
+        assert_eq!(
+            first
+                .server
+                .analysis()
+                .saved_project_source(path)
+                .as_deref(),
+            Some("B")
         );
-        assert!(sources.saved_text(path.into()).is_none());
-        assert!(sources.saved_text(latest.into()).is_none());
     }
 }

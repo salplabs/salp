@@ -542,8 +542,10 @@ impl LspSessionState {
         for (path, source) in changes {
             self.server
                 .write_workspace_file(&mut batch, &path, source.clone(), None);
-            self.files
-                .journal_file_change(path, source.map(salp_workspace::SourceContent::Text));
+            // Fetched declarations belong to this analysis, outside the shared saved view.
+            if let Some(journal) = &mut self.files.journal {
+                journal.insert(path, source.map(salp_workspace::SourceContent::Text), false);
+            }
         }
         self.server.commit_workspace_changes(batch);
         self.types.finish(&mut self.server);

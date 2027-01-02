@@ -94,7 +94,7 @@ impl SessionFiles {
 
     pub(super) fn journal_file_change(&mut self, path: String, source: Journaled) {
         if let Some(journal) = &mut self.journal {
-            journal.insert(path, source);
+            journal.insert(path, source, true);
         }
     }
 

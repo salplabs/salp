@@ -11,7 +11,13 @@ pub(crate) type Journaled = Option<SourceContent>;
 struct Write {
     source: SourceContent,
     seed_only: bool,
-    editor_save: bool,
+    shared: bool,
+}
+
+struct Deletion {
+    seed_only: bool,
+    // A provisional editor save may have named the scanned file with different casing.
+    resolve_spelling: bool,
 }
 
 struct PendingSave {
@@ -35,7 +41,7 @@ impl Drop for PendingSave {
 pub(crate) struct FileJournal {
     // A replacement file can share its path with a deleted folder. Each
     // deletion has its own seed_only flag, independent of later writes.
-    deletions: BTreeMap<salp_fs::PathKey, bool>,
+    deletions: BTreeMap<salp_fs::PathKey, Deletion>,
     writes: BTreeMap<salp_fs::PathKey, Write>,
     folded_saves: BTreeMap<String, PendingSave>,
 }
@@ -44,8 +50,8 @@ impl FileJournal {
     /// A seed may already have writes when the first reload starts. Keep
     /// those only until the seed finishes or a recapture replaces it.
     pub(super) fn begin_reload(&mut self) {
-        for seed_only in self.deletions.values_mut() {
-            *seed_only = true;
+        for deletion in self.deletions.values_mut() {
+            deletion.seed_only = true;
         }
         for write in self
             .writes
@@ -57,7 +63,7 @@ impl FileJournal {
     }
 
     pub(super) fn end_seed(&mut self) {
-        self.deletions.retain(|_, seed_only| !*seed_only);
+        self.deletions.retain(|_, deletion| !deletion.seed_only);
         self.writes.retain(|_, write| !write.seed_only);
         self.folded_saves.retain(|_, save| !save.write.seed_only);
     }
@@ -74,7 +80,7 @@ impl FileJournal {
         let write = Write {
             source: SourceContent::Text(save.text.clone()),
             seed_only: false,
-            editor_save: true,
+            shared: true,
         };
         let Some(editor) = &save.editor_spelling else {
             self.writes.insert(salp_fs::PathKey::new(&save.path), write);
@@ -100,14 +106,19 @@ impl FileJournal {
         );
     }
 
-    pub(super) fn insert(&mut self, path: String, source: Journaled) {
+    pub(super) fn insert(&mut self, path: String, source: Journaled, shared: bool) {
         let path = salp_fs::PathKey::from(path);
+        let mut resolve_spelling = false;
         // A later deletion supersedes writes below the folder from editors and watchers.
         if source.is_none() {
             if matches!(path.as_str(), "" | ".") {
                 return;
             }
             salp_fs::remove_subtree(&mut self.writes, &path);
+            resolve_spelling = self
+                .deletions
+                .get(&path)
+                .is_some_and(|d| d.resolve_spelling);
             salp_fs::remove_subtree(&mut self.deletions, &path);
         }
         if !self.folded_saves.is_empty() {
@@ -122,7 +133,7 @@ impl FileJournal {
                     .get(&key)
                     .is_some_and(|save| save.editor == path.as_str())
             {
-                self.folded_saves.remove(&key);
+                resolve_spelling |= self.folded_saves.remove(&key).is_some();
             }
         }
         if let Some(source) = source {
@@ -131,11 +142,17 @@ impl FileJournal {
                 Write {
                     source,
                     seed_only: false,
-                    editor_save: false,
+                    shared,
                 },
             );
         } else {
-            self.deletions.insert(path, false);
+            self.deletions.insert(
+                path,
+                Deletion {
+                    seed_only: false,
+                    resolve_spelling,
+                },
+            );
         }
     }
 }
@@ -147,12 +164,20 @@ impl FileJournal {
         sources: Option<&salp_workspace::WorkspaceSources>,
     ) {
         let mut batch = salp_analysis::WorkspaceChanges::default();
-        for path in self.deletions.keys() {
-            server.write_workspace_file(&mut batch, path.as_str(), None, None);
+        for (path, deletion) in &self.deletions {
+            let resolved = deletion
+                .resolve_spelling
+                .then(|| server.analysis().project_spelling(path.as_str()));
+            server.write_workspace_file(
+                &mut batch,
+                resolved.as_deref().unwrap_or(path.as_str()),
+                None,
+                None,
+            );
         }
         for (path, write) in &self.writes {
             let source = match sources {
-                Some(sources) if write.editor_save => {
+                Some(sources) if write.shared => {
                     sources.reconcile_save(None, path.as_str().into(), &write.source)
                 }
                 _ => Some(write.source.clone()),
