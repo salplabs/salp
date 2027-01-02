@@ -6,9 +6,9 @@ import sharp from 'sharp'
 
 export const OG_SIZE = { width: 1200, height: 630 }
 
-/** A docs page, guide or post; without it, this is the home card. */
+/** A docs page, guide, post or the download page; without it, this is the home card. */
 export type OgCard =
-  | { area: 'Docs' | 'Guides' | 'Blog'; section: string; title: string }
+  | { area: 'Docs' | 'Guides' | 'Blog' | 'Download'; section: string; title: string }
   | undefined
 
 const INK = '#f5f5f6'
@@ -80,7 +80,8 @@ export async function drawOgCard(card: OgCard): Promise<Buffer> {
       at(
         { top: 55, alignItems: 'center', gap: 14, fontSize: 32, fontWeight: 600, color: INK },
         picture(logo.src, logo.width, logo.height),
-        card ? `Salp ${card.area}` : 'Salp'
+        // The title of the download page already says "Download Salp".
+        card && card.area !== 'Download' ? `Salp ${card.area}` : 'Salp'
       ),
       ...(card
         ? [
