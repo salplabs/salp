@@ -22,13 +22,13 @@
     "@salplabs/ui": "workspace:*",
     "@solidjs/web": "2.0.4",
     "@typescript/native": "npm:typescript@7.1.2",
-    "solid-js": "2.0.4",
+    "solid-js": "2.0.6",
     "vite-plus": "catalog:vite-plus"
   },
   "peerDependencies": {
     "@salplabs/ide-extension-api": "workspace:*",
     "@salplabs/ui": "workspace:*",
     "@solidjs/web": "2.0.4",
-    "solid-js": "2.0.4"
+    "solid-js": "2.0.6"
   }
 }

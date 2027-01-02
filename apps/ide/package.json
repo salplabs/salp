@@ -60,7 +60,7 @@
     "@tauri-apps/api": "^2.13.0",
     "ignore": "7.0.18",
     "marked": "18.4.4",
-    "solid-js": "2.0.4",
+    "solid-js": "2.0.6",
     "vscode-languageserver-protocol": "^3.18.7"
   },
   "devDependencies": {
