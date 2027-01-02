@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'vite-plus/test'
 import {
@@ -93,13 +93,11 @@ test('releases and products get their history and what was written by hand', () 
     })
   const commit = title => git('commit', '--allow-empty', '--message', title)
   git('init', '--initial-branch=main')
-  mkdirSync(join(root, 'docs'))
-  writeFileSync(join(root, 'docs/release-notice.md'), 'The notice.\n')
   writeFileSync(join(root, 'CHANGELOG.md'), '# Changelog\n\n## 0.1.0 (unreleased)\n\nHello.\n')
   git('add', '.')
   commit('feat(pegea): start')
-  assert.equal(releaseNotes('v0.1.0', root), 'Hello.\n\nThe notice.')
-  assert.equal(releaseNotes('v0.1.0-alpha.1', root), 'Hello.\n\nThe notice.')
+  assert.equal(releaseNotes('v0.1.0', root), 'Hello.')
+  assert.equal(releaseNotes('v0.1.0-alpha.1', root), 'Hello.')
   git('tag', 'v0.1.0')
   commit('fix(pegea): keep the caret')
   commit('fix(ide): keep the tab')
@@ -107,7 +105,7 @@ test('releases and products get their history and what was written by hand', () 
   commit('docs: explain it')
   assert.equal(
     releaseNotes('v0.2.0', root),
-    '## Changes since v0.1.0\n\n### App\n\n- **Fixed:** keep the tab\n\n### Pegea\n\n- **Fixed:** keep the caret\n\nThe notice.'
+    '## Changes since v0.1.0\n\n### App\n\n- **Fixed:** keep the tab\n\n### Pegea\n\n- **Fixed:** keep the caret'
   )
   assert.equal(
     productChangelog('Pegea', '0.2.1', { root }),
