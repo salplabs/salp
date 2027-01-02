@@ -4833,7 +4833,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "salp_analysis"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "camino",
  "criterion",
@@ -4869,7 +4869,7 @@ dependencies = [
 
 [[package]]
 name = "salp_architecture"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "regex",
  "serde_json",
@@ -4877,7 +4877,7 @@ dependencies = [
 
 [[package]]
 name = "salp_bds"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "block2",
  "camino",
@@ -4905,7 +4905,7 @@ dependencies = [
 
 [[package]]
 name = "salp_bedrock"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "criterion",
  "indexmap 2.15.0",
@@ -4931,7 +4931,7 @@ dependencies = [
 
 [[package]]
 name = "salp_bedrock_bundle"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "salp_bedrock",
  "salp_bedrock_catalog",
@@ -4947,7 +4947,7 @@ dependencies = [
 
 [[package]]
 name = "salp_bedrock_catalog"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "camino",
  "criterion",
@@ -4969,7 +4969,7 @@ dependencies = [
 
 [[package]]
 name = "salp_bedrock_data"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "salp_zstd",
  "serde",
@@ -4981,7 +4981,7 @@ dependencies = [
 
 [[package]]
 name = "salp_bedrock_formats"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "criterion",
  "flate2",
@@ -4995,7 +4995,7 @@ dependencies = [
 
 [[package]]
 name = "salp_bundled_extensions"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "salp_extension_blockbench",
  "salp_extension_host",
@@ -5005,7 +5005,7 @@ dependencies = [
 
 [[package]]
 name = "salp_bundler"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "base64 0.23.1",
  "camino",
@@ -5029,7 +5029,7 @@ dependencies = [
 
 [[package]]
 name = "salp_cache"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "camino",
  "salp_fs",
@@ -5044,7 +5044,7 @@ dependencies = [
 
 [[package]]
 name = "salp_cli"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "base64 0.23.1",
  "camino",
@@ -5087,7 +5087,7 @@ dependencies = [
 
 [[package]]
 name = "salp_dash"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "camino",
  "rquickjs",
@@ -5107,7 +5107,7 @@ dependencies = [
 
 [[package]]
 name = "salp_desktop"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "camino",
  "dirs",
@@ -5141,7 +5141,7 @@ dependencies = [
 
 [[package]]
 name = "salp_dev_features"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "cc",
  "clap",
@@ -5174,7 +5174,7 @@ dependencies = [
 
 [[package]]
 name = "salp_editor_types"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -5183,7 +5183,7 @@ dependencies = [
 
 [[package]]
 name = "salp_export"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "camino",
  "icu_normalizer",
@@ -5214,7 +5214,7 @@ version = "1.0.0"
 
 [[package]]
 name = "salp_extension_host"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "camino",
  "js-sys",
@@ -5243,7 +5243,7 @@ dependencies = [
 
 [[package]]
 name = "salp_fs"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "camino",
  "futures-util",
@@ -5257,7 +5257,7 @@ dependencies = [
 
 [[package]]
 name = "salp_host"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "futures-channel",
  "js-sys",
@@ -5273,18 +5273,18 @@ dependencies = [
 
 [[package]]
 name = "salp_image_codec"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 
 [[package]]
 name = "salp_image_codec_wasm"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "salp_image_codec",
 ]
 
 [[package]]
 name = "salp_json"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "criterion",
  "indexmap 2.15.0",
@@ -5299,7 +5299,7 @@ dependencies = [
 
 [[package]]
 name = "salp_knowledge"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "salp_json",
  "salp_protocol",
@@ -5308,7 +5308,7 @@ dependencies = [
 
 [[package]]
 name = "salp_language_analysis"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "criterion",
  "memchr",
@@ -5322,7 +5322,7 @@ dependencies = [
 
 [[package]]
 name = "salp_lint"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "camino",
  "futures-util",
@@ -5349,7 +5349,7 @@ dependencies = [
 
 [[package]]
 name = "salp_lsp"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "camino",
  "criterion",
@@ -5375,7 +5375,7 @@ dependencies = [
 
 [[package]]
 name = "salp_mcfunction"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "criterion",
  "lsp-types",
@@ -5395,7 +5395,7 @@ dependencies = [
 
 [[package]]
 name = "salp_molang"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "criterion",
  "indexmap 2.15.0",
@@ -5415,21 +5415,21 @@ dependencies = [
 
 [[package]]
 name = "salp_molang_compiler"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "salp_molang",
 ]
 
 [[package]]
 name = "salp_molang_syntax"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "salp_syntax",
 ]
 
 [[package]]
 name = "salp_pipeline"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "camino",
  "criterion",
@@ -5450,7 +5450,7 @@ dependencies = [
 
 [[package]]
 name = "salp_project"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "base64 0.23.1",
  "camino",
@@ -5486,7 +5486,7 @@ dependencies = [
 
 [[package]]
 name = "salp_project_config"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "camino",
  "miette",
@@ -5501,7 +5501,7 @@ dependencies = [
 
 [[package]]
 name = "salp_protocol"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "base64 0.23.1",
  "indexmap 2.15.0",
@@ -5513,7 +5513,7 @@ dependencies = [
 
 [[package]]
 name = "salp_revision"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "memchr",
  "salp_syntax",
@@ -5521,7 +5521,7 @@ dependencies = [
 
 [[package]]
 name = "salp_script"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "base64 0.23.1",
  "criterion",
@@ -5542,7 +5542,7 @@ dependencies = [
 
 [[package]]
 name = "salp_service"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "base64 0.23.1",
  "camino",
@@ -5597,7 +5597,7 @@ dependencies = [
 
 [[package]]
 name = "salp_source"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "salp_json",
  "salp_revision",
@@ -5605,7 +5605,7 @@ dependencies = [
 
 [[package]]
 name = "salp_std"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "camino",
  "criterion",
@@ -5639,14 +5639,14 @@ dependencies = [
 
 [[package]]
 name = "salp_syntax"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "memchr",
 ]
 
 [[package]]
 name = "salp_text"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "lsp-types",
  "memchr",
@@ -5654,7 +5654,7 @@ dependencies = [
 
 [[package]]
 name = "salp_typescript"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "base64 0.23.1",
  "camino",
@@ -5697,7 +5697,7 @@ dependencies = [
 
 [[package]]
 name = "salp_wasm"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "camino",
  "js-sys",
@@ -5714,7 +5714,7 @@ dependencies = [
 
 [[package]]
 name = "salp_workspace"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "camino",
  "criterion",
@@ -5743,11 +5743,11 @@ dependencies = [
 
 [[package]]
 name = "salp_worktree"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 
 [[package]]
 name = "salp_world"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "base64 0.23.1",
  "camino",
@@ -5777,7 +5777,7 @@ dependencies = [
 
 [[package]]
 name = "salp_zstd"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "zstd",
 ]
