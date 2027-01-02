@@ -229,6 +229,7 @@ test('every Rust test plan writes the bundle before its first test', () => {
       const packaged = plan.findIndex(
         command =>
           command.includes('package_bedrock_data') ||
+          command.includes('.github/scripts/test-rust.mjs') ||
           command.includes('apps/desktop/scripts/prepare-resources.mjs')
       )
       assert.ok(packaged >= 0 && packaged < first, `${mode}/${area}`)

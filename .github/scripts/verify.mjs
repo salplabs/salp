@@ -24,6 +24,9 @@ const MODES = ['quick', 'full', 'release']
 const ENGINE_FILES =
   /^(?:crates|extensions|\.cargo)\/|^(?:Cargo\.(?:toml|lock)|rust-toolchain\.toml|data\.json)$|^packages\/(?:salp-wasm\/|(?:molang|image-codec)\/scripts\/|protocol\/src\/frame\.ts$)/
 const ENGINE_PACKAGE = 'packages/salp-wasm'
+/** Also compiles the data, like the script that prepares the desktop app. */
+const RUST_TESTS = '.github/scripts/test-rust.mjs'
+const PREPARES_DATA = [RUST_TESTS, 'apps/desktop/scripts/prepare-resources.mjs']
 const node = process.execPath
 
 /** The areas that a change to `files` can break. A file that no rule knows affects all of them. */
@@ -59,7 +62,8 @@ export function bundlePath(root = ROOT) {
 export function commandEnvironment(command, args, env = process.env, root = ROOT) {
   // Package scripts regenerate the embedded Molang compiler; verify what ships.
   if (command === 'pnpm') return { ...env, SALP_STANDALONE_WASM_PROFILE: 'release' }
-  if (command !== 'cargo' || !['test', 'bench'].includes(args[0])) return env
+  if (!args.includes(RUST_TESTS) && (command !== 'cargo' || !['test', 'bench'].includes(args[0])))
+    return env
   return { ...env, SALP_BEDROCK_DATA: env.SALP_BEDROCK_DATA ?? bundlePath(root) }
 }
 
@@ -70,7 +74,7 @@ function withBundle(plan, flags) {
   )
   const packaged = plan
     .slice(0, Math.max(first, 0))
-    .some(command => command.includes('apps/desktop/scripts/prepare-resources.mjs'))
+    .some(command => command.some(argument => PREPARES_DATA.includes(argument)))
   if (first < 0 || packaged) return plan
   return [
     ...plan.slice(0, first),
@@ -286,12 +290,8 @@ export function commands(mode, area, offline = false, part) {
       ])
       add(
         'test',
-        // One run reports the failures of every crate, not only of the first.
-        // Clippy has checked the examples, which have no tests and take long to build.
-        [
-          ...['cargo', 'test', '--workspace', '--exclude', 'salp_desktop', '--no-fail-fast'],
-          ...['--lib', '--bins', '--tests', ...flags]
-        ],
+        // Reports the failures of every crate, not only of the first.
+        [node, RUST_TESTS, ...flags],
         ['cargo', 'test', '--workspace', '--exclude', 'salp_desktop', '--doc', ...flags]
       )
       if (mode === 'release') {

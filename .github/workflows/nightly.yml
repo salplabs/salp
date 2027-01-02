@@ -15,7 +15,7 @@ concurrency:
 jobs:
   version:
     if: ${{ github.repository == 'salplabs/salp' && github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     permissions:
       actions: read
       contents: read
@@ -76,7 +76,7 @@ jobs:
 
   publish:
     needs: [version, packages]
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: write
@@ -124,7 +124,7 @@ jobs:
   marketplace:
     needs: [version, packages, publish]
     name: Publish the VS Code extension
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: Publish VS Code
     permissions:
@@ -149,7 +149,7 @@ jobs:
   web:
     needs: [version, publish]
     name: Deploy nightly.salp.app
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     environment:
       name: Deploy Web
