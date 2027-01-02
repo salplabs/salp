@@ -325,7 +325,9 @@ async fn run(cli: Cli) -> Result<()> {
         Commands::Lsp => {
             use miette::IntoDiagnostic;
             // stdout is reserved for JSON-RPC; do not write normal CLI output here.
-            salp_lsp::run_stdio().await.into_diagnostic()
+            salp_lsp::run_stdio(salp_service::native_extensions())
+                .await
+                .into_diagnostic()
         }
         Commands::Fmt {
             config,
@@ -351,10 +353,7 @@ async fn run(cli: Cli) -> Result<()> {
             config,
             accept_eula,
         } => tools::server(action, &config, accept_eula).await,
-        Commands::Extension { action, config } => match action {
-            cli::ExtensionAction::Create { name } => tools::create_extension(&name, &config).await,
-            cli::ExtensionAction::List => tools::extension_status(&config).await,
-        },
+        Commands::Extension { action, config } => tools::extension::run(action, &config).await,
         Commands::Data { action } => tools::data(action).await,
         Commands::Completions { shell } => tools::completions(shell),
         Commands::Upgrade {

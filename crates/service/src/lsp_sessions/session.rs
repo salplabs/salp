@@ -632,6 +632,16 @@ impl LspSessionState {
             Some(salp_workspace::ProjectLoaders::new(&config, &extensions))
         };
         if change.path.trim_start_matches('/') == "config.json" {
+            use salp_project_config::extension::installed::listed_extensions;
+            let old = self.server.analysis().project_config_source();
+            let old = old.as_deref().map(listed_extensions).unwrap_or_default();
+            if change
+                .source
+                .as_deref()
+                .is_some_and(|new| listed_extensions(new) != old)
+            {
+                return true;
+            }
             if let Some(new) = change.source.as_deref().and_then(loaders) {
                 let old = self.server.analysis().project_config_source();
                 if new != old.as_deref().and_then(loaders).unwrap_or_default() {

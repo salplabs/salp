@@ -98,7 +98,8 @@ impl ProjectAdmit for DesktopHost {
     fn admit_project(&self, root_path: &str) -> Result<AdmittedProject, HostError> {
         Ok(AdmittedProject::retained(
             root_path,
-            Arc::new(NativeFs::new(resolve_native_root(root_path))) as Arc<dyn ProjectFs>,
+            Arc::new(salp_service::native_project(resolve_native_root(root_path)))
+                as Arc<dyn ProjectFs>,
             root_path,
         ))
     }
@@ -147,6 +148,10 @@ impl Host for DesktopHost {
 
     fn config(&self) -> &HostConfig {
         &self.config
+    }
+
+    fn installed_extensions(&self) -> Option<salp_fs::InstalledExtensions> {
+        Some(salp_service::native_extensions())
     }
 
     fn emit(&self, event: Event) {

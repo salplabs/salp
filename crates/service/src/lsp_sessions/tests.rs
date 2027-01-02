@@ -899,7 +899,7 @@ fn explicit_snapshot_supersedes_late_initial_seed() {
 
     let stale = test_snapshot("file:///salp/test", &[]);
     state
-        .install_seed(stale, salp_lsp::Languages::bundled(), Default::default(), 1)
+        .install_seed(stale, salp_lsp::Languages::default(), Default::default(), 1)
         .unwrap();
     assert_eq!(state.files.root_uri, "file:///salp/reloaded");
     assert_eq!(
@@ -1003,7 +1003,7 @@ fn deleting_a_folder_during_a_scan_supersedes_child_writes_and_saves() {
                 .unwrap();
         }
         let stale = test_snapshot(root, &[(saved, "say old"), (child, "say old")]);
-        let languages = salp_lsp::Languages::bundled();
+        let languages = salp_lsp::Languages::default();
         if let Some(scan) = scan {
             state.install_reload(scan, languages, Default::default(), Ok(Some(stale)));
         } else {
@@ -1043,7 +1043,7 @@ fn initial_seed_preserves_file_changes_received_during_scan() {
         })
         .unwrap();
     state
-        .install_seed(stale, salp_lsp::Languages::bundled(), Default::default(), 1)
+        .install_seed(stale, salp_lsp::Languages::default(), Default::default(), 1)
         .unwrap();
 
     let uri = "file:///salp/test/BP/functions/main.mcfunction";
@@ -1082,7 +1082,7 @@ fn explicit_snapshot_reports_rescheduled_diagnostics_as_pending() {
     state
         .install_seed(
             initial,
-            salp_lsp::Languages::bundled(),
+            salp_lsp::Languages::default(),
             Default::default(),
             1,
         )
@@ -1171,7 +1171,7 @@ fn seed_scan_reports_work_done_progress_after_initialize() {
                 "file:///salp/test",
                 &[("BP/functions/a.mcfunction", "say a")],
             ),
-            salp_lsp::Languages::bundled(),
+            salp_lsp::Languages::default(),
             Default::default(),
             1,
         )
@@ -1515,7 +1515,7 @@ async fn binary_change_batches_deliver_queued_language_notifications() {
             let reload = state.begin_reload()?;
             state.install_reload(
                 reload,
-                salp_lsp::Languages::bundled(),
+                salp_lsp::Languages::default(),
                 Default::default(),
                 Ok(Some(test_snapshot("file:///salp/test", &[]))),
             );
@@ -3214,7 +3214,7 @@ fn workspace_change_batches_preserve_seed_journal_and_reject_retired_sessions() 
     state
         .install_seed(
             test_snapshot("file:///salp/test", &[]),
-            salp_lsp::Languages::bundled(),
+            salp_lsp::Languages::default(),
             Default::default(),
             1,
         )
@@ -3239,6 +3239,27 @@ fn workspace_change_batches_preserve_seed_journal_and_reject_retired_sessions() 
     assert!(state.apply_file_changes(Vec::new()).is_err());
 }
 
+/// A project-local `@loop` transformer that renames an entity whose
+/// description holds `$loop`.
+#[cfg(feature = "build")]
+fn write_loop_extension(root: &std::path::Path) {
+    let folder = root.join("salp/extensions/loop");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        folder.join("manifest.json"),
+        r#"{"id":"loop","name":"Loop","version":"1.0.0","contributes":{"transformers":[{"name":"loop","path":"loop.js","formats":["json"],"contains":["\"$loop\""]}]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        folder.join("loop.js"),
+        r#"export function apply(path, content) {
+            content["minecraft:entity"].description = { identifier: "demo:generated" };
+            return content;
+        }"#,
+    )
+    .unwrap();
+}
+
 /// Speculative evaluation: an unsaved edit that uses `$loop` reaches the
 /// project index as the build would produce it, before anything is saved or
 /// built, and nothing is written to the project.
@@ -3254,6 +3275,7 @@ async fn unsaved_loop_output_reaches_the_index_before_save() {
         r#"{"name":"Spec","namespace":"demo","targetVersion":"1.21.0","packs":{"behavior":"BP"},"salp":{"build":{"loaders":[{"name":"json","include":["**/*.json"],"options":{"transformers":["@loop"]}}]}}}"#,
     )
     .unwrap();
+    write_loop_extension(root);
     let saved = r#"{"format_version":"1.21.0","minecraft:entity":{"description":{"identifier":"demo:saved"},"components":{}}}"#;
     fs::write(root.join("BP/entities/looped.json"), saved).unwrap();
     let host = NativeTempHost {
@@ -3454,6 +3476,7 @@ async fn a_config_change_retires_speculative_outputs() {
         r#"{"name":"Spec","namespace":"demo","targetVersion":"1.21.0","packs":{"behavior":"BP"},"salp":{"build":{"loaders":[{"name":"json","include":["**/*.json"],"options":{"transformers":["@loop"]}}]}}}"#,
     )
     .unwrap();
+    write_loop_extension(root);
     let saved = r#"{"format_version":"1.21.0","minecraft:entity":{"description":{"identifier":"demo:saved"},"components":{}}}"#;
     fs::write(root.join("BP/entities/looped.json"), saved).unwrap();
     let host = NativeTempHost {
@@ -3631,7 +3654,7 @@ fn superseded_seeds_still_install_languages_unless_a_newer_load_did() {
     state
         .install_seed(
             test_snapshot("file:///salp/test", &[]),
-            salp_lsp::Languages::bundled(),
+            salp_lsp::Languages::default(),
             Default::default(),
             1,
         )
@@ -3640,7 +3663,7 @@ fn superseded_seeds_still_install_languages_unless_a_newer_load_did() {
     let reload = state.begin_reload().unwrap();
     state.install_reload(
         reload,
-        salp_lsp::Languages::bundled(),
+        salp_lsp::Languages::default(),
         Default::default(),
         Ok(Some(test_snapshot("file:///salp/reloaded", &[]))),
     );
@@ -3648,7 +3671,7 @@ fn superseded_seeds_still_install_languages_unless_a_newer_load_did() {
     state
         .install_seed(
             test_snapshot("file:///salp/test", &[]),
-            salp_lsp::Languages::bundled(),
+            salp_lsp::Languages::default(),
             Default::default(),
             1,
         )
@@ -3673,6 +3696,39 @@ async fn reload_fixture(id: &str) -> (salp_lsp::Languages, salp_workspace::Exten
     let manifests = salp_workspace::ExtensionManifests::load(&fs).await;
     let languages = salp_lsp::Languages::load_captured(&fs, &manifests, &mut |_| {}).await;
     (languages, manifests.files)
+}
+
+#[test]
+fn listing_another_extension_reloads_the_project() {
+    let mut state = test_state();
+    let config = |extensions: &str| {
+        format!(r#"{{"name":"t","packs":{{}},"salp":{{"extensions":{extensions}}}}}"#)
+    };
+    let mut snapshot = test_snapshot("file:///salp/test", &[]);
+    snapshot.config_source = config(r#"{"yaml":"1.0.0"}"#);
+    state.set_snapshot(snapshot).unwrap();
+    let mut reloads = |path: &str, source: String| {
+        state.needs_reload(&salp_protocol::WorkspaceFileChange {
+            path: path.into(),
+            source: Some(source.into()),
+            revision: None,
+        })
+    };
+    assert!(!reloads("config.json", config(r#"{ "yaml": "1.0.0" }"#)));
+    assert!(reloads("config.json", config(r#"{"yaml":"2.0.0"}"#)));
+    assert!(reloads("config.json", config("{}")));
+}
+
+#[test]
+fn installs_count_as_changes_of_extensions() {
+    use crate::lsp_sessions::is_extension_path;
+    for path in [
+        "salp/extensions/a/manifest.json",
+        "/salp/.local/extensions/a/manifest.json",
+    ] {
+        assert!(is_extension_path(path), "{path}");
+    }
+    assert!(!is_extension_path("salp/.local/cache/a"));
 }
 
 #[tokio::test]
@@ -3752,7 +3808,7 @@ async fn extension_reload_replays_live_edits_and_supersedes_the_seed() {
     state
         .install_seed(
             test_snapshot("file:///salp/test", &[]),
-            salp_lsp::Languages::bundled(),
+            salp_lsp::Languages::default(),
             Default::default(),
             1,
         )
@@ -3779,7 +3835,7 @@ fn extension_reload_completion_after_close_only_settles_the_job() {
     state.close();
     state.install_reload(
         reload,
-        salp_lsp::Languages::bundled(),
+        salp_lsp::Languages::default(),
         Default::default(),
         Ok(Some(test_snapshot("file:///closed", &[]))),
     );
@@ -3826,7 +3882,7 @@ fn retry_waits_for_older_reloads_and_survives_a_failed_worker_start() {
     let latest = state.begin_reload().unwrap();
     state.install_reload(
         latest,
-        salp_lsp::Languages::bundled(),
+        salp_lsp::Languages::default(),
         Default::default(),
         Err(salp_lsp::WorkspaceError::File {
             path: "BP/broken.json".into(),
@@ -3836,7 +3892,7 @@ fn retry_waits_for_older_reloads_and_survives_a_failed_worker_start() {
     assert!(!state.should_retry_reload("BP/broken.json"));
     state.install_reload(
         older,
-        salp_lsp::Languages::bundled(),
+        salp_lsp::Languages::default(),
         Default::default(),
         Ok(Some(test_snapshot("file:///stale", &[]))),
     );
@@ -3853,7 +3909,7 @@ fn extension_reload_retries_a_file_failure_when_its_inputs_change() {
     let reload = state.begin_reload().unwrap();
     state.install_reload(
         reload,
-        salp_lsp::Languages::bundled(),
+        salp_lsp::Languages::default(),
         Default::default(),
         Err(salp_lsp::WorkspaceError::File {
             path: "BP/invalid.json".into(),
@@ -3868,7 +3924,7 @@ fn extension_reload_retries_a_file_failure_when_its_inputs_change() {
     assert!(!state.should_retry_reload("BP/invalid.json"));
     state.install_reload(
         reload,
-        salp_lsp::Languages::bundled(),
+        salp_lsp::Languages::default(),
         Default::default(),
         Ok(Some(test_snapshot("file:///salp/test", &[]))),
     );
@@ -4548,7 +4604,7 @@ fn check_folded_save(watcher: Option<&str>) {
     state
         .install_seed(
             test_snapshot(root, &[(path, "export {};")]),
-            salp_lsp::Languages::bundled(),
+            salp_lsp::Languages::default(),
             Default::default(),
             1,
         )
@@ -4599,7 +4655,7 @@ fn folded_root_deleting_the_old_spelling_keeps_a_new_save() {
     state
         .install_seed(
             test_snapshot(root, &[(old, "export {};")]),
-            salp_lsp::Languages::bundled(),
+            salp_lsp::Languages::default(),
             Default::default(),
             1,
         )
@@ -4652,7 +4708,7 @@ fn rejected_save_does_not_replace_the_seed_or_the_saved_source() {
     state
         .install_seed(
             test_snapshot(root, &[(path, "export {};")]),
-            salp_lsp::Languages::bundled(),
+            salp_lsp::Languages::default(),
             Default::default(),
             1,
         )

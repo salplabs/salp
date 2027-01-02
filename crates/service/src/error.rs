@@ -88,6 +88,7 @@ pub fn unserved(domain: Domain) -> HostError {
         Domain::Git => HostError::unsupported("git is not available on this host"),
         Domain::Debugger => not_compiled("debugger"),
         Domain::Build => not_compiled("build"),
+        Domain::Extension => not_compiled("extension"),
         Domain::World => not_compiled("world"),
         Domain::Lint => not_compiled("lint"),
         Domain::Vanilla => not_compiled("vanilla"),

@@ -79,6 +79,10 @@ impl Drop for Report<'_> {
 }
 
 impl ProjectFs for ReportedFs {
+    fn installed_extensions(&self) -> Option<&salp_fs::InstalledExtensions> {
+        self.inner.installed_extensions()
+    }
+
     fn write<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
         self.report([path].into_iter(), self.inner.write(path, bytes))
     }

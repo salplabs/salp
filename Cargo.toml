@@ -23,6 +23,7 @@ oxc_formatter_core = { git = "https://github.com/salplabs/oxc", rev = "cde570005
 
 salp_editor_types = { path = "crates/editor_types" }
 salp_host = { path = "crates/host" }
+salp_npm_archive = { path = "crates/npm_archive" }
 salp_image_codec = { path = "crates/image_codec" }
 salp_bundler = { path = "crates/bundler" }
 salp_language_analysis = { path = "crates/language_analysis" }
@@ -38,9 +39,7 @@ salp_cache = { path = "crates/cache", default-features = false }
 salp_json = { path = "crates/json" }
 salp_extension = { path = "crates/extension" }
 salp_extension_yaml = { path = "extensions/yaml", default-features = false }
-salp_extension_blockbench = { path = "extensions/blockbench" }
 salp_extension_host = { path = "crates/extension_host" }
-salp_bundled_extensions = { path = "crates/bundled_extensions" }
 salp_bedrock = { path = "crates/bedrock" }
 salp_bedrock_bundle = { path = "crates/bedrock_bundle", default-features = false }
 salp_bedrock_catalog = { path = "crates/bedrock_catalog" }

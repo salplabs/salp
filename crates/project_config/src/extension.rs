@@ -1,13 +1,20 @@
 //! The extension package contract shared by build and editor hosts.
-use camino::{Utf8Path, Utf8PathBuf};
-use salp_fs::{project_child, FsError, ProjectFs};
+use camino::Utf8Path;
 use serde::{Deserialize, Serialize};
 
 mod hooks;
+pub mod installed;
 mod lexer;
+mod theme;
 pub use hooks::*;
+pub use installed::{project_extensions, ExtensionOrigin, ExtensionPackage, ProjectExtensions};
+pub use theme::{theme_contribution_errors, theme_errors};
 
 pub const EXTENSION_ROOT: &str = "salp/extensions";
+
+/// The error for a generator or Dash plugin that the user hasn't allowed.
+pub const SCRIPTS_BLOCKED: &str =
+    "this project has scripts that you haven't allowed yet: allow them in the Extensions view";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -60,7 +67,50 @@ pub struct ThemeContribution {
     pub path: String,
 }
 
-/// Whether `path` is a project extension manifest.
+impl ExtensionContributions {
+    /// The names of the kinds it has, as in the manifest.
+    pub fn kinds(&self) -> impl Iterator<Item = &'static str> {
+        [
+            ("ui", self.ui.is_some()),
+            ("themes", !self.themes.is_empty()),
+            ("languages", !self.languages.is_empty()),
+            ("loaders", !self.loaders.is_empty()),
+            ("transformers", !self.transformers.is_empty()),
+            ("finalizers", !self.finalizers.is_empty()),
+            ("rules", !self.rules.is_empty()),
+        ]
+        .into_iter()
+        .filter_map(|(kind, present)| present.then_some(kind))
+    }
+
+    /// The files of its hooks, in the package.
+    pub fn hooks(&self) -> impl Iterator<Item = &str> {
+        let loaders = self.loaders.iter().filter_map(|entry| entry.path.as_ref());
+        loaders
+            .chain(self.transformers.iter().map(|entry| &entry.path))
+            .chain(self.finalizers.iter().map(|entry| &entry.path))
+            .chain(self.rules.iter().map(|entry| &entry.path))
+            .map(String::as_str)
+    }
+
+    /// The files it names, in the package.
+    pub fn files(&self) -> impl Iterator<Item = &str> {
+        let themes = self.themes.iter().map(|entry| entry.path.as_str());
+        let languages = self.languages.iter();
+        self.hooks()
+            .chain(themes)
+            .chain(languages.filter_map(|entry| entry.path.as_deref()))
+            .chain(self.ui.iter().map(|entry| entry.path.as_str()))
+    }
+
+    /// Whether builds or checks run JavaScript of the extension. WebAssembly
+    /// guests only see what Salp passes to them.
+    pub fn runs_scripts(&self) -> bool {
+        self.hooks().any(|path| !path.ends_with(".wasm"))
+    }
+}
+
+/// Whether `path` is the manifest of an extension that a project uses.
 pub fn is_manifest_path(path: &str) -> bool {
     manifest_id(path).is_some()
 }
@@ -141,9 +191,12 @@ impl LanguageContribution {
     }
 }
 
-/// The extension id of a project path `salp/extensions/<id>/manifest.json`.
+/// The extension id of a path `<root>/<id>/manifest.json`, where the root is
+/// [`EXTENSION_ROOT`] or [`salp_fs::layout::INSTALLED_DIR`].
 pub fn manifest_id(path: &str) -> Option<&str> {
-    path.strip_prefix("salp/extensions/")?
+    path.strip_prefix(EXTENSION_ROOT)
+        .or_else(|| path.strip_prefix(salp_fs::layout::INSTALLED_DIR))?
+        .strip_prefix('/')?
         .strip_suffix("/manifest.json")
         .filter(|name| !name.is_empty() && !name.contains('/'))
 }
@@ -190,27 +243,7 @@ impl ExtensionManifest {
             return Err("manifest name and version must be non-empty".into());
         }
         let contributions = &manifest.contributes;
-        let paths = contributions
-            .themes
-            .iter()
-            .map(|entry| &entry.path)
-            .chain(
-                contributions
-                    .languages
-                    .iter()
-                    .filter_map(|entry| entry.path.as_ref()),
-            )
-            .chain(
-                contributions
-                    .loaders
-                    .iter()
-                    .filter_map(|entry| entry.path.as_ref()),
-            )
-            .chain(contributions.transformers.iter().map(|entry| &entry.path))
-            .chain(contributions.finalizers.iter().map(|entry| &entry.path))
-            .chain(contributions.rules.iter().map(|entry| &entry.path))
-            .chain(contributions.ui.iter().map(|entry| &entry.path));
-        for path in paths {
+        for path in contributions.files() {
             if !valid_contribution_path(path) {
                 return Err(format!(
                     "invalid package-relative contribution path `{path}`"
@@ -339,37 +372,12 @@ impl ExtensionManifest {
     }
 }
 
-/// The ids and manifest paths of the project's extensions, by path. No
-/// contribution is evaluated.
-pub async fn project_manifests(
-    fs: &(impl ProjectFs + ?Sized),
-) -> Result<Vec<(String, Utf8PathBuf)>, FsError> {
-    let root = Utf8Path::new(EXTENSION_ROOT);
-    let mut manifests = Vec::new();
-    if !fs.exists(root).await? {
-        return Ok(manifests);
-    }
-    for entry in fs
-        .read_dir(root)
-        .await?
-        .into_iter()
-        .filter(|entry| entry.is_dir)
-    {
-        let path = project_child(&entry.path, "manifest.json");
-        if fs.exists(&path).await? {
-            manifests.push((entry.name, path));
-        }
-    }
-    manifests.sort_by(|left, right| left.1.cmp(&right.1));
-    Ok(manifests)
-}
-
 impl ExtensionManifest {
-    /// Parse the project manifest at `path` for `salp check`, a build or the
-    /// language server. The error names the file. `None` for a manifest that
-    /// only the app reads (themes and UI), whose problems are not theirs.
-    pub fn parse_project(path: &Utf8Path, source: &str) -> Result<Option<Self>, String> {
-        let id = manifest_id(path.as_str()).unwrap_or_default();
+    /// Parse the manifest of extension `id` at `path` for `salp check`, a
+    /// build or the language server. The error names the file. `None` for a
+    /// manifest that only the app reads (themes and UI), whose problems are
+    /// not theirs.
+    pub fn parse_checked(id: &str, path: &Utf8Path, source: &str) -> Result<Option<Self>, String> {
         let parse = || {
             let value: serde_json::Value =
                 salp_json::from_str(source).map_err(|error| error.to_string())?;
@@ -395,7 +403,7 @@ mod tests {
 
     fn parse_project(id: &str, source: &str) -> Result<Option<ExtensionManifest>, String> {
         let path = format!("salp/extensions/{id}/manifest.json");
-        ExtensionManifest::parse_project(Utf8Path::new(&path), source)
+        ExtensionManifest::parse_checked(id, Utf8Path::new(&path), source)
     }
 
     #[test]

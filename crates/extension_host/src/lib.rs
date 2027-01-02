@@ -1,6 +1,5 @@
-//! Runs language extensions. A language is either Rust linked into Salp or a
-//! WebAssembly guest from an extension folder; both speak the byte protocol
-//! of `salp_extension::wire`, so they behave the same.
+//! Runs the WebAssembly guests of extensions, which speak the byte protocol of
+//! `salp_extension::wire`.
 
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -167,32 +166,17 @@ impl LanguageDefinition {
     }
 }
 
-/// An extension's code: a language linked into Salp, or a WebAssembly guest
-/// with a language, transformers or both.
+/// An extension's WebAssembly guest, with languages, hooks or both.
 #[derive(Clone)]
-pub struct ExtensionModule(Backend);
-
-#[derive(Clone)]
-enum Backend {
-    Linked(&'static (dyn Language + Sync)),
-    Guest(Arc<Guest>),
-}
+pub struct ExtensionModule(Arc<Guest>);
 
 impl std::fmt::Debug for ExtensionModule {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self.0 {
-            Backend::Linked(_) => "ExtensionModule::Linked",
-            Backend::Guest(_) => "ExtensionModule::Guest",
-        })
+        f.write_str("ExtensionModule")
     }
 }
 
 impl ExtensionModule {
-    /// A language compiled into Salp.
-    pub fn linked(language: &'static (dyn Language + Sync)) -> Self {
-        Self(Backend::Linked(language))
-    }
-
     /// A WebAssembly guest built with `salp_extension::export!` (or its
     /// `export_language!` shorthand), compiled now. Prefer [`ExtensionModule::load`], which compiles each
     /// guest version once.
@@ -201,7 +185,7 @@ impl ExtensionModule {
         let guest = Guest::new(native::compile(bytes)?)?;
         #[cfg(target_arch = "wasm32")]
         let guest = Guest::new(bytes)?;
-        Ok(Self(Backend::Guest(Arc::new(guest))))
+        Ok(Self(Arc::new(guest)))
     }
 
     /// The WebAssembly guest of `extension` at `path`, with its bytes. Check,
@@ -235,7 +219,7 @@ impl ExtensionModule {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let module = cache.load(bytes, compiling).await?;
-            Ok(Self(Backend::Guest(Arc::new(Guest::new(module)?))))
+            Ok(Self(Arc::new(Guest::new(module)?)))
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -248,11 +232,7 @@ impl ExtensionModule {
 
     /// Whether two handles run the same implementation.
     pub fn same(&self, other: &Self) -> bool {
-        match (&self.0, &other.0) {
-            (Backend::Linked(a), Backend::Linked(b)) => std::ptr::addr_eq(*a, *b),
-            (Backend::Guest(a), Backend::Guest(b)) => Arc::ptr_eq(a, b),
-            _ => false,
-        }
+        Arc::ptr_eq(&self.0, &other.0)
     }
 
     /// Run a hook and decode its response, which a guest lends from its own
@@ -264,21 +244,7 @@ impl ExtensionModule {
         cancelled: Option<&Arc<AtomicBool>>,
         decode: impl FnOnce(&[u8]) -> Result<T, ExtensionError>,
     ) -> Result<T, ExtensionError> {
-        match &self.0 {
-            Backend::Linked(language) => {
-                let _ = cancelled;
-                // A linked language keeps no state between calls, so a panic
-                // leaves nothing behind to observe.
-                let call = std::panic::AssertUnwindSafe(|| {
-                    wire::dispatch(&wire::Exports::new().language(*language), hook, request)
-                });
-                let response = std::panic::catch_unwind(call)
-                    .map_err(|_| ExtensionError::failed("the extension panicked"))?
-                    .map_err(ExtensionError::failed)?;
-                decode(&response)
-            }
-            Backend::Guest(guest) => call_guest(guest, hook, request, cancelled, None, decode),
-        }
+        call_guest(&self.0, hook, request, cancelled, None, decode)
     }
 
     pub fn project(
@@ -404,13 +370,8 @@ impl ExtensionModule {
         cancelled: Option<&Arc<AtomicBool>>,
         decode: impl FnOnce(&[u8]) -> Result<T, ExtensionError>,
     ) -> Result<T, ExtensionError> {
-        let Backend::Guest(guest) = &self.0 else {
-            return Err(ExtensionError::failed(
-                "build hooks require a WebAssembly guest",
-            ));
-        };
         let inputs = Some(InputReads::new(read));
-        call_guest(guest, hook, request, cancelled, inputs, decode)
+        call_guest(&self.0, hook, request, cancelled, inputs, decode)
     }
 
     /// Run the exported loader `name`. `Ok(Err(message))` is the loader's

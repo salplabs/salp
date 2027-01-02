@@ -20,9 +20,9 @@ use salp_pipeline::EncodeCx;
 #[cfg(any(feature = "native-quickjs", feature = "wasm"))]
 use salp_pipeline::VirtualFileInput;
 use salp_pipeline::{
-    discover_build_extensions, resolve_plugin_path, DiscoveredExtension, LoadCx, LoadOutput,
-    Loader, LoaderId, ModuleContent, PipelineError, PluginRegistry as PipelineRegistry,
-    RegistrationKind, Source, TransformCx, Transformer, TransformerId,
+    discover_build_extensions, DiscoveredExtension, LoadCx, LoadOutput, Loader, LoaderId,
+    ModuleContent, PipelineError, PluginRegistry as PipelineRegistry, RegistrationKind, Source,
+    TransformCx, Transformer, TransformerId,
 };
 use salp_pipeline::{AppliedTransformer, FileGlobs, FinalizedFile, Finalizer};
 use salp_project_config::extension::{
@@ -210,6 +210,7 @@ pub struct PluginRegistry {
     language_loaders: Vec<LanguageLoaderEntry>,
     cache_sources: Vec<Arc<String>>,
     cache_metadata: Vec<String>,
+    may_run_generators: bool,
 }
 
 impl Default for PluginRegistry {
@@ -229,6 +230,7 @@ impl Default for PluginRegistry {
             language_loaders: Vec::new(),
             cache_sources: Vec::new(),
             cache_metadata: Vec::new(),
+            may_run_generators: true,
         }
     }
 }
@@ -246,27 +248,35 @@ impl PluginRegistry {
     }
 
     pub async fn load(fs: &dyn ProjectFs) -> Result<Self, PipelineError> {
-        // Discover project extensions while bundled hooks are already compiling.
-        let (plugins, bundled) = join(
-            discover_build_extensions(fs),
-            prepare_bundled_plugins(false),
-        )
-        .await;
-        let plugins = plugins?;
-        let bundled = bundled?;
-        let project = prepare_plugins(fs, plugins, false, false).await?;
-        Self::assemble(bundled, project)
+        let found = discover_build_extensions(fs).await?;
+        let batch = prepare_plugins(fs, found.extensions, false).await?;
+        let mut registry = Self::default();
+        let own_transformers = batch
+            .plugins
+            .iter()
+            .any(|prepared| !prepared.plugin.manifest.contributes.transformers.is_empty());
+        let mut loaders = ExtensionLoaders::default();
+        for prepared in &batch.plugins {
+            loaders.add(&prepared.plugin.manifest);
+        }
+        registry.may_run_generators = found.may_run_generators;
+        let project_global = registry.apply_prepared_batch(batch)?;
+        registry.pipeline = registry
+            .pipeline
+            .clone()
+            .set_cache_key(registry.compute_cache_key())
+            .set_project_global_hooks(project_global)
+            .set_project_transformers(own_transformers)
+            .set_extension_loaders(loaders);
+        registry.register_js_hooks();
+        Ok(registry)
     }
 
     pub async fn load_lint(fs: &dyn ProjectFs) -> Result<Self, PipelineError> {
-        let (plugins, bundled) =
-            join(discover_build_extensions(fs), prepare_bundled_plugins(true)).await;
-        let plugins = plugins?;
-        let bundled = bundled?;
-        let project = prepare_plugins(fs, plugins, false, true).await?;
+        let found = discover_build_extensions(fs).await?;
+        let batch = prepare_plugins(fs, found.extensions, true).await?;
         let mut registry = Self::default();
-        registry.apply_prepared_batch(bundled, true)?;
-        registry.apply_prepared_batch(project, false)?;
+        registry.apply_prepared_batch(batch)?;
         registry.pipeline = registry
             .pipeline
             .clone()
@@ -274,30 +284,9 @@ impl PluginRegistry {
         Ok(registry)
     }
 
-    fn assemble(
-        bundled: PreparedPluginBatch,
-        project: PreparedPluginBatch,
-    ) -> Result<Self, PipelineError> {
-        let mut registry = Self::default();
-        let project_transformers = project
-            .plugins
-            .iter()
-            .any(|prepared| !prepared.plugin.manifest.contributes.transformers.is_empty());
-        let mut loaders = ExtensionLoaders::default();
-        for prepared in bundled.plugins.iter().chain(&project.plugins) {
-            loaders.add(&prepared.plugin.manifest);
-        }
-        let mut project_global = registry.apply_prepared_batch(bundled, true)?;
-        project_global |= registry.apply_prepared_batch(project, false)?;
-        registry.pipeline = registry
-            .pipeline
-            .clone()
-            .set_cache_key(registry.compute_cache_key())
-            .set_project_global_hooks(project_global)
-            .set_project_transformers(project_transformers)
-            .set_extension_loaders(loaders);
-        registry.register_js_hooks();
-        Ok(registry)
+    /// Whether this host may run the project's generator scripts.
+    pub(crate) fn may_run_generators(&self) -> bool {
+        self.may_run_generators
     }
 
     /// Merge prepared plugin hooks in manifest order so later extensions
@@ -306,7 +295,6 @@ impl PluginRegistry {
     fn apply_prepared_batch(
         &mut self,
         mut batch: PreparedPluginBatch,
-        bundled: bool,
     ) -> Result<bool, PipelineError> {
         let registry = self;
         let mut project_global = false;
@@ -327,12 +315,8 @@ impl PluginRegistry {
                 let (path, hook) = match hook {
                     LoaderHook::File(path, hook) => (path, hook),
                     LoaderHook::Language(language) => {
-                        let language = registry.take_language(
-                            plugin,
-                            &language,
-                            bundled,
-                            &mut batch.guests,
-                        )?;
+                        let language =
+                            registry.take_language(plugin, &language, &mut batch.guests)?;
                         registry.language_loaders.push(LanguageLoaderEntry {
                             name: entry.name,
                             plugin: plugin.manifest.id.clone(),
@@ -507,28 +491,14 @@ impl PluginRegistry {
         Ok(())
     }
 
-    /// The language `id` of `plugin`: linked into Salp, or its prepared guest file.
+    /// The language `id` of `plugin`, from its prepared guest file.
     fn take_language(
         &mut self,
         plugin: &DiscoveredExtension,
         id: &str,
-        bundled: bool,
         prepared_guests: &mut HashMap<Utf8PathBuf, PreparedGuestResult>,
     ) -> Result<Arc<LanguageDefinition>, PipelineError> {
         let extension = &plugin.manifest.id;
-        if bundled {
-            let language = salp_bundled_extensions::languages()
-                .iter()
-                .find(|language| language.extension == *extension && language.contribution.id == id)
-                .expect("bundled languages are linked");
-            // A linked parser has no bytes to hash: its manifest version
-            // stands for it, and changing the parser bumps that version.
-            self.cache_sources.push(Arc::new(format!(
-                "linked:{extension}:{id}:{}",
-                plugin.manifest.version
-            )));
-            return Ok(Arc::clone(language));
-        }
         let contribution = plugin
             .manifest
             .contributes
@@ -537,8 +507,7 @@ impl PluginRegistry {
             .find(|language| language.id == id && language.path.is_some())
             .expect("manifests validate loader languages")
             .clone();
-        let path = resolve_plugin_path(
-            &plugin.root,
+        let path = plugin.package.path(
             contribution
                 .path
                 .as_deref()
@@ -659,6 +628,7 @@ impl PluginRegistry {
         self.cache_metadata.push(
             serde_json::json!({
                 "id": manifest.id,
+                "blocked": plugin.blocked.is_some(),
                 "projectGlobal": manifest.project_global,
                 "languages": contributes.languages,
                 "loaders": contributes.loaders,
@@ -914,12 +884,6 @@ fn compile_globs(field: &str, globs: &[String]) -> Result<Arc<globset::GlobSet>,
         .map_err(|error| PipelineError::other(error.to_string()))
 }
 
-async fn bundled_plugins() -> Result<(salp_fs::MemFs, Vec<DiscoveredExtension>), PipelineError> {
-    let fs = salp_fs::MemFs::with_files(salp_bundled_extensions::files().iter().copied());
-    let extensions = discover_build_extensions(&fs).await?;
-    Ok((fs, extensions))
-}
-
 type PreparedGuestResult = Result<(ExtensionModule, Arc<String>), String>;
 
 enum FileHook {
@@ -952,17 +916,12 @@ struct PreparedPluginBatch {
     guests: HashMap<Utf8PathBuf, PreparedGuestResult>,
 }
 
-async fn prepare_bundled_plugins(lint_only: bool) -> Result<PreparedPluginBatch, PipelineError> {
-    let (fs, bundled) = bundled_plugins().await?;
-    prepare_plugins(&fs, bundled, true, lint_only).await
-}
-
 /// The guest files of a plugin's languages.
 fn language_guests(plugin: &DiscoveredExtension) -> impl Iterator<Item = Utf8PathBuf> + '_ {
     let languages = plugin.manifest.contributes.languages.iter();
     languages.filter_map(|language| {
         let path = language.path.as_deref()?;
-        Some(resolve_plugin_path(&plugin.root, path))
+        Some(plugin.package.path(path))
     })
 }
 
@@ -982,12 +941,14 @@ fn require_languages(
 
 /// Decide once which files need a guest and which scripts to bundle.
 /// The guest requests are collected before the script futures are polled.
-enum HookPath {
+enum HookPath<'a> {
     Wasm(Utf8PathBuf),
     Script(Utf8PathBuf),
+    /// A script that must not run, and why.
+    Blocked(Utf8PathBuf, &'a str),
 }
 
-impl HookPath {
+impl HookPath<'_> {
     async fn prepare(
         self,
         fs: &dyn ProjectFs,
@@ -997,6 +958,7 @@ impl HookPath {
     ) -> (Utf8PathBuf, Result<FileHook, PipelineError>) {
         match self {
             Self::Wasm(path) => (path, Ok(FileHook::Wasm)),
+            Self::Blocked(path, reason) => (path, Err(PipelineError::other(reason))),
             Self::Script(path) => {
                 let script =
                     prepare_hook(fs, &path, export, &format!("plugin {kind} `{name}`")).await;
@@ -1007,20 +969,23 @@ impl HookPath {
 }
 
 async fn load_guests_concurrent(
-    fs: &dyn ProjectFs,
-    requests: Vec<(Utf8PathBuf, String)>,
+    requests: Vec<(&dyn ProjectFs, Utf8PathBuf, &str)>,
 ) -> HashMap<Utf8PathBuf, PreparedGuestResult> {
-    let loaded = join_all(requests.into_iter().map(|(path, extension)| async move {
-        let result = async {
-            let compiling = || notify_compiling(&extension);
-            let (module, bytes) =
-                ExtensionModule::load_file(fs, &extension, &path, compiling).await?;
-            let digest = Arc::new(digest_hex(Sha256::digest(&bytes)));
-            Ok((module, digest))
-        }
-        .await;
-        (path, result)
-    }))
+    let loaded = join_all(
+        requests
+            .into_iter()
+            .map(|(fs, path, extension)| async move {
+                let result = async {
+                    let compiling = || notify_compiling(extension);
+                    let (module, bytes) =
+                        ExtensionModule::load_file(fs, extension, &path, compiling).await?;
+                    let digest = Arc::new(digest_hex(Sha256::digest(&bytes)));
+                    Ok((module, digest))
+                }
+                .await;
+                (path, result)
+            }),
+    )
     .await;
     loaded.into_iter().collect()
 }
@@ -1035,9 +1000,9 @@ async fn collect_plugin_sources(
         .contributes
         .ui
         .as_ref()
-        .map(|ui| resolve_plugin_path(&plugin.root, &ui.path));
+        .map(|ui| plugin.package.path(&ui.path));
     let paths: Vec<_> = fs
-        .walk_files(&plugin.root)
+        .walk_files(&plugin.package.root)
         .await?
         .into_iter()
         .filter(|path| is_javascript_hook(path) && ui.as_ref() != Some(path))
@@ -1054,27 +1019,27 @@ async fn collect_plugin_sources(
 async fn prepare_plugins(
     fs: &dyn ProjectFs,
     plugins: Vec<DiscoveredExtension>,
-    bundled: bool,
     lint_only: bool,
 ) -> Result<PreparedPluginBatch, PipelineError> {
     let mut seen = BTreeSet::new();
     let mut requests = Vec::new();
-    let plugins = try_join_all(plugins.into_iter().map(|plugin| {
+    let plugins = try_join_all(plugins.iter().map(|plugin| {
+        let fs = plugin.package.fs(fs);
         let mut guest = |path: Utf8PathBuf| {
             if seen.insert(path.clone()) {
-                requests.push((path, plugin.manifest.id.clone()));
+                requests.push((fs, path, plugin.manifest.id.as_str()));
             }
         };
-        if !bundled {
-            for path in language_guests(&plugin) {
-                guest(path);
-            }
+        for path in language_guests(plugin) {
+            guest(path);
         }
         let mut classify = |relative: &str| {
-            let path = resolve_plugin_path(&plugin.root, relative);
+            let path = plugin.package.path(relative);
             if path.extension() == Some("wasm") {
                 guest(path.clone());
                 HookPath::Wasm(path)
+            } else if let Some(reason) = &plugin.blocked {
+                HookPath::Blocked(path, reason)
             } else {
                 HookPath::Script(path)
             }
@@ -1128,11 +1093,11 @@ async fn prepare_plugins(
                 transformers,
                 finalizers,
                 rules,
-                collect_plugin_sources(fs, &plugin),
+                collect_plugin_sources(fs, plugin),
             )
             .await;
             Ok::<_, PipelineError>(PreparedPlugin {
-                plugin,
+                plugin: plugin.clone(),
                 loaders: loaders?,
                 transformers: transformers?,
                 finalizers: finalizers?,
@@ -1142,7 +1107,7 @@ async fn prepare_plugins(
         }
     }));
     drop(seen);
-    let (guests, plugins) = join(load_guests_concurrent(fs, requests), plugins).await;
+    let (guests, plugins) = join(load_guests_concurrent(requests), plugins).await;
     Ok(PreparedPluginBatch {
         plugins: plugins?,
         guests,

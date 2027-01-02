@@ -2156,7 +2156,7 @@ mod document_cache_tests {
     #[test]
     fn cancelled_yaml_preparation_can_retry_and_reuse_the_accepted_projection() {
         let yaml = || {
-            let languages = crate::Languages::bundled();
+            let languages = crate::Languages::default();
             Arc::clone(
                 languages
                     .detect("file:///a.yaml", "")

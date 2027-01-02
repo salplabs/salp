@@ -309,6 +309,10 @@ impl<H: Host> Host for DraftHost<H> {
     fn project_store(&self) -> Option<&dyn ProjectStore> {
         self.host.project_store()
     }
+
+    fn installed_extensions(&self) -> Option<salp_fs::InstalledExtensions> {
+        self.host.installed_extensions()
+    }
 }
 
 /// The project whose files `request` can change, through hooks too.

@@ -38,6 +38,7 @@ pub async fn run(args: LintArgs) -> Result<()> {
     // A watch owns one project even while its configuration is missing. Never
     // rediscover an ancestor project between iterations (especially with --fix).
     let project = project_root(&args.config)?;
+    super::extension::install_missing(&project).await?;
     if !args.watch {
         return run_once(&args, &project).await;
     }

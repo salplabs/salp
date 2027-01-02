@@ -59,6 +59,7 @@ struct Edit {
 
 pub async fn run(name: Option<String>, config: &str) -> Result<()> {
     let mut project = project_root(config)?;
+    super::extension::install_missing(&project).await?;
     let service = CliHost::service();
     let name = name.unwrap_or_else(|| {
         let seconds = std::time::SystemTime::now()

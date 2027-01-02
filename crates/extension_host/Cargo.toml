@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Runs Salp language extensions: linked Rust or WebAssembly guests"
+description = "Runs the WebAssembly guests of Salp extensions"
 
 [features]
 # `testing::yaml_guest`, for tests in other crates.

@@ -181,6 +181,11 @@ impl DashBuild {
         overlays: Overlays,
         cancelled: &Arc<AtomicBool>,
     ) -> Result<Synced, HostError> {
+        if !self.may_run_plugins().await? {
+            return Err(error::build(BuildError::Other(
+                salp_project_config::extension::SCRIPTS_BLOCKED.into(),
+            )));
+        }
         self.stage.sync(overlays, cancelled).await.map_err(|error| {
             error::build(if cancelled.load(Ordering::Acquire) {
                 BuildError::Cancelled
@@ -188,6 +193,21 @@ impl DashBuild {
                 BuildError::Other(format!("Dash cannot compile this project: {error}"))
             })
         })
+    }
+
+    /// Dash plugins run without a sandbox in browsers.
+    async fn may_run_plugins(&self) -> Result<bool, HostError> {
+        let fs = self.stage.fs();
+        let needed = fs
+            .installed_extensions()
+            .is_some_and(|installed| installed.scripts_need_trust);
+        if !needed {
+            return Ok(true);
+        }
+        let found = salp_project_config::extension::project_extensions(&*fs)
+            .await
+            .map_err(error::fs)?;
+        Ok(found.may_run_generators())
     }
 
     /// Fail a strict build that Dash warned about.
@@ -391,6 +411,40 @@ mod tests {
             .unwrap();
         project.build().await.unwrap();
         assert!(project.output(test).await.is_none());
+    }
+
+    /// Without a sandbox, a plugin of a cloned project could read the
+    /// user's data.
+    #[tokio::test]
+    async fn browsers_run_plugins_only_after_the_user_allowed_them() {
+        use salp_project_config::extension::installed::PROJECT_ID;
+        let build = |index: &'static str| async move {
+            let files = salp_fs::MemFs::with_files([
+                ("config.json", CONFIG),
+                ("BP/entities/pig.json", PIG),
+                (PROJECT_ID, "mine"),
+            ]);
+            let store = salp_fs::MemFs::with_files([("index.json", index)]);
+            let host = crate::BrowserHost::new(|| 0);
+            host.register_root(
+                "project",
+                std::sync::Arc::new(files.with_extensions(salp_fs::InstalledExtensions {
+                    fs: std::sync::Arc::new(store),
+                    scripts_need_trust: true,
+                })),
+            );
+            let sessions = BuildSessions::default();
+            let id = sessions
+                .open_session(&host, "project".into(), None, Options::default())
+                .await?;
+            sessions.build_session(&id).await
+        };
+        for index in ["{}", r#"{"projects":{"other":{"scripts":true}}}"#] {
+            let error = build(index).await.unwrap_err();
+            assert!(error.message.contains("haven't allowed"), "{error:?}");
+        }
+        let allowed = r#"{"projects":{"mine":{"scripts":true}}}"#;
+        build(allowed).await.unwrap();
     }
 
     #[tokio::test]

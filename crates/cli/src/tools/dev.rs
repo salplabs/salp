@@ -33,6 +33,7 @@ pub async fn run(
 ) -> Result<()> {
     let json = flags.json_command.is_some();
     let mut project = project_root(&flags.config)?;
+    super::extension::install_missing(&project).await?;
     let service = CliHost::service();
     if let Some(name) = &flags.draft {
         super::draft::enter(&service, &mut project, name).await?;

@@ -74,6 +74,7 @@ pub struct ExportArgs {
 
 pub async fn run(mut args: ExportArgs) -> Result<()> {
     let project = project_root(&args.config)?;
+    super::extension::install_missing(&project).await?;
     if !args.watch {
         return export(&args, &project, &mut Vec::new()).await;
     }

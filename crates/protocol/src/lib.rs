@@ -91,7 +91,9 @@ pub const NATIVE_CLOSE_REQUESTED_EVENT: &str = "salp:close-requested";
 // (`SWRA`, `VSS8`, `VSP9`).
 // Version 79 requires the matching permit to abandon a prepared build.
 // Version 80 carries binary build overlays as frame blobs.
-pub const PROTOCOL_VERSION: u32 = 80;
+// Version 81 added the extension domain on the registry branch.
+// Version 82 combines the extension domain with build permits and binary overlays.
+pub const PROTOCOL_VERSION: u32 = 82;
 
 macro_rules! wire_enum {
     ($(#[$attribute:meta])* pub enum $name:ident { $($(#[$variant_attribute:meta])* $variant:ident),* $(,)? }) => {
@@ -135,7 +137,9 @@ pub use vanilla::*;
 mod storage;
 pub use storage::*;
 mod draft;
+mod extension;
 pub use draft::*;
+pub use extension::*;
 mod service;
 pub use service::*;
 mod diagnostic;

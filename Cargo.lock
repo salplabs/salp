@@ -4844,7 +4844,6 @@ dependencies = [
  "salp_bedrock",
  "salp_bedrock_catalog",
  "salp_bedrock_data",
- "salp_bundled_extensions",
  "salp_editor_types",
  "salp_extension_host",
  "salp_fs",
@@ -4991,16 +4990,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.24",
-]
-
-[[package]]
-name = "salp_bundled_extensions"
-version = "0.1.0-alpha.1"
-dependencies = [
- "salp_extension_blockbench",
- "salp_extension_host",
- "salp_extension_yaml",
- "salp_project_config",
 ]
 
 [[package]]
@@ -5153,7 +5142,6 @@ dependencies = [
  "salp_bds",
  "salp_bedrock",
  "salp_bedrock_catalog",
- "salp_bundled_extensions",
  "salp_dash",
  "salp_extension_host",
  "salp_extension_yaml",
@@ -5428,6 +5416,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "salp_npm_archive"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "base64 0.23.1",
+ "flate2",
+ "sha2 0.11.3",
+ "tar",
+]
+
+[[package]]
 name = "salp_pipeline"
 version = "0.1.0-alpha.1"
 dependencies = [
@@ -5497,6 +5495,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.24",
+ "tokio",
 ]
 
 [[package]]
@@ -5546,6 +5545,7 @@ version = "0.1.0-alpha.1"
 dependencies = [
  "base64 0.23.1",
  "camino",
+ "flate2",
  "futures-channel",
  "futures-util",
  "js-sys",
@@ -5565,6 +5565,7 @@ dependencies = [
  "salp_bundler",
  "salp_dash",
  "salp_export",
+ "salp_extension",
  "salp_fs",
  "salp_host",
  "salp_image_codec",
@@ -5572,6 +5573,7 @@ dependencies = [
  "salp_knowledge",
  "salp_lint",
  "salp_lsp",
+ "salp_npm_archive",
  "salp_pipeline",
  "salp_project",
  "salp_project_config",
@@ -5586,6 +5588,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tar",
  "tempfile",
  "tokio",
  "uuid",
@@ -5614,7 +5617,6 @@ dependencies = [
  "oxc",
  "salp_bedrock_catalog",
  "salp_bedrock_data",
- "salp_bundled_extensions",
  "salp_bundler",
  "salp_cache",
  "salp_editor_types",
@@ -5668,6 +5670,7 @@ dependencies = [
  "salp_fs",
  "salp_host",
  "salp_json",
+ "salp_npm_archive",
  "salp_project_config",
  "salp_protocol",
  "salp_revision",
@@ -5725,7 +5728,6 @@ dependencies = [
  "miette",
  "rayon",
  "regex",
- "salp_bundled_extensions",
  "salp_cache",
  "salp_fs",
  "salp_project_config",

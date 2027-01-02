@@ -1847,6 +1847,10 @@ impl DraftFs {
 }
 
 impl ProjectFs for DraftFs {
+    fn installed_extensions(&self) -> Option<&salp_fs::InstalledExtensions> {
+        self.base.installed_extensions()
+    }
+
     fn read<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<u8>> {
         Box::pin(async move {
             if describes_project(path) {

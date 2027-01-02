@@ -11,6 +11,7 @@ use crate::{DirEntry, FsError, FsFuture, FsMetadata, ProjectFs};
 #[derive(Debug, Default)]
 pub struct MemFs {
     inner: RwLock<Inner>,
+    extensions: Option<crate::InstalledExtensions>,
 }
 
 #[derive(Debug, Default)]
@@ -22,6 +23,11 @@ struct Inner {
 impl MemFs {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_extensions(mut self, extensions: crate::InstalledExtensions) -> Self {
+        self.extensions = Some(extensions);
+        self
     }
 
     /// Seed the filesystem with path → bytes entries. Parent dirs are created.
@@ -127,6 +133,10 @@ fn below<'a>(directory: &Utf8Path, path: &'a PathKey) -> Option<&'a str> {
 }
 
 impl ProjectFs for MemFs {
+    fn installed_extensions(&self) -> Option<&crate::InstalledExtensions> {
+        self.extensions.as_ref()
+    }
+
     fn read<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<u8>> {
         Box::pin(async move {
             let path = Self::normalize(path);

@@ -24,6 +24,9 @@ pub const DRAFTS_DIR: &str = salp_protocol::StorageArea::ProjectDrafts.path();
 /// Virtual mount for TypeScript libraries and acquired declarations; never on disk.
 pub const TYPES_DIR: &str = "salp/.local/types";
 
+/// Virtual mount for the manifests of installed extensions; never on disk.
+pub const INSTALLED_DIR: &str = "salp/.local/extensions";
+
 /// Keeps `salp/.local` (itself included) out of git.
 pub const IGNORE_FILE: &str = "salp/.local/.gitignore";
 /// The contents of [`IGNORE_FILE`].

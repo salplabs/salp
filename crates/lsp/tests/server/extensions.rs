@@ -24,7 +24,7 @@ async fn a_project_extension_language_is_loaded_listed_and_used() {
         "before initialize"
     );
     server.handle(request(0, "initialize", json!({"capabilities": {}})));
-    let listed = server.set_languages(salp_lsp::Languages::bundled());
+    let listed = server.set_languages(salp_lsp::Languages::default());
     assert_eq!(listed.len(), 1);
     let listed = server.set_languages(languages);
     let notes = listed[0]["params"]["languages"]

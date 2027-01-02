@@ -1393,9 +1393,16 @@ async fn run_editor_model_steps<H: Host + ?Sized>(
     }
 }
 
-/// Whether a changed project path can change the extension languages.
+/// Whether a changed project path can change what the extensions do. The app
+/// reports installs as changes of the virtual manifests.
 pub(crate) fn is_extension_path(path: &str) -> bool {
-    salp_fs::normalize_slashes(path.trim_start_matches('/')).starts_with("salp/extensions/")
+    let path = salp_fs::normalize_slashes(path.trim_start_matches('/'));
+    [
+        salp_project_config::extension::EXTENSION_ROOT,
+        salp_fs::layout::INSTALLED_DIR,
+    ]
+    .iter()
+    .any(|folder| salp_fs::is_below(&path, folder))
 }
 
 #[cfg(test)]

@@ -39,9 +39,17 @@ pub(crate) struct NativeWorkspace {
     config: Option<ProjectConfig>,
     /// The project needs another capture, as soon as its config can be parsed.
     outdated: bool,
+    installed: Option<salp_fs::InstalledExtensions>,
 }
 
 impl NativeWorkspace {
+    pub(crate) fn new(installed: salp_fs::InstalledExtensions) -> Self {
+        Self {
+            installed: Some(installed),
+            ..Self::default()
+        }
+    }
+
     /// Capture native inputs before a notification reaches the pure dispatcher.
     /// `emit` sends server notifications, such as compile progress, at once.
     pub(crate) async fn prepare(
@@ -194,6 +202,12 @@ impl NativeWorkspace {
                 // New file endings, loaders or pack folders make files the
                 // last capture skipped part of the project, so capture it
                 // again.
+                let listed = |config: Option<&ProjectConfig>| {
+                    config.map(|config| config.salp.extensions.clone())
+                };
+                let extension_changed = extension_changed
+                    || (config.is_some()
+                        && listed(config.as_ref()) != listed(self.config.as_ref()));
                 let manifests = if extension_changed {
                     let manifests = ExtensionManifests::load(fs).await;
                     self.outdated |= manifests.files != self.extension_files;
@@ -292,7 +306,10 @@ impl NativeWorkspace {
         root: &Path,
         emit: &mut (dyn FnMut(Value) + Send),
     ) {
-        let fs = NativeFs::new(root);
+        let mut fs = NativeFs::new(root);
+        if let Some(installed) = &self.installed {
+            fs = fs.with_extensions(installed.clone());
+        }
         // Saved sources and ignore rules belong to a single project root.
         let sources = if self.filesystem.is_some() {
             Arc::default()

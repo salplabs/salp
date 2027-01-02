@@ -12,7 +12,7 @@ mod device;
 mod diagnostics;
 mod draft;
 mod export;
-mod extension;
+pub mod extension;
 mod fmt;
 mod lint;
 mod mcp;
@@ -36,8 +36,6 @@ pub use dev::run as dev;
 pub use dev::DevServer;
 pub use draft::run as draft;
 pub use export::{run as export, ExportArgs, Versions};
-pub use extension::run as create_extension;
-pub use extension::status as extension_status;
 pub use fmt::{run as fmt, FormatArgs};
 pub use lint::{run as lint, LintArgs};
 pub use mcp::run as mcp;
@@ -144,7 +142,7 @@ pub(crate) fn project_root(config: &str) -> Result<ProjectRoot> {
         miette::miette!("config file name is not valid UTF-8: {}", path.display())
     })?;
     Ok(ProjectRoot {
-        fs: Arc::new(NativeFs::new(root)),
+        fs: Arc::new(salp_service::native_project(root)),
         config_file,
         path,
         draft: None,
@@ -166,6 +164,7 @@ fn discover_config(start: &Path) -> Result<Option<PathBuf>> {
 /// One-shot project build through the shared in-process [`salp_service::Service`].
 pub(crate) async fn run_build(flags: &BuildFlags) -> Result<(SessionTarget, BuildStats, Duration)> {
     let mut project = project_root(&flags.config)?;
+    extension::install_missing(&project).await?;
     let service = CliHost::service();
     if let Some(name) = &flags.draft {
         draft::enter(&service, &mut project, name).await?;

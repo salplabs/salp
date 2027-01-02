@@ -29,6 +29,8 @@ mod debugger;
 mod device;
 mod drafts;
 mod error;
+#[cfg(feature = "build")]
+mod extensions;
 #[cfg(all(
     any(feature = "build", feature = "language"),
     not(target_arch = "wasm32")
@@ -106,7 +108,7 @@ pub use client_sessions::OpenSessions;
 #[cfg(all(feature = "device", not(target_arch = "wasm32")))]
 pub use device::{DeviceAssets, DeviceOptions, DeviceServer, DeviceUpload};
 #[cfg(not(target_arch = "wasm32"))]
-pub use host::native_export_ledger;
+pub use host::{native_export_ledger, native_extensions, native_project};
 pub use host::{
     AdmittedProject, BoxFuture, Host, HostConfig, HostFs, HttpClient, ProjectAdmit, ProjectStore,
 };
@@ -161,7 +163,7 @@ impl CompiledDomains {
             Domain::ContentLog | Domain::Git => !cfg!(target_arch = "wasm32"),
             Domain::Debugger => cfg!(all(feature = "debugger", not(target_arch = "wasm32"))),
             Domain::Bds => cfg!(all(feature = "bds", not(target_arch = "wasm32"))),
-            Domain::Build => cfg!(feature = "build"),
+            Domain::Build | Domain::Extension => cfg!(feature = "build"),
             Domain::World => cfg!(feature = "world"),
             Domain::Lint => cfg!(feature = "lint"),
             Domain::Vanilla => cfg!(feature = "vanilla"),
@@ -190,6 +192,8 @@ impl ServedDomains for CompiledDomains {
         Domain::Bds,
         #[cfg(feature = "build")]
         Domain::Build,
+        #[cfg(feature = "build")]
+        Domain::Extension,
         #[cfg(feature = "world")]
         Domain::World,
         #[cfg(feature = "lint")]
@@ -311,6 +315,14 @@ impl<H: Host> Service<H> {
         .await
     }
 
+    #[cfg(feature = "build")]
+    pub async fn extension(
+        &self,
+        body: salp_protocol::ExtensionRequest,
+    ) -> Result<salp_protocol::ExtensionResponse, HostError> {
+        routed(body.expects(), extensions::handle(&self.host, body)).await
+    }
+
     pub async fn handle(&self, request: Request) -> Result<Response, HostError> {
         match request {
             #[cfg(not(target_arch = "wasm32"))]
@@ -389,6 +401,10 @@ impl<H: Host> Service<H> {
             Request::Draft(body) => routed(body.expects(), drafts::handle(self, body))
                 .await
                 .map(Response::Draft),
+            #[cfg(feature = "build")]
+            Request::Extension(body) => self.extension(body).await.map(Response::Extension),
+            #[cfg(not(feature = "build"))]
+            Request::Extension(_) => Err(unserved(Domain::Extension)),
         }
     }
 }
