@@ -1271,16 +1271,9 @@ const FULL = 838
 const HALF = 393
 const THIRD = 268
 
-const studios = 'content/docs/2.app/3.studios/images/'
 const previews = 'content/guides/pull-request-previews/'
 const screenshots = [
-  ['src/landing/images/app-model.webp', `${readmeImages}app-model.webp`, FULL],
   ['src/landing/images/editor-explain.webp', `${readmeImages}editor-explain.webp`, FULL],
-  ...['texture', 'particle', 'flow', 'structure'].map(name => [
-    `${studios}${name}-studio.webp`,
-    `${readmeImages}${name}-studio.webp`,
-    HALF
-  ]),
   ...['custom-mob', 'custom-block', 'custom-sword'].map(name => [
     `content/guides/${name}/preview.webp`,
     `${readmeImages}${name}.webp`,

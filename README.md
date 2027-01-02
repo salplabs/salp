@@ -6,7 +6,7 @@
 
 # Salp
 
-Model, paint, animate and script a whole add-on in one studio, then play it in Minecraft.\
+Completions and live errors while you type, builds on every save, and the same checks in your editor, your terminal and CI.\
 **Free, open source, and no account needed.**
 
 [**Open the web app**](https://edit.salp.app) ·
@@ -17,7 +17,7 @@ Model, paint, animate and script a whole add-on in one studio, then play it in M
 > [!WARNING]
 > Salp is in **alpha**. Expect bugs and breaking changes, and keep your projects in Git or backed up.
 
-![A swamp mob open in Salp's Model Studio, with its parts on the left and its animation timeline below](docs/images/readme/app-model.webp)
+![VS Code explaining a wrong damage value in a mob's JSON, found by Salp's language server](docs/images/readme/editor-explain.webp)
 
 ## One engine, wherever you build
 
@@ -35,64 +35,21 @@ The web app doesn't send your project to a build server, and the CLI isn't a cut
 | **CLI**         | [Install it](https://salp.app/docs/getting-started/installation#install-the-cli) | Your own editor and scripts                              |
 | **CI**          | [Add the GitHub Action](https://salp.app/docs/cli/ci), or run `salp ci` anywhere | Minecraft downloads in one updating pull request comment |
 
-### A pipeline you can extend
+## Quick start
 
-1. **Loaders** read your sources. They bundle TypeScript, unpack Blockbench projects and run [generators](https://salp.app/docs/scripting/generators).
-2. **Transformers** reshape files, for example to [share components](https://salp.app/docs/scripting/transformers) between mobs.
-3. **Finalizers** see the finished pack and write the files that describe it, such as `contents.json`.
+In the app, open the **Library** and choose **New project**. With the CLI:
 
-Each stage takes [your own hooks](https://salp.app/docs/extensions/build-hooks) in TypeScript, or in Rust where you need it.
-
-### A profile for every kind of build
-
-`dev` builds into Minecraft, `server` into a Dedicated Server, `device` for your phone, `release` for the world and `ci` for reviewers. Add your own in a few lines:
-
-```json
-"beta": {
-  "extends": "release",
-  "channel": "beta",
-  "label": "beta",
-  "export": [
-    { "format": "mcaddon" },
-    { "format": "mcworld", "world": "worlds/lobby" }
-  ]
-}
+```sh
+salp create my-addon --non-interactive
+cd my-addon
+salp check --fix   # find problems and apply safe fixes
+salp dev           # build into Minecraft on every save, stop with Ctrl+C
+salp export        # package an .mcaddon in target/
 ```
 
-Now `salp export --profile beta` makes an add-on and a ready-to-play world, both labeled "beta". The add-on installs beside your release instead of replacing it, and each new beta updates the last. [Profiles and targets](https://salp.app/docs/configuration/profiles-and-targets) has the rest.
-
-## Studios for the visual parts
-
-Every studio edits the same files as the code editor. Drag a node or change the JSON, whichever is quicker.
-
-<table>
-  <tr>
-    <td width="50%">
-      <a href="https://salp.app/docs/app/studios/texture-studio"><img src="docs/images/readme/texture-studio.webp" alt="A mob's texture open in Texture Studio, with a color picker, palette and layers"></a><br>
-      <strong>Texture Studio</strong><br>Paint with layers and palettes, animate frames, add glow.
-    </td>
-    <td width="50%">
-      <a href="https://salp.app/docs/app/studios/particle-studio"><img src="docs/images/readme/particle-studio.webp" alt="Glowing spores playing in Particle Studio above their timeline"></a><br>
-      <strong>Particle Studio</strong><br>Tune an effect while it plays.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%">
-      <a href="https://salp.app/docs/app/studios/flow-studio"><img src="docs/images/readme/flow-studio.webp" alt="A mob's components, events and filters as a graph in Flow Studio"></a><br>
-      <strong>Flow Studio</strong><br>Wire up components, events and filters as a graph.
-    </td>
-    <td width="50%">
-      <a href="https://salp.app/docs/app/studios/structure-studio"><img src="docs/images/readme/structure-studio.webp" alt="A ruin made of blue bricks open in Structure Studio"></a><br>
-      <strong>Structure Studio</strong><br>Build structures by the block and join them with jigsaws.
-    </td>
-  </tr>
-</table>
-
-There are also studios for [models](https://salp.app/docs/app/studios/model-studio), [dialogue](https://salp.app/docs/app/studios/dialogue-studio) and [worlds](https://salp.app/docs/app/studios/world-studio), and a [Visual Editor](https://salp.app/docs/app/studios/visual-editor) that turns JSON into forms.
+Open the `.mcaddon` file to import it into Minecraft, then activate its packs in a world. [Your first project](https://salp.app/docs/getting-started/first-project) explains each step.
 
 ## Tooling that knows Bedrock
-
-![VS Code explaining a wrong damage value in a mob's JSON, found by Salp's language server](docs/images/readme/editor-explain.webp)
 
 - **A language server for the whole add-on.** Completions, hovers, rename and live errors for JSON, Molang, commands, translations and the Script API. It indexes your project too, so it knows your own identifiers as well as the vanilla ones.
 - **The same checks everywhere.** The squiggle in your editor, the line in `salp check` and the annotation on your pull request share one [rule id](https://salp.app/docs/checks/overview).
@@ -124,6 +81,32 @@ export default files
 
 Or share components between files with [transformers](https://salp.app/docs/scripting/transformers). A comment such as `/** @extend(./templates/hostile.json) */` at the top of a mob is enough.
 
+## A pipeline you can extend
+
+1. **Loaders** read your sources. They bundle TypeScript, unpack Blockbench projects and run [generators](https://salp.app/docs/scripting/generators).
+2. **Transformers** reshape files, for example to [share components](https://salp.app/docs/scripting/transformers) between mobs.
+3. **Finalizers** see the finished pack and write the files that describe it, such as `contents.json`.
+
+Each stage takes [your own hooks](https://salp.app/docs/extensions/build-hooks) in TypeScript, or in Rust where you need it.
+
+### A profile for every kind of build
+
+`dev` builds into Minecraft, `server` into a Dedicated Server, `device` for your phone, `release` for the world and `ci` for reviewers. Add your own in a few lines:
+
+```json
+"beta": {
+  "extends": "release",
+  "channel": "beta",
+  "label": "beta",
+  "export": [
+    { "format": "mcaddon" },
+    { "format": "mcworld", "world": "worlds/lobby" }
+  ]
+}
+```
+
+Now `salp export --profile beta` makes an add-on and a ready-to-play world, both labeled "beta". The add-on installs beside your release instead of replacing it, and each new beta updates the last. [Profiles and targets](https://salp.app/docs/configuration/profiles-and-targets) has the rest.
+
 ## From save to game
 
 - **Build on save.** The desktop app and `salp dev` build into Minecraft whenever you save.
@@ -133,21 +116,11 @@ Or share components between files with [transformers](https://salp.app/docs/scri
 
 Salp works with ordinary behavior and resource packs, including [bridge. projects](https://salp.app/docs/configuration/bridge-projects). What it builds is a normal add-on, so you can stop using Salp at any time.
 
-## Quick start
+## Visual editors when you want them
 
-In the app, open the **Library** and choose **New project**. With the CLI:
+Some files are easier to edit by eye. The app has studios for [models](https://salp.app/docs/app/studios/model-studio), [textures](https://salp.app/docs/app/studios/texture-studio), [particles](https://salp.app/docs/app/studios/particle-studio), [entity behavior](https://salp.app/docs/app/studios/flow-studio), [dialogue](https://salp.app/docs/app/studios/dialogue-studio), [structures](https://salp.app/docs/app/studios/structure-studio) and [worlds](https://salp.app/docs/app/studios/world-studio), and a [Visual Editor](https://salp.app/docs/app/studios/visual-editor) that turns other JSON into forms. They edit the same files as the code editor, so you can switch at any time.
 
-```sh
-salp create my-addon --non-interactive
-cd my-addon
-salp check --fix   # find problems and apply safe fixes
-salp dev           # build into Minecraft on every save, stop with Ctrl+C
-salp export        # package an .mcaddon in target/
-```
-
-Open the `.mcaddon` file to import it into Minecraft, then activate its packs in a world. [Your first project](https://salp.app/docs/getting-started/first-project) explains each step.
-
-### Then make one of these
+## Learn by making something
 
 <p>
   <a href="https://salp.app/guides/custom-mob"><img src="docs/images/readme/custom-mob.webp" width="32%" alt="Guide: make a custom mob"></a>
