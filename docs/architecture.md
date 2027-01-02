@@ -70,7 +70,7 @@ The language engine can read an `EditorPreview` of saved development sources whi
 
 A loader reports files it read and paths it tried that were missing in `PreparedLoad`. It returns generated files in `LoadOutput`. `LoadGraph::apply` registers these together for new, changed and generated files. When a loader input changes, the build reloads the source that produced the module. Transformer arguments are resolved separately. The script bundler tracks its own graph, which can include cycles. A failed rebuild restores the previous graph.
 
-Each session builds its own snapshot. Edits in other sessions leave its permit valid. If a write fails, Salp restores the files it already replaced. A crash while writing can leave an incomplete pack, which the next build repairs.
+Each session builds its own snapshot. Unsaved edits in other sessions leave its permit valid. Before the first output write, the service checks cancellation and compares the saved project configuration with the one used to prepare the build. A failed commit retires its own permit. If a write fails, Salp restores the files it already replaced. A crash while writing can leave an incomplete pack, which the next build repairs.
 
 A watch build only uses the changes that were reported to the session and doesn't read those files again. A save without an event yet is part of the next build. Dash also runs after changes outside the packs, because plugins can read those files.
 
