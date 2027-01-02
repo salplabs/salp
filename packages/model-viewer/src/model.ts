@@ -73,7 +73,7 @@ export type EntityPassRequest = {
   material: string | null
 }
 
-type EdgeOverlayTarget = { bone: string; cube: number | null; subtree?: boolean }
+export type EdgeOverlayTarget = { bone: string; cube: number | null; subtree?: boolean }
 
 export type ModelMaterialContext = {
   materials?: Record<string, string>

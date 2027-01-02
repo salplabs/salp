@@ -10,7 +10,7 @@ import type {
   ProjectSelection
 } from '~/project/projectOperation'
 import { Cell } from '~/shared/cell'
-import type { IdeDocuments } from './useIdeDocuments'
+import type { WorkspaceDocuments } from './useWorkspaceDocuments'
 import type { useLanguageService } from '~/language/useLanguageService'
 
 export type ProjectFiles = ReturnType<typeof useProjectFiles>
@@ -19,7 +19,7 @@ export type ProjectFiles = ReturnType<typeof useProjectFiles>
 export function useProjectFiles(options: {
   project: {
     workspace: Pick<ProjectSelection, 'project'>
-    documents: IdeDocuments
+    documents: WorkspaceDocuments
     lifetime: ProjectLifetime
   }
   languageService: Pick<ReturnType<typeof useLanguageService>, 'captureWorkspaceFileChanges'>

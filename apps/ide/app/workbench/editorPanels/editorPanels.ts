@@ -1,4 +1,4 @@
-import type { ActionKeybind, IdeAction, IdeActionGroup } from '~/shell/actions/actions'
+import type { ActionKeybind, AppAction, AppActionGroup } from '~/shell/actions/actions'
 import {
   validateEditorPanels,
   createEditorPanelLayoutState,
@@ -35,7 +35,7 @@ export function createEditorPanelActionGroup(
   descriptors: readonly EditorPanelDescriptor[],
   state: EditorPanelActionState | null,
   options: EditorPanelActionGroupOptions = {}
-): IdeActionGroup {
+): AppActionGroup {
   const controller = () =>
     typeof options.controller === 'function' ? options.controller() : options.controller
   function currentState() {
@@ -47,9 +47,9 @@ export function createEditorPanelActionGroup(
     const target = controller()
     return !target?.mobile && (target?.hasPanel?.(id) ?? true)
   }
-  const actions: IdeAction[] = descriptors
+  const actions: AppAction[] = descriptors
     .filter(descriptor => descriptor.action !== false)
-    .map((descriptor): IdeAction => {
+    .map((descriptor): AppAction => {
       const active = () => {
         const layout = currentState()
         return layout?.open[descriptor.id] !== false && layout?.collapsed[descriptor.id] !== true
@@ -95,7 +95,7 @@ type EditorPanelSet = {
     saved: Partial<EditorPanelLayoutState> | null | undefined,
     /** The editor that has the panels. Without it, the actions only fill the settings. */
     pane: (() => { panels?: EditorPanelCommandTarget } | null) | null
-  ) => IdeActionGroup
+  ) => AppActionGroup
 }
 
 export function defineEditorPanels(

@@ -6,7 +6,7 @@ import {
   requestVanillaReleases,
   requestVanillaStatus
 } from '@salplabs/ide-runtime/browser'
-import { subscribePreferences, updatePreference } from '~/settings/idePreferences'
+import { subscribePreferences, updatePreference } from '~/settings/preferences'
 import { previewReleaseChanged } from '~/workbench/preview/previewReleaseRevision'
 import { taskProgress } from '~/shell/taskProgress'
 import { forgetVanillaCatalogs, vanillaSourceOptions } from './vanillaSource'

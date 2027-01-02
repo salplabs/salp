@@ -1,6 +1,6 @@
 import type { Accessor } from '@solidjs/signals'
 import type { EditorPaneEvent, EditorPaneHandle, EditorPaneRenderContext } from './editorRegistry'
-import type { IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorTab } from '~/workbench/tabs/editorTabs'
 import type {
   EditorSession,
   EditorSessionSetup,
@@ -14,7 +14,7 @@ import type { CodeEditorSnapshot } from '~/workbench/codeEditor/types'
 
 /** A session as it shows in an editor group, until the group shows another one or closes it. */
 export type SessionPane<
-  Tab extends IdeTab = IdeTab,
+  Tab extends EditorTab = EditorTab,
   Setup extends EditorSessionSetup = EditorSessionSetup,
   View extends EditorViewState = EditorViewState,
   State = unknown
@@ -37,7 +37,7 @@ export type SessionPane<
 }
 
 export type PaneFor<Session extends SessionDefinition> = SessionPane<
-  Extract<IdeTab, { kind: Session['kind'] }>,
+  Extract<EditorTab, { kind: Session['kind'] }>,
   ReturnType<Session['createSession']>,
   ReturnType<Session['createViewState']>,
   ReturnType<Session['actionAdapter']['getState']>

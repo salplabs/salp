@@ -1,10 +1,10 @@
 import { vanillaPackFor } from '~/vanillaPacks/vanillaPackPaths'
 import { isTextFilePath, requestInstalledVanillaCatalog } from '@salplabs/ide-runtime/browser'
 import { parseVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
-import type { IdeDocuments } from './useIdeDocuments'
+import type { WorkspaceDocuments } from './useWorkspaceDocuments'
 import { knownBedrockFileType, resolveBedrockFileType } from './bedrockFileTypes'
 import { defaultEditorFor, editorCategoryFor, TEXT_EDITOR } from './editorDefaults'
-import { preferenceSnapshot } from '~/settings/idePreferences'
+import { preferenceSnapshot } from '~/settings/preferences'
 import type { OpenedFileStore } from './openedFiles'
 import type { OpenRequests } from './openRequests'
 
@@ -12,7 +12,7 @@ export const TEXTURE_SET = /\.texture_set\.jsonc?$/i
 
 /** Finds out what a file is, and which editor it gets, while it opens. */
 export function createOpeningFileType(
-  documents: IdeDocuments,
+  documents: WorkspaceDocuments,
   openedFiles: OpenedFileStore | undefined,
   projectRoot?: () => string | null | undefined
 ) {

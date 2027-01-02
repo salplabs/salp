@@ -1,5 +1,5 @@
 import { lazy } from 'solid-js'
-import { createMediaTab } from '~/workbench/tabs/ideTabs'
+import { createMediaTab } from '~/workbench/tabs/editorTabs'
 import { defineEditor, editorParts } from '~/workbench/editor/defineEditor'
 import { audioSessionDefinition } from '~/workbench/editor/builtinSessionDefinitions'
 import { documentStudioPane } from '~/workbench/studio/ui/documentStudioPane'

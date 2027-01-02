@@ -1,6 +1,6 @@
 import { createTestActionRegistry } from '../../../test/actionRegistry'
 import { describe, expect, it, vi } from 'vitest'
-import { actionIsAvailable, invokeAction, resolveAction, type IdeAction } from './actions'
+import { actionIsAvailable, invokeAction, resolveAction, type AppAction } from './actions'
 import { actionMenuItem } from '../menus/contextMenu'
 
 const context = { hasProject: true, dirtyCount: 0, editorFocused: true, editorGroupId: 'right' }
@@ -9,7 +9,7 @@ describe('shared action invocation', () => {
   it('rechecks availability for toolbar, context menu, and registry invocations', async () => {
     let disabled = false
     const run = vi.fn()
-    const action: IdeAction = {
+    const action: AppAction = {
       id: 'test',
       title: 'Test',
       run,
@@ -35,7 +35,7 @@ describe('shared action invocation', () => {
 
   it('checks focus consistently and disposes only the registering owner', async () => {
     const registry = createTestActionRegistry()
-    const action: IdeAction = { id: 'test', title: 'Test', requiresEditorFocus: true, run: vi.fn() }
+    const action: AppAction = { id: 'test', title: 'Test', requiresEditorFocus: true, run: vi.fn() }
     const release = registry.register(action)
     expect(await registry.run('test', { ...context, editorFocused: false })).toBe(false)
     expect(() => registry.register(action)).toThrow(/already registered/)

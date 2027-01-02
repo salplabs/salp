@@ -66,3 +66,43 @@ it('never commits a face drag to a newly selected cube', async () => {
     vi.unstubAllGlobals()
   }
 })
+
+it('drops a pending pointer pick when hover is disabled before the next frame', async () => {
+  const canvas = Object.assign(new EventTarget(), {
+    style: {},
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 })
+  })
+  const frames = new Map<number, FrameRequestCallback>()
+  let id = 0
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { devicePixelRatio: 1 }))
+  vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => {
+    frames.set(++id, frame)
+    return id
+  })
+  vi.stubGlobal('cancelAnimationFrame', (key: number) => frames.delete(key))
+  let viewport: ModelEditorViewport | undefined
+  try {
+    viewport = new ModelEditorViewport(
+      canvas as unknown as HTMLCanvasElement,
+      { bones: [{ name: 'body' }] },
+      'skin.png',
+      { width: 100, height: 100 }
+    )
+    await viewport.loadedModel
+    const pick = vi.spyOn(viewport, 'pick').mockReturnValue({ bone: 'body', cube: null })
+    const listener = vi.fn()
+    viewport.setHoverEnabled(true, listener)
+    canvas.dispatchEvent(
+      Object.assign(new Event('pointermove'), { buttons: 0, clientX: 50, clientY: 50 })
+    )
+    viewport.setHoverEnabled(false, listener)
+    for (const frame of [...frames.values()]) frame(10)
+    await Promise.resolve()
+    expect(pick).not.toHaveBeenCalled()
+    expect(listener).not.toHaveBeenCalled()
+  } finally {
+    viewport?.dispose()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  }
+})

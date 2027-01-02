@@ -7,12 +7,12 @@ import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
 import { createExplorer } from '~/workbench/explorer/explorer'
 import { createLifetime } from '~/shared/owner'
-import { createIdeDocuments } from '../../../test/workspace'
+import { createWorkspaceDocuments } from '../../../test/workspace'
 import { testSidebar } from './testSidebar'
 
 it('clears Explorer unsaved state when a recovered canonical document is saved', async () => {
   const owner = createLifetime()
-  const documents = owner.run(createIdeDocuments)
+  const documents = owner.run(createWorkspaceDocuments)
   documents.resources.bindServices(
     editorServices({
       saveText: savesText(async () => {}),
@@ -47,7 +47,7 @@ it('clears Explorer unsaved state when a recovered canonical document is saved',
 
 it('initializes Explorer when a new project publishes without replacing the document activation', async () => {
   const owner = createLifetime()
-  const documents = owner.run(createIdeDocuments)
+  const documents = owner.run(createWorkspaceDocuments)
   const workspace = createTestProjectWorkspace<OpenedProject | null>(null)
   const list = vi.fn(async () => [
     { name: 'BP', path: 'BP', kind: 'directory' as const },
@@ -86,7 +86,7 @@ it('initializes Explorer when a new project publishes without replacing the docu
 
 it('tells whoever reads the project files that a project opened', async () => {
   const owner = createLifetime()
-  const documents = owner.run(createIdeDocuments)
+  const documents = owner.run(createWorkspaceDocuments)
   const workspace = createTestProjectWorkspace<OpenedProject | null>(null)
   // A browser project has no path on disk, so its files are all that says it is open.
   const seen = owner.run(() => {

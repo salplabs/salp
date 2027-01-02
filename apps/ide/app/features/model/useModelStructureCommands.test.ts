@@ -8,6 +8,7 @@ import {
 import { describe, expect, it, vi } from 'vitest'
 import { compileBedrockGeometry, type BedrockGeometry } from '@salplabs/model-viewer/core'
 import {
+  setGeometryField,
   serializeGeometryDocument,
   type GeometryDocument,
   type EditableGeometry,
@@ -135,9 +136,9 @@ describe('useModelStructureCommands', () => {
       const geometry = document()!.geometries[0]!
       geometry.bones = [geometry.bones[0]!]
       const bone = geometry.bones[0]!
-      if (!hasPivot) delete bone.pivot
-      bone.inflate = 0.5
-      bone.mirror = true
+      if (!hasPivot) setGeometryField(bone, 'pivot', undefined)
+      setGeometryField(bone, 'inflate', 0.5)
+      setGeometryField(bone, 'mirror', true)
       setRefs([{ kind: 'cube', bone: 'root', index: 0 }])
       await whenSettled()
       const before = compiled(document)
@@ -158,12 +159,12 @@ describe('useModelStructureCommands', () => {
     const geometry = document()!.geometries[0]!
     geometry.bones = [geometry.bones[0]!]
     const bone = geometry.bones[0]!
-    bone.inflate = 1
-    bone.mirror = true
+    setGeometryField(bone, 'inflate', 1)
+    setGeometryField(bone, 'mirror', true)
     const cube = bone.cubes[0]!
-    cube.pivot = [2, 3, 4]
-    cube.inflate = 0
-    cube.mirror = false
+    setGeometryField(cube, 'pivot', [2, 3, 4])
+    setGeometryField(cube, 'inflate', 0)
+    setGeometryField(cube, 'mirror', false)
     setRefs([{ kind: 'cube', bone: 'root', index: 0 }])
     await whenSettled()
     const before = compiled(document)

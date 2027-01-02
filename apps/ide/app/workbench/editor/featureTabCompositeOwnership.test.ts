@@ -20,7 +20,7 @@ import {
 import { TabGroupsKey } from '~/workbench/tabs/tabGroups'
 import { TabHost } from './tabHost'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
-import { useIdeWorkspace } from '../../../test/workspace'
+import { useWorkspace } from '../../../test/workspace'
 import { useFeatureTabNavigation } from '~/workbench/tabs/useFeatureTabNavigation'
 
 vi.mock('~/files/bedrockFileTypes', () => ({
@@ -61,7 +61,7 @@ async function fixture() {
   const host = new TabHost(createEditorDefinitionRegistry(), {
     resources: new EditorResourceRegistry(editorServices(services))
   })
-  const workspace = useIdeWorkspace([], { tabHost: host })
+  const workspace = useWorkspace([], { tabHost: host })
   workspace.resources.bindServices(editorServices(services))
   const studio = workspace.openEditorTab(
     createModelEditTab({ path: ownerPath, animationPath, initialTool: 'animate', preview: false })

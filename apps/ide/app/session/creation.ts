@@ -1,6 +1,6 @@
 import { normalizeProjectPath } from '@salplabs/ide-runtime/browser'
 import { DEFAULT_WORLD_DIRECTORY } from '@salplabs/ide-runtime/browser/shell'
-import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
+import type { useFileOpeners } from '~/files/useFileOpeners'
 import type { ProjectFiles } from '~/files/useProjectFiles'
 import type { ProjectConfig } from '~/project/useProjectConfig'
 import { createCreationDialog } from '~/workbench/creation/creationDialog'
@@ -38,7 +38,7 @@ export function createCreation(options: {
   project: ProjectScope
   config: ProjectConfig
   publisher: ProjectFiles['publisher']
-  fileOpeners: ReturnType<typeof useIdeFileOpeners>
+  fileOpeners: ReturnType<typeof useFileOpeners>
   worldFolders: ReturnType<typeof createWorldFolders>
   editProjectConfig: Parameters<typeof createProjectWorld>[1]['editProjectConfig']
   toast: NotificationSink

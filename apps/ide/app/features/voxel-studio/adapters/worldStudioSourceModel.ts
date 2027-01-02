@@ -382,6 +382,7 @@ function createWorldStudioSourceController(
     isSolid,
     canEdit,
     readBox,
+    history: edits.history,
     apply: edits.apply,
     undo: edits.undo,
     redo: edits.redo,

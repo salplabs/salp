@@ -10,7 +10,7 @@ import {
   untrack
 } from '@solidjs/signals'
 
-import type { EditorDocuments } from '~/workbench/editor/useIdeWorkspace'
+import type { EditorDocuments } from '~/workbench/editor/useWorkspace'
 import {
   createSavedTabGroupStore,
   layoutOf,
@@ -20,7 +20,7 @@ import {
   type SavedTabGroupIo
 } from './savedTabGroups'
 import type { TabGroupMembershipChange } from './tabGroups'
-import type { IdeTab } from './ideTabs'
+import type { EditorTab } from './editorTabs'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import {
   preferredSavedGroupsForFile,
@@ -44,7 +44,7 @@ type SavedTabGroupsOptions = {
 
 /** Per-project saved groups are metadata bookmarks, separate from automatic working-copy recovery. */
 export function useSavedTabGroups(options: SavedTabGroupsOptions) {
-  const savedView = (tab: IdeTab): SavedTabView => ({
+  const savedView = (tab: EditorTab): SavedTabView => ({
     memberPath: options.documents.editors.tabs.tabGroupMemberPath(tab),
     descriptor: options.documents.editors.tabs.portableTab(tab)
   })

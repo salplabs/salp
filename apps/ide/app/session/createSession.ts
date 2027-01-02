@@ -1,8 +1,8 @@
 import type { EditorDefinition } from '~/workbench/editor/defineEditor'
 import { useToast } from '~/shell/notifications/useToast'
 import { useEditorPrefs } from '~/settings/useEditorPrefs'
-import { useIdePrefs } from '~/settings/useIdePrefs'
-import { useIdeExtensions } from '~/extensions/useIdeExtensions'
+import { useAppPrefs } from '~/settings/useAppPrefs'
+import { useExtensions } from '~/extensions/useExtensions'
 import { useLanguageService } from '~/language/useLanguageService'
 import { browserStorage } from '~/shared/persistentStorage'
 import { createFileWorkspace } from '~/files/fileWorkspace'
@@ -24,15 +24,15 @@ export type Session = ReturnType<typeof createSession>
 export function createSession(definitions: readonly EditorDefinition[]) {
   const toast = useToast()
   const editorPrefs = useEditorPrefs()
-  const idePrefs = useIdePrefs()
+  const appPrefs = useAppPrefs()
   const persistentStorage = browserStorage()
 
   // The open project and what shows on screen
   const project = createProject(persistentStorage, definitions)
   const { initialProjectId, workspace, config, configEditor } = project
   const hasProject = workspace.hasProject
-  const extensions = useIdeExtensions(workspace)
-  const layout = createLayout(workspace, idePrefs, persistentStorage)
+  const extensions = useExtensions(workspace)
+  const layout = createLayout(workspace, appPrefs, persistentStorage)
   const { panels, updateMobileViewport } = layout
   const { panelLayout, requests: sidebarRequests, dialogs } = layout
   const { bottomPanel } = panelLayout
@@ -45,18 +45,18 @@ export function createSession(definitions: readonly EditorDefinition[]) {
   )
   const builds = createBuilds({
     project,
-    idePrefs,
+    appPrefs,
     persistentStorage,
     toast,
     enabled: () => startupSettled() || (bottomPanel.open() && bottomPanel.activeTab() === 'server')
   })
-  const services = { languageService, startupSettled, idePrefs, toast }
+  const services = { languageService, startupSettled, appPrefs, toast }
   const access = createFileWorkspace(project, layout, builds.build, {
     ...services,
     editorPrefs,
     persistentStorage
   })
-  const { git, status, projectDocuments, fileIntake, files, setEditor, restorePhase } = access
+  const { git, status, projectDocuments, fileIntake, files, setEditor, activation } = access
   const { dirtyCount, hasEditor } = status
   const { closing } = projectDocuments
   const tools = createProjectTools(project, layout, access, builds, services)
@@ -68,7 +68,7 @@ export function createSession(definitions: readonly EditorDefinition[]) {
   } = tools
 
   // Creating and importing content
-  const library = createLibrary(workspace, layout, access)
+  const library = createLibrary(layout, access)
   const features = createFeatures(project, access, layout, {
     languageService,
     toast,
@@ -93,7 +93,7 @@ export function createSession(definitions: readonly EditorDefinition[]) {
     featureStudio,
     sidebarHost: sidebar.host
   })
-  const { ideActions, actionContext, shortcuts, command } = createActions(
+  const { appActions, actionContext, shortcuts, command } = createActions(
     project,
     layout,
     access,
@@ -112,7 +112,7 @@ export function createSession(definitions: readonly EditorDefinition[]) {
   })
   const navigation = createNavigation({
     layout,
-    ideActions,
+    appActions,
     actionContext,
     gitStatus: git.gitStatus,
     status
@@ -139,7 +139,7 @@ export function createSession(definitions: readonly EditorDefinition[]) {
     shell: {
       panels,
       extensions,
-      ideActions,
+      appActions,
       actionContext,
       minecraftSync: targets.minecraftSync,
       selectProfile: builds.profile.selectProfile,
@@ -147,7 +147,7 @@ export function createSession(definitions: readonly EditorDefinition[]) {
       hasProject,
       hasEditor,
       dirtyCount,
-      restorePhase,
+      restorePhase: activation.restorePhase,
       buildProfiles: config.buildProfiles,
       indentSpaces: config.indentSpaces,
       ...configEditor,

@@ -2,7 +2,7 @@ import { createMemo, createSignal } from '@solidjs/signals'
 import type { MenuItem } from '@salplabs/ui'
 import type { ExplorerHost } from './explorerHost'
 import type { SidebarOpenEditor, SidebarProjectOperation } from '~/shell/sidebar/sidebarHost'
-import type { IdeMenuSections } from '~/shell/menus/contextMenu'
+import type { AppMenuSections } from '~/shell/menus/contextMenu'
 import type { SavedTabGroup } from '~/workbench/tabs/savedTabGroups'
 import type { SavedTabGroups } from '~/workbench/tabs/useSavedTabGroups'
 
@@ -10,7 +10,7 @@ export type OpenEditorRow =
   | (SidebarOpenEditor & { type: 'editor'; key: string; grouped: boolean })
   | { type: 'group'; key: string; label: string; groupId: string }
 const editorKey = (editor: SidebarOpenEditor) => `${editor.groupId}:${editor.tabId}`
-type MenuItems = (sections: IdeMenuSections, stillValid?: () => boolean) => MenuItem[][]
+type MenuItems = (sections: AppMenuSections, stillValid?: () => boolean) => MenuItem[][]
 
 export function createOpenEditors(
   host: Pick<
@@ -75,7 +75,7 @@ export function createOpenEditors(
       const others = host.openEditors.filter(
         editor => !targets.includes(editor) && (!single || editor.groupId === single.groupId)
       )
-      const sections: IdeMenuSections = [
+      const sections: AppMenuSections = [
         [
           {
             label: single ? 'Close' : `Close ${targets.length} Editors`,

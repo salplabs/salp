@@ -62,6 +62,40 @@ function emptyMesh() {
 }
 
 describe('mcstructure resource', () => {
+  it('keeps edits and the live session when a replacement fails to decode', async () => {
+    const original = sessionFor(preview(0), [], [])
+    const invalid = sessionFor(preview(0), [], [])
+    invalid.preview = async () => {
+      throw new Error('invalid structure')
+    }
+    const saveBytes = vi.fn(async () => {})
+    const handle = acquireStructureResource(
+      'house.mcstructure',
+      new EditorResourceRegistry(
+        editorServices({
+          openMcstructureSession: async bytes => (bytes[0] ? invalid : original),
+          readExternalBytes: async () => new Uint8Array([2]),
+          saveBytes
+        })
+      )
+    )
+    const { resource } = handle
+    try {
+      await resource.load(new Uint8Array([0]))
+      await resource.applyEdits([{ x: 0, y: 0, z: 0, paletteIndex: 1 }])
+      expect(await resource.revert()).toBe(false)
+      expect(resource.snapshot()).toMatchObject({ dirty: true, error: 'invalid structure' })
+      expect(invalid.close).toHaveBeenCalledOnce()
+      expect(original.close).not.toHaveBeenCalled()
+      expect(await resource.resize({ x: 2, y: 1, z: 1 })).toBe(true)
+      expect(await resource.save()).toBe(true)
+      expect(saveBytes).toHaveBeenCalledWith(expect.anything(), new Uint8Array([1]))
+    } finally {
+      await resource.close!()
+      handle.release()
+    }
+  })
+
   it('shares the owned 5 MiB file through edit, resize and history until the next save', async () => {
     const registry = new EditorResourceRegistry(
       editorServices({
@@ -880,9 +914,11 @@ describe('mcstructure resource', () => {
 
   it('turns an external write into a conflict while edits are dirty', async () => {
     let opened = 0
+    const publishBinaryOverlay = vi.fn(async () => {})
     let externalListener: ((bytes: Uint8Array) => void) | undefined
     const resources = new EditorResourceRegistry(
       editorServices({
+        publishBinaryOverlay,
         openMcstructureSession: async bytes => {
           opened++
           return sessionFor(preview(bytes[0] ?? 0), [], [])
@@ -902,10 +938,16 @@ describe('mcstructure resource', () => {
     await vi.waitFor(() => expect(opened).toBe(2))
     expect(handle.resource.value.value?.preview.primaryBlockIndices).toEqual([1])
     await handle.resource.applyEdits([{ x: 0, y: 0, z: 0, paletteIndex: 1 }])
+    await vi.waitFor(() => expect(publishBinaryOverlay).toHaveBeenCalledOnce())
     externalListener?.(new Uint8Array([2]))
     await vi.waitFor(() => expect(handle.resource.conflict.value).toBe(true))
     expect(await handle.resource.resolveConflict(true)).toBe(true)
     expect(handle.resource.conflict.value).toBe(false)
+    expect(publishBinaryOverlay).toHaveBeenLastCalledWith(
+      'BP/structures/house.mcstructure',
+      new Uint8Array([2]),
+      false
+    )
     expect(opened).toBe(3)
     expect(handle.resource.value.value?.preview.primaryBlockIndices).toEqual([2])
     handle.release()

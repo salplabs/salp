@@ -2,8 +2,8 @@ import type { EditorCatalog } from './editorCatalog'
 import type { PaneCommands, EditorPaneHandle } from './editorRegistry'
 import { createEffect, untrack } from '@solidjs/signals'
 import { createLifetime } from '~/shared/owner'
-import type { EditorGroupStore } from '~/workbench/tabs/ideGroups'
-import { isSourceDocumentTab, type IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorGroupStore } from '~/workbench/tabs/editorGroups'
+import { isSourceDocumentTab, type EditorTab } from '~/workbench/tabs/editorTabs'
 import type { EditorSession } from './editorDefinitions'
 import { editorPanelWorkspaceKey } from '~/workbench/editorPanels/editorPanelLayoutCache'
 import { normalizeDocumentPath } from './documentIdentity'
@@ -41,7 +41,7 @@ export class TabHost {
   readonly resources: EditorResourceRegistry
   readonly unsavedWork: UnsavedWork
   private workspaceGeneration = 0
-  private tabs: () => readonly IdeTab[] = () => []
+  private tabs: () => readonly EditorTab[] = () => []
   private groups?: EditorGroupStore
   private readonly panes = new Map<string, PaneCommands>()
 
@@ -109,11 +109,11 @@ export class TabHost {
     return [...this.slots.values()].flatMap(({ session }) => session?.instance ?? [])
   }
 
-  private tab(tabId: string): IdeTab | undefined {
+  private tab(tabId: string): EditorTab | undefined {
     return this.sessionOf(tabId)?.tab ?? this.tabs().find(tab => tab.id === tabId)
   }
 
-  configureTabs(groups: EditorGroupStore | (() => readonly IdeTab[])): void {
+  configureTabs(groups: EditorGroupStore | (() => readonly EditorTab[])): void {
     if (typeof groups === 'function') {
       this.tabs = groups
       return
@@ -140,18 +140,18 @@ export class TabHost {
         if (session?.instance.tab.preview) this.pinViewOf(session.instance.tab, resource)
   }
 
-  private pinViewOf(tab: IdeTab, resource: AnyEditorResource): void {
+  private pinViewOf(tab: EditorTab, resource: AnyEditorResource): void {
     if (!this.editors.tabs.isEditableTab(tab) || !this.resourcesOf(tab).includes(resource)) return
     // Before the flag changes, so that the layout notices.
     this.groups?.pinTab(tab.id)
     tab.preview = false
   }
 
-  hasDefinition(kind: IdeTab['kind']): boolean {
+  hasDefinition(kind: EditorTab['kind']): boolean {
     return this.editors.list().some(definition => definition.kind === kind)
   }
 
-  async prepare(tab: IdeTab): Promise<() => boolean> {
+  async prepare(tab: EditorTab): Promise<() => boolean> {
     const generation = this.workspaceGeneration
     const slot = this.slot(tab.id)
     await this.editors.ensure(tab.kind)
@@ -164,7 +164,7 @@ export class TabHost {
     return () => generation === this.workspaceGeneration && this.slots.get(tab.id) === slot
   }
 
-  sourcePaths(tab: IdeTab): readonly string[] {
+  sourcePaths(tab: EditorTab): readonly string[] {
     const known = this.editors.tabs.tabSourcePaths(tab)
     if (!known.length) return []
     const paths =
@@ -176,7 +176,7 @@ export class TabHost {
    * Keeps the files of a tab open until it closes. Its session can open some of them later, like the
    * animation of a model, and a resource can add more.
    */
-  admit(tab: IdeTab): void {
+  admit(tab: EditorTab): void {
     const slot = this.slot(tab.id)
     const previous = slot.files
     const editable = this.editors.tabs.editsFiles(tab)
@@ -188,7 +188,7 @@ export class TabHost {
   }
 
   /** Navigation can represent related files without changing canonical save ownership. */
-  representedPaths(tab: IdeTab): readonly string[] {
+  representedPaths(tab: EditorTab): readonly string[] {
     const related =
       this.sessionOf(tab.id)?.resources.flatMap(resource => resource.navigationPaths?.() ?? []) ??
       []
@@ -212,18 +212,18 @@ export class TabHost {
   }
 
   /** A renamed file keeps its state for the next session. Anything else starts afresh. */
-  private dropState(old: EditorSession, tab: IdeTab): void {
+  private dropState(old: EditorSession, tab: EditorTab): void {
     const document = isSourceDocumentTab(tab) && this.resources.documentAt(tab.path)
     if (document && old.definition.kind === tab.kind && old.resources.includes(document))
       this.state.handOver(tab.id)
     else this.state.remove(tab.id)
   }
 
-  identity(tab: IdeTab): string {
+  identity(tab: EditorTab): string {
     return this.editors.tabs.tabIdentity(tab)
   }
 
-  acquire(tab: IdeTab): EditorSession {
+  acquire(tab: EditorTab): EditorSession {
     const slot = this.slot(tab.id)
     const existing = slot.session?.instance
     const identity = this.editors.tabs.tabIdentity(tab)
@@ -313,7 +313,7 @@ export class TabHost {
   }
 
   /** The resources of a tab's session, or what other tabs have open of its files. */
-  private resourcesOf(tab: IdeTab): readonly AnyEditorResource[] {
+  private resourcesOf(tab: EditorTab): readonly AnyEditorResource[] {
     return (
       this.sessionOf(tab.id)?.resources ?? [
         ...new Set(this.sourcePaths(tab).flatMap(path => this.resources.forPath(path)))
@@ -352,18 +352,18 @@ export class TabHost {
       : this.sourcePaths(tab).some(path => unsavedPaths[normalizeDocumentPath(path)])
   }
 
-  private isFor(instance: EditorSession, tab: IdeTab): boolean {
+  private isFor(instance: EditorSession, tab: EditorTab): boolean {
     return instance.identity === this.editors.tabs.tabIdentity(tab)
   }
 
   /** The session of a tab. With `tab`, only if it belongs to what that shows now. */
-  get(tabId: string, tab?: IdeTab): EditorSession | undefined {
+  get(tabId: string, tab?: EditorTab): EditorSession | undefined {
     const instance = this.sessionOf(tabId)
     return instance && (!tab || this.isFor(instance, tab)) ? instance : undefined
   }
 
   /** Closes the session of what the tab showed before. A tab keeps its id when that changes. */
-  closeReplaced(tab: IdeTab): void {
+  closeReplaced(tab: EditorTab): void {
     const instance = this.sessionOf(tab.id)
     if (!instance || this.isFor(instance, tab)) return
     this.dropState(instance, tab)
@@ -390,7 +390,7 @@ export class TabHost {
     )
   }
 
-  private closeSessionOf(tabId: string, remaining?: IdeTab): Promise<void> {
+  private closeSessionOf(tabId: string, remaining?: EditorTab): Promise<void> {
     const slot = this.slots.get(tabId)
     const session = slot?.session
     // First, so that what still loads for the tab is dropped. If the tab is open and only gets

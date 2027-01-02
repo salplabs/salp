@@ -1,3 +1,4 @@
+import { ModelOutlines, sameSelection, SELECTION_OUTLINE_COLOR } from './scene/modelOutlines'
 import {
   ViewportCamera,
   setCameraAspect,
@@ -31,14 +32,12 @@ import {
   CircleGeometry,
   Color,
   DoubleSide,
-  EdgesGeometry,
   Group,
   LineBasicMaterial,
   LineSegments,
   MathUtils,
   Mesh,
   MeshBasicMaterial,
-  Object3D,
   Raycaster,
   Scene,
   Sphere,
@@ -73,10 +72,6 @@ type ModelViewerAnimationState = {
   playing: boolean
   time: number
   length: number
-  loop: boolean
-  recentSounds?: string[]
-  recentParticles?: string[]
-  recentTimeline?: string[]
   /** Clips currently contributing to the additive stack. */
   playingIds: string[]
   /** Stacked clips frozen by pause or hold_on_last_frame. */
@@ -159,21 +154,6 @@ type ModelViewerDisplayOptions = {
   /** Skinned edge overlay of every visible face. */
   wireframe: boolean
 }
-const SELECTION_OUTLINE_COLOR = 0xffd166
-
-function sameSelection(
-  a: ModelViewerSelection | null | undefined,
-  b: ModelViewerSelection | null | undefined
-): boolean {
-  if (!a || !b) return a === b
-  return (
-    a.bone === b.bone &&
-    a.cube === b.cube &&
-    (a.locator ?? null) === (b.locator ?? null) &&
-    (a.face ?? null) === (b.face ?? null)
-  )
-}
-
 export class ModelEditorViewport extends ViewportCamera {
   protected model: Model
   protected scene: Scene
@@ -187,38 +167,11 @@ export class ModelEditorViewport extends ViewportCamera {
     viewport: ModelViewerViewport
   } | null = null
   protected transformSpace: ModelViewerTransformSpace = 'local'
-  protected wireframeOverlay: Mesh | null = null
-  protected readonly wireframeMaterial = new LineBasicMaterial({
-    color: 0x9ca3af,
-    transparent: true,
-    opacity: 0.7
-  })
-  /** Oriented outline of the selected bone subtree / extra selections. */
-  protected selectionOverlay: Mesh | null = null
-  protected readonly selectionOverlayMaterial = new LineBasicMaterial({
-    color: SELECTION_OUTLINE_COLOR,
-    transparent: true,
-    opacity: 0.95,
-    depthTest: false,
-    depthWrite: false
-  })
-  /** Edge outline parented to the selected cube's gizmo proxy so it follows drags. */
-  protected cubeOutline: LineSegments | null = null
+  private readonly outlines = new ModelOutlines()
   protected extraSelections: ModelViewerSelection[] = []
-  protected hoverOverlay: Mesh | null = null
-  protected readonly hoverOverlayMaterial = new LineBasicMaterial({
-    color: VIEWPORT_THEME.light.hover,
-    transparent: true,
-    opacity: 0.6,
-    depthTest: false,
-    depthWrite: false
-  })
   protected hoverEnabled = false
-  protected hoverKey: string | null = null
-  /** Bones a panel points at (a render controller rule's matches). */
-  protected highlightOverlay: Mesh | null = null
-  protected highlightKey = ''
-  protected hoverPointer: { x: number; y: number } | null = null
+  private hoverX = 0
+  private hoverY = 0
   protected hoverFrame: number | null = null
   protected onHover?: (hit: ModelViewerHit | null) => void
   /** Uncapped: a clip keeps time with its sounds however long a frame was held up. */
@@ -232,7 +185,6 @@ export class ModelEditorViewport extends ViewportCamera {
   protected selectionHelper?: BoxHelper
   protected pivotMarker?: Mesh
   protected editMarkers?: EditorMarkers
-  protected pivotMarkerTarget?: Object3D
   /** Temporary, non-rendered target used to edit a pivot without moving geometry. */
   protected pivotControl?: Group
   protected snapEnabled = false
@@ -271,18 +223,21 @@ export class ModelEditorViewport extends ViewportCamera {
       this.setHoverHit(null)
       return
     }
-    this.hoverPointer = { x: event.clientX, y: event.clientY }
+    this.hoverX = event.clientX
+    this.hoverY = event.clientY
     if (this.hoverFrame !== null) return
-    this.hoverFrame = requestAnimationFrame(() => {
-      this.hoverFrame = null
-      const pointer = this.hoverPointer
-      if (!pointer || this.disposed) return
-      this.setHoverHit(this.pick(pointer.x, pointer.y))
-    })
+    this.hoverFrame = requestAnimationFrame(this.pickHover)
+  }
+  private readonly pickHover = () => {
+    this.hoverFrame = null
+    if (!this.disposed) this.setHoverHit(this.pick(this.hoverX, this.hoverY))
+  }
+  private cancelHoverPick() {
+    if (this.hoverFrame !== null) cancelAnimationFrame(this.hoverFrame)
+    this.hoverFrame = null
   }
   protected readonly onCanvasPointerLeave = () => {
     if (!this.drag && this.resizeHandles?.setHovered(null)) this.requestRendering()
-    this.hoverPointer = null
     this.setHoverHit(null)
   }
   public readonly loadedModel: Promise<void>
@@ -435,7 +390,7 @@ export class ModelEditorViewport extends ViewportCamera {
       // an editor camera the user has already positioned.
       const viewport = this.captureViewport()
       this.clearOnionSkin()
-      this.clearModelOverlays()
+      this.outlines.clear()
       // Frames keep rendering while the new model loads; the gizmo must not
       // stay attached to an object that has left the scene.
       this.detachEditSelection()
@@ -456,7 +411,6 @@ export class ModelEditorViewport extends ViewportCamera {
       this.applyEntityRestState()
       this.applyBoneVisibility()
       this.attachEditSelection()
-      this.rebuildWireframe()
       this.restoreViewport(viewport)
       this.requestRendering(true)
     })
@@ -490,8 +444,7 @@ export class ModelEditorViewport extends ViewportCamera {
     this.canvasElement.removeEventListener('pointerleave', this.onCanvasPointerLeave)
     this.canvasElement.removeEventListener('pointerdown', this.onResizePointerDown, true)
     this.detachEditSelection()
-    if (this.hoverFrame !== null) cancelAnimationFrame(this.hoverFrame)
-    this.hoverFrame = null
+    this.cancelHoverPick()
     this.cameraListeners.clear()
     if (this.transformInteractionClearTimer !== null) {
       clearTimeout(this.transformInteractionClearTimer)
@@ -505,10 +458,7 @@ export class ModelEditorViewport extends ViewportCamera {
     this.transformControls.dispose()
     disposeGuide(this.coordinateOverlayGroup)
     this.coordinateOverlayGroup = null
-    this.clearModelOverlays()
-    this.wireframeMaterial.dispose()
-    this.selectionOverlayMaterial.dispose()
-    this.hoverOverlayMaterial.dispose()
+    this.outlines.dispose()
     this.editMarkers?.dispose()
     this.model.dispose()
     this.scene.clear()
@@ -527,7 +477,7 @@ export class ModelEditorViewport extends ViewportCamera {
       ? ''
       : new Color(theme.background).getStyle()
     this.replaceGroundGrid(theme.gridCenter, theme.grid)
-    this.hoverOverlayMaterial.color.set(theme.hover)
+    this.outlines.hoverOverlayMaterial.color.set(theme.hover)
     ;(this.itemDisplay?.frame.material as LineBasicMaterial | undefined)?.color.set(
       theme.gridCenter
     )
@@ -569,16 +519,18 @@ export class ModelEditorViewport extends ViewportCamera {
     const geometry = this.model.getCompiledGeometry()
     if (!this.model.updateGeometry(next, changes, { keepSelectionProxy: dragging })) return false
     // A UV hint can add or remove a face. Only a local update keeps the compiled buffers.
+    const replaced = geometry !== this.model.getCompiledGeometry()
+    if (replaced) this.outlines.rebuildHighlight(this.model)
     if (
-      geometry !== this.model.getCompiledGeometry() ||
+      replaced ||
       changes.some(change => change.kind !== 'cube-uv' && change.kind !== 'locator')
     ) {
       this.clearOnionSkin()
       // Topology changes may replace the shared vertex buffers.
       this.setHoverHit(null)
-      this.rebuildWireframe()
+      this.outlines.wireframe(this.model, this.displayOptions.wireframe)
     }
-    if (dragging) this.rebuildSelectionOverlay()
+    if (dragging) this.outlines.selection(this.model, this.editSelection, this.extraSelections)
     else this.attachEditSelection()
     this.requestRendering(true)
     return true
@@ -683,7 +635,7 @@ export class ModelEditorViewport extends ViewportCamera {
     const wireframeChanged = next.wireframe !== this.displayOptions.wireframe
     this.displayOptions = next
     if (this.groundGrid) this.groundGrid.visible = next.grid && !this.itemDisplay
-    if (wireframeChanged) this.rebuildWireframe()
+    if (wireframeChanged) this.outlines.wireframe(this.model, this.displayOptions.wireframe)
     this.requestRendering(true)
   }
 
@@ -748,18 +700,8 @@ export class ModelEditorViewport extends ViewportCamera {
   }
 
   protected setHoverHit(hit: ModelViewerHit | null) {
-    const key = hit ? `${hit.bone}\u0000${hit.cube ?? ''}\u0000${hit.locator ?? ''}` : null
-    if (key === this.hoverKey) return
-    this.hoverKey = key
-    this.disposeOverlay(this.hoverOverlay)
-    this.hoverOverlay = null
-    if (hit && !hit.locator) {
-      this.hoverOverlay = this.model.createEdgeOverlay(
-        [{ bone: hit.bone, cube: hit.cube }],
-        this.hoverOverlayMaterial
-      )
-      if (this.hoverOverlay) this.hoverOverlay.renderOrder = 998
-    }
+    if (!hit && this.hoverFrame !== null) this.cancelHoverPick()
+    if (!this.outlines.hover(this.model, hit)) return
     this.onHover?.(hit)
     this.requestRendering(true)
   }
@@ -772,57 +714,22 @@ export class ModelEditorViewport extends ViewportCamera {
 
   /** Outline `bones` (with their children) as a panel points at them; none clears. */
   setHighlightedBones(bones: readonly string[]) {
-    const key = bones.join('\n')
-    if (key === this.highlightKey) return
-    this.highlightKey = key
-    this.disposeOverlay(this.highlightOverlay)
-    this.highlightOverlay = bones.length
-      ? this.model.createEdgeOverlay(
-          bones.map(bone => ({ bone, cube: null, subtree: true })),
-          this.hoverOverlayMaterial
-        )
-      : null
-    if (this.highlightOverlay) this.highlightOverlay.renderOrder = 998
+    if (!this.outlines.highlight(this.model, bones)) return
     this.requestRendering(true)
-  }
-
-  protected rebuildWireframe() {
-    this.disposeOverlay(this.wireframeOverlay)
-    this.wireframeOverlay = this.displayOptions.wireframe
-      ? this.model.createEdgeOverlay('all', this.wireframeMaterial)
-      : null
-    if (this.wireframeOverlay) this.wireframeOverlay.renderOrder = 997
-  }
-
-  /** Remove an overlay; its shared vertex attributes stay owned by the model. */
-  protected disposeOverlay(overlay: Mesh | null) {
-    if (!overlay) return
-    overlay.removeFromParent()
-    overlay.geometry.dispose()
-  }
-
-  protected clearModelOverlays() {
-    this.disposeOverlay(this.wireframeOverlay)
-    this.wireframeOverlay = null
-    this.disposeOverlay(this.selectionOverlay)
-    this.selectionOverlay = null
-    this.disposeOverlay(this.hoverOverlay)
-    this.hoverOverlay = null
-    this.hoverKey = null
-    this.disposeOverlay(this.highlightOverlay)
-    this.highlightOverlay = null
-    this.highlightKey = ''
-    this.removeCubeOutline()
   }
 
   /** Editor outliner visibility — not written into geometry JSON. */
   setHiddenBones(names: Iterable<string>) {
+    if (this.disposed) return
     const next = new Set(names)
     if (next.size === this.hiddenBones.size && [...next].every(name => this.hiddenBones.has(name)))
       return
     const previous = this.hiddenBones
     this.hiddenBones = next
     this.applyBoneVisibility(previous)
+    // Overlay indices exclude faces that were hidden when the outline was built.
+    this.outlines.rebuildHighlight(this.model)
+    this.outlines.selection(this.model, this.editSelection, this.extraSelections)
   }
 
   loadAnimations(animations: Record<string, ISingleAnimation>) {
@@ -1059,16 +966,11 @@ export class ModelEditorViewport extends ViewportCamera {
     const id = animator.getActiveAnimationId()
     const animation = id ? animator.getAnimation(id) : undefined
     const playingIds = animator.getPlayingAnimationIds()
-    const events = animator.consumeRecentEvents()
     return {
       id,
       playing: animation?.running ?? false,
       time: animation?.currentTime ?? 0,
       length: animation?.length ?? 0,
-      loop: animation ? animation.loop : false,
-      recentSounds: events.sounds,
-      recentParticles: events.particles,
-      recentTimeline: events.timeline,
       playingIds,
       pausedIds: playingIds.filter(id => !animator.getAnimation(id)?.running)
     }
@@ -1169,7 +1071,7 @@ export class ModelEditorViewport extends ViewportCamera {
     this.requestRendering(true)
   }
 
-  clearOnionSkin() {
+  private clearOnionSkin() {
     disposeGuide(this.onionSkin)
     this.onionSkin = null
   }
@@ -1190,10 +1092,8 @@ export class ModelEditorViewport extends ViewportCamera {
     for (const name of previous ?? this.model.bones)
       if (!this.hiddenBones.has(name)) this.model.showBone(name)
     for (const name of this.hiddenBones) this.model.hideBone(name)
-    // Visibility rebuilds the render meshes; overlays index their buffers.
     this.setHoverHit(null)
-    this.rebuildWireframe()
-    this.rebuildSelectionOverlay()
+    this.outlines.wireframe(this.model, this.displayOptions.wireframe)
     this.requestRendering(true)
   }
 
@@ -1245,7 +1145,7 @@ export class ModelEditorViewport extends ViewportCamera {
 
   protected attachEditSelection() {
     this.detachEditSelection()
-    this.rebuildSelectionOverlay()
+    this.outlines.selection(this.model, this.editSelection, this.extraSelections)
     this.controls.enabled = true
     // Select mode is represented as orbit mode by the viewer because it does
     // not attach transform controls. Keep the current editor selection's
@@ -1321,7 +1221,6 @@ export class ModelEditorViewport extends ViewportCamera {
       this.scene.add(this.selectionHelper)
     }
     if (this.editMode === 'pivot' && !this.editSelection.locator) {
-      this.pivotMarkerTarget = target
       this.pivotMarker = new Mesh(
         new CircleGeometry(0.18, 20),
         new MeshBasicMaterial({
@@ -1341,8 +1240,8 @@ export class ModelEditorViewport extends ViewportCamera {
   }
 
   protected updatePivotMarker() {
-    if (!this.pivotMarker || !this.pivotMarkerTarget) return
-    this.pivotMarkerTarget.getWorldPosition(this.pivotMarker.position)
+    if (!this.pivotMarker || !this.pivotControl) return
+    this.pivotControl.getWorldPosition(this.pivotMarker.position)
     // CircleGeometry faces +Z; point that normal toward the camera.
     this.pivotMarker.lookAt(this.camera.position)
   }
@@ -1372,63 +1271,14 @@ export class ModelEditorViewport extends ViewportCamera {
     }
   }
 
-  /**
-   * Oriented outlines for the current selection: the selected cube's gizmo
-   * proxy (so the outline follows uncommitted drags), the selected bone's
-   * subtree, and any additional multi-selected elements.
-   */
-  protected rebuildSelectionOverlay() {
-    this.removeCubeOutline()
-    this.disposeOverlay(this.selectionOverlay)
-    this.selectionOverlay = null
-    const selection = this.editSelection
-    const targets: { bone: string; cube: number | null; subtree?: boolean }[] = []
-    if (selection && !selection.locator) {
-      if (selection.cube !== null) this.attachCubeOutline(selection.bone, selection.cube)
-      else targets.push({ bone: selection.bone, cube: null, subtree: true })
-    }
-    for (const entry of this.extraSelections) {
-      if (entry.locator || sameSelection(entry, selection)) continue
-      targets.push({ bone: entry.bone, cube: entry.cube, subtree: entry.cube === null })
-    }
-    if (targets.length === 0) return
-    this.selectionOverlay = this.model.createEdgeOverlay(targets, this.selectionOverlayMaterial)
-    if (this.selectionOverlay) this.selectionOverlay.renderOrder = 999
-  }
-
-  protected attachCubeOutline(bone: string, cube: number) {
-    const proxy = this.model.cubeProxy(bone, cube)?.mesh
-    if (!proxy) return
-    const outline = new LineSegments(
-      new EdgesGeometry(proxy.geometry),
-      this.selectionOverlayMaterial
-    )
-    outline.name = '#cube-selection-outline'
-    outline.renderOrder = 999
-    outline.raycast = () => {}
-    proxy.add(outline)
-    this.cubeOutline = outline
-  }
-
-  protected removeCubeOutline() {
-    if (!this.cubeOutline) return
-    this.cubeOutline.removeFromParent()
-    this.cubeOutline.geometry.dispose()
-    this.cubeOutline = null
-  }
-
   protected removePivotMarker() {
-    if (!this.pivotMarker) {
-      this.pivotMarkerTarget = undefined
-      return
-    }
+    if (!this.pivotMarker) return
     this.scene.remove(this.pivotMarker)
     this.pivotMarker.geometry.dispose()
     const material = this.pivotMarker.material
     if (Array.isArray(material)) material.forEach(entry => entry.dispose())
     else material.dispose()
     this.pivotMarker = undefined
-    this.pivotMarkerTarget = undefined
   }
 
   protected removePivotControl() {
@@ -1449,6 +1299,7 @@ export class ModelEditorViewport extends ViewportCamera {
   }
 
   private beginDrag(drag: TransformDrag) {
+    this.cancelHoverPick()
     this.consumeTransformInteraction()
     this.drag = drag
     this.controls.enabled = false

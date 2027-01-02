@@ -6,7 +6,7 @@ import type {
 } from '@salplabs/ide-runtime/protocol'
 import { trackProjectWrites } from './projectWrites'
 import { DEFAULT_PROFILE } from '~/builds/buildProfiles'
-import type { ProjectController } from '~/workbench/editor/useIdeWorkspace'
+import type { ProjectController } from '~/workbench/editor/useWorkspace'
 import { createProjectLifetime, type ProjectSelection } from './projectOperation'
 
 /** Runs one step after the other, also if one fails. */
@@ -46,7 +46,7 @@ export type ConfirmProjectChange = (
   target: Target,
   commit: () => Promise<boolean>
 ) => Promise<boolean>
-type ProjectClosing = {
+export type ProjectClosing = {
   guard(
     intent: 'open' | 'close',
     signal: AbortSignal,
@@ -134,7 +134,6 @@ export function createActiveProject(documents: Documents) {
     }
   )
 
-  let protection: ProjectClosing | undefined
   let closing: { done: Promise<void>; editors?: Promise<void>; acceptingFiles?: boolean } | null =
     null
 
@@ -150,7 +149,7 @@ export function createActiveProject(documents: Documents) {
         retiring.end()
         notify(previous)
       },
-      () => (change?.protection ? retiring.waitForWrites() : retiring.flush()),
+      () => (change ? retiring.waitForWrites() : retiring.flush()),
       () => retiring.close(),
       documents.closeEditors
     ])
@@ -171,7 +170,7 @@ export function createActiveProject(documents: Documents) {
         if (!change) throw error
         // Retirement cannot be undone. Every cleanup step has run.
         console.error(error)
-        change.protection?.reportCleanup(error)
+        change.protection.reportCleanup(error)
       })
       .finally(() => {
         closing = null
@@ -190,53 +189,15 @@ export function createActiveProject(documents: Documents) {
   const removing = new Set<string>()
   const requests = new Set<ProjectChange>()
 
-  async function remove(
-    id: string,
-    removeEntry: () => Promise<void>,
-    reopen?: (previous: OpenedProject) => Promise<OpenedProject>
-  ) {
-    if (removing.has(id)) return
-    removing.add(id)
-    try {
-      for (const request of requests) if (request.catalogId === id) request.cancel()
-      // An ended controller is already invisible while its writes and session drain.
-      if (closing) await closing.done.catch(() => {})
-      const previous = projectNow()
-      const wasOpen = previous?.id === id
-      if (wasOpen && !(await change({ close: 'catalog' }))) return
-      const owner = controller
-      try {
-        await removeEntry()
-      } catch (error) {
-        // A later choice or window close takes precedence over restoring the entry.
-        if (
-          wasOpen &&
-          reopen &&
-          owner === controller &&
-          !owner.signal.aborted &&
-          !projectNow() &&
-          ![...requests].some(request => request.claimed)
-        ) {
-          try {
-            await change({ prepare: () => reopen(previous) })
-          } catch (restore) {
-            throw new AggregateError([error, restore], `${error} (could not reopen: ${restore})`)
-          }
-        }
-        throw error
-      }
-    } finally {
-      removing.delete(id)
-    }
-  }
-
   class ProjectChange {
-    readonly protection = protection
     private readonly cancellation = new AbortController()
     candidate?: OpenedProject
     claimed = false
 
-    constructor(readonly catalogId?: string) {}
+    constructor(
+      readonly protection: ProjectClosing,
+      readonly catalogId?: string
+    ) {}
 
     cancel() {
       if (requests.delete(this)) this.cancellation.abort()
@@ -253,13 +214,11 @@ export function createActiveProject(documents: Documents) {
       let opened = false
       await runAll('change', [
         async () => {
-          opened = await (this.protection
-            ? this.protection.guard(
-                'close' in plan ? 'close' : 'open',
-                this.cancellation.signal,
-                confirm => this.select(plan, confirm)
-              )
-            : this.select(plan))
+          opened = await this.protection.guard(
+            'close' in plan ? 'close' : 'open',
+            this.cancellation.signal,
+            confirm => this.select(plan, confirm)
+          )
         },
         () => {
           this.cancel()
@@ -269,7 +228,7 @@ export function createActiveProject(documents: Documents) {
       return opened
     }
 
-    private async select(plan: Change, confirm?: ConfirmProjectChange): Promise<boolean> {
+    private async select(plan: Change, confirm: ConfirmProjectChange): Promise<boolean> {
       if (!requests.has(this)) return false
       let target: Target
       if ('close' in plan) {
@@ -288,7 +247,7 @@ export function createActiveProject(documents: Documents) {
 
       if (closing) await closing.done.catch(() => {})
       if (!requests.has(this)) return false
-      return confirm ? confirm(target, () => this.commit()) : this.commit()
+      return confirm(target, () => this.commit())
     }
 
     private async commit() {
@@ -298,10 +257,54 @@ export function createActiveProject(documents: Documents) {
     }
   }
 
-  function change(plan: Change): Promise<boolean> {
-    const id = 'prepare' in plan ? plan.catalogId : undefined
-    if (id !== undefined && removing.has(id)) return Promise.resolve(false)
-    return new ProjectChange(id).run(plan)
+  function activate(protection: ProjectClosing) {
+    function change(plan: Change): Promise<boolean> {
+      const id = 'prepare' in plan ? plan.catalogId : undefined
+      if (id !== undefined && removing.has(id)) return Promise.resolve(false)
+      return new ProjectChange(protection, id).run(plan)
+    }
+
+    async function remove(
+      id: string,
+      removeEntry: () => Promise<void>,
+      reopen?: (previous: OpenedProject) => Promise<OpenedProject>
+    ) {
+      if (removing.has(id)) return
+      removing.add(id)
+      try {
+        for (const request of requests) if (request.catalogId === id) request.cancel()
+        // An ended controller is already invisible while its writes and session drain.
+        if (closing) await closing.done.catch(() => {})
+        const previous = projectNow()
+        const wasOpen = previous?.id === id
+        if (wasOpen && !(await change({ close: 'catalog' }))) return
+        const owner = controller
+        try {
+          await removeEntry()
+        } catch (error) {
+          // A later choice or window close takes precedence over restoring the entry.
+          if (
+            wasOpen &&
+            reopen &&
+            owner === controller &&
+            !owner.signal.aborted &&
+            !projectNow() &&
+            ![...requests].some(request => request.claimed)
+          ) {
+            try {
+              await change({ prepare: () => reopen(previous) })
+            } catch (restore) {
+              throw new AggregateError([error, restore], `${error} (could not reopen: ${restore})`)
+            }
+          }
+          throw error
+        }
+      } finally {
+        removing.delete(id)
+      }
+    }
+
+    return { change, remove }
   }
 
   return {
@@ -330,11 +333,7 @@ export function createActiveProject(documents: Documents) {
     project,
     projectNow,
     subscribeProjectChange,
-    change,
-    remove,
-    setClosing(closing: ProjectClosing) {
-      protection = closing
-    },
+    activate,
     /** Window disposal and native shutdown after confirmation. */
     close(): Promise<void> {
       for (const request of requests) request.cancel()
@@ -351,3 +350,5 @@ export function createActiveProject(documents: Documents) {
 }
 
 export type ActiveProject = ReturnType<typeof createActiveProject>
+
+export type ProjectCommands = ReturnType<ActiveProject['activate']>

@@ -1,7 +1,7 @@
 import {
-  type IdeServerPreviewTab,
-  type IdeServerBlockPreviewTab,
-  type IdeServerEntityPreviewTab
+  type ServerPreviewTab,
+  type ServerBlockPreviewTab,
+  type ServerEntityPreviewTab
 } from '../serverPreviewContracts'
 import {
   type EditorSessionFactoryContext,
@@ -23,9 +23,7 @@ import { previewResourceFor } from '~/workbench/editor/editorBindings'
 import { documentParts } from '~/workbench/studio/ui/documentEditor'
 import { ServerCoordinateEditor, type ServerCoordinateProps } from './ServerCoordinateEditor'
 
-export function createServerPreviewSession(
-  context: EditorSessionFactoryContext<IdeServerPreviewTab>
-) {
+export function createServerPreviewSession(context: EditorSessionFactoryContext<ServerPreviewTab>) {
   const { previewResource, services } = createSessionTools(context)
   return {
     resources: [
@@ -36,7 +34,7 @@ export function createServerPreviewSession(
   }
 }
 
-function serverPreviewDefinition<Tab extends IdeServerPreviewTab>(
+function serverPreviewDefinition<Tab extends ServerPreviewTab>(
   kind: Tab['kind']
 ): SessionDefinition<Tab, ReturnType<typeof createServerPreviewSession>> {
   return {
@@ -60,12 +58,12 @@ function serverPreviewDefinition<Tab extends IdeServerPreviewTab>(
 }
 
 export const serverEntitySessionDefinition =
-  serverPreviewDefinition<IdeServerEntityPreviewTab>('server-entity-preview')
+  serverPreviewDefinition<ServerEntityPreviewTab>('server-entity-preview')
 
 export const serverBlockSessionDefinition =
-  serverPreviewDefinition<IdeServerBlockPreviewTab>('server-block-preview')
+  serverPreviewDefinition<ServerBlockPreviewTab>('server-block-preview')
 
-function serverParts<Tab extends IdeServerPreviewTab>(
+function serverParts<Tab extends ServerPreviewTab>(
   session: SessionDefinition<Tab, ReturnType<typeof createServerPreviewSession>>,
   shown: Pick<ServerCoordinateProps, 'extractor' | 'title' | 'description'>
 ) {

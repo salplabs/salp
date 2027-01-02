@@ -7,7 +7,7 @@ import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 import { voxelActionAdapter } from '~/features/voxel-studio/studioActions'
 import { studioControlGroups } from '~/features/voxel-studio/studioControls'
 import { createWorldPreviewResource } from '../worldResource'
-import { type IdeWorldTab } from '../worldContracts'
+import { type WorldTab } from '../worldContracts'
 import { createWorldStudioSource } from '~/features/voxel-studio/adapters/worldStudioSourceModel'
 import { editorParts } from '~/workbench/editor/defineEditor'
 import { SpatialEditor } from '~/features/structure/ui/SpatialEditor'
@@ -16,7 +16,7 @@ import { spatialPane } from '~/features/structure/ui/spatialPane'
 import '~/features/voxel-studio/studioContracts'
 import '~/features/texture/textureContracts'
 
-function createWorldPreviewSession(context: EditorSessionFactoryContext<IdeWorldTab>) {
+function createWorldPreviewSession(context: EditorSessionFactoryContext<WorldTab>) {
   const { tab, resources } = context
   const { services } = resources
   const identity = `world:${normalizeDocumentPath(tab.path)}`
@@ -58,7 +58,7 @@ export const worldSessionDefinition = {
   createSession: createWorldPreviewSession,
   controls: studioControlGroups,
   actionAdapter: worldActionAdapter
-} satisfies SessionDefinition<IdeWorldTab>
+} satisfies SessionDefinition<WorldTab>
 
 export const worldParts = editorParts({
   session: worldSessionDefinition,

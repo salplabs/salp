@@ -1,18 +1,18 @@
 import { untrack } from '@solidjs/signals'
-import { useIdePrefs } from '~/settings/useIdePrefs'
+import { useAppPrefs } from '~/settings/useAppPrefs'
 import { documentResourceFor } from '~/workbench/editor/editorBindings'
-import type { IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorTab } from '~/workbench/tabs/editorTabs'
 import type { PaneContent, SessionPane } from '~/workbench/editor/paneInput'
 import type { DocumentStudioModel } from './documentStudio'
 import { studioPane } from './studioPane'
 
 /** The pane of a studio that edits one document. For `read` and `quiet` see `studioPane`. */
-export function documentStudioPane<Tab extends IdeTab, Props extends object>(
+export function documentStudioPane<Tab extends EditorTab, Props extends object>(
   pane: SessionPane<Tab>,
   read: () => Props,
   quiet?: readonly (keyof Props)[]
 ): PaneContent<DocumentStudioModel<Props>> {
-  const { previewLocale } = useIdePrefs()
+  const { previewLocale } = useAppPrefs()
   const { session } = pane
   const { props, callbacks, commands } = studioPane(pane, read, quiet)
   return {

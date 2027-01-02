@@ -7,7 +7,7 @@ import { voxelActionAdapter } from '~/features/voxel-studio/studioActions'
 import { studioControlGroups } from '~/features/voxel-studio/studioControls'
 import { acquireJigsawPreviewResource, acquireStructureResource } from '../structureResource'
 import { acquireLinkedFiles } from '~/workbench/editor/linkedFiles'
-import { type IdeStructureTab } from '../structureContracts'
+import { type StructureTab } from '../structureContracts'
 import { parseVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import { createStructureStudioSource } from '~/features/voxel-studio/adapters/structureStudioSourceModel'
 import { editorParts } from '~/workbench/editor/defineEditor'
@@ -16,7 +16,7 @@ import { spatialPane } from './spatialPane'
 
 import '~/features/voxel-studio/studioContracts'
 
-function createStructureSession(context: EditorSessionFactoryContext<IdeStructureTab>) {
+function createStructureSession(context: EditorSessionFactoryContext<StructureTab>) {
   const resources = /\.mcstructure$/i.test(context.tab.path)
     ? [acquireStructureResource(context.tab.path, context.resources)]
     : [
@@ -44,7 +44,7 @@ export const structureSessionDefinition = {
   createSession: createStructureSession,
   controls: studioControlGroups,
   actionAdapter: structureActionAdapter
-} satisfies SessionDefinition<IdeStructureTab>
+} satisfies SessionDefinition<StructureTab>
 
 export const structureParts = editorParts({
   session: structureSessionDefinition,

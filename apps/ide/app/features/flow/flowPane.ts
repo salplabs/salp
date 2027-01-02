@@ -1,5 +1,5 @@
 import { prepareGraphs } from '~/features/shared/graphPreparation'
-import { watchGpuPreference } from '~/settings/idePreferences'
+import { watchGpuPreference } from '~/settings/preferences'
 import { NONE, SELECTED } from '@salplabs/catena/graph'
 import { GraphView, Minimap, type Host } from '@salplabs/catena'
 import { FlowActions, FlowDocument } from '@salplabs/editor-flow'

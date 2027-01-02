@@ -1,9 +1,9 @@
 import { changesTo, EditorDocument } from '@salplabs/pegea/document'
-import type { IdeLanguageClient } from './ideLanguageClient'
+import type { AppLanguageClient } from './appLanguageClient'
 
 /** A text that the server knows although no text editor shows it. */
 export interface HeadlessLspDocument {
-  readonly client: IdeLanguageClient
+  readonly client: AppLanguageClient
   readonly uri: string
   readonly document: EditorDocument
   /** The document belongs to the file, so it already changes with every edit. */
@@ -17,7 +17,7 @@ export interface HeadlessLspDocument {
  */
 export function syncHeadlessLspDocument(
   previous: HeadlessLspDocument | null,
-  client: IdeLanguageClient | null | undefined,
+  client: AppLanguageClient | null | undefined,
   uri: string | null | undefined,
   filePath: string,
   source: string

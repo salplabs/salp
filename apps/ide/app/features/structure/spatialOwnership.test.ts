@@ -11,7 +11,7 @@ import { openWorldSession } from '@salplabs/ide-runtime/browser/world'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { TabHost } from '~/workbench/editor/tabHost'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
-import { useIdeWorkspace } from '../../../test/workspace'
+import { useWorkspace } from '../../../test/workspace'
 import { trackResourceWork } from '~/workbench/resources/resourcePendingWork'
 import { projectRelativeDocumentPath } from '~/workbench/editor/documentIdentity'
 import { flattenActionGroups } from '~/workbench/editor/editorActions'
@@ -56,7 +56,7 @@ vi.mock('@salplabs/ide-runtime/browser/world', async importOriginal => {
 })
 
 const lifetimes: ReturnType<typeof createLifetime>[] = []
-const workspaces: ReturnType<typeof useIdeWorkspace>[] = []
+const workspaces: ReturnType<typeof useWorkspace>[] = []
 afterEach(async () => {
   vi.useRealTimers()
   for (const lifetime of lifetimes.splice(0)) lifetime.dispose()
@@ -71,7 +71,7 @@ function fixture(services?: Parameters<typeof editorServices>[0]) {
       resources: new EditorResourceRegistry(editorServices(services))
     }
   )
-  const workspace = useIdeWorkspace([], { tabHost: host })
+  const workspace = useWorkspace([], { tabHost: host })
   workspaces.push(workspace)
   return { host, workspace }
 }

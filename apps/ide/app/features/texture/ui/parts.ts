@@ -2,7 +2,7 @@ import {
   type EditorSessionFactoryContext,
   type SessionDefinition
 } from '~/workbench/editor/editorDefinitions'
-import { type IdeTextureTab } from '../textureContracts'
+import { type TextureTab } from '../textureContracts'
 import { acquireTextureResource, acquireTextureSetResource } from '../textureEditorResource'
 import { textureActionAdapter } from '../textureActionAdapter'
 import { type ImageEditPanelCallbacks, type ImageEditPanelProps } from '../texturePane'
@@ -12,7 +12,7 @@ import { type TexturePaneModel } from './contracts'
 import { editorParts } from '~/workbench/editor/defineEditor'
 import { TextureEditor } from './TextureEditor'
 
-export function createTextureSession(context: EditorSessionFactoryContext<IdeTextureTab>) {
+export function createTextureSession(context: EditorSessionFactoryContext<TextureTab>) {
   const { services } = context.resources
   const handle = context.tab.textureSetPath
     ? acquireTextureSetResource(context.tab.textureSetPath, context.resources, context.tab.path)
@@ -31,7 +31,7 @@ export const textureSessionDefinition = {
   }),
   createSession: createTextureSession,
   actionAdapter: textureActionAdapter
-} satisfies SessionDefinition<IdeTextureTab>
+} satisfies SessionDefinition<TextureTab>
 
 /** The pane for textures and texture sets. */
 export function texturePane(

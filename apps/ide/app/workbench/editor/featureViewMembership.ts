@@ -1,4 +1,4 @@
-import type { IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorTab } from '~/workbench/tabs/editorTabs'
 import type { FeatureTabEditorChoice } from './featureTabMenuTypes'
 import { sameDocumentPath } from './documentIdentity'
 import type { TabDescriptions } from '~/workbench/tabs/tabs'
@@ -6,8 +6,8 @@ import type { TabDescriptions } from '~/workbench/tabs/tabs'
 /** Navigation projection never changes canonical save/history resource ownership. */
 export function representedViewPaths(
   descriptions: TabDescriptions,
-  tab: IdeTab,
-  resolve?: (tab: IdeTab) => readonly string[]
+  tab: EditorTab,
+  resolve?: (tab: EditorTab) => readonly string[]
 ): readonly string[] {
   return [
     ...new Set(
@@ -22,14 +22,14 @@ export function representedViewPaths(
 }
 export function viewRepresentsPath(
   descriptions: TabDescriptions,
-  tab: IdeTab,
+  tab: EditorTab,
   path: string,
-  resolve?: (tab: IdeTab) => readonly string[]
+  resolve?: (tab: EditorTab) => readonly string[]
 ): boolean {
   return representedViewPaths(descriptions, tab, resolve).some(source =>
     sameDocumentPath(source, path)
   )
 }
-export function viewMatchesEditor(tab: IdeTab, editor: FeatureTabEditorChoice): boolean {
+export function viewMatchesEditor(tab: EditorTab, editor: FeatureTabEditorChoice): boolean {
   return editor.viewIds ? editor.viewIds.includes(tab.id) : editor.editorKind === tab.kind
 }

@@ -2,7 +2,7 @@ import { flush } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
 import type { ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
-import { createIdeDocuments } from '../../../test/workspace'
+import { createWorkspaceDocuments } from '../../../test/workspace'
 import { FEATURE_PINS_FILE } from './featurePins'
 import { useFeatureStudioWiring } from './featureStudioWiring'
 import { trackLifetimes } from '../../../test/lifetimes'
@@ -36,7 +36,7 @@ function harness() {
   } as unknown as ProjectFileSystem
   const project = { id: 'test', name: 'Example', origin: 'native', fs }
   const workspace = createTestProjectWorkspace<typeof project | null>(project)
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   const showEditor = vi.fn()
   const wiring = createLifetime().run(() =>
     useFeatureStudioWiring({

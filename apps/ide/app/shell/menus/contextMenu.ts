@@ -5,44 +5,44 @@ import {
   actionMenuEntries,
   resolveActionValue,
   type ActionContext,
-  type IdeActionColor,
-  type IdeAction,
+  type AppActionColor,
+  type AppAction,
   type MenuEntry
 } from '../actions/actions'
 import { displayKeybindParts } from '../actions/keybinds'
 
 /** The small common subset used by dropdown and context menus. */
-export type IdeMenuItem = {
+export type AppMenuItem = {
   /** The action the item runs or opens, so a surface can pick its own items. */
   actionId?: string
   label?: string
   description?: string
   icon?: string
-  color?: IdeActionColor
+  color?: AppActionColor
   type?: 'label' | 'separator' | 'link' | 'checkbox'
   disabled?: boolean
   checked?: boolean
   badge?: string
-  badgeColor?: IdeActionColor
+  badgeColor?: AppActionColor
   kbds?: string[]
   /** Shown in the icon bar of menus that have one. */
   quick?: boolean
-  children?: IdeMenuItem[][]
+  children?: AppMenuItem[][]
   onSelect?: () => void | Promise<void>
 }
 
-export type IdeMenuSections = IdeMenuItem[][]
+export type AppMenuSections = AppMenuItem[][]
 
 type ContextMenuActionOptions = {
   mac?: boolean
-  onAction?: (action: IdeAction) => void | Promise<void>
+  onAction?: (action: AppAction) => void | Promise<void>
 }
 
 export function actionMenuItem(
-  action: IdeAction,
+  action: AppAction,
   context: ActionContext,
   options: ContextMenuActionOptions = {}
-): IdeMenuItem {
+): AppMenuItem {
   const {
     title,
     icon,
@@ -82,7 +82,7 @@ function entryItem(
   entry: MenuEntry,
   context: ActionContext,
   options: ContextMenuActionOptions
-): IdeMenuItem {
+): AppMenuItem {
   if (entry.type === 'action') {
     return actionMenuItem(entry.action, context, options)
   }
@@ -107,8 +107,8 @@ export function menuSectionsFromEntries(
   entries: MenuEntry[],
   context: ActionContext,
   options: ContextMenuActionOptions = {}
-): IdeMenuSections {
-  const sections: IdeMenuSections = [[]]
+): AppMenuSections {
+  const sections: AppMenuSections = [[]]
   for (const entry of entries) {
     if (entry.type === 'separator') {
       if (sections.at(-1)?.length) sections.push([])
@@ -120,10 +120,10 @@ export function menuSectionsFromEntries(
 }
 
 export function menuSectionsFromActions(
-  groups: import('../actions/actions').IdeActionGroup[],
+  groups: import('../actions/actions').AppActionGroup[],
   context: ActionContext,
-  surface: import('../actions/actions').IdeActionSurface = 'contextMenu',
+  surface: import('../actions/actions').AppActionSurface = 'contextMenu',
   options: ContextMenuActionOptions = {}
-): IdeMenuSections {
+): AppMenuSections {
   return menuSectionsFromEntries(actionMenuEntries(groups, context, surface), context, options)
 }

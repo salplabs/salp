@@ -15,7 +15,6 @@ import { ParticleArena, type ParticleState } from './arena'
 import { SeededRandom } from './prng'
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from './units'
 import type {
-  ParticleAssetResolver,
   ParticleAttachment,
   ParticleDiagnostic,
   ParticleClock,
@@ -31,7 +30,7 @@ import type {
   Vec3,
   Vec4
 } from './types'
-import { type TextureLoadResult, loadTexture } from './particleTextures'
+import { type TextureLoadResult, ParticleTexture } from './particleTextures'
 import { writeParticleColor } from './particleColors'
 import { type RendererBundle, commitBatch, createRenderer } from './particleRendering'
 import { ParticleReplay } from './emitter/replay'
@@ -67,7 +66,7 @@ export class ParticleEffectInstance {
   readonly clockStart?: number
   program: ParticleProgram
   readonly options: ParticleRuntimeOptions
-  readonly #assets: ParticleAssetResolver
+  readonly #texture: ParticleTexture
   readonly expressions: ParticleExpressions
   readonly random: SeededRandom
   readonly #seed: number
@@ -119,11 +118,8 @@ export class ParticleEffectInstance {
   readonly curveScratchValues: number[] = []
 
   readonly #billboards: ParticleBillboards
-  #textureGeneration = 0
   camera: Camera | null = null
-  #textureStatusValue: ParticleTextureStatus = { state: 'loading' }
   readonly maxParticleCapacity: number
-  readonly #pendingTextureReleases = new Set<() => void>()
   readonly cameraQuaternion = new Quaternion()
   /** World position of `camera`, read once per step rather than per particle. */
   readonly cameraPosition = new Vector3()
@@ -260,7 +256,7 @@ export class ParticleEffectInstance {
           options.eventPosition[2] * BEDROCK_MODEL_UNITS_PER_BLOCK
         )
       : undefined
-    this.#assets = runtimeOptions.assets ?? {}
+    this.#texture = new ParticleTexture(runtimeOptions.assets, this.path)
     const config = parseParticleDocument(document)
     this.#seed = options.seed ?? runtimeOptions.seed ?? 0
     this.random = new SeededRandom(this.#seed)
@@ -337,7 +333,7 @@ export class ParticleEffectInstance {
   }
 
   get textureStatus(): ParticleTextureStatus {
-    return { ...this.#textureStatusValue }
+    return { ...this.#texture.status }
   }
 
   play(reloadTexture = true) {
@@ -352,12 +348,11 @@ export class ParticleEffectInstance {
   ) {
     if (this.#disposed) return
     const hasRenderer = this.#renderer !== null
-    const reuseRenderer =
-      !reloadTexture && hasRenderer && this.#textureStatusValue.state !== 'loading'
+    const reuseRenderer = !reloadTexture && hasRenderer && this.#texture.status.state !== 'loading'
     // A real texture reload keeps the old batch alive while the replacement is
     // decoded. A simulation-only restart can clear the old instance range.
     this.stop(true, !reuseRenderer && hasRenderer)
-    const textureGeneration = this.#textureGeneration
+    const textureGeneration = this.#texture.generation
     this.random.reset(this.#seed)
     this.#enabled = true
     this.#emitting = true
@@ -378,7 +373,7 @@ export class ParticleEffectInstance {
       this.#refreshFrameTransforms()
       this.#lastEmitterPosition.setFromMatrixPosition(this.currentAttachmentMatrix())
       this.#emitterExpirationTriggered = false
-      if (!reuseRenderer) this.#markTextureLoading()
+      if (!reuseRenderer) this.#texture.markLoading(this.program.config.texture)
       this.expressions.resetVariables()
       this.#startLoop(this.program, this.#preEffectExpression)
 
@@ -418,8 +413,8 @@ export class ParticleEffectInstance {
       else this.#updateRenderBatch()
     } else {
       const textureStart = this.options.onProfile ? profileNow() : 0
-      const loaded = await this.#loadTextureSource()
-      if (this.#disposed || textureGeneration !== this.#textureGeneration) return
+      const loaded = await this.#texture.load(this.program.config.texture)
+      if (this.#disposed || textureGeneration !== this.#texture.generation) return
       this.#commitLoadedTexture(loaded)
       if (this.options.onProfile) textureMs = profileNow() - textureStart
     }
@@ -450,7 +445,7 @@ export class ParticleEffectInstance {
       )
     this.#playGeneration++
     this.#billboards.pendingUpload = false
-    this.#textureGeneration++
+    this.#texture.generation++
     this.#enabled = false
     this.#emitting = false
     this.#completed = false
@@ -467,9 +462,12 @@ export class ParticleEffectInstance {
     this.#emitting = false
   }
 
-  async reset() {
-    if (this.#disposed) return
-    await this.play(false)
+  resume() {
+    if (!this.#disposed && !this.#completed) this.#enabled = true
+  }
+
+  reset(playing = true) {
+    return this.#start(false, 0, playing)
   }
 
   emit(count = 1, velocity?: Vec3) {
@@ -552,10 +550,10 @@ export class ParticleEffectInstance {
 
   async updateTexture(source?: TextureSource) {
     if (this.#disposed) return
-    const generation = ++this.#textureGeneration
-    this.#markTextureLoading()
-    const loaded = await this.#loadTextureSource(source)
-    if (this.#disposed || generation !== this.#textureGeneration) {
+    const generation = ++this.#texture.generation
+    this.#texture.markLoading(this.program.config.texture)
+    const loaded = await this.#texture.load(this.program.config.texture, source)
+    if (this.#disposed || generation !== this.#texture.generation) {
       return
     }
     this.#commitLoadedTexture(loaded)
@@ -928,7 +926,7 @@ export class ParticleEffectInstance {
     const target = Math.max(0, time)
     // A restart that needs a texture must restore time before the load yields
     // to later seeks, ticks or a pause.
-    if (this.#textureStatusValue.state === 'loading') return this.#start(false, target)
+    if (this.#texture.status.state === 'loading') return this.#start(false, target)
     this.stop(true)
     const restart = this.play(false)
     const generation = this.#playGeneration
@@ -1051,8 +1049,7 @@ export class ParticleEffectInstance {
     if (this.#disposed) return
     this.#disposed = true
     this.stop(true)
-    for (const release of this.#pendingTextureReleases) release()
-    this.#pendingTextureReleases.clear()
+    this.#texture.dispose()
     this.#renderer = null
   }
 
@@ -1063,60 +1060,8 @@ export class ParticleEffectInstance {
     // Populate the new stream before swapping it into the draw list.
     this.#updateRenderBatch(next, this.#billboards.prepareTexture(next))
     this.#renderer = next
-    this.#textureStatusValue = loaded.status
+    this.#texture.status = loaded.status
     this.#recordTextureStatus(loaded.status)
-  }
-
-  #trackTextureSource(source: TextureSource | null | undefined): (() => void) | undefined {
-    if (
-      !source ||
-      typeof source === 'string' ||
-      source instanceof Uint8Array ||
-      'image' in source ||
-      !source.release
-    ) {
-      return undefined
-    }
-    let released = false
-    const release = () => {
-      if (released) return
-      released = true
-      this.#pendingTextureReleases.delete(release)
-      source.release?.()
-    }
-    this.#pendingTextureReleases.add(release)
-    return release
-  }
-
-  async #loadTextureSource(source?: TextureSource): Promise<TextureLoadResult> {
-    // The resolver Promise is the pending state. A resolver that is waiting for
-    // an asset replacement must remain unresolved; null is a confirmed miss.
-    let resolvedSource: TextureSource | null | undefined = source
-    if (
-      resolvedSource === undefined &&
-      this.#assets.resolveTexture &&
-      this.program.config.texture
-    ) {
-      try {
-        resolvedSource = await this.#assets.resolveTexture(this.program.config.texture, this.path)
-      } catch {
-        resolvedSource = null
-      }
-    }
-    const releaseSource = this.#trackTextureSource(resolvedSource)
-    try {
-      return await loadTexture(resolvedSource, this.program.config.texture, this.path)
-    } finally {
-      releaseSource?.()
-    }
-  }
-
-  #markTextureLoading() {
-    this.#textureStatusValue = {
-      state: 'loading',
-      reference: this.program.config.texture,
-      sourcePath: this.path
-    }
   }
 
   updateWorldPosition(particle: ParticleState) {

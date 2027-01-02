@@ -81,7 +81,7 @@ vi.mock('@salplabs/particle-renderer', async () => {
       async reset() {
         this.effect.timeSeconds = 0
       }
-      async play() {}
+      resume() {}
       pause() {}
       advance() {}
       setCamera() {}
@@ -290,16 +290,20 @@ describe('particle viewport lifecycle', () => {
     wrapper.unmount()
   })
 
-  it('ignores a resume that finishes after a paused preview replaced its runtime', async () => {
+  it('ignores a restart that finishes after a paused preview replaced its runtime', async () => {
     const { api, resource, wrapper } = mountPanel('late-resume', {
       path: 'test.json',
       initialPlaying: false
     })
     await vi.waitFor(() => expect(api.exposed.getParticlePlaybackState().ready).toBe(true))
     const play = Promise.withResolvers<void>()
-    const runtime = resource.snapshot().value as { play(): Promise<void> }
-    vi.spyOn(runtime, 'play').mockReturnValueOnce(play.promise)
-    const resume = api.exposed.resumeParticlePlayback()
+    const runtime = resource.snapshot().value as {
+      effect: { finished: boolean }
+      reset(): Promise<void>
+    }
+    runtime.effect.finished = true
+    vi.spyOn(runtime, 'reset').mockReturnValueOnce(play.promise)
+    const resume = api.exposed.toggleParticlePlayback()
     await api.exposed.reload()
     await flushPromises()
     expect(resource.snapshot().value).not.toBe(runtime)

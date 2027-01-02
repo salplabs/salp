@@ -1,4 +1,4 @@
-import type { IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorTab } from '~/workbench/tabs/editorTabs'
 import type { EditorPanelLayoutModel } from '~/workbench/editorPanels/createEditorPanelLayout'
 import type { HistoryController } from './history'
 import type { EditorToolbarSelect, PaneCommands } from './editorRegistry'
@@ -27,7 +27,7 @@ export interface EditorActionAdapter<State> {
 
 /** How an editor makes and controls the sessions of its tabs. */
 export interface SessionDefinition<
-  Tab extends IdeTab = IdeTab,
+  Tab extends EditorTab = EditorTab,
   Setup extends EditorSessionSetup = EditorSessionSetup,
   View extends EditorViewState = EditorViewState,
   State = unknown
@@ -41,7 +41,7 @@ export interface SessionDefinition<
   controls?(): readonly ControlGroup[]
 }
 
-export type EditorSessionFactoryContext<Tab extends IdeTab = IdeTab> = {
+export type EditorSessionFactoryContext<Tab extends EditorTab = EditorTab> = {
   tab: Tab
   /** Also has the services of the project. */
   resources: EditorResourceRegistry
@@ -71,7 +71,7 @@ export type EditorSession = {
     | 'hasPanel'
     | 'isVisible'
   > & { readonly mobile?: boolean; setMobile?(mobile: boolean): void }
-  tab: IdeTab
+  tab: EditorTab
   identity: string
   /** Stable authored workspace scope for per-resource UI preferences. */
   readonly workspaceKey?: string
@@ -93,7 +93,7 @@ export type EditorSession = {
 
 /** The resources and services supplied by this editor's factory. */
 export type PaneSession<
-  Tab extends IdeTab,
+  Tab extends EditorTab,
   Setup extends EditorSessionSetup,
   View extends EditorViewState
 > = Omit<EditorSession, 'tab' | 'context' | 'resources' | 'viewState'> & {

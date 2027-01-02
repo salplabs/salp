@@ -15,7 +15,7 @@ import { whenSettled } from '~/shared/settled'
 import { Cell } from '~/shared/cell'
 import type { ProjectSelection } from '~/project/projectOperation'
 import { STARTUP_MARKS, markStartup } from '~/shared/startupMarks'
-import type { IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorTab } from '~/workbench/tabs/editorTabs'
 import { waitForPaneEdits } from '~/workbench/resources/resourcePendingWork'
 import {
   filterLayout,
@@ -34,10 +34,10 @@ import {
   type WorkspaceRecoveryStore
 } from './workspaceRecovery'
 import type { DiscardedEdits } from '~/workbench/resources/discardedEdits'
-import type { IdeDocuments } from '~/files/useIdeDocuments'
+import type { WorkspaceDocuments } from '~/files/useWorkspaceDocuments'
 
 type RecoveryOptions = {
-  documents: IdeDocuments
+  documents: WorkspaceDocuments
   workspace: ProjectSelection
   publishBinary: (path: string, bytes: Uint8Array, dirty: boolean) => unknown
   report: (message: string, recovered?: number) => void
@@ -48,7 +48,7 @@ type RecoveryOptions = {
 type Session = {
   /** Replaced when only its name changes. */
   project: OpenedProject
-  readonly sources: IdeDocuments['controller']['sources']
+  readonly sources: WorkspaceDocuments['controller']['sources']
   readonly capture: RecoveryCapture
   readonly restore: ReturnType<typeof createRecoveryRestore>
   /** Drafts that are in no editor. They stay stored until they can be opened or are discarded. */
@@ -96,7 +96,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
   const error = new Cell<string | null>(null)
   const busy = new Cell(false)
   const conflicts = createRecoveryConflicts(documents.resources)
-  const restoredTabs = new WeakSet<IdeTab>()
+  const restoredTabs = new WeakSet<EditorTab>()
   let timer: ReturnType<typeof setTimeout> | undefined
   /** Checkpoints run one after the other. */
   const checkpoints = new SerialQueue({ defer: true })

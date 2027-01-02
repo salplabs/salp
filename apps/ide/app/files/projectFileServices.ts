@@ -2,18 +2,18 @@ import type { AssetChangeBus } from '@salplabs/asset-source'
 import type { FilePlanWrite } from '@salplabs/ide-core/file-plan'
 import { validateMcstructurePath } from '@salplabs/ide-runtime/browser/shell'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import type { IdeDocuments } from './useIdeDocuments'
+import type { WorkspaceDocuments } from './useWorkspaceDocuments'
 import type { ProjectFiles } from './useProjectFiles'
 import type { ProjectOverlays } from './useProjectOverlays'
 import type { ProjectSaves } from './useProjectSaves'
 import { layeredFiles } from '~/workbench/preview/layeredFiles'
 import type { ProjectLifetime } from '~/project/projectOperation'
-import type { ProjectController } from '~/workbench/editor/useIdeWorkspace'
+import type { ProjectController } from '~/workbench/editor/useWorkspace'
 import { subscribeAssetBytes } from '~/workbench/resources/assetByteSubscription'
 import type { FileServices } from '~/workbench/resources/editorServices'
 
 export type ProjectFileDependencies = {
-  documents: IdeDocuments
+  documents: WorkspaceDocuments
   lifetime: ProjectLifetime
   publisher: ProjectFiles['publisher']
   assetChanges: AssetChangeBus

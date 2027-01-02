@@ -25,6 +25,7 @@ function createAnimation() {
     ['smoke', documentFor('smoke.json')]
   ])
   const animator = {
+    onEvent: vi.fn(),
     particleRuntimeFor: () => runtime,
     getParticleEffect: (name: string) => effects.get(name),
     getModel: () => ({
@@ -342,6 +343,8 @@ describe('Bedrock particle animation effects', () => {
     runtime.advanceTo(first!.clock!, 0.25)
     expect(runtime.effects).toHaveLength(0)
 
+    expect(animation.getAnimator().onEvent.mock.calls).toEqual([['particles', 'smoke']])
+    animation.getAnimator().onEvent.mockClear()
     effects.resync(0.75)
     const rebuiltImmediately = [...runtime.effects][0]
     expect(rebuiltImmediately!.timeSeconds).toBeCloseTo(0.25, 5)
@@ -349,7 +352,7 @@ describe('Bedrock particle animation effects', () => {
     const rebuilt = [...runtime.effects][0]
     expect(runtime.effects).toHaveLength(1)
     expect(rebuilt!.timeSeconds).toBeCloseTo(0.25, 5)
-    expect(effects.consumeRecent()).toEqual([])
+    expect(animation.getAnimator().onEvent).not.toHaveBeenCalled()
 
     effects.resync(0.25)
     await new Promise<void>(resolve => setTimeout(resolve, 0))

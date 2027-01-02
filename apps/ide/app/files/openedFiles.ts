@@ -1,4 +1,4 @@
-import type { IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorTab } from '~/workbench/tabs/editorTabs'
 import type { TabDescriptions } from '~/workbench/tabs/tabs'
 import { createSignal } from '@solidjs/signals'
 import { decodeFileText } from '@salplabs/ide-runtime/browser/shell'
@@ -76,7 +76,7 @@ export function createOpenedFileStore(descriptions: TabDescriptions) {
     setCount(() => entries.size)
   }
   /** Loose files shown by open tabs, including a composite editor's extra sources. */
-  function shownBy(tabs: readonly IdeTab[]) {
+  function shownBy(tabs: readonly EditorTab[]) {
     const shown = new Set<string>()
     for (const tab of tabs) {
       for (const path of [tab.path, ...descriptions.tabSourcePaths(tab)])
@@ -86,7 +86,7 @@ export function createOpenedFileStore(descriptions: TabDescriptions) {
   }
   return {
     shownBy,
-    finishIntake(files: readonly OpenedFile[], tabs: readonly IdeTab[]) {
+    finishIntake(files: readonly OpenedFile[], tabs: readonly EditorTab[]) {
       let referenced: Set<string> | undefined
       for (const file of files) {
         const path = paths.get(file.id)

@@ -1,5 +1,5 @@
 import { createJsonFormRowActionGroup } from './jsonFormCommands'
-import type { IdeActionGroup } from '~/shell/actions/actions'
+import type { AppActionGroup } from '~/shell/actions/actions'
 import type { EditorPaneCapabilities } from '~/workbench/editor/editorRegistry'
 
 /** Problems listed in the action bar's menu; the rest are reached with "next". */
@@ -11,9 +11,9 @@ export const BUILD_ACTION = 'jsonForm.build'
 type JsonFormActionTarget = NonNullable<EditorPaneCapabilities['jsonForm']>
 
 /** The Visual Editor's controls, shown in the shared editor action bar. */
-export function createJsonFormActionGroups(target: JsonFormActionTarget): IdeActionGroup[] {
+export function createJsonFormActionGroups(target: JsonFormActionTarget): AppActionGroup[] {
   const problems = () => target.problemCount?.() ?? 0
-  const groups: IdeActionGroup[] = [
+  const groups: AppActionGroup[] = [
     createJsonFormRowActionGroup(target),
     {
       id: 'json-form-view',

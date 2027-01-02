@@ -1,7 +1,7 @@
 import type { AgentEvent, AgentTurnRequest } from '@salplabs/agent-host/protocol'
 import { errorMessage } from '@salplabs/agent-host/protocol'
 import type { SidebarHost } from '~/shell/sidebar/sidebarHost'
-import { usePreferenceValues } from '~/settings/idePreferences'
+import { usePreferenceValues } from '~/settings/preferences'
 import type { AgentThreadHost } from '../tools/agentThreadTools'
 import { threadPlace } from '../tools/agentThreadTools'
 import { changeAction, type ChangeEntry } from '../changes/changeset'

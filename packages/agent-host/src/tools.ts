@@ -21,7 +21,7 @@ import {
   PARTICLE_COMMAND_SCHEMA
 } from './modelCommands'
 
-export type IdeToolSpec = {
+export type ToolSpec = {
   name: string
   description: string
   mutating: boolean
@@ -1037,21 +1037,21 @@ const catalog = [
       }
     })
   }
-] as const satisfies readonly (IdeToolSpec &
+] as const satisfies readonly (ToolSpec &
   ({ mutating: false } | { mutating: true; thread?: never; desk?: never }))[]
 
 export type RegisteredTool = (typeof catalog)[number]
-export type IdeToolName = RegisteredTool['name']
+export type ToolName = RegisteredTool['name']
 
 export function findTool(name: string): RegisteredTool | undefined {
   return catalog.find(tool => tool.name === name)
 }
 
-export const IDE_TOOLS: readonly (IdeToolSpec & { name: IdeToolName })[] = catalog
+export const IDE_TOOLS: readonly (ToolSpec & { name: ToolName })[] = catalog
 export type ThreadToolName = Extract<RegisteredTool, { thread: true }>['name']
 
 /** The thread tools as the Desk has them: over every thread, with jobs, takes and later starts. */
-const DESK_VERSIONS: Record<ThreadToolName, Pick<IdeToolSpec, 'description' | 'inputSchema'>> = {
+const DESK_VERSIONS: Record<ThreadToolName, Pick<ToolSpec, 'description' | 'inputSchema'>> = {
   StartAgent: {
     description:
       'Hand a task to a new thread. It works in its own draft and knows nothing of this conversation, so put everything it needs in the prompt. Returns at once; you are told when the work is finished.',
@@ -1113,12 +1113,12 @@ const DESK_VERSIONS: Record<ThreadToolName, Pick<IdeToolSpec, 'description' | 'i
   }
 }
 
-export const DESK_TOOLS: readonly IdeToolSpec[] = catalog.flatMap<IdeToolSpec>(tool => {
+export const DESK_TOOLS: readonly ToolSpec[] = catalog.flatMap<ToolSpec>(tool => {
   if ('thread' in tool) return [{ ...tool, ...DESK_VERSIONS[tool.name] }]
   return 'desk' in tool ? [tool] : []
 })
 
-export function toolEffects(tool: IdeToolSpec): readonly ToolEffect[] {
+export function toolEffects(tool: ToolSpec): readonly ToolEffect[] {
   if (tool.effects) return tool.effects
   if (tool.thread) return ['project_execute']
   return tool.mutating ? ['project_read', 'project_write'] : ['project_read']

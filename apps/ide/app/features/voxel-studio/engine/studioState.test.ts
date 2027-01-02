@@ -30,7 +30,7 @@ describe('persisted studio state', () => {
     expect(state.hotbar.slots[2]).toBeNull()
     expect(state.selection).toBeNull()
     expect(state.options.brush).toMatchObject({ radius: 5, shape: 'sphere' })
-    expect(state.history.index).toBe(1)
+    expect(state).not.toHaveProperty('history')
     expect(viewState.studio).toBe(state)
   })
 })

@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createCodeEditor } from '../codeEditor'
 import type { CodeEditorHost, CodeEditorOptions } from '../types'
 import { viewStateOf } from '../viewState'
-import { useIdeWorkspace } from '../../../../test/workspace'
+import { useWorkspace } from '../../../../test/workspace'
 import { createRetainedViewState } from '~/workbench/editor/retainedViewState'
 import { TextEditorPane } from './TextEditorPane'
 import type { EditorPane } from '~/workbench/editor/editorPane'
@@ -28,7 +28,7 @@ const replaceAll = ({ editor }: CodeEditorHost, text: string) =>
 
 describe('Solid text editor lifetime', () => {
   it('owns the view while preserving canonical edits, undo, selection and live settings without remounting', async () => {
-    const documents = useIdeWorkspace()
+    const documents = useWorkspace()
     const tab = documents.open({ path: 'native.txt', content: 'before', preview: false }).tab
     const resource = documents.getResource(tab.path)!
     const state = {}
@@ -306,7 +306,7 @@ describe('Solid text editor lifetime', () => {
   })
 
   it('persists a retiring view through its original document ports before the next attachment mounts', async () => {
-    const documents = useIdeWorkspace()
+    const documents = useWorkspace()
     const first = documents.open({ path: 'first.txt', content: 'first', preview: false }).tab
     const second = documents.open({ path: 'second.txt', content: 'second', preview: false }).tab
     const a = documents.getResource(first.path)!,

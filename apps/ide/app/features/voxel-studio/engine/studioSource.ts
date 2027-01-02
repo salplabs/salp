@@ -2,6 +2,9 @@ import type { Accessor } from '@solidjs/signals'
 import type { RegionUpload } from './voxelRenderer'
 import type { Box, Cell, ReadCell, StudioBlock, StudioEdit } from './studioTypes'
 
+export type StudioHistoryEntry = { readonly label: string; readonly count?: number }
+export type StudioHistory = { index: number; entries: StudioHistoryEntry[] }
+
 /** Part of a single edit has already been staged and is available for undo. */
 export class PartialVoxelEditError extends Error {
   constructor(
@@ -57,7 +60,8 @@ export type VoxelStudioSource = {
    */
   readBox: (box: Box) => Promise<ReadCell[]>
   /** Apply edits as one undoable step. Returns the number of changed blocks. */
-  apply: (edits: StudioEdit[], operation?: 'move' | 'place') => Promise<number>
+  apply: (edits: StudioEdit[], operation?: 'move' | 'place', label?: string) => Promise<number>
+  history: () => StudioHistory
   undo: () => Promise<boolean>
   redo: () => Promise<boolean>
   canUndo: () => boolean

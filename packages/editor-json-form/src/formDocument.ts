@@ -880,14 +880,7 @@ export class FormDocument {
     const { rows, active } = this
     const isField = active !== NONE && rows.kind[active] === FIELD
     if (!this.values.selectedCount) return isField ? [rows.entry[active]!] : []
-    return this.values.chosen(() => true)
-  }
-
-  /** The values that an edit of one is for: all of its kind that are selected along with it. */
-  private alongWith(entry: number, isLike: (entry: number) => boolean): number[] {
-    if (!this.values.isMarked(entry)) return [entry]
-    // A group around it would take it along.
-    return this.values.chosen(at => at === entry || (isLike(at) && !isWithin(this.tape, entry, at)))
+    return this.values.chosen()
   }
 
   /** Opens everything around a value and makes it active. Returns its row. */
@@ -1071,13 +1064,17 @@ export class FormDocument {
     return (text: string) => validateDynamicKey(text, shape?.dynamic ?? null, exists)
   }
 
-  canAdd(owner: number, row?: number): boolean {
+  canAdd(owner: number, count = 1, row?: number): boolean {
     if (!this.canEdit || owner === NONE || this.tape.kind(owner) > ARRAY) return false
     if (this.isRootFixed && owner === this.tree.findBase()) return false
     const schema = row === undefined ? this.values.schemaAt(owner) : this.schemaOf(row)
-    if (this.tape.kind(owner) === ARRAY)
-      return this.tape.childCount(owner) < (schema?.constraints.max_items ?? Infinity)
-    return !schema?.readOnly
+    if (schema?.readOnly) return false
+    const limit = schema?.constraints.max_items
+    return (
+      limit === undefined ||
+      this.tape.kind(owner) !== ARRAY ||
+      this.tape.childCount(owner) + count <= limit
+    )
   }
 
   // Edits
@@ -1215,9 +1212,10 @@ export class FormDocument {
       return this.addMember(rows.entry[row]!, this.nameOf(row), value, group)
     const entry = rows.entry[row]!
     const edits = new Edits(tape)
-    const written = JSON.stringify(value)
-    for (const at of this.alongWith(entry, at => tape.kind(at) === tape.kind(entry)))
-      if (tape.source(at) !== written) edits.replace(at, value)
+    // Edits compares scalars itself. Preserve compact containers before it formats them.
+    const compact = value && typeof value === 'object' ? JSON.stringify(value) : undefined
+    for (const at of this.values.chosen(entry))
+      if (compact === undefined || tape.source(at) !== compact) edits.replace(at, value)
     return edits.isEmpty || this.apply(edits.finish(), group)
   }
 
@@ -1226,14 +1224,12 @@ export class FormDocument {
     const { rows, tape } = this
     if (!this.isEditable(row) || rows.kind[row] !== FIELD) return false
     const entry = rows.entry[row]!
-    const edits = new Edits(tape)
     const place = 1 + part
-    const isLike = (at: number) =>
-      tape.kind(at) === ARRAY &&
-      tape.after(at) - at === tape.after(entry) - entry &&
-      tape.kind(at + place) === tape.kind(entry + place)
-    for (const at of this.alongWith(entry, isLike))
-      if (tape.source(at + place) !== String(value)) edits.replace(at + place, value)
+    const size = tape.after(entry) - entry - 1
+    if (part < 0 || part >= size || !isVector(tape, entry, size, this.comments)) return false
+    const edits = new Edits(tape)
+    for (const at of this.values.chosen(entry, size, this.comments))
+      edits.replace(at + place, value)
     return edits.isEmpty || this.apply(edits.finish(), group)
   }
 
@@ -1287,10 +1283,12 @@ export class FormDocument {
 
   duplicate(entries = this.targets()): boolean {
     const { tape } = this
+    const copies = entries.filter(entry => this.isRemovable(entry))
+    for (const [owner, items] of Map.groupBy(copies, entry => tape.parent(entry)))
+      if (!this.canAdd(owner, items.length)) return false
     const edits = new Edits(tape)
     const taken = new Set<string>()
-    for (const entry of entries) {
-      if (!this.isRemovable(entry)) continue
+    for (const entry of copies) {
       const isItem = tape.key(entry) < 0
       edits.insertAfter(entry, isItem ? null : this.freeName(entry, taken), edits.copy(entry))
     }
@@ -1396,17 +1394,13 @@ export class FormDocument {
     const owner = isGroup ? entry : tape.parent(entry)
     if (owner === NONE || !this.canEdit) return false
     const edits = new Edits(tape)
+    const fresh: [string | null, unknown][] = []
     if (tape.kind(owner) === ARRAY) {
-      if (!this.canAdd(owner)) return false
-      const items: [null, unknown][] = []
-      if (!isJson) items.push([null, source])
-      else if (pasted.kind(0) !== ARRAY) items.push([null, valueOf(0)])
+      if (!isJson || pasted.kind(0) !== ARRAY) fresh.push([null, isJson ? valueOf(0) : source])
       else
-        for (let at = 1; at < pasted.count; at = pasted.after(at)) items.push([null, valueOf(at)])
-      if (items.length) edits.appendAll(owner, items)
+        for (let at = 1; at < pasted.count; at = pasted.after(at)) fresh.push([null, valueOf(at)])
     } else {
-      if (!isObject || !this.canAdd(owner)) return false
-      const fresh: [string, unknown][] = []
+      if (!isObject) return false
       for (let at = 1; at < pasted.count; at = pasted.after(at)) {
         const name = pasted.keyText(at)
         // The last one of two members with the same name counts.
@@ -1415,8 +1409,9 @@ export class FormDocument {
         if (existing === NONE) fresh.push([name, valueOf(at)])
         else edits.replace(existing, valueOf(at))
       }
-      if (fresh.length) edits.appendAll(owner, fresh)
     }
+    if (!this.canAdd(owner, fresh.length)) return false
+    if (fresh.length) edits.appendAll(owner, fresh)
     return !edits.isEmpty && this.apply(edits.finish())
   }
 

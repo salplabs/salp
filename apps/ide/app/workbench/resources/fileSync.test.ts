@@ -192,6 +192,15 @@ describe.each([
     expect(disk.text).toBe('first')
   })
 
+  it('accepts a matching draft found by the disk check before a watcher reports it', async () => {
+    const { disk, file } = await opened()
+    await file.edit('mine')
+    disk.text = 'mine'
+    expect(await file.save()).toBe(true)
+    expect(file.state()).toEqual({ draft: 'mine', ...saved })
+    file.dispose()
+  })
+
   it('never counts a failed disk read as an attempted write', async () => {
     const { disk, file } = await opened()
     const { read } = disk

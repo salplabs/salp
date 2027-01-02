@@ -1,7 +1,7 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { expect, it } from 'vitest'
-import type { EditableGeometry } from '@salplabs/editor-model'
+import { setDescriptionField, type EditableGeometry } from '@salplabs/editor-model'
 import {
   useModelElementCommands,
   type ModelElementCommandContext
@@ -75,7 +75,7 @@ it('cancels the texture drag when another geometry replaces the selection', asyn
     await frame()
     flush()
     const other = structuredClone(geometry)
-    other.description.texture_width = 256
+    setDescriptionField(other, 'texture_width', 256)
     selectGeometry(other)
     flush()
     await frame()
@@ -95,7 +95,7 @@ it('ignores a keyboard draft blurred while replacing its geometry', async () => 
     field.focus()
     for (let i = 0; i < 64; i++) fireEvent.keyDown(field, { key: 'ArrowUp' })
     const other = structuredClone(geometry)
-    other.description.texture_width = 256
+    setDescriptionField(other, 'texture_width', 256)
     selectGeometry(other)
     flush()
     // Chromium blurs the focused input when the old geometry's fields are removed.

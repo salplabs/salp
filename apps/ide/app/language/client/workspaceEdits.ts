@@ -9,7 +9,7 @@ import {
 } from '@salplabs/pegea-lsp'
 import type * as lsp from 'vscode-languageserver-protocol'
 import { WorkspaceMove } from '@salplabs/ide-core/workspace'
-import type { IdeLanguageClient } from './ideLanguageClient'
+import type { AppLanguageClient } from './appLanguageClient'
 
 /** What the IDE does with the files of the project. Paths are relative to the project. */
 export interface WorkspaceFiles {
@@ -67,7 +67,7 @@ const MOST_LOADS = 8
 /** Applies edits of the server that may concern any file of the project. */
 export class WorkspaceEdits {
   constructor(
-    private readonly client: IdeLanguageClient,
+    private readonly client: AppLanguageClient,
     private readonly files: WorkspaceFiles
   ) {}
 

@@ -1,6 +1,6 @@
 import { SerialQueue } from '@salplabs/task-queue'
 import { recoveryStorage } from '#host/recovery'
-import type { EditorGroup } from '~/workbench/tabs/ideGroups'
+import type { EditorGroup } from '~/workbench/tabs/editorGroups'
 import type { EditorRecoveryDraft, SerializedEditorTab } from '~/workbench/tabs/editorTabRecovery'
 import type { SerializedTabState } from '~/workbench/tabs/tabState'
 import type { SerializedTabGroup } from '~/workbench/tabs/tabGroups'

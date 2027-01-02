@@ -4,7 +4,7 @@ import { toolbarRows } from '~/workbench/editor/toolbarRows'
 import type {
   EditorGroup,
   EditorSection,
-  EditorTab,
+  ShownTab,
   EditorWorkspace
 } from '~/workbench/editor/group'
 
@@ -317,7 +317,7 @@ const RESTORING: Omit<
 export function restoringEditor(plan: WorkbenchRestorePlan): EditorWorkspace {
   const groups = plan.groups.map((group): EditorGroup => {
     const sections = group.sections.map(({ id, group: header, tabs }): EditorSection => {
-      const shown = tabs.map((tab): EditorTab => ({
+      const shown = tabs.map((tab): ShownTab => ({
         id: tab.id,
         label: () => tab.label,
         kind: () => tab.kind,

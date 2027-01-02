@@ -24,7 +24,7 @@ import { createFilePlan } from '~/files/filePlan'
 import type { ProjectFilePublisher } from '~/files/projectFiles'
 import type { NotificationSink } from '~/shell/notifications/notifications'
 import type { ProjectLifetime, ProjectOperation } from '~/project/projectOperation'
-import type { IdeDocuments } from '~/files/useIdeDocuments'
+import type { WorkspaceDocuments } from '~/files/useWorkspaceDocuments'
 
 type VanillaImportSource = {
   /** Whether the release chosen in settings is installed; absent skips the check. */
@@ -36,7 +36,7 @@ type VanillaImportSource = {
 
 export type VanillaImportOptions = ProjectFilePublisher & {
   lifetime: ProjectLifetime
-  documents: IdeDocuments
+  documents: WorkspaceDocuments
   packRoots(): Record<string, string>
   toast: NotificationSink
   /** Called with the written paths once the import was published. */

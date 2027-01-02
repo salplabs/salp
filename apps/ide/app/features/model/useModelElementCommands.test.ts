@@ -8,6 +8,7 @@ import {
 } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  setGeometryField,
   parseGeometryDocument,
   serializeGeometryDocument,
   type GeometryDocument,
@@ -95,6 +96,22 @@ function createContext() {
 }
 
 describe('useModelElementCommands', () => {
+  it('keeps unsupported bounds when a replacement is invalid', async () => {
+    const { document, setDocument, context } = createContext()
+    setDocument(
+      parseGeometryDocument({
+        'minecraft:geometry': [{ description: { visible_bounds_width: 'opaque' }, bones: [] }]
+      })!
+    )
+    await whenSettled()
+    const commands = useModelElementCommands(context)
+    const before = serializeGeometryDocument(document())
+    commands.updateVisibleBounds('visible_bounds_width', 'invalid')
+    expect(serializeGeometryDocument(document())).toBe(before)
+    commands.updateVisibleBounds('visible_bounds_width', '')
+    expect(serializeGeometryDocument(document())).not.toContain('visible_bounds_width')
+  })
+
   it.each([
     { offset: [5, null, 7], axis: 1, value: '6' },
     { offset: [5, 6], axis: 2, value: '7' }
@@ -226,9 +243,9 @@ describe('useModelElementCommands', () => {
   it('keeps untouched pivot axes where the cube turns: its center, not its bone pivot', async () => {
     const { document, setExtraCubes, context } = createContext()
     const bone = document().geometries[0]!.bones[0]!
-    bone.pivot = [0, 7, 9]
+    setGeometryField(bone, 'pivot', [0, 7, 9])
     setExtraCubes([1])
-    bone.cubes[1]!.pivot = [2, 3, 4]
+    setGeometryField(bone.cubes[1]!, 'pivot', [2, 3, 4])
     await whenSettled()
     const center = cubeCenter(bone.cubes[0]!)
 

@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vite-plus/test'
 import { sanitizeToolData } from '@salplabs/agent-host/toolResults'
 import { findTool } from '@salplabs/agent-host/tools'
-import { executeIdeTool, type AgentWorkspace } from './tools'
+import { executeTool, type AgentWorkspace } from './tools'
 import { executeSemanticTool, type AgentSemanticHost } from './semanticTools'
 const plan = {
   id: 'issued-plan',
@@ -50,7 +50,7 @@ it('rejects invalid positions, paths and backwards ranges before language querie
 it('runs one diagnostics pass after the complete semantic batch', async () => {
   const f = host(),
     diagnostics = vi.fn(async () => [])
-  const result = await executeIdeTool(
+  const result = await executeTool(
     { semantic: f, diagnostics } as unknown as AgentWorkspace,
     'ApplySemanticPlan',
     { plan_id: 'issued-plan' }
@@ -67,12 +67,12 @@ it('verifies a complete semantic plan beyond the explicit VerifyChanges input li
   semantic.apply = vi.fn(async () => paths)
   const diagnostics = vi.fn(async () => [])
   const workspace = { semantic, diagnostics } as unknown as AgentWorkspace
-  const result = await executeIdeTool(workspace, 'ApplySemanticPlan', { plan_id: 'issued-plan' })
+  const result = await executeTool(workspace, 'ApplySemanticPlan', { plan_id: 'issued-plan' })
   expect(semantic.apply).toHaveBeenCalledOnce()
   expect(result.ok).toBe(true)
   expect(diagnostics).toHaveBeenCalledOnce()
   expect(result.data?.checks?.find(check => check.kind === 'text')?.checkedPaths).toEqual(paths)
-  expect((await executeIdeTool(workspace, 'VerifyChanges', { paths })).ok).toBe(false)
+  expect((await executeTool(workspace, 'VerifyChanges', { paths })).ok).toBe(false)
 })
 
 it('keeps verification metadata within the broker limit for a plan with long paths', async () => {
@@ -80,7 +80,7 @@ it('keeps verification metadata within the broker limit for a plan with long pat
   const semantic = host()
   semantic.apply = vi.fn(async () => paths)
   const workspace = { semantic, diagnostics: async () => [] } as unknown as AgentWorkspace
-  const result = await executeIdeTool(workspace, 'ApplySemanticPlan', { plan_id: 'issued-plan' })
+  const result = await executeTool(workspace, 'ApplySemanticPlan', { plan_id: 'issued-plan' })
   const data = sanitizeToolData(result.data)
   expect(data?.checks?.find(check => check.kind === 'text')?.checkedPaths).toEqual(paths)
 })

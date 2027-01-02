@@ -1,4 +1,4 @@
-import type { IdeAction } from './actions'
+import type { AppAction } from './actions'
 import { HISTORY_KEYBINDS } from './historyKeybinds'
 import { isContentEditableTarget, runBrowserEditCommand, selectAllUiInput } from './keyboard'
 import type { NotificationSink } from '../notifications/notifications'
@@ -22,7 +22,7 @@ export interface EditActionOptions extends ActiveEditorOptions {
 export function editActions(
   options: EditActionOptions,
   { currentInputTarget, browserCopyAvailable }: BrowserInput
-): IdeAction[] {
+): AppAction[] {
   const { editor, toast, findInFiles } = options
   const editorAvailable = availableIn(options)
   const clipboardTarget = () => options.clipboardTarget?.() ?? null

@@ -1,19 +1,19 @@
 import type { EditorFileCategory } from '~/files/editorDefaults'
 import type { Accessor, Component } from 'solid-js'
 import type { FileOpenerDefinition } from '~/files/fileOpeners'
-import type { IdeActionGroup } from '~/shell/actions/actions'
+import type { AppActionGroup } from '~/shell/actions/actions'
 import type { SessionDefinition, EditorSessionSetup, EditorViewState } from './editorDefinitions'
 import type { PaneModel, PaneStatus, TextPane } from './editorPane'
-import type { IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorTab } from '~/workbench/tabs/editorTabs'
 import type { PaneContent, SessionPane } from './paneInput'
 import type { TabDefinition } from './tabDefinition'
 
 /** What the app knows about an editor from the start, and how to get the rest. */
-export type EditorDefinition<Tab extends IdeTab = IdeTab> = {
+export type EditorDefinition<Tab extends EditorTab = EditorTab> = {
   kind: Tab['kind']
   /** Shared by the group, closed on hide after flushing, or kept within the window's budget. */
   paneLifetime: 'shared' | 'close' | 'keep'
-  tab: IdeTab extends Tab ? TabDefinition : TabDefinition<Tab>
+  tab: EditorTab extends Tab ? TabDefinition : TabDefinition<Tab>
   /** Settings order is independent of the order of the Open With menu. */
   categories?: readonly EditorFileCategory[]
   /** The entries of this editor in "Open with". */
@@ -24,7 +24,7 @@ export type EditorDefinition<Tab extends IdeTab = IdeTab> = {
    */
   keybindings?: string
   /** Commands that the settings know before the editor has loaded. */
-  commands?(): readonly IdeActionGroup[]
+  commands?(): readonly AppActionGroup[]
 } & (
   | {
       /** Loads the rest when the editor first opens. */
@@ -39,7 +39,7 @@ export type EditorDefinition<Tab extends IdeTab = IdeTab> = {
 )
 
 /** The sessions of an editor and how they show. */
-export type EditorParts<Tab extends IdeTab = IdeTab> = { session: SessionDefinition<Tab> } & (
+export type EditorParts<Tab extends EditorTab = EditorTab> = { session: SessionDefinition<Tab> } & (
   | {
       /** Connects a session to what the component needs. Runs when the group shows it. */
       createPane(pane: SessionPane<Tab>): PaneContent
@@ -62,7 +62,7 @@ type PaneComponent<Model> = Component<{ model: Model }> & {
 
 /** Only the catalog needs a common type for editors with different models. */
 export function editorParts<
-  Tab extends IdeTab,
+  Tab extends EditorTab,
   Setup extends EditorSessionSetup,
   View extends EditorViewState,
   State,
@@ -75,10 +75,10 @@ export function editorParts<
   return parts as unknown as EditorParts<Tab>
 }
 
-type TabOf<Kind extends IdeTab['kind']> = Extract<IdeTab, { kind: Kind }>
+type TabOf<Kind extends EditorTab['kind']> = Extract<EditorTab, { kind: Kind }>
 
 /** Describes an editor for the list in `app/features/editors.ts`. */
-export function defineEditor<Kind extends IdeTab['kind']>(
+export function defineEditor<Kind extends EditorTab['kind']>(
   definition: { kind: Kind } & EditorDefinition<TabOf<NoInfer<Kind>>>
 ): EditorDefinition<TabOf<NoInfer<Kind>>> {
   return definition

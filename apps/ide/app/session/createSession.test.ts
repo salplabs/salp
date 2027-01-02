@@ -3,10 +3,10 @@ import { editorCatalog } from '../../test/editors'
 import { editorServices } from '../../test/editorServices'
 import { parseJsonc } from '@salplabs/ide-runtime/browser'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import { resetPreference, updatePreference } from '~/settings/idePreferences'
+import { resetPreference, updatePreference } from '~/settings/preferences'
 import { getContext, onCleanup } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
-import { installIdeEditors } from '../../test/editors'
+import { installEditors } from '../../test/editors'
 import { FeatureStudioKey } from '~/features/featureStudio/featureStudio'
 import { AgentViewKey } from '~/workbench/agent/agentViewKey'
 import { createLifetime } from '~/shared/owner'
@@ -17,14 +17,14 @@ import { createUiExtensions } from '~/extensions/createUiExtensions'
 import { createWorkbenchHost } from '~/shell/host'
 import { mountWorkbenchSession } from '~/shell/mount'
 import { createShell } from './workbench/createShell'
-import { IdeDocumentsKey } from '~/workbench/editor/ideInjectionKeys'
-import type { IdeDocuments } from '~/files/useIdeDocuments'
+import { WorkspaceDocumentsKey } from '~/workbench/editor/injectionKeys'
+import type { WorkspaceDocuments } from '~/files/useWorkspaceDocuments'
 
 // Uses the real session. Only parsing and the background WASM download are mocked.
 vi.mock('@salplabs/ide-runtime/browser', async importOriginal => ({
   ...(await importOriginal<typeof import('@salplabs/ide-runtime/browser')>()),
   parseJsonc: vi.fn(async (source: string) => JSON.parse(source)),
-  parseIdeProjectConfig: async (source: string) => JSON.parse(source)
+  parseProjectConfig: async (source: string) => JSON.parse(source)
 }))
 
 vi.mock('@salplabs/ide-runtime/browser/hub', async importOriginal => ({
@@ -64,10 +64,10 @@ it('constructs the empty IDE session before publishing its eager diagnostics and
 
 it('runs the command palette and settings through the mounted window', async () => {
   localStorage.clear()
-  let documents: IdeDocuments | null = null
+  let documents: WorkspaceDocuments | null = null
   const owner = createWorkbenchHost(createUiExtensions(), extensions => {
     const host = mountWorkbenchSession(extensions, editorCatalog().definitions)
-    documents = getContext(IdeDocumentsKey)
+    documents = getContext(WorkspaceDocumentsKey)
     return host
   })
   const { state, commands, windows } = owner.host
@@ -82,7 +82,7 @@ it('runs the command palette and settings through the mounted window', async () 
     commands.runAction('work.settings')
     await whenSettled()
     expect(windows!.session.shell.dialogs.settingsOpen()).toBe(true)
-    const registry = windows!.session.shell.ideActions.registry
+    const registry = windows!.session.shell.appActions.registry
     expect(registry.get('work.summonAgent')).toBeDefined()
     expect(registry.list().some(action => action.id === 'work.summonAgent')).toBe(false)
   } finally {
@@ -93,7 +93,7 @@ it('runs the command palette and settings through the mounted window', async () 
 
 it('keeps one workspace for editors, with the agent and Create Feature of the window', async () => {
   localStorage.clear()
-  installIdeEditors((await import('~/features/editors')).editors)
+  installEditors((await import('~/features/editors')).editors)
   const scope = createLifetime()
   const session = scope.run(() => createSession(editorCatalog().definitions))
   const extensions = createUiExtensions()
@@ -144,7 +144,7 @@ it('runs app chords from the session but not from form fields, and leaves editor
   const run = vi.fn()
   const chord = { key: 'k', primary: true, second: { key: 'x' } }
   try {
-    session.shell.ideActions.registry.registerSource('test.chord', {
+    session.shell.appActions.registry.registerSource('test.chord', {
       actions: () => [
         {
           id: 'test.chord',

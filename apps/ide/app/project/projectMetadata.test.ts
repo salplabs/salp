@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import { createIdeDocuments } from '../../test/workspace'
+import { createWorkspaceDocuments } from '../../test/workspace'
 import {
   createTexturePaletteStore,
   TEXTURE_PALETTE_FILE
@@ -13,13 +13,13 @@ vi.mock('@salplabs/ide-runtime/browser/shell', async importOriginal => ({
   formatSource: (await import('../../test/formatSource')).formatSource
 }))
 
-const workspaces: ReturnType<typeof createIdeDocuments>[] = []
+const workspaces: ReturnType<typeof createWorkspaceDocuments>[] = []
 afterEach(async () => {
   await Promise.all(workspaces.splice(0).map(documents => documents.dispose()))
 })
 
 function project(files: Record<string, string> = {}) {
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   workspaces.push(documents)
   const folders = new Set<string>()
   const fs = {

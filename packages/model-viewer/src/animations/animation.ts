@@ -658,18 +658,6 @@ export class Animation {
     }
   }
 
-  consumeRecentSounds(): string[] {
-    return this.soundEffects.consumeRecent()
-  }
-
-  consumeRecentParticles(): string[] {
-    return this.particleEffects.consumeRecent()
-  }
-
-  consumeRecentTimeline(): string[] {
-    return this.timelineEffects.consumeRecent()
-  }
-
   /** Advance this clip's particle graph after the complete animation stack is sampled. */
   advanceParticleTimeline() {
     if (this.pendingDelta <= 0 || this.delayRemaining > 0) return
@@ -768,9 +756,6 @@ export class Animation {
   get loops() {
     return this.animationData.loop === true
   }
-  get loop() {
-    return this.loops
-  }
   get holdOnLastFrame() {
     return this.animationData.loop === 'hold_on_last_frame'
   }
@@ -779,9 +764,6 @@ export class Animation {
   }
   setPlaybackSpeed(speed: number) {
     this.speed = Number.isFinite(speed) && speed > 0 ? speed : 1
-  }
-  get playbackSpeed() {
-    return this.speed
   }
 }
 

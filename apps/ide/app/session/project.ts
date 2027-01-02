@@ -6,10 +6,10 @@ import { useFolderSetupPrompt } from '~/project/useFolderSetupPrompt'
 import { createEditorFiles } from '~/files/editorFiles'
 import type { useLanguageService } from '~/language/useLanguageService'
 import type { useEditorPrefs } from '~/settings/useEditorPrefs'
-import type { useIdePrefs } from '~/settings/useIdePrefs'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
-import type { useIdeGitStatus } from '~/workbench/sourceControl/useIdeGitStatus'
-import type { useIdePanels } from '~/shell/useIdePanels'
+import type { useAppPrefs } from '~/settings/useAppPrefs'
+import { createWorkspaceDocuments } from '~/files/useWorkspaceDocuments'
+import type { useGitStatus } from '~/workbench/sourceControl/useGitStatus'
+import type { useShellPanels } from '~/shell/useShellPanels'
 import type { ProjectFiles } from '~/files/useProjectFiles'
 import { useProjectConfig, type ProjectConfig } from '~/project/useProjectConfig'
 import { useOpenedFileConflicts } from '~/files/useOpenedFileConflicts'
@@ -20,7 +20,7 @@ import type { NotificationSink } from '~/shell/notifications/notifications'
 import { createOpenedFileStore } from '~/files/openedFiles'
 import { readStored, writeStored, type PersistentStorage } from '~/shared/persistentStorage'
 import type { ProjectLifetime } from '~/project/projectOperation'
-import { IdeDocumentsKey } from '~/workbench/editor/ideInjectionKeys'
+import { WorkspaceDocumentsKey } from '~/workbench/editor/injectionKeys'
 import type { trackFiles } from './files'
 
 export type ProjectServices = Pick<
@@ -30,7 +30,7 @@ export type ProjectServices = Pick<
 export type ProjectScope = Pick<ProjectServices, 'workspace' | 'documents' | 'lifetime'>
 export type EditorProject = ProjectScope & Pick<ProjectServices, 'openedFiles'>
 type Workspace = ReturnType<typeof useProjectWorkspace>
-type Panels = ReturnType<typeof useIdePanels>
+type Panels = ReturnType<typeof useShellPanels>
 
 export function createProject(
   persistentStorage: PersistentStorage | null,
@@ -38,10 +38,10 @@ export function createProject(
 ) {
   const editors = new EditorCatalog(definitions)
   const openedFiles = createOpenedFileStore(editors.tabs)
-  const documents = createIdeDocuments(editors, openedFiles)
+  const documents = createWorkspaceDocuments(editors, openedFiles)
   const { activeProject } = documents
   const lifetime: ProjectLifetime = activeProject
-  setContext(IdeDocumentsKey, documents)
+  setContext(WorkspaceDocumentsKey, documents)
   setContext(VoxelClipboardKey, documents.voxelClipboard)
   const initialProjectId = readStored(persistentStorage, 'salp-last-workspace-id')
   const folderSetup = useFolderSetupPrompt()
@@ -66,19 +66,19 @@ export function createProject(
   }
 }
 
-export function restoreProject({
+export function createProjectDocuments({
   project: { workspace, documents, lifetime },
   config,
   publisher,
   languageService,
   editorPrefs,
-  idePrefs,
+  appPrefs,
   toast,
   refreshExplorer
 }: {
   languageService: ReturnType<typeof useLanguageService>
   editorPrefs: ReturnType<typeof useEditorPrefs>
-  idePrefs: ReturnType<typeof useIdePrefs>
+  appPrefs: ReturnType<typeof useAppPrefs>
   project: ProjectScope
   config: ProjectConfig
   publisher: ProjectFiles['publisher']
@@ -99,16 +99,16 @@ export function restoreProject({
       return config.indentSpaces()
     },
     get formatOnSaveJson() {
-      return idePrefs.formatOnSaveJson()
+      return appPrefs.formatOnSaveJson()
     },
     get formatOnSaveJsonc() {
-      return idePrefs.formatOnSaveJsonc()
+      return appPrefs.formatOnSaveJsonc()
     },
     get formatOnSaveMcfunction() {
-      return idePrefs.formatOnSaveMcfunction()
+      return appPrefs.formatOnSaveMcfunction()
     },
     get formatOnSaveScript() {
-      return idePrefs.formatOnSaveScript()
+      return appPrefs.formatOnSaveScript()
     }
   })
   const projectDocuments = useProjectDocumentServices({
@@ -124,11 +124,7 @@ export function restoreProject({
       publisher.scheduleWatchBuild(path)
     }
   })
-  const restorePhase = (): 'idle' | 'opening' | 'tabs' => {
-    if (!projectDocuments.activation.pending()) return 'idle'
-    return workspace.project() ? 'tabs' : 'opening'
-  }
-  return { projectDocuments, restorePhase, editorFiles }
+  return { projectDocuments, editorFiles }
 }
 
 export function watchProject(options: {
@@ -136,7 +132,7 @@ export function watchProject(options: {
   panels: Panels
   persistentStorage: PersistentStorage | null
   toast: NotificationSink
-  git: Pick<ReturnType<typeof useIdeGitStatus>, 'onGitStatusChange'>
+  git: Pick<ReturnType<typeof useGitStatus>, 'onGitStatusChange'>
   status: Pick<ReturnType<typeof trackFiles>, 'forgetFile' | 'reset'>
 }) {
   const { workspace, panels, persistentStorage, toast, git, status } = options

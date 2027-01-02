@@ -1,19 +1,19 @@
-import { createTabId, type IdeTabBase } from '~/workbench/tabs/ideTabs'
+import { createTabId, type EditorTabBase } from '~/workbench/tabs/editorTabs'
 
 /** One provider thread; the empty path distinguishes it from project source tabs. */
-export interface IdeAgentTab extends IdeTabBase {
+export interface AgentTab extends EditorTabBase {
   kind: 'agent'
   threadId: string
   path: ''
 }
 
-type IdeAgentTabInput = {
+type AgentTabInput = {
   id?: string
   threadId: string
   title: string
 }
 
-export function createAgentTab(input: IdeAgentTabInput): IdeAgentTab {
+export function createAgentTab(input: AgentTabInput): AgentTab {
   return {
     id: input.id ?? createTabId(),
     kind: 'agent',
@@ -25,7 +25,7 @@ export function createAgentTab(input: IdeAgentTabInput): IdeAgentTab {
 }
 
 /** Preview of one file from a thread's pending changeset; the next review replaces it. */
-export interface IdeAgentReviewTab extends IdeTabBase {
+export interface AgentReviewTab extends EditorTabBase {
   kind: 'agent-review'
   threadId: string
   /** Project path of the reviewed file. Tab `path` stays empty so it is not treated as a source tab. */
@@ -37,7 +37,7 @@ export function agentReviewTitle(file: string): string {
   return `Review · ${file.split('/').pop() || file}`
 }
 
-export function createAgentReviewTab(input: { threadId: string; file: string }): IdeAgentReviewTab {
+export function createAgentReviewTab(input: { threadId: string; file: string }): AgentReviewTab {
   return {
     id: createTabId(),
     kind: 'agent-review',
@@ -49,9 +49,9 @@ export function createAgentReviewTab(input: { threadId: string; file: string }):
   }
 }
 
-declare module '~/workbench/tabs/ideTabs' {
+declare module '~/workbench/tabs/editorTabs' {
   interface ContributedEditorTabs {
-    agent: IdeAgentTab
-    'agent-review': IdeAgentReviewTab
+    agent: AgentTab
+    'agent-review': AgentReviewTab
   }
 }

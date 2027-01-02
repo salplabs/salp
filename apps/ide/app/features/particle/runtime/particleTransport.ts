@@ -6,8 +6,15 @@ import type { ParticleTraces } from './particleTraces'
 type ParticlePreviewHandle = ReturnType<typeof createParticlePreviewPanel>['exposed']
 type PlaybackState = ReturnType<ParticlePreviewHandle['getParticlePlaybackState']>
 
+type Playback = Pick<ParticleEditorActionState, 'playing' | 'time'>
+
+export function savedParticlePlayback(session: Partial<Playback> | null): Playback | null {
+  if (!session || !('playing' in session || 'time' in session)) return null
+  return { playing: session.playing === true, time: Number(session.time ?? 0) }
+}
+
 type Options = {
-  initial: { playing: boolean; time: number }
+  initial: Playback
   /** One particle's life, which the second clock runs over. */
   life: ParticleTraces['life']
   /** Whether that life belongs to a particle picked on the stage. */
@@ -59,6 +66,28 @@ export function createParticleTransport(options: Options) {
     () => untrack(() => options.emitState()),
     { defer: true }
   )
+
+  // The controls appear before the preview. Apply the same snapshot to the
+  // preview once it mounts, leaving a restored camera in place.
+  function prepareRestore(
+    saved: Playback | null,
+    view: ParticleEditorActionState['cameraView'],
+    projection?: PlaybackState['projection']
+  ) {
+    if (saved) {
+      writePlaying(saved.playing)
+      writeTime(saved.time)
+    }
+    writeCameraView(view)
+    return (hasCamera: boolean) => {
+      const handle = preview()
+      if (!hasCamera) {
+        handle?.setCameraView?.(view)
+        if (projection) handle?.setProjection?.(projection)
+      }
+      if (saved) return handle?.restoreParticlePlayback?.(saved.time, saved.playing)
+    }
+  }
 
   /** For actions that move the clock: the effect above only hears of playing and pausing. */
   async function run(action: (handle: ParticlePreviewHandle) => unknown) {
@@ -145,15 +174,13 @@ export function createParticleTransport(options: Options) {
     setPreview,
     ready,
     playing,
-    writePlaying,
+    prepareRestore,
     time,
-    writeTime,
     clock,
     age,
     duration,
     projection,
     cameraView,
-    writeCameraView,
     diagnostics,
     texturePath,
     setTexturePath: setIndexedTexture,

@@ -3,7 +3,7 @@ import { createKeySet } from '@salplabs/ui/key-set'
 import { shallowEqual } from '~/shared/shallowEqual'
 import { AgentControllerKey } from '~/workbench/agent/agentKey'
 import type { EditorGroupActions, EditorGroupInput } from '~/workbench/editor/groupInput'
-import type { IdeTab } from './ideTabs'
+import type { EditorTab } from './editorTabs'
 import type { createTabDrag } from './tabDrag'
 import type { TabGroupSection } from './tabGroups'
 import type { TabLabels } from './tabLabels'
@@ -21,7 +21,7 @@ export function createTabStrip(
   menu: TabMenu,
   drag: ReturnType<typeof createTabDrag>,
   actions: EditorGroupActions,
-  toggleGroup: (tab: IdeTab) => void
+  toggleGroup: (tab: EditorTab) => void
 ) {
   const { groupTabs } = labels
   const agent = getContext(AgentControllerKey)
@@ -30,7 +30,7 @@ export function createTabStrip(
     const { activeTabId } = props.group
     return activeTabId ? [activeTabId] : []
   })
-  const tabsThat = (are: (tab: IdeTab) => boolean) =>
+  const tabsThat = (are: (tab: EditorTab) => boolean) =>
     createKeySet(() =>
       groupTabs()
         .filter(are)
@@ -39,7 +39,11 @@ export function createTabStrip(
   const dirty = tabsThat(labels.tabDirty)
   const saving = tabsThat(labels.tabSaving)
   /** Lives as long as its tab is in the strip, so a change reaches only what shows it. */
-  const createTab = (entry: () => IdeTab, id: string, record: () => TabGroupSection['group']) => {
+  const createTab = (
+    entry: () => EditorTab,
+    id: string,
+    record: () => TabGroupSection['group']
+  ) => {
     const icon = createMemo(() => labels.tabIcon(entry()), { equals: shallowEqual })
     return {
       id,
@@ -121,8 +125,8 @@ export function createTabStrip(
   }
   onCleanup(() => cancelAnimationFrame(scrollFrame))
 
-  const select = (tab: IdeTab) => actions.activateTab(tab.id)
-  function onKeyDown(tab: IdeTab, event: KeyboardEvent) {
+  const select = (tab: EditorTab) => actions.activateTab(tab.id)
+  function onKeyDown(tab: EditorTab, event: KeyboardEvent) {
     if (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
       if (drag.moveTabBy(tab, event.key === 'ArrowLeft' ? -1 : 1)) event.preventDefault()
       return
@@ -152,7 +156,7 @@ export function createTabStrip(
   }
   /** A command for the tab with an ID, as long as the tab is there. */
   const onTab =
-    <Args extends unknown[]>(run: (tab: IdeTab, ...args: Args) => unknown) =>
+    <Args extends unknown[]>(run: (tab: EditorTab, ...args: Args) => unknown) =>
     (id: string, ...args: Args) => {
       const target = props.store.getTab(id)
       if (target) run(target, ...args)

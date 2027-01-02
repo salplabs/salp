@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import { createIdeDocuments } from '../../test/workspace'
+import { createWorkspaceDocuments } from '../../test/workspace'
 import { resolveBedrockFileType } from '~/files/bedrockFileTypes'
 
 vi.mock('@salplabs/ide-runtime/browser', () => ({
@@ -23,8 +23,15 @@ function project(id: string, dispose = async () => {}) {
 
 function setup() {
   const openedFiles = { clear: vi.fn() }
-  const documents = createIdeDocuments(openedFiles)
-  const selection = documents.activeProject
+  const documents = createWorkspaceDocuments(openedFiles)
+  const guard = vi.fn<import('./activeProject').ProjectClosing['guard']>((_, __, select) =>
+    select((_, commit) => commit())
+  )
+  const selection = Object.assign(
+    documents.activeProject,
+    { guard },
+    documents.activeProject.activate({ guard, reportCleanup: vi.fn() })
+  )
   return { documents, openedFiles, selection, current: selection.projectNow }
 }
 
@@ -36,13 +43,9 @@ function askBeforeOpening(
   selection: Selection,
   confirm: (next: OpenedProject) => Promise<boolean>
 ) {
-  selection.setClosing({
-    guard: (_, __, select) =>
-      select(
-        async (next, commit) => (typeof next === 'string' || (await confirm(next))) && commit()
-      ),
-    reportCleanup: vi.fn()
-  })
+  selection.guard.mockImplementation((_, __, select) =>
+    select(async (next, commit) => (typeof next === 'string' || (await confirm(next))) && commit())
+  )
 }
 
 it('classifies a shared path from the new project after switching', async () => {

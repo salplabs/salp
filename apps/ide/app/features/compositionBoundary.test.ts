@@ -51,31 +51,31 @@ describe('IDE composition boundary', () => {
       name: 'keeps Flow contracts and opening policy out of the generic shell',
       folder: 'workbench/editor',
       pattern:
-        /\b(?:IdeFlowTab|FlowEditorCapabilities|createFlowTab|openFlow|onOpenFlow|flowActions)\b|['"]open-flow['"]|['"]flow['"]/
+        /\b(?:FlowTab|FlowEditorCapabilities|createFlowTab|openFlow|onOpenFlow|flowActions)\b|['"]open-flow['"]|['"]flow['"]/
     },
     {
       name: 'keeps Texture tab and pane contracts out of the generic shell',
       folder: 'workbench/editor',
       pattern:
-        /\b(?:IdeTextureTab|TextureEditorCapabilities|createTextureTab|textureSetPath|imageEditContext|onTextureUpdated)\b|['"](?:open-texture|texture-updated|texture-setup)['"]|case ['"]image['"]/
+        /\b(?:TextureTab|TextureEditorCapabilities|createTextureTab|textureSetPath|imageEditContext|onTextureUpdated)\b|['"](?:open-texture|texture-updated|texture-setup)['"]|case ['"]image['"]/
     },
     {
       name: 'keeps Model and Animation tab, action and selector policy out of the generic shell',
       folder: 'workbench/editor',
       pattern:
-        /\b(?:IdeModelEditTab|IdeModelPreviewTab|ModelEditorCapabilities|createModelEditTab|createModelPreviewTab|animationPath|animateLaunchId|modelSelection|onOpenModelEdit)\b|['"](?:model-edit|model-preview|open-model-edit|open-animation-edit)['"]/
+        /\b(?:ModelEditTab|ModelPreviewTab|ModelEditorCapabilities|createModelEditTab|createModelPreviewTab|animationPath|animateLaunchId|modelSelection|onOpenModelEdit)\b|['"](?:model-edit|model-preview|open-model-edit|open-animation-edit)['"]/
     },
     {
       name: 'keeps document feature contracts and source actions out of the generic shell',
       folder: 'workbench/editor',
       pattern:
-        /\b(?:IdeDialogueTab|IdeJsonFormTab|JsonFormCommandTarget|DialogueEditorCapabilities|createDialogueTab|createJsonFormTab|openDialogue|openJsonForm|onOpenJsonForm)\b|['"](?:dialogue|json-form|open-json-form)['"]/
+        /\b(?:DialogueTab|JsonFormTab|JsonFormCommandTarget|DialogueEditorCapabilities|createDialogueTab|createJsonFormTab|openDialogue|openJsonForm|onOpenJsonForm)\b|['"](?:dialogue|json-form|open-json-form)['"]/
     },
     {
       name: 'keeps Particle and coordinate preview tab and action policy out of the generic shell',
       folder: 'workbench',
       pattern:
-        /\b(?:IdeParticlePreviewTab|IdeParticleEditTab|createParticlePreviewTab|createParticleEditTab|openParticlePreview|openParticleEdit|openServerEntityPreview|openServerBlockPreview|onViewParticle|onEditParticle|onViewServerEntity|onViewServerBlock)\b|['"](?:particle-preview|particle-edit|server-entity-preview|server-block-preview|view-particle|view-server-entity|view-server-block)['"]/
+        /\b(?:ParticlePreviewTab|ParticleEditTab|createParticlePreviewTab|createParticleEditTab|openParticlePreview|openParticleEdit|openServerEntityPreview|openServerBlockPreview|onViewParticle|onEditParticle|onViewServerEntity|onViewServerBlock)\b|['"](?:particle-preview|particle-edit|server-entity-preview|server-block-preview|view-particle|view-server-entity|view-server-block)['"]/
     },
     {
       name: 'keeps spatial tab, capability and opening policy inside the Structure and World features',
@@ -83,13 +83,13 @@ describe('IDE composition boundary', () => {
         'tabHost.ts',
         'editorRegistry.ts',
         'localActionSources.ts',
-        'useIdeWorkspace.ts',
+        'useWorkspace.ts',
         'groupInput.ts'
       ]
         .map(name => join(appRoot, 'workbench/editor', name))
         .concat(walk(join(appRoot, 'workbench/tabs'))),
       pattern:
-        /\b(?:IdeStructureTab|IdeWorldTab|IdeSpatialTab|VoxelStudioCapabilities|createStructureTab|createWorldTab|openStructure|openWorldPreview|isIdeSpatialTab)\b|['"](?:structure|world)['"]/
+        /\b(?:StructureTab|WorldTab|SpatialTab|VoxelStudioCapabilities|createStructureTab|createWorldTab|openStructure|openWorldPreview|isSpatialTab)\b|['"](?:structure|world)['"]/
     }
   ])('$name', test => {
     const files = test.files ?? walk(join(appRoot, test.folder))

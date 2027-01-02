@@ -1,6 +1,6 @@
 import { Cell } from '~/shared/cell'
 import { onCleanup } from '@solidjs/signals'
-import type { IdeDocuments } from '~/files/useIdeDocuments'
+import type { WorkspaceDocuments } from '~/files/useWorkspaceDocuments'
 import type { SidebarFeatureGroups } from '~/shell/sidebar/sidebarHost'
 import type { FeatureGroupView } from './featureGroups'
 import type { ProjectLifetime } from '~/project/projectOperation'
@@ -11,7 +11,7 @@ import { openSavedTabView } from './savedTabViews'
 /** Explorer admission uses the same lazy graph, resource owners and view reconstruction as tab navigation. */
 export function useExplorerFeatureGroups(options: {
   project: FeatureTabProject
-  documents: IdeDocuments
+  documents: WorkspaceDocuments
   lifetime: ProjectLifetime
   showEditor(): void
   reportError?(message: string, retry: () => void): void

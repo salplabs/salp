@@ -1,4 +1,4 @@
-import type { ActionKeybind, IdeAction } from '~/shell/actions/actions'
+import type { ActionKeybind, AppAction } from '~/shell/actions/actions'
 import { displayKeybindParts, resolveKeybind } from '~/shell/actions/keybinds'
 import type { ScriptDebugger } from './scriptDebugger'
 
@@ -40,7 +40,7 @@ export function scriptDebuggerActions(
   debugScripts: () => void | Promise<void>,
   /** The Minecraft connection, which reloads scripts without a debugger too. */
   minecraft: { connected(): boolean; reloadScripts(): void }
-): IdeAction[] {
+): AppAction[] {
   const base = { category: 'Debug', menuGroup: 'Run', menuSection: 'Debug' } as const
   const connected = () => session.available() && session.connected()
   return [
@@ -78,7 +78,7 @@ export function scriptDebuggerActions(
         void session.pause()
       }
     },
-    ...DEBUG_STEPS.map((step): IdeAction => ({
+    ...DEBUG_STEPS.map((step): AppAction => ({
       ...base,
       id: `debug.${step.action}`,
       title: step.title,

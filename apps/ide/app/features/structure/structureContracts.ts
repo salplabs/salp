@@ -1,12 +1,12 @@
-import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/tabs/ideTabs'
+import { createTabId, titleFromPath, type EditorTabBase } from '~/workbench/tabs/editorTabs'
 
-export interface IdeStructureTab extends IdeTabBase {
+export interface StructureTab extends EditorTabBase {
   kind: 'structure'
   path: string
   mode: 'preview' | 'edit'
 }
 
-type IdeStructureTabInput = {
+type StructureTabInput = {
   id?: string
   path: string
   mode?: 'preview' | 'edit'
@@ -14,10 +14,10 @@ type IdeStructureTabInput = {
   preview?: boolean
 }
 
-export const structureTitlePrefix = ({ mode }: Pick<IdeStructureTab, 'mode'>) =>
+export const structureTitlePrefix = ({ mode }: Pick<StructureTab, 'mode'>) =>
   mode === 'edit' ? 'Edit' : 'Preview'
 
-export function createStructureTab(input: IdeStructureTabInput): IdeStructureTab {
+export function createStructureTab(input: StructureTabInput): StructureTab {
   const mode = input.mode ?? 'preview'
   return {
     id: input.id ?? createTabId(),
@@ -30,12 +30,12 @@ export function createStructureTab(input: IdeStructureTabInput): IdeStructureTab
 }
 
 /** Preview and edit share a source, but keep distinct pane capabilities. */
-export function reuseStructureTab(tab: IdeStructureTab, input: IdeStructureTabInput): boolean {
+export function reuseStructureTab(tab: StructureTab, input: StructureTabInput): boolean {
   return tab.mode === (input.mode ?? 'preview')
 }
 
-declare module '~/workbench/tabs/ideTabs' {
+declare module '~/workbench/tabs/editorTabs' {
   interface ContributedEditorTabs {
-    structure: IdeStructureTab
+    structure: StructureTab
   }
 }

@@ -23,7 +23,7 @@ import type {
   BinaryResourceOptions,
   ProjectBinaryResourceOptions
 } from './editorResourceTypes'
-import { createFileSync, type FileSync } from './fileSync'
+import { createFileSync, type FileSync, type DiskRead } from './fileSync'
 import { createResourceLifecycle } from './resourceLifecycle'
 import { isReadonlyResourcePath } from './resourceAccess'
 import { resourcePort } from './resourcePort'
@@ -509,7 +509,11 @@ function createOwnedBinaryResource<T>(
     writeOwnedValue(options.clone(direction === 'undo' ? item!.before : item!.after))
   }
 
-  function write(bytes: Uint8Array, hasNewerEdits: () => boolean): SaveResult<Uint8Array> {
+  function write(
+    bytes: Uint8Array,
+    authorizeWrite: (found: DiskRead<Uint8Array>) => boolean,
+    hasNewerEdits: () => boolean
+  ): SaveResult<Uint8Array> {
     async function check(): Promise<void> {
       if (!options.readExternal) {
         if (lifecycle.isDisposed()) throw new OperationRetiredError('disposed')
@@ -517,7 +521,7 @@ function createOwnedBinaryResource<T>(
       }
       let conflict
       try {
-        conflict = await checkDisk(options.readExternal, file.isExpected, bytes)
+        conflict = await checkDisk(options.readExternal, authorizeWrite, bytes)
       } catch (cause) {
         if (!lifecycle.isDisposed()) file.report(null)
         throw cause

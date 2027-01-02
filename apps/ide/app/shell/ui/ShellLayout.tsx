@@ -110,7 +110,7 @@ export function ShellLayout(props: { host: WorkbenchHost; outlets: WorkbenchOutl
     />
   )
   const { leftWidth, rightWidth, changeWidth, finishWidth } = useSidebarWidths(state, commands)
-  // Theme switches skip their cross-fade until the workspace has restored (applyIdeTheme).
+  // Theme switches skip their cross-fade until the workspace has restored (applyTheme).
   createEffect(createMemo(restoring), active => {
     if (!active) return
     const root = document.documentElement

@@ -22,7 +22,7 @@ import {
   type StatePosition
 } from '@salplabs/editor-model'
 import type { TransitionInspection } from '@salplabs/model-viewer/core'
-import { watchGpuPreference } from '~/settings/idePreferences'
+import { watchGpuPreference } from '~/settings/preferences'
 import { readGraphTheme, watchGraphTheme } from '@salplabs/ui/graph-theme'
 
 type Edits = ReturnType<typeof controllerEdits>

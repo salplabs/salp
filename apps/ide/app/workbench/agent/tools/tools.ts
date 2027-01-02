@@ -24,7 +24,7 @@ import { errorMessage } from '@salplabs/agent-host/protocol'
 import {
   findTool,
   type RegisteredTool,
-  type IdeToolName,
+  type ToolName,
   type ThreadToolName
 } from '@salplabs/agent-host/tools'
 import {
@@ -82,7 +82,7 @@ export function unknownTool(name: string) {
   return done(`Unknown tool ${name}.`, false, { version: 1, error: { code: 'UNKNOWN_TOOL' } })
 }
 
-export async function executeIdeTool(
+export async function executeTool(
   workspace: AgentWorkspace,
   tool: string | RegisteredTool,
   input: Record<string, unknown>
@@ -113,7 +113,7 @@ export async function executeIdeTool(
 
 async function dispatch(
   workspace: AgentWorkspace,
-  name: Exclude<IdeToolName, ThreadToolName | 'AskUser'>,
+  name: Exclude<ToolName, ThreadToolName | 'AskUser'>,
   input: Record<string, unknown>,
   capabilities?: AgentProjectCapabilities
 ): Promise<ToolResult> {
@@ -170,11 +170,11 @@ async function dispatch(
     case 'Grep':
       return grepFiles(workspace, input)
     case 'EditModel':
-      return editVisualSource(workspace, input, 'model', executeIdeTool)
+      return editVisualSource(workspace, input, 'model', executeTool)
     case 'EditAnimation':
-      return editVisualSource(workspace, input, 'animation', executeIdeTool)
+      return editVisualSource(workspace, input, 'animation', executeTool)
     case 'EditParticle':
-      return editVisualSource(workspace, input, 'particle', executeIdeTool)
+      return editVisualSource(workspace, input, 'particle', executeTool)
     case 'StrReplace':
       return replaceText(workspace, input)
     case 'Write':

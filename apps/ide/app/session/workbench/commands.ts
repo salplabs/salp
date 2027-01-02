@@ -20,7 +20,7 @@ export function createShellCommands({
 }): WorkbenchCommands {
   const { shell, library, layout, editor, output } = session
   // These buttons have no menu or palette entry.
-  shell.ideActions.registry.registerSource('window', {
+  shell.appActions.registry.registerSource('window', {
     actions: () => [
       {
         id: 'work.toggleColorMode',
@@ -48,7 +48,7 @@ export function createShellCommands({
   })
   return {
     resolveWorkflow: (id, choice) => safely(() => workflows.commands.resolveWorkflow(id, choice)),
-    runAction: id => safely(() => shell.ideActions.run(id)),
+    runAction: id => safely(() => shell.appActions.run(id)),
     selectNavigation: item => {
       if (!item.disabled) safely(item.onSelect)
     },

@@ -12,8 +12,8 @@ import type { SourcePosition } from '~/workbench/editor/editorRegistry'
 import type { ContributedFileOpenOptions } from '@salplabs/ide-core'
 import type { GitDiff } from '@salplabs/ide-runtime/browser/shell'
 import { resolveWebProjectDirectoryHandle } from '@salplabs/ide-runtime/browser/hub'
-import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
-import type { useIdePanels } from '~/shell/useIdePanels'
+import type { useFileOpeners } from '~/files/useFileOpeners'
+import type { useShellPanels } from '~/shell/useShellPanels'
 import type { NotificationSink } from '~/shell/notifications/notifications'
 import { formatBundledNotices, loadBundledNotices } from '~/shell/notifications/bundledNotices'
 import type { FooterHint } from '~/workbench/editorPanels/footerHints'
@@ -77,7 +77,7 @@ export function trackFiles({
 
 export function watchGit(
   workspace: ProjectServices['workspace'],
-  panels: ReturnType<typeof useIdePanels>,
+  panels: ReturnType<typeof useShellPanels>,
   startupSettled: () => boolean,
   refreshGitStatusQuietly: () => Promise<void>
 ) {
@@ -104,7 +104,7 @@ export function createExtensionFiles({
   project: Pick<ProjectServices, 'documents' | 'lifetime'>
   publisher: ProjectFiles['publisher']
   files: ReturnType<typeof createFileCommands>
-  fileOpeners: ReturnType<typeof useIdeFileOpeners>
+  fileOpeners: ReturnType<typeof useFileOpeners>
 }) {
   return useExtensionProjectFiles({
     icon,
@@ -123,8 +123,8 @@ export function createExtensionFiles({
 
 export function createFileCommands(options: {
   project: EditorProject
-  fileOpeners: ReturnType<typeof useIdeFileOpeners>
-  panels: ReturnType<typeof useIdePanels>
+  fileOpeners: ReturnType<typeof useFileOpeners>
+  panels: ReturnType<typeof useShellPanels>
   scheduleWatchBuild(): void
   toast: NotificationSink
 }) {

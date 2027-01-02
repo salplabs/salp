@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vite-plus/test'
 import { EXTENSION_JSON_LIMIT } from './extensionJson'
 import {
-  discoverExtensions,
+  scanExtensions,
+  buildExtensionSnapshot,
+  type ExtensionSource,
   scopedExtensionStore,
   type ExtensionSnapshot,
   type ExtensionFileStore
 } from './extensions'
+
+async function discoverExtensions(sources: ExtensionSource[]) {
+  return buildExtensionSnapshot((await Promise.all(sources.map(scanExtensions))).flat())
+}
 
 function memoryStore(files: Record<string, string>): ExtensionFileStore {
   const values = new Map(Object.entries(files))

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vite-plus/test'
 import type { SymbolReferencePage } from '@salplabs/ide-runtime/protocol'
 import { executeInspectionTool, type AgentInspectionHost } from './inspectionTools'
-import { executeIdeTool, scopeAgentWorkspace, type AgentWorkspace } from './tools'
+import { executeTool, scopeAgentWorkspace, type AgentWorkspace } from './tools'
 
 const page: SymbolReferencePage = {
   symbol: 'demo:cow',
@@ -47,7 +47,7 @@ function fixture() {
 describe('semantic inspection tool contracts', () => {
   it('reports feature membership, missing files, explicit unresolved coverage and revision continuation', async () => {
     const f = fixture()
-    const result = await executeIdeTool(
+    const result = await executeTool(
       { inspection: f.host } as unknown as AgentWorkspace,
       'InspectFeature',
       { path: 'BP/entities/cow.json' }
@@ -123,7 +123,7 @@ describe('semantic inspection tool contracts', () => {
       { inspection: f.host } as unknown as AgentWorkspace,
       () => current
     )
-    const pending = executeIdeTool(workspace, 'FindSymbolReferences', {
+    const pending = executeTool(workspace, 'FindSymbolReferences', {
       path: 'a.json',
       line: 1,
       column: 1

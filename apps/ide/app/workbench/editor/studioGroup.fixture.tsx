@@ -10,10 +10,10 @@ import { whenSettled } from '~/shared/settled'
 import { PreviewAssetStore } from '~/workbench/preview/assetStore'
 import { createVoxelClipboardStore, VoxelClipboardKey } from './voxelClipboardModel'
 import { editorCatalog } from '../../../test/editors'
-import type { IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorTab } from '~/workbench/tabs/editorTabs'
 import { TabHost } from './tabHost'
 import { useTabSession } from './useTabSession'
-import { useIdeWorkspace } from '../../../test/workspace'
+import { useWorkspace } from '../../../test/workspace'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { FeatureEditorPane } from './ui/FeatureEditorPane'
 import { createKeptStudios } from './keptStudios'
@@ -103,10 +103,10 @@ export function openGroup(
     } as never)
   )
   const tabHost = new TabHost(editorCatalog(), { resources: registry })
-  const workspace = useIdeWorkspace([], { tabHost })
-  const [tab, setTab] = createSignal<IdeTab | null>(null)
-  const [tabs, setTabs] = createSignal<readonly IdeTab[]>([])
-  let open: readonly IdeTab[] = []
+  const workspace = useWorkspace([], { tabHost })
+  const [tab, setTab] = createSignal<EditorTab | null>(null)
+  const [tabs, setTabs] = createSignal<readonly EditorTab[]>([])
+  let open: readonly EditorTab[] = []
   const states: unknown[] = []
   const { shared, studios, shown } = createRoot(dispose => {
     stops.push(dispose)
@@ -158,13 +158,13 @@ export function openGroup(
     settle,
     /** What the group shows. */
     view: () => target.querySelector<HTMLElement>(':scope > div:not([data-parked])'),
-    add(next: IdeTab) {
+    add(next: EditorTab) {
       open = [...open, next]
       setTabs(open)
       flush()
       return next
     },
-    show(next: IdeTab | null) {
+    show(next: EditorTab | null) {
       setTab(next)
       flush()
     },

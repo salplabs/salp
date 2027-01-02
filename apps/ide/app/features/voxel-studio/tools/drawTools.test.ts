@@ -47,6 +47,23 @@ function pointer(adjacent: Cell, shift = false): ToolPointer {
 }
 
 describe('pencil placement', () => {
+  it('publishes one complete preview per move and commits the stroke once', () => {
+    const { host, tool } = setup()
+    const end = pointer({ x: 2, y: 1, z: 0 })
+    tool.pointerDown!(pointer({ x: 0, y: 1, z: 0 }))
+    expect(host.setPreview).toHaveBeenCalledOnce()
+    tool.pointerMove!(end, true)
+    expect(host.setPreview).toHaveBeenCalledTimes(2)
+    const cells = [0, 1, 2].map(x => ({ x, y: 1, z: 0 }))
+    expect(host.setPreview).toHaveBeenLastCalledWith({ cells, block: dirt })
+    tool.pointerUp!(end)
+    expect(host.commit).toHaveBeenCalledExactlyOnceWith(
+      cells.map(cell => ({ ...cell, block: dirt })),
+      'Place',
+      'place'
+    )
+  })
+
   it.each([
     [
       { x: -1, y: 0, z: 0 },

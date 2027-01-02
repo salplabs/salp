@@ -5,13 +5,13 @@ import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import type { FeatureGroup, OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { createLifetime } from '~/shared/owner'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
-import type { IdeDocuments } from '~/files/useIdeDocuments'
+import type { WorkspaceDocuments } from '~/files/useWorkspaceDocuments'
 import {
   createEditorDefinitionRegistry,
   workbenchSessionDefinitions
 } from '../../../test/editorRegistry'
 import { TabHost } from '~/workbench/editor/tabHost'
-import { useIdeWorkspace } from '../../../test/workspace'
+import { useWorkspace } from '../../../test/workspace'
 import { useFeatureTabProject, type FeatureTabOpenScope } from './featureTabProject'
 import { useExplorerFeatureGroups } from './useExplorerFeatureGroups'
 import { openTabGroupView } from './savedTabViews'
@@ -36,9 +36,9 @@ const group = (name: string, shared = 'RP/textures/shared.png'): FeatureGroup =>
 })
 function setup(groups: FeatureGroup[] = [group('cow')]) {
   const scope = createLifetime()
-  const documents = useIdeWorkspace([], {
+  const documents = useWorkspace([], {
     tabHost: new TabHost(createEditorDefinitionRegistry(workbenchSessionDefinitions))
-  }) as IdeDocuments & ReturnType<typeof useIdeWorkspace>
+  }) as WorkspaceDocuments & ReturnType<typeof useWorkspace>
   const readText = vi.fn(async () => '{}')
   const exists = vi.fn(async (_path: string) => true)
   const opened = {

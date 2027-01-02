@@ -6,7 +6,7 @@ import {
   resolveActionValue,
   type ActionKeybind,
   type KeybindStroke,
-  type IdeAction
+  type AppAction
 } from '~/shell/actions/actions'
 import {
   displayKeybindParts,
@@ -50,7 +50,7 @@ export type KeybindDraft = {
 const EDITOR_KEYBINDS = 'editor-keybinds'
 const editorCommand = (id: string) => configurableEditorCommands.find(command => command.id === id)
 
-export function createKeybindingSettings(catalog: EditorCatalog, list: () => IdeAction[]) {
+export function createKeybindingSettings(catalog: EditorCatalog, list: () => AppAction[]) {
   /** The pages of the editors. The kind of the first editor of a page names it. */
   const editorPages = catalog.definitions
     .filter(
@@ -79,8 +79,8 @@ export function createKeybindingSettings(catalog: EditorCatalog, list: () => Ide
     () => new Map([...definitions(), ...registered()].map(action => [action.id, action])),
     { lazy: true }
   )
-  const label = (entry: IdeAction) => String(resolveActionValue(entry.title, entry.id))
-  const action = (entry: IdeAction, mac: boolean) => ({
+  const label = (entry: AppAction) => String(resolveActionValue(entry.title, entry.id))
+  const action = (entry: AppAction, mac: boolean) => ({
     id: entry.id,
     label: label(entry),
     category: entry.category,

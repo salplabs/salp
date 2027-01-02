@@ -4,11 +4,11 @@ import { documentResourceFor } from '~/workbench/editor/editorBindings'
 import type { DialogueEditorActionState } from '../dialogueActions'
 import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 import { defineDocumentEditor } from '~/workbench/studio/ui/documentEditor'
-import { createDialogueTab, type IdeDialogueTab } from '../dialogueContracts'
+import { createDialogueTab, type DialogueTab } from '../dialogueContracts'
 import type { DialogueStudioProps } from '../runtime/createDialogueStudio'
 
 export const dialogueEditor = defineDocumentEditor<
-  IdeDialogueTab,
+  DialogueTab,
   DialogueStudioProps,
   ModelPreviewContext,
   DialogueEditorActionState

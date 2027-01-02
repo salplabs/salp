@@ -1,5 +1,5 @@
 import type { EditorDefinition } from '~/workbench/editor/defineEditor'
-import type { ContributedEditorTabs, IdeTab } from '~/workbench/tabs/ideTabs'
+import type { ContributedEditorTabs, EditorTab } from '~/workbench/tabs/editorTabs'
 import { agentEditor, agentReviewEditor } from '~/workbench/agent/ui/definition'
 import { textEditor } from '~/workbench/editor/ui/definition'
 import { extensionEditor } from '~/extensions/ui/definition'
@@ -18,7 +18,7 @@ import { worldEditor } from '~/features/world/ui/definition'
 
 /** One for every kind of tab, so a tab that no editor can show doesn't compile. */
 type Editors = {
-  [Kind in 'file' | 'audio' | 'diff']: EditorDefinition<Extract<IdeTab, { kind: Kind }>>
+  [Kind in 'file' | 'audio' | 'diff']: EditorDefinition<Extract<EditorTab, { kind: Kind }>>
 } & {
   [Kind in keyof ContributedEditorTabs]: EditorDefinition<NonNullable<ContributedEditorTabs[Kind]>>
 }

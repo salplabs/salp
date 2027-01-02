@@ -272,3 +272,29 @@ it('groups the image views of a step into one row that names them and shows ever
     ]).map(part => part.type)
   ).toEqual(['action', 'explore'])
 })
+
+it('opens a file written again after deletion and keeps its tool history', () => {
+  const path = 'BP/a.json'
+  const calls = [tool('Delete', path), tool('Write', path), tool('StrReplace', path)]
+  const parts = toOutcomeParts(calls)
+  expect(parts).toMatchObject([{ type: 'change', action: 'created', path, raw: calls }])
+  const part = parts[0]!
+  if (part.type === 'change') expect(changeIcon(part)).toBe('file-plus')
+  expect(toOutcomeParts([calls[0]!, tool('Write', path, { status: 'error' })])).toMatchObject([
+    { action: 'deleted' }
+  ])
+})
+
+it('keeps external tools separate from local file operations and hidden tools', () => {
+  expect(
+    toOutcomeParts([
+      tool('mcp__salp__Write', 'BP/a.json'),
+      tool('mcp__notes__Delete', 'BP/a.json'),
+      tool('mcp__notes__GetCapabilities', '')
+    ])
+  ).toMatchObject([
+    { type: 'change', action: 'edited', path: 'BP/a.json' },
+    { type: 'action', title: 'Delete · a.json' },
+    { type: 'action', title: 'Get capabilities' }
+  ])
+})

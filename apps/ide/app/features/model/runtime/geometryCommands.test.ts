@@ -1,3 +1,4 @@
+import { setGeometryField } from '@salplabs/editor-model'
 import { createMemo, createSignal } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
 import type { EditableBone, EditableGeometry, GeometryDocument } from '@salplabs/editor-model'
@@ -35,7 +36,7 @@ it('selects the authored bone before the native outliner lookup publishes its ne
 it('lets the panel map a new cube before it is added', () => {
   const bone: EditableBone = { name: 'block', pivot: [0, 0, 0], cubes: [] }
   const prepareNewCube = vi.fn((cube: EditableBone['cubes'][number]) => {
-    cube.uv = {}
+    setGeometryField(cube, 'uv', {})
   })
   const commands = createGeometryCommands({
     currentBone: () => bone,

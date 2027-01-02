@@ -2,12 +2,12 @@ import type { FileWorkspace } from '~/files/fileWorkspace'
 import { createDiagnostics } from '~/language/projectDiagnostics'
 import type { useLanguageService } from '~/language/useLanguageService'
 import type { useToast } from '~/shell/notifications/useToast'
-import type { useIdePrefs } from '~/settings/useIdePrefs'
+import type { useAppPrefs } from '~/settings/useAppPrefs'
 import { useTerminalSessions } from '~/workbench/terminal/useTerminalSessions'
 import { outputTabs } from './workbench/outputTabs'
 import { createEffect, createMemo, runWithOwner, untrack } from '@solidjs/signals'
 import { openExternalUri } from '@salplabs/ide-runtime/browser/shell'
-import { useIdePanelHost } from '~/workbench/output/panelHost'
+import { usePanelHost } from '~/workbench/output/panelHost'
 import { scriptDebugging } from '#host/debugger'
 import { debuggerPath } from '~/workbench/debugger/scriptModules'
 import { StaleProjectOperation } from '~/project/projectOperation'
@@ -102,13 +102,18 @@ export function createProjectTools(
   layout: Pick<Layout, 'requests' | 'panelLayout' | 'dialogs'>,
   access: Pick<
     FileWorkspace,
-    'files' | 'fileOpeners' | 'projectFiles' | 'projectDocuments' | 'mutations'
+    | 'files'
+    | 'fileOpeners'
+    | 'projectFiles'
+    | 'projectDocuments'
+    | 'mutations'
+    | 'restartLanguageServer'
   >,
   builds: Builds,
   options: {
     languageService: ReturnType<typeof useLanguageService>
     startupSettled(): boolean
-    idePrefs: ReturnType<typeof useIdePrefs>
+    appPrefs: ReturnType<typeof useAppPrefs>
     toast: ReturnType<typeof useToast>
   }
 ) {
@@ -125,7 +130,7 @@ export function createProjectTools(
     server: { bdsServer },
     profile: { selectProfile }
   } = builds
-  const { languageService, startupSettled, idePrefs, toast } = options
+  const { languageService, startupSettled, appPrefs, toast } = options
   const { bottomPanel, openConsole, toggleConsole, panelMaximized, setPanelMaximized } = panelLayout
   const debugging = createDebugger(project, access, builds, bottomPanel)
   const { scriptDebugger } = debugging
@@ -138,7 +143,7 @@ export function createProjectTools(
   const { projectDiagnostics, contentLog, lint, restartLanguageServer, copyLanguageServerReport } =
     diagnostics
   const targets = createBuildTargets(project, builds, panelLayout, {
-    idePrefs,
+    appPrefs,
     scriptDebugger,
     toast,
     markBuild: contentLog.markBuild,
@@ -158,7 +163,7 @@ export function createProjectTools(
       'x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork'
     )
   }
-  const panelHost = useIdePanelHost({
+  const panelHost = usePanelHost({
     projectOpen: workspace.hasProject,
     terminalAvailable: native,
     dirtyCount: documents.dirtyCount,

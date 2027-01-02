@@ -12,7 +12,7 @@ import {
 } from '@salplabs/pegea'
 import { offsetOf, positionOf, type Rename } from '@salplabs/pegea-lsp'
 import type * as lsp from 'vscode-languageserver-protocol'
-import type { IdeLanguageClient } from '~/language/client/ideLanguageClient'
+import type { AppLanguageClient } from '~/language/client/appLanguageClient'
 import { isFormattableDocumentPath } from '~/language/client/documentPathKinds'
 import { summaryOf, type Texts } from '~/language/client/workspaceEdits'
 import { showError, showMessage } from '~/shell/notifications/showMessage'
@@ -35,7 +35,7 @@ const found = new MarkBuffer()
 export class LanguageCommands {
   constructor(private readonly editor: CodeEditor) {}
 
-  private get client(): IdeLanguageClient | null {
+  private get client(): AppLanguageClient | null {
     return this.editor.client
   }
 
@@ -231,7 +231,7 @@ export class LanguageCommands {
 
   /** The texts of files, of which some are not open. */
   private async textsOf(
-    client: IdeLanguageClient,
+    client: AppLanguageClient,
     uris: readonly string[]
   ): Promise<Map<string, { text: Text; document?: EditorDocument }>> {
     const { project, documents } = client

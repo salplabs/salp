@@ -3,7 +3,7 @@ import { vi } from 'vitest'
 import type {
   EditorGroup,
   EditorSection,
-  EditorTab,
+  ShownTab,
   EditorWorkspace
 } from '~/workbench/editor/group'
 import type { FeatureMenu, FeatureMenuContent } from '~/workbench/tabs/featureMenu'
@@ -15,7 +15,7 @@ type Values<Model> = {
     Key in keyof Model as Model[Key] extends () => unknown ? Key : never
   ]?: Model[Key] extends () => infer Value ? Value : never
 }
-export type TabValues = Values<EditorTab> & { id: string }
+export type TabValues = Values<ShownTab> & { id: string }
 type SectionValues = {
   id: string
   group?: Values<NonNullable<ReturnType<EditorSection['group']>>> | null
@@ -65,7 +65,7 @@ const HEADER = { expanded: true, dirty: false, color: undefined }
 
 const section = (values: SectionValues): EditorSection => {
   const tabs = values.tabs.map(tab =>
-    testModel<EditorTab>(() => ({ ...TAB, label: tab.id, ...tab }), {}, ['id'])
+    testModel<ShownTab>(() => ({ ...TAB, label: tab.id, ...tab }), {}, ['id'])
   )
   const group =
     values.group && testModel<object>(() => ({ ...HEADER, count: tabs.length, ...values.group }))

@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 
-import { createIdeDocuments } from '../../../test/workspace'
+import { createWorkspaceDocuments } from '../../../test/workspace'
 import { captureProjectOperation } from '~/project/projectOperation'
 import { createTexture, createTextureSet } from './createTextures'
 
@@ -44,7 +44,7 @@ function harness(existing: Record<string, string> = {}) {
     })
   }
   const opened = { id: 'test', fs, session: { applyChanges: vi.fn(async () => undefined) } }
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   const emitAssetChange = vi.fn()
   const notify = vi.fn(async () => undefined)
   const target = {

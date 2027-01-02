@@ -2,8 +2,8 @@ import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createMemo } from '@solidjs/signals'
 
 import { afterEach, expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '../../test/workspace'
-import { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
+import { createWorkspaceDocuments } from '../../test/workspace'
+import { useFileOpeners } from '~/files/useFileOpeners'
 import { openingEditor, replaceEditors } from '../../test/editors'
 import { jsonFormFileOpeners } from '~/features/json-form/jsonFormFileOpeners'
 
@@ -22,11 +22,11 @@ vi.mock('~/files/editorDefaults', async importOriginal => ({
 afterEach(() => vi.unstubAllGlobals())
 
 function routingFixture() {
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   const readText = vi.fn(async () => 'disk source')
   const readBytes = vi.fn(async () => new Uint8Array([1]))
   const project = createTestProjectWorkspace({ id: 'source-routing', fs: { readText, readBytes } })
-  const openers = useIdeFileOpeners({
+  const openers = useFileOpeners({
     workspace: project as never,
     documents,
     panels: { showPanel: vi.fn() } as never,
@@ -39,7 +39,7 @@ function routingFixture() {
   return { documents, openers, readText }
 }
 
-function groupWithContext(documents: ReturnType<typeof createIdeDocuments>, tabId: string) {
+function groupWithContext(documents: ReturnType<typeof createWorkspaceDocuments>, tabId: string) {
   const context = documents.open({
     path: 'context/group-anchor.txt',
     content: 'context',

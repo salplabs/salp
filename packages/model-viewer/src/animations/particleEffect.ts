@@ -10,7 +10,6 @@ type PendingParticleEntry = {
 
 export class ParticleEffect extends AnimationEffect<IParticleEffect> {
   protected disposables: Array<{ dispose(): void }> = []
-  protected recent: string[] = []
   private pending: PendingParticleEntry[] = []
   private readonly clock: ParticleClock = { id: Symbol('animation-particle-clock') }
   private resyncGeneration = 0
@@ -50,7 +49,6 @@ export class ParticleEffect extends AnimationEffect<IParticleEffect> {
     const runtime = this.runtime()
     this.clearActiveEffects()
     this.pending = []
-    this.recent = []
     runtime?.resetClock(this.clock, target)
 
     const next = this.effects.findIndex(([stamp]) => stamp > target + 1e-8)
@@ -92,19 +90,19 @@ export class ParticleEffect extends AnimationEffect<IParticleEffect> {
     if (this.registeredRuntime !== runtime) {
       this.registeredRuntime?.unregisterClock(this.clock)
       this.registeredRuntime = runtime
+      runtime?.registerClock(this.clock, time => this.resync(time))
     }
-    if (runtime) runtime.registerClock(this.clock, time => this.resync(time))
     return runtime
   }
 
-  private prepareEntry(entry: IParticleEffect, reportRecent: boolean): string | undefined {
+  private prepareEntry(entry: IParticleEffect, reportEvent: boolean): string | undefined {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return undefined
     const { effect, pre_effect_script } = entry
     if (typeof pre_effect_script === 'string' && pre_effect_script) {
       this.animation.executeMolang(pre_effect_script)
     }
     if (typeof effect !== 'string' || !effect) return undefined
-    if (reportRecent) this.recent.push(effect)
+    if (reportEvent) this.animation.getAnimator().onEvent?.('particles', effect)
     return effect
   }
 
@@ -170,18 +168,11 @@ export class ParticleEffect extends AnimationEffect<IParticleEffect> {
     if (instance.finished) runtime.removeEffect(instance)
   }
 
-  consumeRecent(): string[] {
-    const out = this.recent
-    this.recent = []
-    return out
-  }
-
   dispose() {
     this.resyncGeneration++
     this.clearActiveEffects()
     this.pending = []
     this.registeredRuntime?.unregisterClock(this.clock)
     this.registeredRuntime = undefined
-    this.recent = []
   }
 }

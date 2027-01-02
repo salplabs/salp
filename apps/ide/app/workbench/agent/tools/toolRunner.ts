@@ -52,7 +52,7 @@ export function createToolRunner(options: {
   }
 
   async function run({ name, input }: Extract<AgentEvent, { type: 'toolRequest' }>) {
-    const { findTool, executeIdeTool, unknownTool } = await loadTools()
+    const { findTool, executeTool, unknownTool } = await loadTools()
     const spec = findTool(name)
     // Other agents work in their own drafts, so nothing here waits for them.
     if (spec && 'thread' in spec) return whenReady(() => runThreadTool(agents, spec.name, input))
@@ -67,7 +67,7 @@ export function createToolRunner(options: {
           }
         if (mutating && thread.desk)
           return { ok: false, output: 'The Desk changes nothing itself. Use StartAgent.' }
-        return spec ? executeIdeTool(tools, spec, input) : unknownTool(name)
+        return spec ? executeTool(tools, spec, input) : unknownTool(name)
       })
     )
     const settled = () => void earlier.delete(done)

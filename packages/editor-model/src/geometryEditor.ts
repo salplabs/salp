@@ -12,57 +12,59 @@ export type Vec3 = [number, number, number]
 export type Vec2 = [number, number]
 
 export type FaceUv = {
-  uv?: Vec2
-  uv_size?: Vec2
-  uv_rotation?: number
-  material_instance?: string
-  extras?: Record<string, unknown>
+  readonly uv?: Vec2
+  readonly uv_size?: Vec2
+  readonly uv_rotation?: number
+  readonly material_instance?: string
+  readonly extras?: Record<string, unknown>
   rawValue?: unknown
   rawFields?: Record<string, unknown>
 }
 export type FaceUvMap = Partial<Record<FaceName, FaceUv>>
 
 export type EditableLocator = {
-  offset: Vec3
-  rotation?: Vec3
-  ignore_inherited_scale?: boolean
-  extras?: Record<string, unknown>
+  readonly offset: Vec3
+  readonly rotation?: Vec3
+  readonly ignore_inherited_scale?: boolean
+  readonly extras?: Record<string, unknown>
   sourceShape?: 'array' | 'object'
   rawValue?: unknown
   rawFields?: Record<string, unknown>
 }
 
 export type EditableCube = {
-  origin: Vec3
-  size: Vec3
-  uv: Vec2 | FaceUvMap
-  rotation?: Vec3
-  pivot?: Vec3
-  inflate?: number
-  mirror?: boolean
+  readonly origin: Vec3
+  readonly size: Vec3
+  readonly uv: Vec2 | FaceUvMap
+  readonly rotation?: Vec3
+  readonly pivot?: Vec3
+  readonly inflate?: number
+  readonly mirror?: boolean
   /** Unknown per-face UV keys are kept separately so they survive editing. */
   uvExtras?: Record<string, unknown>
-  extras?: Record<string, unknown>
+  readonly extras?: Record<string, unknown>
   rawValue?: unknown
   rawFields?: Record<string, unknown>
 }
 
 export type EditableBone = {
-  name: string
-  parent?: string
-  pivot?: Vec3
-  rotation?: Vec3
-  inflate?: number
-  mirror?: boolean
-  locators?: Record<string, EditableLocator>
-  cubes: EditableCube[]
-  extras?: Record<string, unknown>
+  readonly name: string
+  readonly parent?: string
+  readonly pivot?: Vec3
+  readonly rotation?: Vec3
+  readonly inflate?: number
+  readonly mirror?: boolean
+  readonly locators?: Record<string, EditableLocator>
+  readonly cubes: EditableCube[]
+  readonly extras?: Record<string, unknown>
   rawValue?: unknown
   rawFields?: Record<string, unknown>
 }
 
+type GeometryDescription = NonNullable<GeometryEntry['description']>
+
 export type EditableGeometry = {
-  description: NonNullable<GeometryEntry['description']>
+  readonly description: Readonly<GeometryDescription>
   descriptionExtras?: Record<string, unknown>
   bones: EditableBone[]
   extras?: Record<string, unknown>
@@ -441,49 +443,57 @@ type RawEditableValue = {
   rawFields?: Record<string, unknown>
 }
 
-function promoteRawField(value: RawEditableValue, field: string) {
+function clearRawField(value: RawEditableValue, field: string) {
   delete value.rawValue
   if (!value.rawFields) return
   delete value.rawFields[field]
   if (Object.keys(value.rawFields).length === 0) delete value.rawFields
 }
 
-/** Mark a geometry description field as explicitly edited. */
-export function promoteGeometryDescriptionField(
+/** Replace a field, or remove an optional one with undefined. Other source fields survive. */
+export function setGeometryField<
+  T extends EditableBone | EditableCube | EditableLocator | FaceUv,
+  K extends Exclude<keyof T, keyof RawEditableValue | 'sourceShape' | 'uvExtras'> & string
+>(element: T, field: K, value: NoInfer<T[K]>) {
+  clearRawField(element, field)
+  if (value === undefined) delete element[field]
+  else element[field] = value
+}
+
+export function setDescriptionField<K extends keyof GeometryDescription>(
   geometry: EditableGeometry,
-  field: keyof EditableGeometry['description']
+  field: K,
+  value: NoInfer<GeometryDescription[K]>
 ) {
   delete geometry.rawValue
   delete geometry.rawDescription
-  if (!geometry.rawDescriptionFields) return
-  delete geometry.rawDescriptionFields[field]
-  if (Object.keys(geometry.rawDescriptionFields).length === 0) delete geometry.rawDescriptionFields
+  if (geometry.rawDescriptionFields) {
+    delete geometry.rawDescriptionFields[field]
+    if (Object.keys(geometry.rawDescriptionFields).length === 0)
+      delete geometry.rawDescriptionFields
+  }
+  const description: GeometryDescription = geometry.description
+  if (value === undefined) delete description[field]
+  else description[field] = value
 }
 
-/** Promote an invalid geometry bones container before a structural edit. */
-export function promoteGeometryBones(geometry: EditableGeometry) {
+export function editBones(geometry: EditableGeometry, bones?: EditableBone[]) {
   delete geometry.rawValue
   delete geometry.rawBones
+  if (bones) geometry.bones = bones
+  return geometry.bones
 }
 
-/** Mark a bone field as explicitly edited. */
-export function promoteBoneField(bone: EditableBone, field: keyof EditableBone) {
-  promoteRawField(bone, String(field))
+export function editCubes(bone: EditableBone) {
+  clearRawField(bone, 'cubes')
+  return bone.cubes
 }
 
-/** Mark a cube field as explicitly edited. */
-export function promoteCubeField(cube: EditableCube, field: keyof EditableCube) {
-  promoteRawField(cube, String(field))
-}
-
-/** Mark a per-face UV field as explicitly edited. */
-export function promoteFaceField(face: FaceUv, field: keyof FaceUv) {
-  promoteRawField(face, String(field))
-}
-
-/** Mark a locator field as explicitly edited. */
-export function promoteLocatorField(locator: EditableLocator, field: keyof EditableLocator) {
-  promoteRawField(locator, String(field))
+export function editLocators(bone: EditableBone) {
+  if (bone.locators) return bone.locators
+  const locators: Record<string, EditableLocator> = {}
+  setGeometryField(bone, 'locators', locators)
+  return locators
 }
 
 function faceToValue(face: FaceUv | undefined) {

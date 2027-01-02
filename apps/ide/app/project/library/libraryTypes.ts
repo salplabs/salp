@@ -1,6 +1,6 @@
 import type { Accessor } from '@solidjs/signals'
-import type { useProjectWorkspace } from '../useProjectWorkspace'
-import type { useIdeFileIntake } from '~/files/useIdeFileIntake'
+import type { ProjectWorkspace } from '../useProjectWorkspace'
+import type { useFileIntake } from '~/files/useFileIntake'
 import type { ProjectPackIcon } from './useProjectPackIcons'
 import type { ScaffoldOptions } from '@salplabs/ide-runtime/protocol'
 
@@ -21,7 +21,7 @@ export type LibraryCreateRequest = ScaffoldOptions & {
 export type LibraryDependencies = {
   library: {
     readonly workspace: Pick<
-      ReturnType<typeof useProjectWorkspace>,
+      ProjectWorkspace,
       | 'hub'
       | 'catalogProjects'
       | 'libraries'
@@ -47,5 +47,5 @@ export type LibraryDependencies = {
     remove(id: string, deleteFiles: boolean): unknown
     create(request: LibraryCreateRequest): Promise<CreateProjectResult>
   }
-  files: { readonly intake: Pick<ReturnType<typeof useIdeFileIntake>, 'pick'> }
+  files: { readonly intake: Pick<ReturnType<typeof useFileIntake>, 'pick'> }
 }

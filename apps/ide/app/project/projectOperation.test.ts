@@ -1,15 +1,15 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import { createIdeDocuments } from '../../test/workspace'
+import { createWorkspaceDocuments } from '../../test/workspace'
 import { captureProjectOperation, StaleProjectOperation } from './projectOperation'
 
-const workspaces: ReturnType<typeof createIdeDocuments>[] = []
+const workspaces: ReturnType<typeof createWorkspaceDocuments>[] = []
 afterEach(async () => {
   await Promise.all(workspaces.splice(0).map(documents => documents.dispose()))
 })
 
 function fixture() {
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   workspaces.push(documents)
   const opened = {
     id: 'project',

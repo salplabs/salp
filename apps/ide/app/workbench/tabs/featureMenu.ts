@@ -3,7 +3,7 @@ import type { MenuItem } from '@salplabs/ui'
 import { createKeySet } from '@salplabs/ui/key-set'
 import type { FeatureTabMenuMember } from '~/workbench/editor/featureTabMenuTypes'
 import type { EditorGroupActions, EditorGroupInput } from '~/workbench/editor/groupInput'
-import type { IdeTab } from './ideTabs'
+import type { EditorTab } from './editorTabs'
 import type { TabLabels } from './tabLabels'
 import type { TabMenu } from './tabMenu'
 import { menuGroups } from '~/shell/menus/menuItems'
@@ -40,7 +40,7 @@ export function createFeatureMenu(
         }
       })
     )
-  const actions = (target: IdeTab, header: boolean) => {
+  const actions = (target: EditorTab, header: boolean) => {
     const { id } = target
     const view = tabHost.identity(target)
     const group = labels.tabGroup(target)?.id
@@ -54,7 +54,7 @@ export function createFeatureMenu(
         : undefined
     })
   }
-  const membersOf = (anchor: IdeTab): FeatureTabMenuMember[] | undefined => {
+  const membersOf = (anchor: EditorTab): FeatureTabMenuMember[] | undefined => {
     const record = labels.tabGroup(anchor)
     if (!record || record.featureKey !== null) return undefined
     return record.tabIds.flatMap(id => {

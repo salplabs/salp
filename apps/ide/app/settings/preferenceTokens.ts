@@ -1,4 +1,4 @@
-import { preferenceSnapshot, subscribePreferences, type PreferenceValues } from './idePreferences'
+import { preferenceSnapshot, subscribePreferences, type PreferenceValues } from './preferences'
 
 const LINE_HEIGHT: Record<PreferenceValues['editorLineHeight'], string> = {
   compact: '1.35',

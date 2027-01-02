@@ -15,7 +15,7 @@ import {
 } from '~/workbench/editor/studioFiles'
 import type { WorkspaceMutation } from './workspaceEvents'
 import { isNotFound } from './notFound'
-import type { IdeDocuments } from './useIdeDocuments'
+import type { WorkspaceDocuments } from './useWorkspaceDocuments'
 import { documentPathSuffix } from '~/workbench/editor/documentIdentity'
 import {
   type CaptureFileChangeNotifications,
@@ -40,7 +40,7 @@ export type ProjectFilePublisher = {
  */
 export async function readForEdit(
   operation: ProjectOperation,
-  documents: Pick<IdeDocuments, 'getResource'>,
+  documents: Pick<WorkspaceDocuments, 'getResource'>,
   path: string,
   optional = false
 ) {
@@ -71,7 +71,7 @@ const unsavedChanges = (path: string) =>
  */
 export async function editProjectJson(
   operation: ProjectOperation,
-  documents: Pick<IdeDocuments, 'getResource' | 'resources'>,
+  documents: Pick<WorkspaceDocuments, 'getResource' | 'resources'>,
   path: string,
   edit: (source: string, value: unknown) => string
 ) {
@@ -208,7 +208,11 @@ export async function allOrNothing(
 }
 
 /** Throws if the file is open as text, or has unsaved changes in another editor. */
-function assertReplaceable(operation: ProjectOperation, documents: IdeDocuments, path: string) {
+function assertReplaceable(
+  operation: ProjectOperation,
+  documents: WorkspaceDocuments,
+  path: string
+) {
   operation.assertCurrent()
   for (const resource of documents.resources.forPath(path)) {
     if (resource.kind === 'document' || hasUnsavedResourceChangesNow(resource))
@@ -219,7 +223,7 @@ function assertReplaceable(operation: ProjectOperation, documents: IdeDocuments,
 /** The unsaved contents of all files in `folder`, which can also be one file. */
 function unsavedContents(
   { controller }: ProjectOperation,
-  { resources }: IdeDocuments,
+  { resources }: WorkspaceDocuments,
   folder: string
 ) {
   const texts = resources.documentsWithin(folder).flatMap(document => {
@@ -233,7 +237,7 @@ function unsavedContents(
 /** Copies a file or folder as the editors show it, with its curves and layers. */
 async function copyEntry(
   operation: ProjectOperation,
-  documents: IdeDocuments,
+  documents: WorkspaceDocuments,
   { path, to }: Extract<EntryChange, { kind: 'copy' }>,
   publish: Publish
 ): Promise<void> {
@@ -271,7 +275,7 @@ async function copyEntry(
 
 async function deleteEntry(
   operation: ProjectOperation,
-  documents: IdeDocuments,
+  documents: WorkspaceDocuments,
   change: Extract<EntryChange, { kind: 'delete' }> | { kind: 'remove'; path: string },
   publish: Publish
 ) {
@@ -317,7 +321,7 @@ async function deleteEntry(
  */
 export function writeEntries(
   operation: ProjectOperation,
-  documents: IdeDocuments,
+  documents: WorkspaceDocuments,
   change: Exclude<EntryChange, { kind: 'rename' }> | { kind: 'remove'; path: string },
   publish: Publish
 ) {
@@ -398,7 +402,7 @@ export function writeEntries(
 
 /** Paths open in an editor with unsaved changes. */
 export function unsavedDocumentPaths(
-  documents: Pick<IdeDocuments, 'resources'>,
+  documents: Pick<WorkspaceDocuments, 'resources'>,
   paths: Iterable<string>
 ): string[] {
   return [...new Set(paths)].filter(path =>

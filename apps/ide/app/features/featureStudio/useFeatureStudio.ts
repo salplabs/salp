@@ -9,7 +9,7 @@ import { vanillaPacks } from '~/vanillaPacks'
 import { readVanillaFile, vanillaFeatureGroup } from '~/vanillaPacks/vanillaSource'
 import type { ProjectFilePublisher } from '~/files/projectFiles'
 import { Cell } from '~/shared/cell'
-import type { IdeDocuments } from '~/files/useIdeDocuments'
+import type { WorkspaceDocuments } from '~/files/useWorkspaceDocuments'
 import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
 import type {
   CreatedFeature,
@@ -28,7 +28,7 @@ type Workspace = ReturnType<typeof useProjectWorkspace>
 
 export type FeatureStudioOptions = {
   workspace: Workspace
-  documents: IdeDocuments
+  documents: WorkspaceDocuments
   publisher: ProjectFilePublisher
   packRoots: Accessor<Record<string, string>>
   projectNamespace: Accessor<string | null>
@@ -157,4 +157,4 @@ export function useFeatureStudio(options: FeatureStudioOptions) {
   }
 }
 
-export type IdeFeatureStudio = ReturnType<typeof useFeatureStudio>
+export type FeatureStudioServices = ReturnType<typeof useFeatureStudio>

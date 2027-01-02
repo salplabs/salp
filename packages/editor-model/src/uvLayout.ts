@@ -1,11 +1,10 @@
 import { FACE_NAMES, type FaceName } from './geometrySchema'
 import { boxUvSpan, faceUvRegion, faceUvSize } from '@salplabs/model-viewer/core'
 import {
+  setGeometryField,
+  setDescriptionField,
   cloneGeometryDocument,
   isFaceUv,
-  promoteCubeField,
-  promoteFaceField,
-  promoteGeometryDescriptionField,
   type EditableGeometry,
   type FaceUv,
   type Vec2
@@ -91,8 +90,7 @@ export function layoutUvTemplate(
         if (!width || !height) continue
         const start = cube.uv
         add({ x: start[0], y: start[1], width, height }, at => {
-          promoteCubeField(cube, 'uv')
-          cube.uv = [...at]
+          setGeometryField(cube, 'uv', [...at])
         })
         continue
       }
@@ -105,11 +103,12 @@ export function layoutUvTemplate(
         const region = faceUvRegion(rect, face as FaceName)
         if (!region.width || !region.height) continue
         add({ x: region.x, y: region.y, width: region.width, height: region.height }, at => {
-          promoteFaceField(entry, 'uv')
-          promoteFaceField(entry, 'uv_size')
           // The region moves; the face keeps its flips and size.
-          entry.uv = [rect.uv[0] + at[0] - region.x, rect.uv[1] + at[1] - region.y]
-          entry.uv_size = [...rect.size]
+          setGeometryField(entry, 'uv', [
+            rect.uv[0] + at[0] - region.x,
+            rect.uv[1] + at[1] - region.y
+          ])
+          setGeometryField(entry, 'uv_size', [...rect.size])
         })
       }
     }
@@ -145,10 +144,8 @@ export function layoutUvTemplate(
   let textureHeight = Math.max(16, cursor[1] + shelf + padding)
   if (options.powerOfTwo) textureHeight = nextPowerOfTwo(textureHeight)
 
-  promoteGeometryDescriptionField(geometry, 'texture_width')
-  promoteGeometryDescriptionField(geometry, 'texture_height')
-  geometry.description.texture_width = textureWidth
-  geometry.description.texture_height = textureHeight
+  setDescriptionField(geometry, 'texture_width', textureWidth)
+  setDescriptionField(geometry, 'texture_height', textureHeight)
   return { geometry, textureWidth, textureHeight, moves }
 }
 
@@ -162,21 +159,21 @@ export function scaleGeometryUvs(geometry: EditableGeometry, factor: Vec2) {
     for (const cube of bone.cubes) {
       if (cube.rawValue !== undefined || cube.rawFields?.uv !== undefined) continue
       if (!isFaceUv(cube.uv)) {
-        promoteCubeField(cube, 'uv')
-        cube.uv = [Math.floor(cube.uv[0] * factor[0]), Math.floor(cube.uv[1] * factor[1])]
+        setGeometryField(cube, 'uv', [
+          Math.floor(cube.uv[0] * factor[0]),
+          Math.floor(cube.uv[1] * factor[1])
+        ])
         continue
       }
       for (const face of FACE_NAMES) {
         const entry = cube.uv[face]
         if (!entry || hasRawUv(entry)) continue
         if (entry.uv) {
-          promoteFaceField(entry, 'uv')
-          entry.uv = [entry.uv[0] * factor[0], entry.uv[1] * factor[1]]
+          setGeometryField(entry, 'uv', [entry.uv[0] * factor[0], entry.uv[1] * factor[1]])
         }
         // A face without uv_size covers its cube face; it scales all the same.
         const size = entry.uv_size ?? faceUvSize(cube.size, face)
-        promoteFaceField(entry, 'uv_size')
-        entry.uv_size = [size[0] * factor[0], size[1] * factor[1]]
+        setGeometryField(entry, 'uv_size', [size[0] * factor[0], size[1] * factor[1]])
       }
     }
 }

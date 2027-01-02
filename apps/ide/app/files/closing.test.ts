@@ -3,15 +3,12 @@ import { savesText } from '../../test/savedFiles'
 import { flush } from '@solidjs/signals'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '../../test/workspace'
+import { createWorkspaceDocuments } from '../../test/workspace'
 import { createLifetime } from '~/shared/owner'
 import type { EditorFiles } from './editorFiles'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import type { ConfirmProjectChange } from '~/project/activeProject'
-import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
 import { createClosing } from './closing'
-
-type Workspace = ReturnType<typeof useProjectWorkspace>
 
 const disposers: Array<() => Promise<void>> = []
 afterEach(async () => {
@@ -20,7 +17,7 @@ afterEach(async () => {
 
 function fixture() {
   const scope = createLifetime()
-  const documents = scope.run(createIdeDocuments)
+  const documents = scope.run(createWorkspaceDocuments)
   disposers.push(async () => {
     scope.dispose()
     await documents.dispose()
@@ -42,12 +39,10 @@ function fixture() {
     saveAll: vi.fn(),
     captureRevert: (): ReturnType<EditorFiles['captureRevert']> => null
   }
-  const setClosing = vi.fn<Workspace['setClosing']>()
   const toast = { add: vi.fn() }
   const closing = scope.run(() =>
     createClosing({
       lifetime: { onEnd: documents.subscribeActivation },
-      workspace: { setClosing },
       documents,
       editor,
       recovery,
@@ -55,8 +50,7 @@ function fixture() {
       toast
     })
   )
-  const protection = setClosing.mock.calls[0]![0]
-  documents.activeProject.setClosing(protection)
+  const { protection } = closing
   const confirm: ConfirmProjectChange = (target, commit) =>
     protection.guard('close', new AbortController().signal, ask => ask(target, commit))
   const replaceWith = (next: Partial<OpenedProject>, ask = confirm) =>
@@ -671,7 +665,7 @@ it('waits for the last tab edit before saving and closing the batch', async () =
 
 it('resumes recovery when a later open fails while the discarded project is still loading', async () => {
   const { documents, closing, edit, recovery } = await openFile()
-  const selection = documents.activeProject
+  const selection = documents.activeProject.activate(closing.protection)
   await edit('unsaved')
   const ready = Promise.withResolvers<OpenedProject>()
   const prepare = vi.fn(() => ready.promise)
@@ -695,7 +689,7 @@ it('resumes recovery when a later open fails while the discarded project is stil
 
 it('dismisses the question when its catalog entry is removed during confirmation', async () => {
   const { documents, closing, edit, recovery } = await openFile()
-  const selection = documents.activeProject
+  const selection = documents.activeProject.activate(closing.protection)
   const dispose = vi.fn(async () => {})
   const ready = Promise.withResolvers<OpenedProject>()
   const opening = selection.change({ catalogId: 'other', prepare: () => ready.promise })
@@ -707,7 +701,7 @@ it('dismisses the question when its catalog entry is removed during confirmation
   expect(await opening).toBe(false)
   expect(dispose).toHaveBeenCalledOnce()
   expect(recovery.discard).not.toHaveBeenCalled()
-  expect(selection.projectNow()?.id).toBe('one')
+  expect(documents.activeProject.projectNow()?.id).toBe('one')
 })
 
 it('discards the pending pane edit once on restart', async () => {

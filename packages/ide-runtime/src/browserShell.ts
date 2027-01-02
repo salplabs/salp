@@ -6,11 +6,10 @@
 export {
   builtinThemeKey,
   createGlobalExtensionStore,
-  discoverExtensions,
+  scanExtensions,
   extensionThemeKey,
-  mergeExtensionSnapshots,
-  scopedExtensionStore,
-  themeRefKey
+  buildExtensionSnapshot,
+  scopedExtensionStore
 } from './extensions'
 export type {
   ExtensionFileStore,

@@ -55,7 +55,7 @@ export const actionContextKey = createContext<(() => ActionContext) | null>(null
 
 type ActionValue<T> = T | (() => T)
 
-export type IdeActionColor =
+export type AppActionColor =
   | 'error'
   | 'primary'
   | 'secondary'
@@ -64,20 +64,20 @@ export type IdeActionColor =
   | 'warning'
   | 'neutral'
 
-export type IdeActionSurface = 'tabBar' | 'menu' | 'command' | 'contextMenu'
+export type AppActionSurface = 'tabBar' | 'menu' | 'command' | 'contextMenu'
 
-type IdeActionCommon = {
+type AppActionCommon = {
   id: string
   title: ActionValue<string>
   category?: string
   icon?: ActionValue<string>
-  color?: IdeActionColor
+  color?: AppActionColor
   tooltip?: ActionValue<string>
   keywords?: string[]
   /** Shortcut shared by commands in different editors. */
   keybindId?: string
   defaultKeybind?: ActionKeybind
-  surfaces?: Partial<Record<IdeActionSurface, boolean>>
+  surfaces?: Partial<Record<AppActionSurface, boolean>>
   /** Explicit top-level application menu group. Categories stay command-only. */
   menuGroup?: string | false
   menuSection?: string
@@ -89,8 +89,8 @@ type IdeActionCommon = {
    */
   badge?: ActionValue<string | number | null | undefined>
   /** Badge color; defaults to the action's color. */
-  badgeColor?: ActionValue<IdeActionColor>
-  submenu?: IdeActionGroup[] | (() => IdeActionGroup[])
+  badgeColor?: ActionValue<AppActionColor>
+  submenu?: AppActionGroup[] | (() => AppActionGroup[])
   /** Keep a submenu visible, disabled, when it has no entries instead of dropping it. */
   keepWhenEmpty?: boolean
   /** Secondary text shown under the title in menus that support it. */
@@ -105,33 +105,33 @@ type IdeActionCommon = {
 }
 
 /** Toggle semantics are explicit and do not conflict with structural entry `type`. */
-type IdeActionControl =
+type AppActionControl =
   | { control?: 'button'; pressed?: never }
   | { control: 'toggle'; pressed: ActionValue<boolean> }
-export type IdeAction = IdeActionCommon & IdeActionControl
+export type AppAction = AppActionCommon & AppActionControl
 
-type IdeActionDivider = { type: 'divider' }
-export type IdeActionEntry = IdeAction | IdeActionDivider
+type AppActionDivider = { type: 'divider' }
+export type AppActionEntry = AppAction | AppActionDivider
 
-export type IdeActionGroup = {
+export type AppActionGroup = {
   id: string
   label?: string
   /** How actions in this group are presented in compact editor toolbars. */
   displayMode?: 'compact' | 'expanded'
   /** Toolbar placement for editor-local actions. */
   placement?: 'start' | 'end'
-  actions: IdeAction[]
+  actions: AppAction[]
   /** Explicitly ordered actions and dividers. `actions` remains a compatibility shorthand. */
-  entries?: IdeActionEntry[]
+  entries?: AppActionEntry[]
 }
 
-type IdeActionSource = {
-  actions?: () => IdeAction[]
-  groups?: () => IdeActionGroup[]
+type AppActionSource = {
+  actions?: () => AppAction[]
+  groups?: () => AppActionGroup[]
 }
 
 export type MenuEntry =
-  | { type: 'action'; action: IdeAction }
+  | { type: 'action'; action: AppAction }
   | { type: 'separator' }
   | {
       type: 'submenu'
@@ -139,22 +139,22 @@ export type MenuEntry =
       actionId?: string
       label: string
       icon?: string
-      color?: IdeActionColor
+      color?: AppActionColor
       badge?: string
-      badgeColor?: IdeActionColor
+      badgeColor?: AppActionColor
       description?: string
       disabled?: boolean
       entries: MenuEntry[]
     }
 
-export type IdeMenuGroup = {
+export type AppMenuGroup = {
   id: string
   label?: string
   /** Normalized recursive entries shared by browser and native menu renderers. */
   entries: MenuEntry[]
 }
 
-type ActionMatch = { action: IdeAction; score: number }
+type ActionMatch = { action: AppAction; score: number }
 
 const IDE_MENU_GROUP_ORDER = ['File', 'Edit', 'View', 'Run', 'Build', 'Help'] as const
 
@@ -162,7 +162,7 @@ export function resolveActionValue<T>(value: ActionValue<T> | undefined, fallbac
   return typeof value === 'function' ? (value as () => T)() : (value ?? fallback)
 }
 
-export function resolveActionGroups(action: IdeAction): IdeActionGroup[] {
+export function resolveActionGroups(action: AppAction): AppActionGroup[] {
   const submenu = action.submenu
   if (!submenu) return []
   const groups = typeof submenu === 'function' ? submenu() : submenu
@@ -173,13 +173,13 @@ export function resolveActionGroups(action: IdeAction): IdeActionGroup[] {
         if ('type' in entry) return true
         return entry.id !== action.id || !!action.run
       })
-      const actions = filtered.filter((entry): entry is IdeAction => !('type' in entry))
+      const actions = filtered.filter((entry): entry is AppAction => !('type' in entry))
       return { ...group, actions, entries: filtered }
     })
     .filter(group => group.actions.length > 0)
 }
 
-function groupEntries(group: IdeActionGroup): IdeActionEntry[] {
+function groupEntries(group: AppActionGroup): AppActionEntry[] {
   return group.entries ?? group.actions
 }
 
@@ -189,9 +189,9 @@ function groupEntries(group: IdeActionGroup): IdeActionEntry[] {
  * returning `true` from `visit` stops traversal early.
  */
 function walkActionTree(
-  action: IdeAction,
-  ancestors: Set<IdeAction> | null,
-  visit: (action: IdeAction) => boolean | void
+  action: AppAction,
+  ancestors: Set<AppAction> | null,
+  visit: (action: AppAction) => boolean | void
 ): boolean {
   if (ancestors?.has(action)) return false
   if (visit(action) === true) return true
@@ -199,7 +199,7 @@ function walkActionTree(
   if (!submenu) return false
   const groups = typeof submenu === 'function' ? submenu() : submenu
   if (groups.length === 0) return false
-  const seen = ancestors ?? new Set<IdeAction>()
+  const seen = ancestors ?? new Set<AppAction>()
   seen.add(action)
   try {
     for (const group of groups) {
@@ -216,13 +216,13 @@ function walkActionTree(
   return false
 }
 
-function isCommandLeaf(action: IdeAction): boolean {
+function isCommandLeaf(action: AppAction): boolean {
   return !!action.run || !action.submenu
 }
 
-export function flattenActionGroups(groups: readonly IdeActionGroup[]): IdeAction[] {
-  const out: IdeAction[] = []
-  const collect = (action: IdeAction) => {
+export function flattenActionGroups(groups: readonly AppActionGroup[]): AppAction[] {
+  const out: AppAction[] = []
+  const collect = (action: AppAction) => {
     out.push(action)
   }
   for (const group of groups) {
@@ -233,7 +233,7 @@ export function flattenActionGroups(groups: readonly IdeActionGroup[]): IdeActio
   return out
 }
 
-export function actionIsAvailable(action: IdeAction, ctx: ActionContext): boolean {
+export function actionIsAvailable(action: AppAction, ctx: ActionContext): boolean {
   return (
     (!action.requiresEditorFocus || ctx.editorFocused !== false) &&
     (!action.when || action.when(ctx)) &&
@@ -242,13 +242,13 @@ export function actionIsAvailable(action: IdeAction, ctx: ActionContext): boolea
 }
 
 /** Numeric zero is an empty count; a string such as '0' remains an intentional label. */
-export function resolveActionBadge(action: Pick<IdeActionCommon, 'badge'>): string | undefined {
+export function resolveActionBadge(action: Pick<AppActionCommon, 'badge'>): string | undefined {
   const value = resolveActionValue(action.badge, null)
   return value == null || value === 0 || value === '' ? undefined : String(value)
 }
 
 /** Resolve the same presentation for every UI surface. */
-export function resolveAction(action: IdeAction, ctx: ActionContext) {
+export function resolveAction(action: AppAction, ctx: ActionContext) {
   return {
     title: resolveActionValue(action.title, ''),
     icon: resolveActionValue(action.icon, undefined),
@@ -264,17 +264,17 @@ export function resolveAction(action: IdeAction, ctx: ActionContext) {
 }
 
 /** All invocation paths recheck current state, including previously opened menus. */
-export async function invokeAction(action: IdeAction, ctx: ActionContext): Promise<boolean> {
+export async function invokeAction(action: AppAction, ctx: ActionContext): Promise<boolean> {
   if (!action.run || !actionIsAvailable(action, ctx)) return false
   await action.run(ctx)
   return true
 }
 
 function menuEntryForAction(
-  action: IdeAction,
+  action: AppAction,
   ctx: ActionContext,
-  surface: IdeActionSurface = 'menu',
-  ancestors?: IdeAction[]
+  surface: AppActionSurface = 'menu',
+  ancestors?: AppAction[]
 ): MenuEntry | null {
   if (action.surfaces?.[surface] === false || ancestors?.includes(action)) return null
   const disabled = !actionIsAvailable(action, ctx)
@@ -310,10 +310,10 @@ function menuEntryForAction(
 }
 
 function menuEntriesForGroups(
-  groups: IdeActionGroup[],
+  groups: AppActionGroup[],
   ctx: ActionContext,
-  surface: IdeActionSurface,
-  ancestors: IdeAction[]
+  surface: AppActionSurface,
+  ancestors: AppAction[]
 ): MenuEntry[] {
   const result: MenuEntry[] = []
   for (const group of groups) {
@@ -336,9 +336,9 @@ function menuEntriesForGroups(
 }
 
 export function actionMenuEntries(
-  groups: IdeActionGroup[],
+  groups: AppActionGroup[],
   ctx: ActionContext,
-  surface: IdeActionSurface = 'menu'
+  surface: AppActionSurface = 'menu'
 ): MenuEntry[] {
   return menuEntriesForGroups(groups, ctx, surface, [])
 }
@@ -347,7 +347,7 @@ export function actionMenuEntries(
 const titleOrder = new Intl.Collator()
 
 /** Resolves each title once, not once per comparison. */
-function sortedByTitle(actions: readonly IdeAction[]): IdeAction[] {
+function sortedByTitle(actions: readonly AppAction[]): AppAction[] {
   return actions
     .map(action => ({ action, title: resolveActionValue(action.title, '') }))
     .sort((left, right) => titleOrder.compare(left.title, right.title))
@@ -357,17 +357,17 @@ function sortedByTitle(actions: readonly IdeAction[]): IdeAction[] {
 /** The commands of every source's actions, walked once per change of those actions. */
 type CommandIndex = {
   /** Every command, with those the menus keep from the palette; the first with an ID wins. */
-  byId: ReadonlyMap<string, IdeAction>
+  byId: ReadonlyMap<string, AppAction>
   /** The palette's commands, in the order of the sources. */
-  commands: readonly IdeAction[]
+  commands: readonly AppAction[]
   /** Each menu's top-level actions, in the order of the menu bar. */
-  menus: ReadonlyMap<string, IdeAction[]>
+  menus: ReadonlyMap<string, AppAction[]>
   /** The commands that begin with a stroke, by `strokeId`; made for the first key pressed. */
-  strokes: ReadonlyMap<string, IdeAction[]> | undefined
+  strokes: ReadonlyMap<string, AppAction[]> | undefined
 }
 
-function indexStrokes(commands: readonly IdeAction[]) {
-  const strokes = new Map<string, IdeAction[]>()
+function indexStrokes(commands: readonly AppAction[]) {
+  const strokes = new Map<string, AppAction[]>()
   for (const action of commands) {
     if (!action.run) continue
     for (const bind of resolveKeybinds(action)) {
@@ -381,18 +381,18 @@ function indexStrokes(commands: readonly IdeAction[]) {
 }
 
 export function createActionRegistry() {
-  const sources = new Map<string, IdeActionSource>()
+  const sources = new Map<string, AppActionSource>()
   const [revision, setRevision] = createSignal(0)
   const publishRevision = () => runWithOwner(null, () => setRevision(previous => previous + 1))
 
   const index = createMemo((): CommandIndex => {
     void revision()
     trackKeybinds()
-    const byId = new Map<string, IdeAction>()
-    const commands: IdeAction[] = []
+    const byId = new Map<string, AppAction>()
+    const commands: AppAction[] = []
     const seen = new Set<string>()
-    const menus = new Map<string, IdeAction[]>(IDE_MENU_GROUP_ORDER.map(label => [label, []]))
-    const visit = (action: IdeAction) => {
+    const menus = new Map<string, AppAction[]>(IDE_MENU_GROUP_ORDER.map(label => [label, []]))
+    const visit = (action: AppAction) => {
       if (!isCommandLeaf(action)) return
       if (!byId.has(action.id)) byId.set(action.id, action)
       if (action.surfaces?.command === false || seen.has(action.id)) return
@@ -411,7 +411,7 @@ export function createActionRegistry() {
     return { byId, commands, menus, strokes: undefined }
   })
 
-  function registerSource(id: string, source: IdeActionSource) {
+  function registerSource(id: string, source: AppActionSource) {
     if (sources.has(id)) throw new Error(`Action source already registered: ${id}`)
     sources.set(id, source)
     publishRevision()
@@ -425,8 +425,8 @@ export function createActionRegistry() {
   }
 
   /** The commands of the focused editor, which it replaces with every change of its state. */
-  function visitGroupLeaves(visit: (action: IdeAction) => boolean | void): void {
-    const visitLeaf = (action: IdeAction) => (isCommandLeaf(action) ? visit(action) : false)
+  function visitGroupLeaves(visit: (action: AppAction) => boolean | void): void {
+    const visitLeaf = (action: AppAction) => (isCommandLeaf(action) ? visit(action) : false)
     for (const source of sources.values()) {
       if (!source.groups) continue
       for (const group of source.groups()) {
@@ -437,7 +437,7 @@ export function createActionRegistry() {
     }
   }
 
-  function get(id: string): IdeAction | undefined {
+  function get(id: string): AppAction | undefined {
     let found = index().byId.get(id)
     if (!found)
       visitGroupLeaves(action => {
@@ -448,7 +448,7 @@ export function createActionRegistry() {
     return found
   }
 
-  function list(): IdeAction[] {
+  function list(): AppAction[] {
     const commands = [...index().commands]
     const seen = new Set(commands.map(action => action.id))
     visitGroupLeaves(action => {
@@ -459,7 +459,7 @@ export function createActionRegistry() {
     return sortedByTitle(commands)
   }
 
-  function enabled(ctx: ActionContext): IdeAction[] {
+  function enabled(ctx: ActionContext): AppAction[] {
     return list().filter(action => actionIsAvailable(action, ctx))
   }
 
@@ -486,7 +486,7 @@ export function createActionRegistry() {
     return entries
   }
 
-  function menuGroups(ctx: ActionContext): IdeMenuGroup[] {
+  function menuGroups(ctx: ActionContext): AppMenuGroup[] {
     return menuLabels()
       .map(label => ({ id: label, label, entries: menuEntries(label, ctx) }))
       .filter(group => group.entries.length > 0)
@@ -525,7 +525,7 @@ export function createActionRegistry() {
     stroke: string,
     ctx: ActionContext,
     matches: (bind: ActionKeybind) => boolean
-  ): IdeAction[] {
+  ): AppAction[] {
     const current = index()
     const strokes = (current.strokes ??= indexStrokes(current.commands))
     const found = (strokes.get(stroke) ?? []).filter(

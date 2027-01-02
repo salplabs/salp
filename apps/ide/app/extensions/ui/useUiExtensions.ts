@@ -5,7 +5,7 @@ import type { UiExtensionHost } from '@salplabs/ide-extension-api'
 import type { Accessor } from '@solidjs/signals'
 import type { createLayoutDialogs } from '~/session/layout'
 import type { ActionRegistry } from '~/shell/actions/actions'
-import type { useIdePanels } from '~/shell/useIdePanels'
+import type { useShellPanels } from '~/shell/useShellPanels'
 import type { SidebarHost } from '~/shell/sidebar/sidebarHost'
 import { IDE_SETTINGS_SECTIONS } from '~/settings/sections'
 import { isSidebarPaneId } from '~/shell/sidebar/sidebarPanes'
@@ -25,8 +25,8 @@ export type UiExtensionDependencies = {
   shell: {
     dialogs: Pick<ReturnType<typeof createLayoutDialogs>, 'showSettings'>
     readonly hasProject: Accessor<boolean>
-    readonly ideActions: { readonly registry: ActionRegistry }
-    readonly panels: Pick<ReturnType<typeof useIdePanels>, 'hideSidebar'>
+    readonly appActions: { readonly registry: ActionRegistry }
+    readonly panels: Pick<ReturnType<typeof useShellPanels>, 'hideSidebar'>
   }
   sidebar: { readonly host: Pick<SidebarHost, 'showPane'> }
 }
@@ -66,7 +66,7 @@ export function useUiExtensions(page: UiExtensionDependencies, runtime?: UiExten
     }
   })
   const unbindFiles = bindUiFileContributions(runtime)
-  const unregister = page.shell.ideActions.registry.registerSource('bundled-ui-extensions', {
+  const unregister = page.shell.appActions.registry.registerSource('bundled-ui-extensions', {
     actions: () => {
       void revision()
       return runtime.getSnapshot().commands.map(command => {

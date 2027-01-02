@@ -41,9 +41,9 @@ import { isOpenedFilePath } from './openedFiles'
 import { releaseFor } from '~/workbench/preview/layeredFiles'
 import type { ProjectOperation } from '~/project/projectOperation'
 import type { useLanguageService } from '~/language/useLanguageService'
-import type { ProjectController } from '~/workbench/editor/useIdeWorkspace'
+import type { ProjectController } from '~/workbench/editor/useWorkspace'
 import { previewReleaseRevision } from '~/workbench/preview/previewReleaseRevision'
-import type { IdeDocuments } from './useIdeDocuments'
+import type { WorkspaceDocuments } from './useWorkspaceDocuments'
 import type { ProjectFiles } from './useProjectFiles'
 import type { BuildStateSnapshot } from '~/builds/buildState'
 
@@ -76,7 +76,7 @@ function batchImageFilter(batch: BlockTextureBatch): (path: string) => boolean {
 
 type Inputs = {
   languageService: ReturnType<typeof useLanguageService>
-  documents: Pick<IdeDocuments, 'controller' | 'subscribeActivation'>
+  documents: Pick<WorkspaceDocuments, 'controller' | 'subscribeActivation'>
   files: Pick<ProjectFiles, 'revision' | 'revisionNow'>
   build: {
     state(): Pick<BuildStateSnapshot, 'finishedAt'>

@@ -220,6 +220,109 @@ describe('File System Access filesystem copy', () => {
     expect(await fs.readText('from/a.txt')).toBe('a')
   })
 
+  it.each([
+    'replacement',
+    'directory',
+    'lookup denied',
+    'restore denied',
+    'changed after restore',
+    'unreadable after restore',
+    'destination changed during restore',
+    'destination unreadable',
+    'external removal',
+    'changed destination',
+    'destination lookup denied',
+    'cleanup denied',
+    'same bytes'
+  ])('protects both paths during rollback: %s', async fault => {
+    const from = directory({ a: file('ours'), b: file('locked'), c: file('safe') })
+    const root = directory({ from })
+    const fs = createHandleFileSystem(testRoot(root))
+    const gone = Promise.withResolvers<void>()
+    const { removeEntry, getFileHandle } = TestDirectoryHandle.prototype
+    const remove = vi
+      .spyOn(TestDirectoryHandle.prototype, 'removeEntry')
+      .mockImplementation(async function (this: TestDirectoryHandle, name, options) {
+        if (this.name === 'from' && name === 'b') {
+          await gone.promise
+          if (fault === 'external removal') from.children.delete('b')
+          if (fault === 'replacement') from.children.set('a', file('theirs'))
+          if (fault === 'directory') from.children.set('a', directory())
+          if (fault === 'same bytes') from.children.set('a', file('ours'))
+          const to = root.children.get('to')
+          if (fault === 'changed destination' && to?.kind === 'directory')
+            to.children.set('a', file('new'))
+          throw new Error('locked')
+        }
+        if (this.name === 'to' && name === 'a' && fault === 'cleanup denied')
+          throw new Error('denied')
+        await removeEntry.call(this, name, options)
+        if (this.name === 'from' && name === 'a') gone.resolve()
+      })
+    const lookup = vi
+      .spyOn(TestDirectoryHandle.prototype, 'getFileHandle')
+      .mockImplementation(async function (this: TestDirectoryHandle, name, options) {
+        if (name === 'a' && this.name === 'from' && from.children.has('a') && !options?.create) {
+          if (fault === 'unreadable after restore') throw new Error('denied')
+          const to = root.children.get('to')
+          if (fault === 'destination changed during restore' && to?.kind === 'directory')
+            to.children.set('a', file('new'))
+        }
+        if (name === 'a' && !from.children.has('a')) {
+          if (this.name === 'to' && fault === 'destination unreadable') {
+            const handle = await getFileHandle.call(this, name, options)
+            handle.getFile = async () => {
+              throw new Error('denied')
+            }
+            return handle
+          }
+          if (this.name === 'to' && fault === 'destination lookup denied') throw new Error('denied')
+          if (this.name === 'from') {
+            if (fault === 'lookup denied' || (options?.create && fault === 'restore denied'))
+              throw new Error('denied')
+            if (options?.create && fault === 'changed after restore') {
+              const handle = await getFileHandle.call(this, name, options)
+              from.children.set(name, file('theirs'))
+              return handle
+            }
+          }
+        }
+        return getFileHandle.call(this, name, options)
+      })
+    try {
+      await expect(fs.rename('from', 'to')).rejects.toThrow('locked')
+    } finally {
+      lookup.mockRestore()
+      remove.mockRestore()
+    }
+    if (fault === 'external removal') {
+      expect(await fs.exists('from/b')).toBe(false)
+      expect(await fs.readText('to/b')).toBe('locked')
+      expect(await fs.readText('from/a')).toBe('ours')
+      expect(await fs.exists('to/a')).toBe(false)
+    } else expect(await fs.readText('from/b')).toBe('locked')
+    expect(await fs.readText('from/c')).toBe('safe')
+    expect(await fs.exists('to/c')).toBe(false)
+    if (fault === 'same bytes') expect(await fs.exists('to')).toBe(false)
+    else if (fault !== 'external removal') {
+      const changed =
+        fault === 'changed destination' || fault === 'destination changed during restore'
+      expect(await fs.readText('to/a')).toBe(changed ? 'new' : 'ours')
+    }
+    if (fault === 'replacement' || fault === 'changed after restore')
+      expect(await fs.readText('from/a')).toBe('theirs')
+    if (fault === 'directory') expect(from.children.get('a')?.kind).toBe('directory')
+    if (
+      [
+        'same bytes',
+        'cleanup denied',
+        'unreadable after restore',
+        'destination changed during restore'
+      ].includes(fault)
+    )
+      expect(await fs.readText('from/a')).toBe('ours')
+  })
+
   it('returns every file if one of them cannot be removed during a move', async () => {
     const sub = directory({ 'free.txt': file('free'), 'locked.txt': file('locked') })
     const root = directory({

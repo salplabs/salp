@@ -11,12 +11,12 @@ import type {
   EditorActionAdapter
 } from '~/workbench/editor/editorDefinitions'
 import type { EditorPaneRenderContext, EditorPaneEvent } from '~/workbench/editor/editorRegistry'
-import type { IdeSourceDocumentTab, IdeTab } from '~/workbench/tabs/ideTabs'
+import type { SourceDocumentTab, EditorTab } from '~/workbench/tabs/editorTabs'
 import type { DocumentStudioModel } from './documentStudio'
 import { documentStudioPane } from './documentStudioPane'
 
 type DocumentView<
-  Tab extends IdeTab,
+  Tab extends EditorTab,
   Props extends object,
   Setup extends EditorSessionSetup,
   State
@@ -30,7 +30,7 @@ type DocumentView<
 }
 
 export function documentParts<
-  Tab extends IdeTab,
+  Tab extends EditorTab,
   Props extends object,
   Setup extends EditorSessionSetup,
   State
@@ -48,7 +48,7 @@ export function documentParts<
 
 /** A visual editor of one source document. Opening and restoring use the same tab factory. */
 export function defineDocumentEditor<
-  Tab extends IdeSourceDocumentTab,
+  Tab extends SourceDocumentTab,
   Props extends object,
   Context extends object = never,
   State = null

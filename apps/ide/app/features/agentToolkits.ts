@@ -1,4 +1,4 @@
-import type { AgentToolkits } from '~/workbench/agent/changes/ideAgentWorkspace'
+import type { AgentToolkits } from '~/workbench/agent/changes/agentWorkspace'
 
 /** What the features lend to the agent. Each part loads when the agent first uses it. */
 export const agentToolkits: AgentToolkits = {

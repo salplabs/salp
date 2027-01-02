@@ -1,15 +1,15 @@
-import type { IdeAction, IdeActionEntry, IdeActionGroup } from '~/shell/actions/actions'
+import type { AppAction, AppActionEntry, AppActionGroup } from '~/shell/actions/actions'
 import type { PaneCommands } from './editorRegistry'
-import type { IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorTab } from '~/workbench/tabs/editorTabs'
 
 /** Editor-facing aliases for the app-wide Action API. */
-export type EditorAction = IdeAction
-type EditorActionEntry = IdeActionEntry
-export type EditorActionGroup = IdeActionGroup
+export type EditorAction = AppAction
+type EditorActionEntry = AppActionEntry
+export type EditorActionGroup = AppActionGroup
 
 export type LocalActionHandler = () => void | Promise<void>
 export type LocalActionContext = {
-  activeTab?: IdeTab | null
+  activeTab?: EditorTab | null
   path?: string | null
   /** Override opener gates for a host with a ready file-type map. */
   supportsFileOpener?: (id: string, path: string) => boolean

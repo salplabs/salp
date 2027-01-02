@@ -15,7 +15,7 @@ export function ParticleParts() {
   const current = () =>
     studio.parts.list().find(part => part.path !== null && part.path === studio.partPath())?.id ??
     null
-  const soloed = (part: ParticlePart) => studio.solo() === part.path
+  const soloed = (part: ParticlePart) => studio.parts.solo() === part.path
   return (
     <div class="flex min-h-0 flex-1 flex-col">
       <VirtualTree
@@ -36,7 +36,7 @@ export function ParticleParts() {
             icon={context.item.path === null ? 'triangle-alert' : 'sparkles'}
             selected={context.selected}
             focused={context.focused}
-            dimmed={context.item.path === null || !studio.isShown(context.item.path)}
+            dimmed={context.item.path === null || !studio.parts.isShown(context.item.path)}
             actions={
               <Show when={context.item.path}>
                 {path => (
@@ -47,14 +47,14 @@ export function ParticleParts() {
                       icon="focus"
                       size="xs"
                       pressed={soloed(context.item)}
-                      onPressedChange={on => studio.setSolo(on ? path() : null)}
+                      onPressedChange={on => studio.parts.setSolo(on ? path() : null)}
                     />
                     <ToolbarButton
-                      tooltip={studio.muted(path()) ? 'Show' : 'Mute'}
-                      label={`${studio.muted(path()) ? 'Show' : 'Mute'} ${name(context.item)}`}
-                      icon={studio.muted(path()) ? 'eye-off' : 'eye'}
+                      tooltip={studio.parts.muted(path()) ? 'Show' : 'Mute'}
+                      label={`${studio.parts.muted(path()) ? 'Show' : 'Mute'} ${name(context.item)}`}
+                      icon={studio.parts.muted(path()) ? 'eye-off' : 'eye'}
                       size="xs"
-                      onClick={() => studio.setMuted(path(), !studio.muted(path()))}
+                      onClick={() => studio.parts.setMuted(path(), !studio.parts.muted(path()))}
                     />
                   </>
                 )}

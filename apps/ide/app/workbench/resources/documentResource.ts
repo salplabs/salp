@@ -54,7 +54,11 @@ export function createProjectDocumentResource(
       options.services.previewEdit(options.file.path, resource)
       return options.services.publishOverlay(options.file.path, source, dirty)
     },
-    save: text => options.services.saveText(resource, text)
+    save: (text, authorizeWrite) =>
+      options.services.saveText(
+        { path: resource.path, snapshot: resource.snapshot, authorizeWrite },
+        text
+      )
   })
   resource.subscribeEdits?.(() => options.services.previewEdit(options.file.path, resource))
   return resource
@@ -363,7 +367,6 @@ function createOwnedDocumentResource(
     markClean: (source: string | null = text.source.toString()) => file.markClean(source),
     observedDisk: () => file.disk ?? null,
     diskBaseline: () => file.disk,
-    isExpected: file.isExpected,
     restoreDraft: file.restoreDraft,
     holdSaves: lifecycle.holdSaves,
     close: lifecycle.close,

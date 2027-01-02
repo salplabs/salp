@@ -1,4 +1,4 @@
-import type { ActionContext, IdeAction } from './actions'
+import type { ActionContext, AppAction } from './actions'
 import { GUIDED_TOURS, type GuidedTourId } from '../tours/guidedTours'
 import { DOCUMENTATION_LINKS } from './documentationLinks'
 import type { NotificationSink } from '../notifications/notifications'
@@ -14,7 +14,7 @@ export interface HelpActionOptions extends ActiveEditorOptions {
   startGuidedTour?: (id: GuidedTourId) => void
 }
 
-export function helpActions(options: HelpActionOptions): IdeAction[] {
+export function helpActions(options: HelpActionOptions): AppAction[] {
   const { editor, toast } = options
   return [
     {

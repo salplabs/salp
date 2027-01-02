@@ -7,7 +7,7 @@ import { validateEditorPanels } from '~/workbench/editorPanels/editorPanels'
 import { defineEditor, editorParts, type EditorParts } from './defineEditor'
 import { EditorCatalog } from './editorCatalog'
 import { fileSessionDefinition } from './builtinSessionDefinitions'
-import type { IdeFileTab } from '~/workbench/tabs/ideTabs'
+import type { FileTab } from '~/workbench/tabs/editorTabs'
 
 const host = {} as FileOpenerHost
 const partsOf = (kind: string) => ({ session: { kind } }) as EditorParts
@@ -219,7 +219,7 @@ export const wrongEditors = () => [
     paneLifetime: 'shared',
     tab,
     // @ts-expect-error These are the parts of another editor.
-    load: async () => ({}) as EditorParts<IdeFileTab>
+    load: async () => ({}) as EditorParts<FileTab>
   }),
   editorParts({
     session: fileSessionDefinition,

@@ -1,8 +1,7 @@
 import { revisionNow } from '@salplabs/ide-core/workspace'
-import type { ConfirmProjectChange } from '~/project/activeProject'
+import type { ConfirmProjectChange, ProjectClosing } from '~/project/activeProject'
 import { createMemo, onCleanup, onSettled } from '@solidjs/signals'
-import type { IdeDocuments } from './useIdeDocuments'
-import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
+import type { WorkspaceDocuments } from './useWorkspaceDocuments'
 import type { useWorkspaceRecovery } from '~/workbench/recovery/useWorkspaceRecovery'
 import { Cell } from '~/shared/cell'
 import type { NotificationSink } from '~/shell/notifications/notifications'
@@ -73,8 +72,7 @@ type GuardedAction = (discarded?: DiscardedEdits) => void | Promise<void>
 
 export type ClosingOptions = {
   lifetime: Pick<ProjectLifetime, 'onEnd'>
-  workspace: Pick<ReturnType<typeof useProjectWorkspace>, 'setClosing'>
-  documents: IdeDocuments
+  documents: WorkspaceDocuments
   editor: Pick<
     EditorFiles,
     | 'captureRevert'
@@ -111,7 +109,7 @@ const SAVE_FIRST = 'You have unsaved changes. Save them before continuing?'
  * deleted or reverted.
  */
 export function createClosing(options: ClosingOptions) {
-  const { documents, workspace, editor, recovery, toast } = options
+  const { documents, editor, recovery, toast } = options
   const { unsavedWork } = documents
   const state = new Cell<State>({ name: 'idle' })
   /** Resolves when the last answer was carried out, even if another question follows. */
@@ -538,7 +536,7 @@ export function createClosing(options: ClosingOptions) {
     }
   }
 
-  workspace.setClosing({
+  const protection: ProjectClosing = {
     async guard(intent, signal, select) {
       let decision = createDecision()
       // Supersession releases discarded work even if a picker or load never returns.
@@ -571,7 +569,7 @@ export function createClosing(options: ClosingOptions) {
       while (error instanceof AggregateError && error.errors.length === 1) error = error.errors[0]
       fail('Could not finish closing the previous workspace', error)
     }
-  })
+  }
 
   async function withDirtyGuard(
     action: GuardedAction,
@@ -666,6 +664,7 @@ export function createClosing(options: ClosingOptions) {
     })
 
   return {
+    protection,
     request,
     withDirtyGuard,
     withFileGuard,

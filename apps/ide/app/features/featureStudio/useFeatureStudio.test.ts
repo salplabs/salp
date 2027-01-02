@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { FeatureGroup } from '@salplabs/ide-runtime/protocol'
 import { encode, featureProject } from '../../../test/featureFixtures'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
-import { createIdeDocuments } from '../../../test/workspace'
+import { createWorkspaceDocuments } from '../../../test/workspace'
 import type { FeatureBase } from '~/project/featurePlanning'
 import { useFeatureStudio } from './useFeatureStudio'
 
@@ -51,7 +51,7 @@ function harness(existing: Record<string, string> = {}) {
   const { files, project } = featureProject(existing)
   const options = {
     workspace: createTestProjectWorkspace(project) as never,
-    documents: createIdeDocuments(),
+    documents: createWorkspaceDocuments(),
     publisher: {
       scheduleWatchBuild: vi.fn(),
       captureFileChangeNotifications: () => vi.fn(async () => undefined),

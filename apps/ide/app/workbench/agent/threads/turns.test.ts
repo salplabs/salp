@@ -2,7 +2,7 @@
 import { emptyProjectCapabilities } from '@salplabs/agent-host/capabilities'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import type { AgentEvent } from '@salplabs/agent-host/protocol'
-import { updatePreference } from '~/settings/idePreferences'
+import { updatePreference } from '~/settings/preferences'
 import {
   closeAgents,
   resetAgent,
@@ -14,7 +14,7 @@ import { flushPromises } from '../../../../test/owner'
 import { fetchAgentStatus, streamAgentTurn, submitAgentTool, warmAgent } from '../client'
 import { toOutcomeParts } from './outcomes'
 import { createMemoryThreadStore, type ThreadStore } from './threadStore'
-import { executeIdeTool, scopeAgentWorkspace } from '../tools/tools'
+import { executeTool, scopeAgentWorkspace } from '../tools/tools'
 
 vi.mock('../client', () => import('../../../../test/agentClient'))
 
@@ -177,7 +177,7 @@ describe('a turn', () => {
     let current = true
     const { workspace } = setup()
     workspace.readText = () => read.promise
-    const result = executeIdeTool(
+    const result = executeTool(
       scopeAgentWorkspace(workspace, () => current),
       'StrReplace',
       { path: 'BP/entity.json', old_string: 'old', new_string: 'new' }

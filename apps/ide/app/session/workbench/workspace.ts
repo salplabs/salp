@@ -8,7 +8,7 @@ import { createKeptStudios } from '~/workbench/editor/keptStudios'
 import { createEditorGroup, type EditorWorkspace } from '~/workbench/editor/group'
 import type { SourcePosition } from '~/workbench/editor/editorRegistry'
 import type { Accessor, Setter } from '@solidjs/signals'
-import type { IdeDocuments } from '~/files/useIdeDocuments'
+import type { WorkspaceDocuments } from '~/files/useWorkspaceDocuments'
 import type { useLanguageService } from '~/language/useLanguageService'
 import type { useEditorPrefs } from '~/settings/useEditorPrefs'
 import type { FooterHint } from '~/workbench/editorPanels/footerHints'
@@ -20,7 +20,7 @@ import type {
 export type EditorWorkspaceDependencies = {
   readonly setEditor: Setter<EditorCommands | null>
   editor: {
-    readonly documents: IdeDocuments
+    readonly documents: WorkspaceDocuments
     readonly prefs: Pick<ReturnType<typeof useEditorPrefs>, 'fontSize' | 'tabSize'> & {
       /** Spaces per level of the project's files; null for tabs. */
       readonly indentSpaces: Accessor<number | null>

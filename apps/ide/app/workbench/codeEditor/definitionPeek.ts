@@ -8,7 +8,7 @@ import { createRoot } from '@solidjs/signals'
 import type { Location, Position } from 'vscode-languageserver-protocol'
 import { showError, showMessage } from '~/shell/notifications/showMessage'
 import { editorLanguages } from '~/extensions/languages'
-import type { IdeLanguageClient } from '~/language/client/ideLanguageClient'
+import type { AppLanguageClient } from '~/language/client/appLanguageClient'
 import { isReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
 import type { CodeEditor } from './documentEditor'
 import { languageFromPath } from './editorLanguage'
@@ -40,7 +40,7 @@ interface Match {
  */
 export function showDefinitions(
   editor: CodeEditor,
-  client: IdeLanguageClient,
+  client: AppLanguageClient,
   locations: readonly Location[],
   position: number,
   signal: AbortSignal
@@ -62,7 +62,7 @@ class Places {
   private readonly followed = new Map<EditorDocument, { uri: string; stop(): void }>()
 
   constructor(
-    private readonly client: IdeLanguageClient,
+    private readonly client: AppLanguageClient,
     private readonly locations: readonly Location[],
     private readonly onMoved: () => void
   ) {
@@ -128,7 +128,7 @@ class DefinitionPeek {
 
   constructor(
     private readonly editor: CodeEditor,
-    private readonly client: IdeLanguageClient,
+    private readonly client: AppLanguageClient,
     locations: readonly Location[],
     private readonly signal: AbortSignal
   ) {
@@ -350,7 +350,7 @@ class DefinitionPeek {
 
 const unixLines = (text: string) => text.replace(/\r\n?/g, '\n')
 
-function documentOf({ documents, project }: IdeLanguageClient, uri: string) {
+function documentOf({ documents, project }: AppLanguageClient, uri: string) {
   const path = project.toProjectPath(uri)
   return documents.get(uri)?.document ?? (path ? project.documentOf(path) : undefined)
 }
@@ -358,7 +358,7 @@ function documentOf({ documents, project }: IdeLanguageClient, uri: string) {
 /** Reads what an open file contains now, or a closed one from disk, without opening it. */
 async function loadSource(
   editor: CodeEditor,
-  client: IdeLanguageClient,
+  client: AppLanguageClient,
   uri: string
 ): Promise<Source | null> {
   const path = client.project.toProjectPath(uri)
@@ -391,7 +391,7 @@ const canEdit = (editor: CodeEditor, document: EditorDocument) =>
  */
 async function acquireSource(
   editor: CodeEditor,
-  client: IdeLanguageClient,
+  client: AppLanguageClient,
   { uri, path, text, language }: Source,
   signal: AbortSignal
 ): Promise<PeekLease | 'changed' | null> {

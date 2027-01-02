@@ -6,7 +6,7 @@ export type SavedDocument = {
   /** A running save keeps the file from being moved. */
   readonly path: string
   /** Null means missing, undefined means the read failed. */
-  isExpected(disk: string | null | undefined): boolean
+  authorizeWrite(disk: string | null | undefined): boolean
   snapshot(): { readonly source: string }
 }
 
@@ -23,7 +23,7 @@ type DiskResult<C> = { kind: 'written' } | { kind: 'conflict'; disk: C | null }
 /** Check under the path reservation. An unreadable file can never be replaced. */
 export async function checkDisk<C>(
   read: () => Promise<C | null>,
-  isExpected: (disk: C | null | undefined) => boolean,
+  authorizeWrite: (disk: C | null | undefined) => boolean,
   draft: C
 ): Promise<{ kind: 'conflict'; disk: C | null } | null> {
   let disk: C | null
@@ -31,10 +31,10 @@ export async function checkDisk<C>(
     disk = await read()
   } catch (cause) {
     const missing = isNotFound(cause)
-    if (isExpected(missing ? null : undefined) && missing) return null
+    if (authorizeWrite(missing ? null : undefined) && missing) return null
     throw cause
   }
-  return isExpected(disk) || disk === draft ? null : { kind: 'conflict', disk }
+  return authorizeWrite(disk) || disk === draft ? null : { kind: 'conflict', disk }
 }
 
 /** A save holds its path until publication. Only file sync needs the earlier disk result. */
@@ -63,7 +63,7 @@ export function saveDocument(
   const { path } = document
   const diskResult = Promise.withResolvers<DiskResult<string>>()
   const published = storage.controller.write<DiskResult<string>>(path, async () => {
-    const conflict = await checkDisk(() => storage.read(path), document.isExpected, text)
+    const conflict = await checkDisk(() => storage.read(path), document.authorizeWrite, text)
     if (conflict) return conflict
     await storage.write(path, text)
     const result = { kind: 'written' } as const

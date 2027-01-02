@@ -1,9 +1,9 @@
 import type { ContributedFileOpenOptions } from '@salplabs/ide-core'
 import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
-import type { IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorTab } from '~/workbench/tabs/editorTabs'
 import type { EditorPanelCommandTarget } from '~/workbench/editorPanels/editorPanels'
 import type { FooterHintApi } from '~/workbench/editorPanels/footerHints'
-import type { IdeLanguageClient } from '~/language/client/ideLanguageClient'
+import type { AppLanguageClient } from '~/language/client/appLanguageClient'
 import type { EditorSessionSetup, EditorViewState, PaneSession } from './editorDefinitions'
 
 /** A place in a text. Lines and characters are counted from 0. */
@@ -95,7 +95,7 @@ export type EditorPaneCapabilities = ContributedEditorCapabilities & {
  */
 export type EditorPaneServices = {
   readonly: boolean
-  lspClient?: IdeLanguageClient | null
+  lspClient?: AppLanguageClient | null
   /** Raw transport for Salp-only LSP requests used by visual editors. */
   lspConnection?: LanguageServerConnection | null
   lspUri?: string | null
@@ -126,7 +126,7 @@ export type EditorPaneActionBridge = {
 }
 
 export type EditorPaneRenderContext<
-  Tab extends IdeTab = IdeTab,
+  Tab extends EditorTab = EditorTab,
   Setup extends EditorSessionSetup = EditorSessionSetup,
   View extends EditorViewState = EditorViewState,
   State = unknown

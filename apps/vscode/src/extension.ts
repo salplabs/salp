@@ -7,7 +7,7 @@ import { allowTrigger, matchQuotedEdits, startsJsonValue } from './completion'
 import * as vscode from 'vscode'
 import { CloseAction, LanguageClient, State } from 'vscode-languageclient/node'
 import { resolveServerCommand } from './serverPath'
-import { ServerProcess } from './server'
+import { ServerProcess, serverVersionWarning } from './server'
 import { isProject, selectorGroups, selectors } from './project'
 
 /** The client forces a popup for a failed start, even after we stopped it or report it ourselves. */
@@ -164,9 +164,8 @@ export function activate(context: vscode.ExtensionContext) {
       setupError(output, error, folder)
       return
     }
-    const version = server.initializeResult?.serverInfo?.version
-    if (version && version !== context.extension.packageJSON.version) {
-      const message = `Salp CLI ${version} differs from extension ${context.extension.packageJSON.version}. Language features may be out of sync.`
+    const message = serverVersionWarning(server.initializeResult?.serverInfo?.version)
+    if (message) {
       output.warn(message)
       void vscode.window.showWarningMessage(message, 'Open Settings').then(choice => {
         if (choice)

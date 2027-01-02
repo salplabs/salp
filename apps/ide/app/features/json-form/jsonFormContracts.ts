@@ -2,7 +2,7 @@ import type { FormCommand } from '@salplabs/editor-json-form/view'
 import { sourceTab } from '~/workbench/editor/tabDefinition'
 
 export const createJsonFormTab = sourceTab('json-form', 'Visual')
-export type IdeJsonFormTab = ReturnType<typeof createJsonFormTab>
+export type JsonFormTab = ReturnType<typeof createJsonFormTab>
 
 export type JsonFormCommandTarget = {
   runRowCommand?: (command: FormCommand) => void
@@ -44,9 +44,9 @@ type JsonFormEditorCapabilities = JsonFormCommandTarget & {
   }
 }
 
-declare module '~/workbench/tabs/ideTabs' {
+declare module '~/workbench/tabs/editorTabs' {
   interface ContributedEditorTabs {
-    'json-form': IdeJsonFormTab
+    'json-form': JsonFormTab
   }
 }
 

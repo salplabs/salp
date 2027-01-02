@@ -1,18 +1,16 @@
-import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/tabs/ideTabs'
+import { createTabId, titleFromPath, type EditorTabBase } from '~/workbench/tabs/editorTabs'
 
-export interface IdeServerEntityPreviewTab extends IdeTabBase {
+export interface ServerEntityPreviewTab extends EditorTabBase {
   kind: 'server-entity-preview'
   path: string
 }
-export interface IdeServerBlockPreviewTab extends IdeTabBase {
+export interface ServerBlockPreviewTab extends EditorTabBase {
   kind: 'server-block-preview'
   path: string
 }
-export type IdeServerPreviewTab = IdeServerEntityPreviewTab | IdeServerBlockPreviewTab
+export type ServerPreviewTab = ServerEntityPreviewTab | ServerBlockPreviewTab
 type ServerPreviewTabInput = { id?: string; path: string; title?: string; preview?: boolean }
-export function createServerEntityPreviewTab(
-  input: ServerPreviewTabInput
-): IdeServerEntityPreviewTab {
+export function createServerEntityPreviewTab(input: ServerPreviewTabInput): ServerEntityPreviewTab {
   return {
     id: input.id ?? createTabId(),
     kind: 'server-entity-preview',
@@ -21,9 +19,7 @@ export function createServerEntityPreviewTab(
     preview: input.preview ?? true
   }
 }
-export function createServerBlockPreviewTab(
-  input: ServerPreviewTabInput
-): IdeServerBlockPreviewTab {
+export function createServerBlockPreviewTab(input: ServerPreviewTabInput): ServerBlockPreviewTab {
   return {
     id: input.id ?? createTabId(),
     kind: 'server-block-preview',
@@ -32,9 +28,9 @@ export function createServerBlockPreviewTab(
     preview: input.preview ?? true
   }
 }
-declare module '~/workbench/tabs/ideTabs' {
+declare module '~/workbench/tabs/editorTabs' {
   interface ContributedEditorTabs {
-    'server-entity-preview': IdeServerEntityPreviewTab
-    'server-block-preview': IdeServerBlockPreviewTab
+    'server-entity-preview': ServerEntityPreviewTab
+    'server-block-preview': ServerBlockPreviewTab
   }
 }

@@ -37,7 +37,7 @@ import { particleDuplicate } from '../particleDuplicate'
 import type { EffectFiring, ParticleUser } from '~/features/shared/effectFirings'
 import { createParticleParts } from './particleParts'
 import { createParticleTraces, type ParticleTraces } from './particleTraces'
-import { createParticleTransport } from './particleTransport'
+import { createParticleTransport, savedParticlePlayback } from './particleTransport'
 import { createParticleProblems } from './particleProblems'
 import { createParticleFraming, type FramedStage } from './particleFraming'
 import { createQuietRevision } from './quietRevision'
@@ -87,10 +87,10 @@ export function createParticleStudio(
   const actionState = createMemo(() => props.actionState)
   // A session that never recorded playback is a fresh open: play right away.
   const stored = (features.viewState() ?? null) as ViewState | null
-  const savedPlayback = stored && ('playing' in stored || 'time' in stored) ? stored : null
-  const initialPlayback = savedPlayback
-    ? { playing: savedPlayback.playing === true, time: Number(savedPlayback.time ?? 0) }
-    : { playing: actionState()?.playing ?? true, time: actionState()?.time ?? 0 }
+  const initialPlayback = savedParticlePlayback(stored) ?? {
+    playing: actionState()?.playing ?? true,
+    time: actionState()?.time ?? 0
+  }
 
   const [view, setView] = createSignal<ParticleView>(
     isParticleView(stored?.view) ? stored.view : 'recipe'
@@ -110,17 +110,6 @@ export function createParticleStudio(
   const readOnly = () => {
     const path = part()
     return path === null ? !!props.readonly : isVanillaResourcePath(path)
-  }
-  /** Linked effects left out on the stage; a solo leaves out everything else. */
-  const [muted, setMuted] = createStore<Record<string, boolean>>({})
-  const [solo, setSolo] = createSignal<string | null>(null)
-  const isShown = (path: string) => {
-    // An edit can unlink the soloed or muted effect, and with it the button to undo that.
-    if (!parts.linked()) return true
-    const alone = solo()
-    return alone !== null && parts.list().some(entry => entry.path === alone)
-      ? alone === path
-      : !muted[path]
   }
 
   // The open file keeps playing whichever recipe is shown.
@@ -405,18 +394,18 @@ export function createParticleStudio(
     document.invalidate()
     selection++
     setPart(null)
-    setSolo(null)
+    parts.setSolo(null)
     setLoading(true)
     try {
       const resource = features.document()
       if (!resource?.parsed.value) await resource?.flushEdits()
       // Panel transitions save view state synchronously; snapshot it first.
       const session = features.viewState() ? ({ ...features.viewState() } as ViewState) : null
-      const restorePlayback = !!session && ('playing' in session || 'time' in session)
-      if (session && restorePlayback) {
-        transport.writePlaying(session.playing === true)
-        transport.writeTime(session.time ?? 0)
-      }
+      const restorePreview = transport.prepareRestore(
+        savedParticlePlayback(session),
+        session?.cameraView ?? actionState()?.cameraView ?? 'perspective',
+        session?.projection
+      )
       // A file without components starts in the template gallery.
       const empty = !Object.keys(
         (
@@ -430,8 +419,6 @@ export function createParticleStudio(
       const requested = session?.view
       setView(isParticleView(requested) ? requested : empty ? 'start' : 'recipe')
       setPicked(null)
-      const cameraView = session?.cameraView ?? actionState()?.cameraView ?? 'perspective'
-      transport.writeCameraView(cameraView)
       scenario.restore(session?.previewSettings ?? actionState()?.previewSettings)
       openOnEntity()
       setLoading(false)
@@ -439,13 +426,7 @@ export function createParticleStudio(
       void assets.refreshCandidates()
       await assets.refreshTexturePath()
       await whenSettled()
-      const preview = transport.preview()
-      if (!framing.hasCamera()) {
-        preview?.setCameraView?.(cameraView)
-        if (session?.projection) preview?.setProjection?.(session.projection)
-      }
-      if (session && restorePlayback)
-        await preview?.restoreParticlePlayback?.(session.time ?? 0, session.playing === true)
+      await restorePreview(framing.hasCamera())
     } catch (error) {
       document.setEditError(error instanceof Error ? error.message : String(error))
     } finally {
@@ -605,14 +586,6 @@ export function createParticleStudio(
     part,
     partPath,
     selectPart,
-    muted: (path: string) => !!muted[path],
-    setMuted: (path: string, value: boolean) =>
-      setMuted(draft => {
-        draft[path] = value
-      }),
-    solo,
-    setSolo,
-    isShown,
     readOnly,
     curves,
     scenario,

@@ -1,4 +1,4 @@
-import { type IdeFlowTab } from '../flowContracts'
+import { type FlowTab } from '../flowContracts'
 import {
   type EditorActionAdapter,
   type EditorSessionFactoryContext,
@@ -19,7 +19,7 @@ import { type FlowPaneModel } from './contracts'
 import { editorParts } from '~/workbench/editor/defineEditor'
 import { FlowEditor } from './FlowEditor'
 
-export function createFlowSession(context: EditorSessionFactoryContext<IdeFlowTab>) {
+export function createFlowSession(context: EditorSessionFactoryContext<FlowTab>) {
   const { sourceResource } = createSessionTools(context)
   return { resources: [acquireFlowResource(context.tab.path, context.resources, sourceResource)] }
 }
@@ -37,7 +37,7 @@ export const flowSessionDefinition = {
   createSession: createFlowSession,
   controls: flowControlGroups,
   actionAdapter: flowActionAdapter
-} satisfies SessionDefinition<IdeFlowTab>
+} satisfies SessionDefinition<FlowTab>
 
 /** The pane for entity flows. It works on the documents of the session, and owns nothing of them. */
 export function flowPane(pane: PaneFor<typeof flowSessionDefinition>): PaneContent<FlowPaneModel> {

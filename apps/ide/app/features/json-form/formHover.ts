@@ -7,7 +7,7 @@ import {
 } from '@salplabs/pegea-lsp'
 import { problemElement } from '@salplabs/pegea-lsp/details'
 import { NONE } from '@salplabs/json-source/tape'
-import { DOCUMENTATION_HOST } from '~/language/client/ideLanguageClient'
+import { DOCUMENTATION_HOST } from '~/language/client/appLanguageClient'
 import '~/workbench/codeEditor/editorTheme.css'
 
 const SEVERITIES = { error: 1, warning: 2, info: 3 } as const

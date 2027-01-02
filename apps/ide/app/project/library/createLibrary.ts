@@ -1,22 +1,23 @@
 import { createSignal, createMemo } from '@solidjs/signals'
-import type { useProjectWorkspace } from '../useProjectWorkspace'
 import type { Layout } from '~/session/layout'
 import type { FileWorkspace } from '~/files/fileWorkspace'
 import { useProjectPackIcons } from './useProjectPackIcons'
 import type { CreateProjectResult, LibraryCreateRequest } from './libraryTypes'
 
-type Workspace = ReturnType<typeof useProjectWorkspace>
-
 export function createLibrary(
-  workspace: Workspace,
   { panels, panelLayout }: Pick<Layout, 'panels' | 'panelLayout'>,
   {
+    workspace,
+    activation,
     projectFiles,
     projectDocuments,
     status
-  }: Pick<FileWorkspace, 'projectFiles' | 'projectDocuments' | 'status'>
+  }: Pick<
+    FileWorkspace,
+    'workspace' | 'activation' | 'projectFiles' | 'projectDocuments' | 'status'
+  >
 ) {
-  const { recovery, activation } = projectDocuments
+  const { recovery } = projectDocuments
   const visible = createMemo(
     () => !activation.pending() && (!status.hasEditor() || panels.activePanel() === 'library')
   )

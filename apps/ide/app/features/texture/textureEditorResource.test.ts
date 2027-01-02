@@ -18,9 +18,9 @@ import {
   type TextureResourceState
 } from './textureEditorResource'
 import { createEditorDefinitionRegistry, fileEditorStub } from '../../../test/editorRegistry'
-import { createFileTab } from '~/workbench/tabs/ideTabs'
+import { createFileTab } from '~/workbench/tabs/editorTabs'
 import { TabHost } from '~/workbench/editor/tabHost'
-import { useIdeWorkspace } from '../../../test/workspace'
+import { useWorkspace } from '../../../test/workspace'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { decodeImageBytes, encodeImageBytes } from '~/shared/image/imageCodec'
 import type { PreviewAssetStore } from '~/workbench/preview/assetStore'
@@ -618,7 +618,7 @@ describe('Texture Studio resource', () => {
   })
 
   it('keeps the document of a renamed flipbook file or texture set that it opened first', async () => {
-    const { resources, remapPath } = useIdeWorkspace()
+    const { resources, remapPath } = useWorkspace()
     const flipbookPath = 'RP/textures/flipbook_textures.json'
     const setPath = 'RP/textures/stone.texture_set.json'
     const saveText = vi.fn(async () => true)

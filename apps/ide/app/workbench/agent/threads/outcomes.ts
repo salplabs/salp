@@ -1,4 +1,4 @@
-import type { IdeToolName } from '@salplabs/agent-host/tools'
+import type { ToolName } from '@salplabs/agent-host/tools'
 import type { ToolCheck, ToolResultData, ToolResultImage } from '@salplabs/agent-host/toolResults'
 import type { AgentTranscriptMessage, AgentFileSummary } from './threads'
 import { attachmentName } from './attachmentPaths'
@@ -224,7 +224,7 @@ const TOOL_ROWS: Record<string, ToolRow> = {
   command: 'command',
   Bash: 'command',
   PowerShell: 'command'
-} satisfies Record<IdeToolName, ToolRow> & Record<string, ToolRow>
+} satisfies Record<ToolName, ToolRow> & Record<string, ToolRow>
 
 function toolRow(name: string): ToolRow {
   return Object.hasOwn(TOOL_ROWS, name) ? TOOL_ROWS[name]! : 'action'
@@ -249,11 +249,13 @@ const FILE_PATH = /^\S+\.[A-Za-z0-9]+$/
 /** Provider tools that run shell commands. */
 export const isCommandTool = (name: string) => toolRow(name) === 'command'
 
+/** Only Salp tools share their identity with the unqualified name. */
+function toolName(name: string): string {
+  return name.replace(/^(?:mcp__salp__|salp\.)/, '')
+}
+
 export function toolBaseName(name: string): string {
-  return name
-    .replace(/^mcp__salp__/, '')
-    .replace(/^salp\./, '')
-    .replace(/^mcp__[^_]+(?:_[^_]+)*__/, '')
+  return name.replace(/^(?:salp\.|mcp__[^_]+(?:_[^_]+)*__)/, '')
 }
 
 /** `ListCodeActions` → `List code actions`, for tools without a written title. */
@@ -322,7 +324,7 @@ function actionPart(
     label?.title(clipTitle(short, 80), part.status === 'running') ??
     (name === 'Read'
       ? `Viewed ${short || 'an image'}`
-      : `${humanize(name)}${short ? ` · ${clipTitle(short, 60)}` : ''}`)
+      : `${humanize(toolBaseName(name))}${short ? ` · ${clipTitle(short, 60)}` : ''}`)
   const viewed =
     label?.viewed || name === 'Read' ? { viewed: [clipTitle(short, 60) || 'an image'] } : {}
   return {
@@ -340,10 +342,20 @@ function actionPart(
   }
 }
 
+type ChangeAction = Extract<OutcomePart, { type: 'change' }>['action']
+
+function foldAction(previous: ChangeAction, next: ChangeAction, status: Status): ChangeAction {
+  if (status !== 'done') return previous
+  if (next === 'deleted') return next
+  if (previous === 'deleted' || previous === 'created') return 'created'
+  return next
+}
+
 /** Icon for a change row: texture tools paint, everything else follows the file action. */
 export function changeIcon(part: Extract<OutcomePart, { type: 'change' }>): string {
+  if (part.action === 'deleted') return CHANGE_ICONS.deleted
   return part.raw.some(raw => {
-    const row = toolRow(toolBaseName(raw.toolName ?? 'tool'))
+    const row = toolRow(toolName(raw.toolName ?? 'tool'))
     return typeof row === 'object' && 'texture' in row && row.texture
   })
     ? CHANGE_ICONS.texture
@@ -498,7 +510,7 @@ export function toOutcomeParts(
       else done.push({ type: 'text', text: part.text })
       continue
     }
-    const name = toolBaseName(part.toolName ?? 'tool')
+    const name = toolName(part.toolName ?? 'tool')
     const status = part.status ?? 'done'
     const row = toolRow(name)
     if (row === 'hidden' && status !== 'error') continue
@@ -609,7 +621,7 @@ export function toOutcomeParts(
           previous.detail = body
           previous.writing = part.writing ?? null
           if (part.images?.length) previous.images = part.images
-          if (action === 'deleted') previous.action = 'deleted'
+          previous.action = foldAction(previous.action, kind, status)
           if (!previous.raw.includes(part)) previous.raw.push(part)
           continue
         }
@@ -692,7 +704,7 @@ export function activityLine(parts: readonly OutcomePart[]): string | null {
     case 'explore': {
       if (last.status !== 'running') return null
       const latest = last.raw.at(-1)
-      if (latest && toolRow(toolBaseName(latest.toolName ?? 'tool')) === 'references')
+      if (latest && toolRow(toolName(latest.toolName ?? 'tool')) === 'references')
         return 'Checking Bedrock references'
       const target = last.files.at(-1) ?? last.searches.at(-1)
       return `Reading ${target ? (attachmentName(target) ?? target.split('/').pop()) : 'the project'}`

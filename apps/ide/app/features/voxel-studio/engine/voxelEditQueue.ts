@@ -1,6 +1,4 @@
-import { createEffect, snapshot, type StoreSetter } from '@solidjs/signals'
 import { PartialVoxelEditError, type VoxelStudioSource } from './studioSource'
-import type { StudioPersistedState } from './studioState'
 import { CellMap } from './cellMap'
 import { isAirBlock, sameBlock, type StudioBlock, type StudioEdit } from './studioTypes'
 
@@ -13,44 +11,22 @@ export function createVoxelEditQueue(options: {
     | 'kind'
     | 'blockAt'
     | 'apply'
+    | 'history'
     | 'historyGeneration'
     | 'canUndo'
     | 'canRedo'
     | 'undo'
     | 'redo'
   >
-  persisted: Pick<StudioPersistedState, 'history'>
   rememberRecent(block: StudioBlock | null): void
-  updatePersisted: StoreSetter<Omit<StudioPersistedState, 'selection'>>
   setBusy(busy: boolean): void
   notify(message: string, tone?: 'info' | 'error'): void
   updateHover(): void
 }) {
-  const { source, persisted, updatePersisted, setBusy, notify, updateHover, rememberRecent } =
-    options
+  const { source, setBusy, notify, updateHover, rememberRecent } = options
   const errorMessage = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
   let commitTail: Promise<unknown> = Promise.resolve()
-  function recordHistory(label: string, count: number) {
-    updatePersisted(draft => {
-      const history = draft.history
-      history.entries.splice(history.index)
-      history.entries.push({ label, count })
-      if (history.entries.length > 200) history.entries.splice(0, history.entries.length - 200)
-      history.index = history.entries.length
-    })
-  }
-
   const generation = source.historyGeneration
-  if (generation) {
-    createEffect(
-      () => generation.value,
-      () => {
-        updatePersisted(draft => {
-          draft.history = { entries: [], index: 0 }
-        })
-      }
-    )
-  }
 
   function enqueueMutation<T>(run: () => Promise<T>): Promise<T> {
     const result = commitTail.then(run, run)
@@ -90,9 +66,8 @@ export function createVoxelEditQueue(options: {
       setBusy(true)
       const historyGeneration = generation?.now
       try {
-        const count = await (operation ? source.apply(changed, operation) : source.apply(changed))
+        const count = await source.apply(changed, operation, label)
         if (count > 0 && historyGeneration === generation?.now) {
-          recordHistory(label, count)
           const placed = changed.find(edit => edit.block)?.block ?? null
           rememberRecent(placed)
           if (count > 1) notify(`${label} · ${count.toLocaleString()} blocks`)
@@ -101,7 +76,6 @@ export function createVoxelEditQueue(options: {
       } catch (cause) {
         notify(errorMessage(cause), 'error')
         if (cause instanceof PartialVoxelEditError && historyGeneration === generation?.now) {
-          recordHistory(label, cause.changed)
           return cause.changed
         }
         return 0
@@ -113,67 +87,49 @@ export function createVoxelEditQueue(options: {
     return enqueueMutation(run)
   }
 
-  function replayFailed(cause: unknown, direction: 'undo' | 'redo', epoch: number | undefined) {
-    notify(errorMessage(cause), 'error')
-    if (!(cause instanceof PartialVoxelEditError) || epoch !== generation?.now) return
-    updatePersisted(draft => {
-      const history = draft.history
-      const index = direction === 'undo' ? history.index - 1 : history.index
-      const entry = history.entries[index]
-      if (!entry) return
-      entry.count -= cause.changed
-      history.entries.splice(history.index, 0, { label: entry.label, count: cause.changed })
-      if (direction === 'redo') history.index++
-    })
+  async function replay(direction: 'undo' | 'redo') {
+    const undo = direction === 'undo'
+    if (!(undo ? source.canUndo() : source.canRedo())) return false
+    const { entries, index } = source.history()
+    const entry = entries[undo ? index - 1 : index]
+    setBusy(true)
+    try {
+      if (!(await source[direction]())) return false
+      notify(`${undo ? 'Undid' : 'Redid'} ${entry?.label ?? 'edit'}`)
+      return true
+    } catch (cause) {
+      // A partial replay splits the step and changes what the target index means.
+      notify(errorMessage(cause), 'error')
+      return false
+    } finally {
+      setBusy(false)
+      updateHover()
+    }
   }
 
-  function replay(direction: 'undo' | 'redo') {
+  function jumpHistory(target: number) {
     return enqueueMutation(async () => {
-      const undo = direction === 'undo'
-      if (!(undo ? source.canUndo() : source.canRedo())) return
-      const epoch = generation?.now
-      setBusy(true)
-      try {
-        if (!(await source[direction]())) return
-        const { entries, index } = snapshot(persisted.history)
-        const entry = entries[undo ? index - 1 : index]
-        updatePersisted(draft => {
-          draft.history.index = undo ? Math.max(0, index - 1) : Math.min(entries.length, index + 1)
-        })
-        notify(`${undo ? 'Undid' : 'Redid'} ${entry?.label ?? 'edit'}`)
-      } catch (cause) {
-        replayFailed(cause, direction, epoch)
-      } finally {
-        setBusy(false)
-        updateHover()
+      let index = source.history().index
+      while (index !== target) {
+        const direction = index > target ? 'undo' : 'redo'
+        if (!(await replay(direction))) break
+        const next = source.history().index
+        if (next !== index + (direction === 'undo' ? -1 : 1)) break
+        index = next
       }
     })
   }
 
-  const undo = () => replay('undo')
-  const redo = () => replay('redo')
-
-  /** Step through history until `index` entries are applied. */
-  async function jumpHistory(index: number) {
-    let guard = 256
-    while (snapshot(persisted.history).index > index && source.canUndo() && guard--) {
-      const before = snapshot(persisted.history).index
-      await undo()
-      if (snapshot(persisted.history).index === before) break
-    }
-    while (snapshot(persisted.history).index < index && source.canRedo() && guard--) {
-      const before = snapshot(persisted.history)
-      await redo()
-      const after = snapshot(persisted.history)
-      // A partial redo splits the entry. The requested index no longer names the same edit.
-      if (after.index === before.index || after.entries.length !== before.entries.length) break
-    }
-  }
-
   return {
     commit,
-    undo,
-    redo,
+    undo: () =>
+      enqueueMutation(async () => {
+        await replay('undo')
+      }),
+    redo: () =>
+      enqueueMutation(async () => {
+        await replay('redo')
+      }),
     jumpHistory,
     flush: async () => {
       await commitTail

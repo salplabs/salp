@@ -4,8 +4,8 @@ import { expect, it, vi } from 'vitest'
 import { editorDefaultsStore } from '~/files/editorDefaults'
 import { createLifetime } from '~/shared/owner'
 import { whenSettled } from '~/shared/settled'
-import { resetPreference, updatePreference, usePreferenceValues } from './idePreferences'
-import { IDE_PREFERENCES } from './preferenceDefinitions'
+import { resetPreference, updatePreference, usePreferenceValues } from './preferences'
+import { APP_PREFERENCES } from './preferenceDefinitions'
 import type { SettingsDependencies } from './settings'
 import { createSettings } from './settings'
 
@@ -60,7 +60,7 @@ function fixture() {
         globalThemes: () => ({}),
         workspaceThemes: () => ({})
       },
-      ideActions: { registry: { list: () => [] } },
+      appActions: { registry: { list: () => [] } },
       minecraftSync
     },
     editor: { documents: { editors: editorCatalog(), tabState: { revision: () => 0 } } },
@@ -75,7 +75,7 @@ function fixture() {
 
 it('forgets a reset preference so future defaults can apply', () => {
   const { scope, model } = fixture()
-  const { key } = IDE_PREFERENCES.previewLocale
+  const { key } = APP_PREFERENCES.previewLocale
   try {
     model.change('previewLocale', 'de_DE')
     expect(localStorage.getItem(key)).toBe('de_DE')

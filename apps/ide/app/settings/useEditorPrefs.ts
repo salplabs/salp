@@ -1,4 +1,4 @@
-import { usePreferenceValues } from './idePreferences'
+import { usePreferenceValues } from './preferences'
 
 /** Settings and mounted editors observe the same preference refs. */
 export function useEditorPrefs() {

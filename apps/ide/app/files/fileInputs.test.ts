@@ -1,7 +1,7 @@
 import { FileChangedError } from '@salplabs/ide-core/workspace'
 import { expect, it, vi } from 'vitest'
 import {
-  executeIdeTool,
+  executeTool,
   scopeAgentWorkspace,
   type AgentWorkspace
 } from '~/workbench/agent/tools/tools'
@@ -12,7 +12,7 @@ it('passes the source read by StrReplace to the scoped write and reports conflic
     readText: async () => 'old',
     writeText
   } as unknown as AgentWorkspace
-  const result = await executeIdeTool(
+  const result = await executeTool(
     scopeAgentWorkspace(workspace, () => true),
     'StrReplace',
     {

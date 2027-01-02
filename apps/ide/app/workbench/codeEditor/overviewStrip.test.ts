@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { EditorView } from '@salplabs/pegea'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { resetPreference, updatePreference } from '~/settings/idePreferences'
+import { resetPreference, updatePreference } from '~/settings/preferences'
 import { OverviewStrip } from './overviewStrip'
 
 const remove = vi.fn()

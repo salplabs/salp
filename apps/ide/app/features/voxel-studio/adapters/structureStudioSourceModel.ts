@@ -38,10 +38,9 @@ export function createStructureStudioSource(options: {
   )
   const [revision, setRevision] = createSignal(0)
   const error = createMemo(() => options.resource()?.error.value ?? null)
-  const loading = createMemo(() => {
+  const pendingGeometry = createMemo(() => {
     const resource = options.resource()
     if (!resource) return 'Opening structure…'
-    if (error()) return null
     // Nothing was assembled, so no blocks will follow; the jigsaw editor says why.
     if (resource.value.value?.jigsaw?.error) return null
     const current = preview()
@@ -55,8 +54,10 @@ export function createStructureStudioSource(options: {
       return `Loading structure blocks… ${Math.floor((current.regions.length / total) * 100)}%`
     return null
   })
+  // A failed replacement leaves the complete scene and its editing session intact.
+  const loading = createMemo(() => (error() ? null : pendingGeometry()))
   const editable = createMemo(
-    () => options.editable() && !!preview()?.regions && !loading() && !error()
+    () => options.editable() && !!preview()?.regions && !pendingGeometry()
   )
 
   // A reassembled jigsaw is a new scene that can restart at generation 0, so
@@ -163,7 +164,11 @@ export function createStructureStudioSource(options: {
     return cells
   }
 
-  async function apply(edits: StudioEdit[]): Promise<number> {
+  async function apply(
+    edits: StudioEdit[],
+    _operation?: 'move' | 'place',
+    label?: string
+  ): Promise<number> {
     const resource = options.resource()
     const current = preview()
     if (!resource || !current) return 0
@@ -200,7 +205,7 @@ export function createStructureStudioSource(options: {
       }
       return block ? { ...base, ...targetOf(block) } : { ...base, paletteIndex: -1 }
     })
-    const applied = await resource.applyEdits(structureEdits)
+    const applied = await resource.applyEdits(structureEdits, label)
     return applied ? edits.length : 0
   }
 
@@ -297,6 +302,7 @@ export function createStructureStudioSource(options: {
     canEdit,
     readBox,
     apply,
+    history: () => options.resource()?.studioHistory?.() ?? { index: 0, entries: [] },
     undo: async () => (await options.resource()?.undo()) ?? false,
     redo: async () => (await options.resource()?.redo()) ?? false,
     canUndo: () => Boolean(options.resource()?.history.canUndo),

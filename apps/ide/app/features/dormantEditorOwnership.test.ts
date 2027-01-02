@@ -2,7 +2,7 @@ import { editorCatalog } from '../../test/editors'
 import { editorServices } from '../../test/editorServices'
 import { savesText } from '../../test/savedFiles'
 import { expect, it, vi } from 'vitest'
-import { useIdeWorkspace } from '../../test/workspace'
+import { useWorkspace } from '../../test/workspace'
 import { TabHost } from '~/workbench/editor/tabHost'
 import { createEditorDefinitionRegistry } from '../../test/editorRegistry'
 import { createDialogueTab } from '~/features/dialogue/dialogueContracts'
@@ -16,7 +16,7 @@ it.each([createDialogueTab, createJsonFormTab, createFlowTab])(
   'keeps shared dirty source history/save/close ownership before its editor loads',
   async createTab => {
     const host = new TabHost(editorCatalog())
-    const workspace = useIdeWorkspace([], { tabHost: host })
+    const workspace = useWorkspace([], { tabHost: host })
     const text = workspace.open({ path: 'BP/shared.json', content: '{}', preview: false })
     const visual = workspace.openSourceEditor({ path: text.active.path, content: '{}' }, document =>
       createTab({ path: document.path, preview: true })
@@ -52,7 +52,7 @@ it.each([createModelEditTab, createParticleEditTab])(
   'retains a dirty text source until its dormant resource editor closes',
   async createTab => {
     const host = new TabHost(createEditorDefinitionRegistry())
-    const workspace = useIdeWorkspace([], { tabHost: host })
+    const workspace = useWorkspace([], { tabHost: host })
     const source = workspace.open({ path: 'RP/shared.json', content: '{}', preview: false })
     const studio = workspace.openEditorTab(createTab({ path: source.active.path, preview: false }))
     host.acquire(source.tab)
@@ -79,7 +79,7 @@ it.each(['model-edit', 'image'] as const)(
   'retains explicit secondary sources of a dormant %s tab',
   async kind => {
     const host = new TabHost(editorCatalog())
-    const workspace = useIdeWorkspace([], { tabHost: host })
+    const workspace = useWorkspace([], { tabHost: host })
     const secondary = workspace.open({ path: 'RP/secondary.json', content: '{}', preview: false })
     const studio = workspace.openEditorTab(
       kind === 'model-edit'
@@ -122,7 +122,7 @@ it.each(['model-edit', 'image'] as const)(
 
 it('pins a cold studio against preview replacement when its shared source becomes dirty', async () => {
   const host = new TabHost(editorCatalog())
-  const workspace = useIdeWorkspace([], { tabHost: host })
+  const workspace = useWorkspace([], { tabHost: host })
   const source = workspace.openInBackground({ path: 'RP/model.json', content: '{}' })
   const studio = workspace.openEditorTab(createModelEditTab({ path: source.path, preview: true }))
   const resource = workspace.getResource(source.path)!
@@ -136,7 +136,7 @@ it('pins a cold studio against preview replacement when its shared source become
 })
 
 it('does not retire an independent dirty background source when a read-only preview closes', async () => {
-  const workspace = useIdeWorkspace()
+  const workspace = useWorkspace()
   const document = workspace.openInBackground({ path: 'RP/model.json', content: '{}' })
   const resource = workspace.getResource(document.path)!
   await resource.commit('{"changed":true}', { allowInvalid: true })

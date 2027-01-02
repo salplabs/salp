@@ -1,3 +1,4 @@
+import { createNavigationPointer } from './navigationPointer'
 import type * as Three from '@salplabs/scene'
 import type { VoxelRenderer } from './voxelRenderer'
 import { boxSize, type Box, type CameraView, type Cell } from './studioTypes'
@@ -25,7 +26,6 @@ type Pose = { position: Cell; yaw: number; pitch: number; target: Cell; zoom: nu
 
 const LOOK_SENSITIVITY = 0.0028
 const ORBIT_SENSITIVITY = 0.0065
-const CLICK_SLOP = 4
 /** Plan-view camera distance from its target along the view axis. */
 const PLAN_DISTANCE = 400
 const MIN_SPEED = 2
@@ -100,14 +100,6 @@ export function createNavigation(options: {
   let zoom = 16
   const pressed = new Set<string>()
   const velocity = new three.Vector3()
-  let gesture: NavigationGesture = null
-  let pointerId: number | null = null
-  let capture: Element | null = null
-  let click: 1 | 2 | null = null
-  let startX = 0
-  let startY = 0
-  let lastX = 0
-  let lastY = 0
   let pivot: Cell = target
   /**
    * Center of the last framed box, until the camera moves elsewhere. The ray
@@ -171,12 +163,6 @@ export function createNavigation(options: {
       orthographic.updateMatrixWorld()
     }
     options.onChange()
-  }
-
-  function setGesture(next: NavigationGesture) {
-    if (gesture === next) return
-    gesture = next
-    options.onGestureChange?.(next)
   }
 
   function anglesToward(from: Cell, point: Cell): { yaw: number; pitch: number } | null {
@@ -481,17 +467,27 @@ export function createNavigation(options: {
     sync()
   }
 
-  function onPointerMove(event: PointerEvent) {
-    if (event.pointerId !== pointerId) return
-    const deltaX = event.clientX - lastX
-    const deltaY = event.clientY - lastY
-    lastX = event.clientX
-    lastY = event.clientY
-    if (click) {
-      if (Math.hypot(event.clientX - startX, event.clientY - startY) <= CLICK_SLOP) return
-      if (click === 2) setGesture('look')
-      click = null
+  const pointer = createNavigationPointer({
+    canvas,
+    onGestureChange: options.onGestureChange,
+    onClick: options.onClick,
+    start(kind, x, y) {
+      pivot = pivotAt(kind, x, y)
+    },
+    move: moveCamera,
+    ended() {
+      // Shift only flies down while looking.
+      pressed.delete('ShiftLeft')
+      pressed.delete('ShiftRight')
     }
+  })
+  function moveCamera(
+    gesture: NavigationGesture,
+    deltaX: number,
+    deltaY: number,
+    startX: number,
+    startY: number
+  ) {
     if (gesture === 'look') {
       cancelTransition()
       if (view !== 'perspective') setView('perspective')
@@ -511,65 +507,12 @@ export function createNavigation(options: {
     }
   }
 
-  function endPointer(event: PointerEvent) {
-    if (event.pointerId !== pointerId) return
-    const released = click
-    releasePointer()
-    setGesture(null)
-    // Shift only flies down while looking.
-    pressed.delete('ShiftLeft')
-    pressed.delete('ShiftRight')
-    if (released && event.type === 'pointerup') options.onClick?.(released, event)
-  }
-
-  function pointerDown(event: PointerEvent, gizmo?: 'orbit' | 'pan' | 'zoom'): boolean {
-    if (pointerId !== null) return true
-    let kind: Exclude<NavigationGesture, 'look'>
-    if (gizmo) kind = gizmo
-    else if (event.button === 0 && event.altKey) {
-      kind = event.metaKey || event.ctrlKey ? 'zoom' : event.shiftKey ? 'pan' : 'orbit'
-    } else if (event.button === 1 || event.button === 2) {
-      click = event.button
-      kind = click === 2 ? null : event.shiftKey ? 'pan' : 'orbit'
-    } else return false
-
-    pointerId = event.pointerId
-    startX = lastX = event.clientX
-    startY = lastY = event.clientY
-    if (kind) {
-      const rect = gizmo ? canvas.getBoundingClientRect() : null
-      const x = rect ? rect.left + rect.width / 2 : startX
-      const y = rect ? rect.top + rect.height / 2 : startY
-      if (kind === 'zoom') {
-        startX = x
-        startY = y
-      }
-      pivot = pivotAt(kind, x, y)
-    }
-    setGesture(kind)
-    try {
-      const element = gizmo && event.currentTarget instanceof Element ? event.currentTarget : canvas
-      element.setPointerCapture(event.pointerId)
-      capture = element
-    } catch {
-      // Window listeners still handle a pointer that cannot be captured.
-    }
-    window.addEventListener('pointermove', onPointerMove)
-    window.addEventListener('pointerup', endPointer)
-    window.addEventListener('pointercancel', endPointer)
-    event.preventDefault()
-    return true
-  }
-
-  function looking(): boolean {
-    return gesture === 'look'
-  }
-
   function keyDown(event: KeyboardEvent): boolean {
     if (event.metaKey || event.ctrlKey || event.altKey) return false
     if (!FLY_KEYS.has(event.code)) return false
     // Shift descends only while looking; otherwise it is a tool modifier.
-    if ((event.code === 'ShiftLeft' || event.code === 'ShiftRight') && !looking()) return false
+    if ((event.code === 'ShiftLeft' || event.code === 'ShiftRight') && !pointer.looking())
+      return false
     cancelTransition()
     pressed.add(event.code)
     event.preventDefault()
@@ -584,7 +527,7 @@ export function createNavigation(options: {
 
   function wheel(event: WheelEvent): boolean {
     const pixels = wheelPixels(event)
-    if (looking()) {
+    if (pointer.looking()) {
       speed = Math.max(MIN_SPEED, Math.min(MAX_SPEED, speed * Math.exp(-pixels.y * 0.002)))
       options.onChange()
       return true
@@ -704,25 +647,10 @@ export function createNavigation(options: {
     pressed.clear()
   }
 
-  function releasePointer() {
-    if (pointerId === null) return
-    window.removeEventListener('pointermove', onPointerMove)
-    window.removeEventListener('pointerup', endPointer)
-    window.removeEventListener('pointercancel', endPointer)
-    try {
-      capture?.releasePointerCapture(pointerId)
-    } catch {
-      // The pointer may already be released.
-    }
-    capture = null
-    pointerId = null
-    click = null
-  }
-
   sync()
 
   return {
-    pointerDown,
+    pointerDown: pointer.pointerDown,
     keyDown,
     keyUp,
     wheel,
@@ -734,7 +662,12 @@ export function createNavigation(options: {
     restore,
     setSpeed,
     blur,
-    dispose: releasePointer,
+    cancelInput() {
+      pointer.cancel()
+      pressed.clear()
+      pendingZoom = null
+      velocity.set(0, 0, 0)
+    },
     get view() {
       return transition?.endView ?? view
     },

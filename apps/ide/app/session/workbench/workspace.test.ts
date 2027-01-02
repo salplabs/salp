@@ -19,12 +19,12 @@ import {
   openWorkspace
 } from './workspace.fixture'
 import { TextEditorPane } from '~/workbench/codeEditor/ui/TextEditorPane'
-import { useIdeWorkspace } from '../../../test/workspace'
+import { useWorkspace } from '../../../test/workspace'
 import { followChanges } from '../../../test/testState'
 import { rangeGeometry } from '../../../test/rangeGeometry'
 import { dragOnto } from '~/workbench/editor/dndTesting'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
-import { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
+import { useFileOpeners } from '~/files/useFileOpeners'
 
 // Catalog classification and layout geometry are separate boundaries from this
 // resource/session test. JSDOM supplies neither Workers nor Range rectangles.
@@ -46,10 +46,10 @@ afterEach(async () => {
 
 /** Opens files the way the explorer does. */
 function openersFor(
-  documents: ReturnType<typeof useIdeWorkspace>,
-  editor: Parameters<typeof useIdeFileOpeners>[0]['editor'] = () => null
+  documents: ReturnType<typeof useWorkspace>,
+  editor: Parameters<typeof useFileOpeners>[0]['editor'] = () => null
 ) {
-  return useIdeFileOpeners({
+  return useFileOpeners({
     workspace: createTestProjectWorkspace({
       id: 'project',
       fs: { readText: async (path: string) => `text of ${path}` }

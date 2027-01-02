@@ -14,11 +14,11 @@ import { viewRepresentsPath, viewMatchesEditor } from '~/workbench/editor/featur
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import { FeatureTabProjectKey } from './featureTabProject'
 import { indexGroups, TabGroupsKey } from './tabGroups'
-import type { IdeTab } from './ideTabs'
+import type { EditorTab } from './editorTabs'
 /** Picker navigation owns views locally; focusing an existing foreign view is explicit. */
 export function useFeatureTabNavigation(
   options: FeatureTabList & {
-    tabsNow?(): readonly IdeTab[]
+    tabsNow?(): readonly EditorTab[]
     groupId(): string
   }
 ) {
@@ -51,30 +51,30 @@ export function useFeatureTabNavigation(
   const switchingTabId = createMemo(() => popup.value.switchingTabId)
   const batchAdding = createMemo(() => popup.value.batchAdding)
   const switchError = createMemo(() => popup.value.error)
-  let menu: { tab: IdeTab; additions: Promise<void> } | null = null
+  let menu: { tab: EditorTab; additions: Promise<void> } | null = null
   const tab = createMemo(() => options.tabs().find(item => item.id === openTabId()) ?? null)
   const tabsNow = options.tabsNow ?? options.tabs
   const commandTab = () => tabsNow().find(item => item.id === popup.now.tabId) ?? null
   const choices = createFeatureTabChoices(project, options, readGroupForTab, anchored)
   const { available, path, workspaceTabs, appearance, pathsOf } = choices
-  const represents = (item: IdeTab, memberPath: string) =>
+  const represents = (item: EditorTab, memberPath: string) =>
     viewRepresentsPath(options.descriptions, item, memberPath, project?.representedPaths)
-  const matchesView = (item: IdeTab, id: string, memberPath: string) =>
+  const matchesView = (item: EditorTab, id: string, memberPath: string) =>
     item.id === id && (path(item) === memberPath || represents(item, memberPath))
-  const canBrowse = (item: IdeTab) => available(item) || !!state?.().groupForTab(item.id)
+  const canBrowse = (item: EditorTab) => available(item) || !!state?.().groupForTab(item.id)
   const features = createMemo(() => project?.groups() ?? [])
   const featuresByKey = createMemo(() => new Map(features().map(feature => [feature.key, feature])))
-  const featuresOf = (item: IdeTab): readonly FeatureGroupView[] => {
+  const featuresOf = (item: EditorTab): readonly FeatureGroupView[] => {
     const found = new Set<FeatureGroupView>()
     for (const path of pathsOf(item))
       for (const feature of project?.featuresAt(path) ?? []) found.add(feature)
     return found.size > 1 ? features().filter(feature => found.has(feature)) : [...found]
   }
-  const candidatesFor = (active: IdeTab | null, browse: boolean) =>
+  const candidatesFor = (active: EditorTab | null, browse: boolean) =>
     browse && active && available(active) ? featuresOf(active) : []
   const candidates = createMemo(() => candidatesFor(tab(), browsingFeatures()))
   const commandCandidates = () => candidatesFor(commandTab(), popup.now.browsingFeatures)
-  function anchored(item: IdeTab): FeatureGroupView | undefined {
+  function anchored(item: EditorTab): FeatureGroupView | undefined {
     const key = available(item) ? state?.().groupKey(item.id) : null
     return featuresByKey().get(key ?? '')
   }
@@ -98,12 +98,12 @@ export function useFeatureTabNavigation(
   const selectedGroupId = createMemo(() =>
     choosingGroup() && candidates().length > 1 ? null : (selected()?.key ?? null)
   )
-  function openedView(memberPath: string, active = tab(), command = false): IdeTab | undefined {
+  function openedView(memberPath: string, active = tab(), command = false): EditorTab | undefined {
     if (!active) return undefined
     const record = command ? state?.().groupForTab(active.id) : readGroupForTab(active.id)
     const local = new Set(record?.tabIds ?? [active.id])
     const views = command && options.tabsNow ? options.tabsNow() : workspaceTabs()
-    let other: IdeTab | undefined
+    let other: EditorTab | undefined
     for (const item of views) {
       if (!available(item) || !represents(item, memberPath)) continue
       if (local.has(item.id)) return item
@@ -111,7 +111,7 @@ export function useFeatureTabNavigation(
     }
     return other
   }
-  function openedHere(memberPath: string): IdeTab[] {
+  function openedHere(memberPath: string): EditorTab[] {
     const active = tab()
     const record = active && readGroupForTab(active.id)
     const ids = new Set(record?.tabIds ?? (active ? [active.id] : []))
@@ -159,7 +159,7 @@ export function useFeatureTabNavigation(
       batchAdding: false
     })
   }
-  async function open(item: IdeTab, browseFeatures = true) {
+  async function open(item: EditorTab, browseFeatures = true) {
     const canonical = tabsNow().find(tab => tab.id === item.id)
     if (!canonical) return
     item = canonical
@@ -185,7 +185,7 @@ export function useFeatureTabNavigation(
       state?.().selectGroup(item.id, feature.key, feature.label)
     }
   }
-  function setOpen(item: IdeTab, value: boolean, browseFeatures = true) {
+  function setOpen(item: EditorTab, value: boolean, browseFeatures = true) {
     if (value) void open(item, browseFeatures)
     else if (popup.now.tabId === item.id) close()
   }
@@ -391,6 +391,6 @@ export function useFeatureTabNavigation(
     changeGroup: () => {
       updatePopup({ choosingGroup: true })
     },
-    members: (item: IdeTab) => readGroupForTab(item.id)?.tabIds ?? [item.id]
+    members: (item: EditorTab) => readGroupForTab(item.id)?.tabIds ?? [item.id]
   }
 }

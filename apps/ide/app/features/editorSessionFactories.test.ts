@@ -28,12 +28,17 @@ import {
   createDocumentResource,
   type DocumentResource
 } from '~/workbench/resources/editorResources'
-import { useIdeWorkspace } from '../../test/workspace'
+import { useWorkspace } from '../../test/workspace'
 import { TabHost } from '~/workbench/editor/tabHost'
 import { createEditorDefinitionRegistry } from '../../test/editorRegistry'
 import type { FlowResource } from '~/features/flow/flowEditorResource'
 import type { ModelResource } from '~/features/model/modelEditorResource'
-import { createDiffTab, createFileTab, createMediaTab, type IdeTab } from '~/workbench/tabs/ideTabs'
+import {
+  createDiffTab,
+  createFileTab,
+  createMediaTab,
+  type EditorTab
+} from '~/workbench/tabs/editorTabs'
 
 describe('editor session factories', () => {
   it.each([false, true])(
@@ -49,7 +54,7 @@ describe('editor session factories', () => {
       })
       const file = createFileTab({ id: 'text', path: 'BP/entities/demo.json' })
       const flowTab = createFlowTab({ id: 'flow', path: file.path })
-      const tabs: IdeTab[] = [flowTab, file]
+      const tabs: EditorTab[] = [flowTab, file]
       host.configureTabs(() => tabs)
       if (retainBackground) {
         const opened = host.resources.acquireDocument(file.path, { initialSource: '{}' })
@@ -86,7 +91,7 @@ describe('editor session factories', () => {
     // `structuredClone` rejects; editors clone and freeze their documents.
     const lazy = (source: string) => new Proxy(JSON.parse(source), {})
     const resources = new EditorResourceRegistry()
-    const workspace = useIdeWorkspace([], { tabHost: new TabHost(editorCatalog(), { resources }) })
+    const workspace = useWorkspace([], { tabHost: new TabHost(editorCatalog(), { resources }) })
     workspace.resources.bindServices(editorServices({ parseJsonc: lazy }))
     workspace.openInBackground({ path: 'BP/shared.json', content: '{"a": {"b": [1]}}' })
     const shared = workspace.getResource('BP/shared.json')!
@@ -198,7 +203,7 @@ describe('editor session factories', () => {
   it('shares the workspace document and persistence contract with editor definitions', async () => {
     const resources = new EditorResourceRegistry()
     const saves: string[] = []
-    const workspace = useIdeWorkspace([], { tabHost: new TabHost(editorCatalog(), { resources }) })
+    const workspace = useWorkspace([], { tabHost: new TabHost(editorCatalog(), { resources }) })
     workspace.resources.bindServices(
       editorServices({
         parseJsonc: source => JSON.parse(source),
@@ -209,7 +214,7 @@ describe('editor session factories', () => {
     )
     workspace.openInBackground({ path: 'BP/shared.json', content: '{}' })
 
-    const context = <Tab extends IdeTab>(tab: Tab) => ({ tab, resources })
+    const context = <Tab extends EditorTab>(tab: Tab) => ({ tab, resources })
     const file = createFileSession(context(createFileTab({ path: 'BP/shared.json' })))
     const particle = createParticleEditSession(
       context(createParticleEditTab({ path: 'BP/shared.json' }))
@@ -303,7 +308,7 @@ describe('editor session factories', () => {
         contexts: { model: modelContext }
       })
     )
-    const context = <Tab extends IdeTab>(tab: Tab) => ({ tab, resources })
+    const context = <Tab extends EditorTab>(tab: Tab) => ({ tab, resources })
 
     const file = createFileSession(context(createFileTab({ path: 'BP/demo.json' })))
     const particle = createParticleEditSession(

@@ -8,10 +8,10 @@ import type { TexturePreviewResolver } from './texturePreviewKey'
 import { documentResourceFor } from '~/workbench/editor/editorBindings'
 import type { ScriptDebugger } from '~/workbench/debugger/scriptDebugger'
 import type { GitChangesSource } from './gitChangesKey'
-import { usePreferenceValues } from '~/settings/idePreferences'
+import { usePreferenceValues } from '~/settings/preferences'
 import { editorMenuSections } from '~/workbench/editor/editorMenuSections'
 import { shallowEqual } from '~/shared/shallowEqual'
-import type { IdeFileTab } from '~/workbench/tabs/ideTabs'
+import type { FileTab } from '~/workbench/tabs/editorTabs'
 import type { PaneStatus, TextPane } from '~/workbench/editor/editorPane'
 import { menuGroups } from '~/shell/menus/menuItems'
 import type { EditorCode, SessionPane } from '~/workbench/editor/paneInput'
@@ -65,7 +65,7 @@ type TextPaneServices = {
 
 /** The text of a file, for the editor that the workbench keeps for all text tabs. */
 export function textPane(
-  pane: SessionPane<IdeFileTab>,
+  pane: SessionPane<FileTab>,
   services: TextPaneServices = {}
 ): Accessor<TextPane | PaneStatus> {
   const { session, key, context } = pane

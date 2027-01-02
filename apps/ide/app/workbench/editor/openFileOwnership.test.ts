@@ -6,7 +6,7 @@ import { createJsonFormTab } from '~/features/json-form/jsonFormContracts'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { createResourceCollection } from '~/workbench/resources/resourceCollection'
 import { TabHost } from './tabHost'
-import { useIdeWorkspace } from '../../../test/workspace'
+import { useWorkspace } from '../../../test/workspace'
 import {
   createFeatureCompositeProbe,
   type FeatureCompositeProbeTab
@@ -31,7 +31,7 @@ function setup() {
     })
   })
   const host = new TabHost(registry)
-  const workspace = useIdeWorkspace([], { tabHost: host })
+  const workspace = useWorkspace([], { tabHost: host })
   const saveText = vi.fn(async (path: string, source: string) => {
     files[path] = source
   })

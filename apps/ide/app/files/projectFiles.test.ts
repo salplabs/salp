@@ -5,14 +5,14 @@ import { trackLifetimes } from '../../test/lifetimes'
 import { listFiles } from '../../test/listFiles'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createDocumentServices } from '../../test/documentServices'
-import type { IdeDocuments } from './useIdeDocuments'
-import { createIdeDocuments } from '../../test/workspace'
+import type { WorkspaceDocuments } from './useWorkspaceDocuments'
+import { createWorkspaceDocuments } from '../../test/workspace'
 import { editProjectJson } from './projectFiles'
-import { useIdeFileMutations } from './useIdeFileMutations'
+import { useFileMutations } from './useFileMutations'
 import { createProjectLifetime } from '~/project/projectOperation'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { createProjectBinaryResource } from '~/workbench/resources/binaryResource'
-import { createFileTab } from '~/workbench/tabs/ideTabs'
+import { createFileTab } from '~/workbench/tabs/editorTabs'
 
 vi.mock('@salplabs/ide-runtime/browser', async importOriginal => ({
   ...(await importOriginal<typeof import('@salplabs/ide-runtime/browser')>()),
@@ -30,7 +30,7 @@ vi.mock('@salplabs/ide-runtime/browser/trash', () => ({
 }))
 
 const newLifetime = trackLifetimes()
-const opened: IdeDocuments[] = []
+const opened: WorkspaceDocuments[] = []
 afterEach(async () => {
   for (const documents of opened.splice(0)) await documents.dispose()
 })
@@ -78,7 +78,7 @@ function fixture(saved: Record<string, string>) {
     session: { applyChanges }
   } as unknown as OpenedProject)
   const lifetime = newLifetime()
-  const documents = lifetime.run(createIdeDocuments)
+  const documents = lifetime.run(createWorkspaceDocuments)
   opened.push(documents)
   const projectLifetime = createProjectLifetime(project, documents)
   const notify = vi.fn((_path: string, _source: string | null) => {})
@@ -107,7 +107,7 @@ function fixture(saved: Record<string, string>) {
       publishBinaryOverlay: (path, bytes, dirty) => overlays.publish({ path, bytes, dirty })
     })
   )
-  const { applyExplorerMutation } = useIdeFileMutations({
+  const { applyExplorerMutation } = useFileMutations({
     lifetime: projectLifetime,
     documents,
     publisher,

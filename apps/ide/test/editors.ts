@@ -3,12 +3,12 @@ import { beforeAll } from 'vitest'
 import type { FileOpenerDefinition } from '~/files/fileOpeners'
 import type { EditorDefinition, EditorParts } from '~/workbench/editor/defineEditor'
 import { EditorCatalog } from '~/workbench/editor/editorCatalog'
-import type { IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorTab } from '~/workbench/tabs/editorTabs'
 import type { TabDefinition } from '~/workbench/editor/tabDefinition'
 
 let current: EditorCatalog
 export const editorCatalog = () => current
-export function installIdeEditors(definitions: readonly EditorDefinition[]): EditorCatalog {
+export function installEditors(definitions: readonly EditorDefinition[]): EditorCatalog {
   return (current = new EditorCatalog(definitions))
 }
 
@@ -18,14 +18,14 @@ export function replaceEditors(editors: readonly EditorDefinition[]) {
   const kinds = new Set(editors.map(({ kind }) => kind))
   // The workbench can still show the tabs of the others.
   const others = previous.definitions.filter(({ kind }) => !kinds.has(kind))
-  installIdeEditors([...editors, ...others.map(other => ({ ...other, openers: [] }))])
-  return () => void installIdeEditors(previous.definitions)
+  installEditors([...editors, ...others.map(other => ({ ...other, openers: [] }))])
+  return () => void installEditors(previous.definitions)
 }
 
 /** Adds an editor to those of the app, for all tests of the file. Most need only its tabs. */
-export function installEditor<Kind extends IdeTab['kind']>(
+export function installEditor<Kind extends EditorTab['kind']>(
   kind: Kind,
-  tab: TabDefinition<Extract<IdeTab, { kind: Kind }>>,
+  tab: TabDefinition<Extract<EditorTab, { kind: Kind }>>,
   session?: SessionDefinition
 ): void {
   const editor: EditorDefinition = {
@@ -62,12 +62,12 @@ export function openingEditor(
   }
 }
 
-export type PaneParts<Tab extends IdeTab> =
+export type PaneParts<Tab extends EditorTab> =
   | Pick<EditorParts<Tab>, 'createPane'>
   | Pick<EditorParts<Tab>, 'createText'>
 
 /** A pane test supplies the same component and model factory for each session. */
-export function paneEditors<Tab extends IdeTab>(pane: PaneParts<Tab>) {
+export function paneEditors<Tab extends EditorTab>(pane: PaneParts<Tab>) {
   const parts = { component: () => null, ...pane } as unknown as EditorParts
   return { parts: () => parts }
 }

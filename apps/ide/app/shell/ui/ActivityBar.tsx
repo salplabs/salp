@@ -1,13 +1,13 @@
 import { createMemo, For, Show } from 'solid-js'
 import { Badge, ContextMenu, Divider, Icon, Tooltip, ToolbarButton, classes } from '@salplabs/ui'
 import type { WorkbenchCommands, WorkbenchState } from '../host'
-import type { IdeNavigationItem } from '../ideNavigation'
+import type { NavigationItem } from '../navigation'
 import { shellStyles as s } from './shell.styles'
 
 const railTooltipPlacement = (side?: 'left' | 'right') => (side === 'right' ? 'left' : 'right')
 
 export function NavigationButton(props: {
-  item: IdeNavigationItem
+  item: NavigationItem
   onSelect: WorkbenchCommands['selectNavigation']
   mobile?: boolean
   railSide?: 'left' | 'right'
@@ -52,7 +52,7 @@ export function NavigationButton(props: {
   )
 }
 function ActivityItem(props: {
-  item: IdeNavigationItem
+  item: NavigationItem
   onSelect: WorkbenchCommands['selectNavigation']
   railSide?: 'left' | 'right'
 }) {

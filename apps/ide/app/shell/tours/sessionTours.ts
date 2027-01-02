@@ -20,7 +20,7 @@ export function createSessionTours(options: {
   const serverRuntime = createMemo(() => server.status?.runtime ?? 'unknown')
   const serverNote = createMemo(() => server.status?.runtimeNote ?? null)
   const buildShortcut = createMemo(() => {
-    const build = session.shell.ideActions.registry.get('work.build')
+    const build = session.shell.appActions.registry.get('work.build')
     const keybind = build && resolveKeybind(build)
     return keybind ? compactKeybind(keybind) : null
   })

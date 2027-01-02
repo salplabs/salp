@@ -1,4 +1,4 @@
-import { type IdeParticlePreviewTab, type IdeParticleEditTab } from '../particleContracts'
+import { type ParticlePreviewTab, type ParticleEditTab } from '../particleContracts'
 import {
   type EditorSessionFactoryContext,
   type SessionDefinition
@@ -19,9 +19,7 @@ import { type PaneFor } from '~/workbench/editor/paneInput'
 import { documentStudioPane } from '~/workbench/studio/ui/documentStudioPane'
 import { ParticleEditor } from './ParticleEditor'
 
-export function createParticleEditSession(
-  context: EditorSessionFactoryContext<IdeParticleEditTab>
-) {
+export function createParticleEditSession(context: EditorSessionFactoryContext<ParticleEditTab>) {
   const { sourceResource, previewResource, services } = createSessionTools(context)
   const handle = sourceResource(context.tab.path, { readsJson: true })
   return {
@@ -35,7 +33,7 @@ export function createParticleEditSession(
 }
 
 export function createParticlePreviewSession(
-  context: EditorSessionFactoryContext<IdeParticlePreviewTab>
+  context: EditorSessionFactoryContext<ParticlePreviewTab>
 ) {
   const { sourceResource, previewResource, services } = createSessionTools(context)
   return {
@@ -60,14 +58,14 @@ export const particlePreviewSessionDefinition = {
     ],
     createSettingsGroups: () => particlePreviewSettingsActions()
   }
-} satisfies SessionDefinition<IdeParticlePreviewTab>
+} satisfies SessionDefinition<ParticlePreviewTab>
 
 export const particleEditSessionDefinition = {
   kind: 'particle-edit',
   createViewState: () => ({ cameraView: 'perspective', panels: null }),
   createSession: createParticleEditSession,
   actionAdapter: particleActionAdapter
-} satisfies SessionDefinition<IdeParticleEditTab>
+} satisfies SessionDefinition<ParticleEditTab>
 
 function particlePreviewProps(
   pane: PaneFor<typeof particlePreviewSessionDefinition>

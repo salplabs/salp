@@ -2,7 +2,7 @@ import { isOpenedFilePath } from '~/files/openedFiles'
 import type { EditingFiles, FileWorkspace } from '~/files/fileWorkspace'
 import { createExtensionFiles } from './files'
 import type { useEditorPrefs } from '~/settings/useEditorPrefs'
-import type { useIdeExtensions } from '~/extensions/useIdeExtensions'
+import type { useExtensions } from '~/extensions/useExtensions'
 import type { useProjectDocumentServices } from '~/files/useProjectDocumentServices'
 import type { Features } from './features'
 import { createExtensionTabs } from '~/extensions/uiExtensionTabs'
@@ -13,9 +13,9 @@ import { featureContexts } from '~/features/featureComposition'
 import { projectFormatter } from '~/files/projectFormatting'
 import type { GitEditorContext } from '~/workbench/editor/gitDiffSelection'
 import type { EditorServices, FileServices } from '~/workbench/resources/editorServices'
-import type { PreviewServices } from '~/files/useIdePreviewServices'
+import type { PreviewServices } from '~/files/usePreviewServices'
 import type { ProjectFiles } from '~/files/useProjectFiles'
-import type { useIdeGitStatus } from '~/workbench/sourceControl/useIdeGitStatus'
+import type { useGitStatus } from '~/workbench/sourceControl/useGitStatus'
 import type { useLanguageService } from '~/language/useLanguageService'
 import type { ProjectConfig } from '~/project/useProjectConfig'
 import { useTexturePreviews } from '~/files/useTexturePreviews'
@@ -82,7 +82,7 @@ export function createEditorServices(options: {
   webProjectRoot: EditorServices['webProjectRoot']
   requestSetup(payload: TextureSetupRequest): void
   withDirtyGuard: Closing['withDirtyGuard']
-  refreshGitStatusQuietly: ReturnType<typeof useIdeGitStatus>['refreshGitStatusQuietly']
+  refreshGitStatusQuietly: ReturnType<typeof useGitStatus>['refreshGitStatusQuietly']
   onGitWorktreeChanged(): Promise<void>
   openSource(path: string): Promise<void>
 }) {
@@ -155,7 +155,7 @@ export function createEditorServices(options: {
 
 function provideEditorPreviews(
   { workspace, documents }: Pick<ProjectServices, 'workspace' | 'documents'>,
-  git: ReturnType<typeof useIdeGitStatus>,
+  git: ReturnType<typeof useGitStatus>,
   { packRoots }: ProjectConfig
 ) {
   const { gitStatus, gitStatusByPath, refreshGitStatus } = git
@@ -188,7 +188,7 @@ export function createEditor(
   { vanillaResources, creation }: Pick<Features, 'vanillaResources' | 'creation'>,
   options: {
     editorPrefs: ReturnType<typeof useEditorPrefs>
-    extensions: ReturnType<typeof useIdeExtensions>
+    extensions: ReturnType<typeof useExtensions>
     languageService: ReturnType<typeof useLanguageService>
     revealPath(path: string): void
   }

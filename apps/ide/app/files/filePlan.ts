@@ -6,7 +6,7 @@ import type { AssetKind } from '@salplabs/asset-source'
 import { joinProjectPath } from '@salplabs/ide-runtime/browser'
 import { createWorld } from '@salplabs/ide-runtime/browser/world-creation'
 import type { BuildChange } from '@salplabs/ide-runtime/protocol'
-import type { IdeDocuments } from './useIdeDocuments'
+import type { WorkspaceDocuments } from './useWorkspaceDocuments'
 import { captureFileInputs } from './fileInputs'
 import { writeProjectAsset } from './projectAssetWriter'
 import { fileEvents, readForEdit, type ProjectFilePublisher } from './projectFiles'
@@ -123,7 +123,7 @@ type Draft = {
  */
 export async function prepareDraft(
   operation: ProjectOperation,
-  documents: IdeDocuments,
+  documents: WorkspaceDocuments,
   path: string,
   edit: (source: string | null) => Promise<string>
 ): Promise<Draft> {
@@ -156,12 +156,12 @@ type Progress = {
   onProgress?(completed: number, total: number): void
   isCurrent?: () => boolean
 }
-type Documents = Pick<IdeDocuments, 'getResource' | 'resources'>
+type Documents = Pick<WorkspaceDocuments, 'getResource' | 'resources'>
 
 /** The project in which a dialog creates files, and how it publishes them. */
 export type CreationTarget = {
   operation: ProjectOperation
-  documents: IdeDocuments
+  documents: WorkspaceDocuments
   publisher: ProjectFilePublisher
 }
 

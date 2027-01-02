@@ -5,6 +5,7 @@ import type { BuildStats, MachineSettings, MinecraftInstall } from '@salplabs/pr
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import { HostFailure } from '@salplabs/ide-runtime/protocol'
 import { createLifetime } from '~/shared/owner'
+import { createToastQueue } from '~/shell/notifications/useToast'
 import { settle } from '../../test/settle'
 import { minecraftSyncTarget, replaceDescription, useMinecraftSync } from './useMinecraftSync'
 
@@ -384,9 +385,14 @@ describe('useMinecraftSync', () => {
 
   it('asks once while watch builds keep stopping at the same pack', async () => {
     const { sync, toast } = await setup([])
+    const queue = createToastQueue()
+    toast.add.mockImplementation(queue.add)
     sync.afterUnmanagedPack('behavior@minecraft')
     sync.afterUnmanagedPack('behavior@minecraft')
-    expect(titles(toast)).toEqual(['A pack is in the way'])
+    expect(queue.snapshot().map(item => item.title)).toEqual(['A pack is in the way'])
+    queue.remove(queue.snapshot()[0]!.id)
+    sync.afterUnmanagedPack('behavior@minecraft')
+    expect(queue.snapshot()[0]?.actions?.[0]?.label).toBe('Replace It')
     // Minecraft wasn't found, so the pack sits in the project folder.
     expect(toast.add.mock.calls[0]![0].description).toContain('target/packs')
   })

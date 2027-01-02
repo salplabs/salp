@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { encode, decode, featureProject } from '../../test/featureFixtures'
 import { listFiles } from '../../test/listFiles'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
-import { createIdeDocuments } from '../../test/workspace'
+import { createWorkspaceDocuments } from '../../test/workspace'
 import { upsertLangEntries } from '@salplabs/ide-runtime/browser/shell'
 import {
   createBinaryResource,
@@ -12,7 +12,7 @@ import {
 } from '~/workbench/resources/binaryResource'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { createFilePlan, prepareDraft } from './filePlan'
-import { useIdeFileMutations } from './useIdeFileMutations'
+import { useFileMutations } from './useFileMutations'
 import { captureProjectOperation, createProjectLifetime } from '~/project/projectOperation'
 
 const LANG = 'RP/texts/en_US.lang'
@@ -27,7 +27,7 @@ function harness(existing: Record<string, string> = {}) {
     files,
     fs,
     workspace: createTestProjectWorkspace(project),
-    documents: createIdeDocuments(),
+    documents: createWorkspaceDocuments(),
     captureFileChangeNotifications: () => vi.fn(async () => undefined),
     emitAssetChange: vi.fn(),
     scheduleWatchBuild: vi.fn(),
@@ -336,7 +336,7 @@ describe('a rename to where a document is open', () => {
 
   function renaming() {
     const test = harness({ [FROM]: '{}' })
-    const writer = useIdeFileMutations({
+    const writer = useFileMutations({
       lifetime: createProjectLifetime(test.workspace as never, test.documents),
       documents: test.documents,
       publisher: test,

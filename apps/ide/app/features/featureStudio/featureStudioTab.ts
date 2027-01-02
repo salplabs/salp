@@ -1,15 +1,15 @@
-import { createTabId, type IdeTabBase } from '~/workbench/tabs/ideTabs'
+import { createTabId, type EditorTabBase } from '~/workbench/tabs/editorTabs'
 
 /**
  * Create Feature: one tab per workspace. Tabs carry a path everywhere in the
  * workbench (as Agent tabs do); the empty one keeps it out of source tabs.
  */
-export interface IdeFeatureStudioTab extends IdeTabBase {
+export interface FeatureStudioTab extends EditorTabBase {
   kind: 'create-feature'
   path: ''
 }
 
-export function createFeatureStudioTab(id?: string): IdeFeatureStudioTab {
+export function createFeatureStudioTab(id?: string): FeatureStudioTab {
   return {
     id: id ?? createTabId(),
     kind: 'create-feature',
@@ -19,8 +19,8 @@ export function createFeatureStudioTab(id?: string): IdeFeatureStudioTab {
   }
 }
 
-declare module '~/workbench/tabs/ideTabs' {
+declare module '~/workbench/tabs/editorTabs' {
   interface ContributedEditorTabs {
-    'create-feature': IdeFeatureStudioTab
+    'create-feature': FeatureStudioTab
   }
 }

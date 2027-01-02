@@ -88,18 +88,18 @@ it('finishes a click even if the pointer was released before capture', () => {
     expect(onClick).toHaveBeenCalledWith(2, release)
     expect(navigation.pointerDown(new PointerEvent('pointerdown', { button: 0 }))).toBe(false)
   } finally {
-    navigation.dispose()
+    navigation.cancelInput()
   }
 })
 
-it('releases the gizmo that captured the pointer on disposal', () => {
+it('releases the gizmo that captured the pointer on cancellation', () => {
   const { navigation, onClick } = studio()
   const gizmo = document.createElement('button')
   gizmo.setPointerCapture = vi.fn()
   gizmo.releasePointerCapture = vi.fn()
   gizmo.addEventListener('pointerdown', event => navigation.pointerDown(event, 'pan'))
   gizmo.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 8 }))
-  navigation.dispose()
+  navigation.cancelInput()
   expect(gizmo.releasePointerCapture).toHaveBeenCalledWith(8)
   expect(onClick).not.toHaveBeenCalled()
 })

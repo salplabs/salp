@@ -4,7 +4,7 @@ import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { flush } from '@solidjs/signals'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '../../test/workspace'
+import { createWorkspaceDocuments } from '../../test/workspace'
 import { createLifetime } from '~/shared/owner'
 import { createConfigEditor } from '~/project/configEditor'
 
@@ -20,7 +20,7 @@ afterEach(async () => {
 
 function fixture() {
   const scope = createLifetime()
-  const documents = scope.run(createIdeDocuments)
+  const documents = scope.run(createWorkspaceDocuments)
   disposers.push(async () => {
     scope.dispose()
     await documents.dispose()

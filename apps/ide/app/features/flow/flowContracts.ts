@@ -2,7 +2,7 @@ import type { FlowAlignment } from '@salplabs/editor-flow'
 import { sourceTab } from '~/workbench/editor/tabDefinition'
 
 export const createFlowTab = sourceTab('flow', 'Flow')
-export type IdeFlowTab = ReturnType<typeof createFlowTab>
+export type FlowTab = ReturnType<typeof createFlowTab>
 
 /** What commands and shortcuts can do with an open flow editor. */
 export interface FlowEditorCapabilities {
@@ -43,9 +43,9 @@ export interface FlowEditorCapabilities {
   hasSelection(): boolean
 }
 
-declare module '~/workbench/tabs/ideTabs' {
+declare module '~/workbench/tabs/editorTabs' {
   interface ContributedEditorTabs {
-    flow: IdeFlowTab
+    flow: FlowTab
   }
 }
 

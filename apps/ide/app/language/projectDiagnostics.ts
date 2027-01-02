@@ -7,11 +7,11 @@ import { useProjectLint } from './useProjectLint'
 import { useContentLogDiagnostics } from './useContentLogDiagnostics'
 import { useProjectDiagnostics } from './useProjectDiagnostics'
 import { createProjectLanguageOperations } from './projectLanguageOperations'
-import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
+import type { useFileOpeners } from '~/files/useFileOpeners'
 import type { Layout } from '~/session/layout'
 import type { Build } from '~/builds/projectBuild'
 import type { useLanguageService } from './useLanguageService'
-import type { useIdePanelHost } from '~/workbench/output/panelHost'
+import type { usePanelHost } from '~/workbench/output/panelHost'
 import type { useToast } from '~/shell/notifications/useToast'
 import { StaleProjectOperation } from '~/project/projectOperation'
 import type { ProjectServices } from '~/session/project'
@@ -20,7 +20,7 @@ import type { createFileCommands } from '~/session/files'
 type Language = ReturnType<typeof useLanguageService>
 
 /** Lets the language server and the editor change project files and open them. */
-export function answerLanguageRequests(
+export function connectLanguageService(
   { documents, lifetime }: Pick<ProjectServices, 'documents' | 'lifetime'>,
   languageService: Language,
   {
@@ -30,10 +30,10 @@ export function answerLanguageRequests(
     Parameters<typeof createProjectLanguageOperations>[0],
     'captureFileChangeNotifications' | 'rename'
   > & {
-    openFileLocation: ReturnType<typeof useIdeFileOpeners>['openFileLocation']
+    openFileLocation: ReturnType<typeof useFileOpeners>['openFileLocation']
   }
 ) {
-  languageService.answerRequests({
+  return languageService.activate({
     ...createProjectLanguageOperations({ lifetime, documents, ...changes }),
     openLocation: (path, position, _owner, inTab) =>
       openFileLocation(
@@ -95,7 +95,7 @@ function createLint(options: {
     },
     { defer: true }
   )
-  const applyLintFix: Parameters<typeof useIdePanelHost>[0]['applyLintFix'] = async (
+  const applyLintFix: Parameters<typeof usePanelHost>[0]['applyLintFix'] = async (
     diagnostic,
     title
   ) => {
@@ -189,6 +189,7 @@ function createLint(options: {
 
 function reportLanguage(
   languageService: Language,
+  restartLanguageServer: () => Promise<void>,
   toast: ReturnType<typeof useToast>,
   showLanguageServerLog: () => void
 ) {
@@ -206,7 +207,7 @@ function reportLanguage(
             {
               label: 'Restart',
               icon: 'i-lucide-rotate-cw',
-              onClick: () => void languageService.restart()
+              onClick: () => void restartLanguageServer()
             },
             { label: 'Show log', icon: 'i-lucide-scroll-text', onClick: showLanguageServerLog }
           ]
@@ -233,14 +234,19 @@ function reportLanguage(
       })
     }
   }
-  return { restartLanguageServer: languageService.restart, copyLanguageServerReport }
+  return { restartLanguageServer, copyLanguageServerReport }
 }
 
 export type Diagnostics = ReturnType<typeof createDiagnostics>
 
 export function createDiagnostics(
   project: Pick<ProjectServices, 'workspace' | 'native' | 'documents' | 'lifetime'>,
-  { files, projectFiles, mutations }: Pick<FileWorkspace, 'files' | 'projectFiles' | 'mutations'>,
+  {
+    files,
+    projectFiles,
+    mutations,
+    restartLanguageServer
+  }: Pick<FileWorkspace, 'files' | 'projectFiles' | 'mutations' | 'restartLanguageServer'>,
   { bottomPanel, showProblems, showLanguageServerLog }: Layout['panelLayout'],
   options: {
     languageService: Language
@@ -280,6 +286,6 @@ export function createDiagnostics(
     projectDiagnostics,
     contentLog,
     lint,
-    ...reportLanguage(languageService, toast, showLanguageServerLog)
+    ...reportLanguage(languageService, restartLanguageServer, toast, showLanguageServerLog)
   }
 }

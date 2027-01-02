@@ -1,6 +1,6 @@
-import { ARRAY, LITERAL, type Tape } from '@salplabs/json-source/tape'
+import { ARRAY, type Tape } from '@salplabs/json-source/tape'
 import type { FormSchema } from './formSchema'
-import { lineOf, type ValueType } from './formText'
+import { typeOf, type ValueType } from './formText'
 
 /** How a value is shown and edited. */
 export const GROUP = 0
@@ -21,20 +21,21 @@ const HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i
 export function isVector(
   tape: Tape,
   entry: number,
-  schema: FormSchema | null,
+  schema: FormSchema | number | null,
   comments: Tape['comments'] | undefined
 ): boolean {
-  if (!schema || tape.kind(entry) !== ARRAY) return false
-  const { min_items: size, max_items } = schema.constraints
-  if (size === undefined || size !== max_items || size < 2 || size > 4) return false
+  if (tape.kind(entry) !== ARRAY) return false
+  // Selected lists without a schema can share the edited vector's length.
+  const size = typeof schema === 'number' ? schema : schema?.constraints.min_items
+  if (size === undefined || size < 2 || size > 4) return false
+  if (typeof schema !== 'number' && size !== schema?.constraints.max_items) return false
   const end = tape.after(entry)
   if (end - entry - 1 !== size) return false
   if (comments?.count) {
     const i = comments.lowerBound(tape.start(entry))
     if (i < comments.count && comments.start(i) < tape.end(entry)) return false
   }
-  for (let at = entry + 1; at < end; at++)
-    if (tape.kind(at) !== LITERAL || !/^[-\d]/.test(lineOf(tape, at, 2))) return false
+  for (let at = entry + 1; at < end; at++) if (typeOf(tape, at) !== 'number') return false
   return true
 }
 

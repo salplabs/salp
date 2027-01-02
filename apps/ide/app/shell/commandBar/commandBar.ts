@@ -28,7 +28,7 @@ export type CommandBarDependencies = {
   shell: {
     readonly hasProject: Accessor<boolean>
     readonly dirtyCount: Accessor<number>
-    readonly ideActions: { readonly registry: ActionRegistry; run(id: string): unknown }
+    readonly appActions: { readonly registry: ActionRegistry; run(id: string): unknown }
     actionContext(): { readonly actionRevision?: number }
   }
   command: {
@@ -161,7 +161,7 @@ export function createCommandBar(
       items: resolveCommandBarItems({
         mode: page.command.mode(),
         query: query(),
-        registry: page.shell.ideActions.registry,
+        registry: page.shell.appActions.registry,
         hasProject: page.shell.hasProject(),
         dirtyCount: page.shell.dirtyCount(),
         get features() {
@@ -331,7 +331,7 @@ export function createCommandBar(
       choice = null
       if (entry.kind === 'file') choice = () => page.command.openFile(entry.path)
       else if (entry.kind === 'symbol') choice = () => search.openCommandSymbol(entry.symbol)
-      else if (entry.kind === 'action') choice = () => page.shell.ideActions.run(entry.action.id)
+      else if (entry.kind === 'action') choice = () => page.shell.appActions.run(entry.action.id)
       else if (entry.feature.seedPath) {
         const { key, seedPath } = entry.feature
         choice = () => page.command.openFeatureGroup(key, seedPath)

@@ -95,7 +95,7 @@ export function createSessionState(context: ShellModels): WorkbenchState {
       .slice(0, 6)
       .map(({ id, name }) => ({ id, name, icon: library.icons()[id] }))
   )
-  const { registry } = shell.ideActions
+  const { registry } = shell.appActions
   const menuLabels = createMemo(() => registry.menuLabels(), {
     equals: (previous, next) =>
       previous.length === next.length && previous.every((label, index) => label === next[index])
@@ -111,7 +111,7 @@ export function createSessionState(context: ShellModels): WorkbenchState {
         trackKeybinds()
         return menuGroups(
           menuSectionsFromEntries(registry.menuEntries(label, actions), actions, {
-            onAction: action => safely(() => shell.ideActions.run(action.id))
+            onAction: action => safely(() => shell.appActions.run(action.id))
           })
         )
       }

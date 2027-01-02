@@ -5,7 +5,7 @@ import type { EditorDocument } from '@salplabs/pegea/document'
 import type { PeekLease } from '@salplabs/pegea/extensions/peek'
 import { releaseFor } from '~/workbench/preview/layeredFiles'
 import { readVanillaFile } from '~/vanillaPacks/vanillaSource'
-import type { IdeLanguageClient } from './client/ideLanguageClient'
+import type { AppLanguageClient } from './client/appLanguageClient'
 import type { WorkspaceFiles, WorkspaceTextEdits } from './client/workspaceEdits'
 
 export type LanguageOperationOwner = {
@@ -133,5 +133,5 @@ export function clientRequests(
         const applied = await answers.deleteFile!(path, input, owner)
         return owner.isCurrent() && applied
       })
-  } satisfies Partial<ConstructorParameters<typeof IdeLanguageClient>[0]>
+  } satisfies Partial<ConstructorParameters<typeof AppLanguageClient>[0]>
 }

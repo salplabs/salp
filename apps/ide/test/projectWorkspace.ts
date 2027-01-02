@@ -1,6 +1,6 @@
 import { createSignal, runWithOwner } from '@solidjs/signals'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import type { createIdeDocuments } from './workspace'
+import type { createWorkspaceDocuments } from './workspace'
 
 /**
  * A project-selection test double with the production command/publication boundary. `documents` get
@@ -8,7 +8,7 @@ import type { createIdeDocuments } from './workspace'
  */
 export function createTestProjectWorkspace<T>(
   initial: T,
-  documents?: Pick<ReturnType<typeof createIdeDocuments>, 'startProject'>
+  documents?: Pick<ReturnType<typeof createWorkspaceDocuments>, 'startProject'>
 ) {
   const start = (project: T) => documents?.startProject(project as OpenedProject | null)
   start(initial)

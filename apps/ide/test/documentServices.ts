@@ -32,7 +32,6 @@ export function createDocumentServices(options: DocumentServicesOptions) {
   const closing = createClosing({
     lifetime: options.lifetime,
     documents: options.documents,
-    workspace: { setClosing() {} },
     editor: editorWith(options.editor(), options.documents),
     recovery: {
       checkpoint: async () => {},

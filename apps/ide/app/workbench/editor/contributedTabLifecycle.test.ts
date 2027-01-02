@@ -1,20 +1,20 @@
 import { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { expect, it } from 'vitest'
-import type { IdeTabBase } from '~/workbench/tabs/ideTabs'
+import type { EditorTabBase } from '~/workbench/tabs/editorTabs'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { installEditor } from '../../../test/editors'
 import { TabHost } from './tabHost'
-import { useIdeWorkspace } from '../../../test/workspace'
+import { useWorkspace } from '../../../test/workspace'
 import { createBinaryResource } from '~/workbench/resources/binaryResource'
 import type { BinaryResource } from '~/workbench/resources/editorResources'
 
-interface ProbeTab extends IdeTabBase {
+interface ProbeTab extends EditorTabBase {
   kind: 'binary-probe'
   path: string
   indexPath: string
 }
-declare module '~/workbench/tabs/ideTabs' {
+declare module '~/workbench/tabs/editorTabs' {
   interface ContributedEditorTabs {
     'binary-probe'?: ProbeTab
   }
@@ -52,7 +52,7 @@ it('hosts a second resource editor through its tab definition and shared binary 
     })
   })
   const host = new TabHost(registry)
-  const workspace = useIdeWorkspace([], { tabHost: host })
+  const workspace = useWorkspace([], { tabHost: host })
   const first = workspace.openEditorTab(makeTab('one')).tab
   const reused = workspace.openEditorTab(makeTab('ignored'), tab => {
     tab.title = 'Reused'
@@ -121,7 +121,7 @@ it('reveals and retains dynamic secondary sources for an independent contributed
     })
   })
   const host = new TabHost(registry)
-  const workspace = useIdeWorkspace([], { tabHost: host })
+  const workspace = useWorkspace([], { tabHost: host })
   const first = workspace.openEditorTab({
     kind: 'binary-probe',
     id: 'first',

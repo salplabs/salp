@@ -15,7 +15,7 @@ import type { EditorPaneActionBridge, EditorPaneEvent, EditorPaneServices } from
 import { useEditorSessionBinding } from './editorSessionContext'
 import type { EditorGroupActions, EditorGroupInput, MountedGroup } from './groupInput'
 import { createHistoryController } from './history'
-import { isSourceDocumentTab, type IdeTab } from '~/workbench/tabs/ideTabs'
+import { isSourceDocumentTab, type EditorTab } from '~/workbench/tabs/editorTabs'
 import { externalImportGroups } from './localActionSources'
 import { claimFocus } from './openingFocus'
 import type { EditorGroupElements } from './paneInput'
@@ -69,7 +69,7 @@ export function createEditorGroup(
   })
   const strip = createTabStrip(props, labels, menu, drag, actions, toggleTabGroup)
 
-  function toggleTabGroup(tab: IdeTab) {
+  function toggleTabGroup(tab: EditorTab) {
     const state = featureNavigation.state?.()
     const group = state?.groupForTab(tab.id)
     if (!state || !group) return
@@ -254,14 +254,14 @@ export function createEditorGroup(
     if (current) current.revealPosition?.(line, column)
     else wait({ reveal: { line, column, isCurrent } })
   }
-  function reload(tab: IdeTab, session = tabHost.get(tab.id, tab)) {
+  function reload(tab: EditorTab, session = tabHost.get(tab.id, tab)) {
     if (!tabHost.editors.tabs.isReloadableTab(tab) || activeTabNow() !== tab) return
     if (session && session !== sessionNow()) return
     const current = handleNow()
     if (current) void current.reload?.()
     else wait({ reload: { session: session ?? null } })
   }
-  function reloadPreviewForTab({ id, kind }: IdeTab) {
+  function reloadPreviewForTab({ id, kind }: EditorTab) {
     const isShown = id === props.group.activeTabId
     if (!isShown) actions.activateTab(id)
     const tab = activeTabNow()
@@ -420,7 +420,7 @@ export function createEditorGroup(
 }
 export type EditorGroup = ReturnType<typeof createEditorGroup>['view']
 export type EditorSection = ReturnType<EditorGroup['sections']>[number]
-export type EditorTab = ReturnType<EditorSection['tabs']>[number]
+export type ShownTab = ReturnType<EditorSection['tabs']>[number]
 
 export type EditorWorkspace = {
   groups(): readonly EditorGroup[]

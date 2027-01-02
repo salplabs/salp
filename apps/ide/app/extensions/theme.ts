@@ -95,7 +95,7 @@ const themeScopes = new WeakMap<
   { scope: ReturnType<typeof createThemeScope>; signature: string }
 >()
 
-export function applyIdeTheme(theme: ThemeDocument): void {
+export function applyTheme(theme: ThemeDocument): void {
   if (typeof document === 'undefined') return
   const previous = themeScopes.get(document)
   const scope = previous?.scope ?? createThemeScope(document)

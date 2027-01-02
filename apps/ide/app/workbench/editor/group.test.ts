@@ -6,7 +6,7 @@ import { whenSettled } from '~/shared/settled'
 import { fileSessionDefinition } from './builtinSessionDefinitions'
 import type { EditorDefinition } from './defineEditor'
 import type { EditorPaneHandle } from './editorRegistry'
-import type { IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorTab } from '~/workbench/tabs/editorTabs'
 import type { SessionPane } from './paneInput'
 import { replaceEditors } from '../../../test/editors'
 import '../../../test/installEditors'
@@ -78,7 +78,7 @@ async function openGroup() {
     ...workspace,
     element: strip.pane,
     commands: { ...workspace.files, ...workspace.editor()! },
-    show(tab: IdeTab) {
+    show(tab: EditorTab) {
       documents.setActiveTab(documents.focusedGroupId(), tab.id)
       return whenSettled()
     },

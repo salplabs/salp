@@ -6,7 +6,7 @@ import type { SidebarProjectOperation } from '~/shell/sidebar/sidebarHost'
 import { Cell } from '~/shared/cell'
 import { taskProgress } from '~/shell/taskProgress'
 import { parentPath } from './fileTree'
-import { preferenceSnapshot } from '~/settings/idePreferences'
+import { preferenceSnapshot } from '~/settings/preferences'
 import type { useExplorerTree } from './useExplorerTree'
 
 /** Loads when the trash is opened, or swept a moment after the start. */

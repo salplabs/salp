@@ -11,7 +11,7 @@ import {
   writeJsonFormViewState,
   type JsonFormViewState
 } from '../jsonFormViewState'
-import { type IdeJsonFormTab } from '../jsonFormContracts'
+import { type JsonFormTab } from '../jsonFormContracts'
 import { createEffect, getContext, onCleanup, untrack } from '@solidjs/signals'
 import { ViewShown } from '@salplabs/ui'
 import { JsonPane } from '../jsonPane'
@@ -22,7 +22,7 @@ import { jsonRowCommandForKey } from './rowCommands'
 import { editorParts } from '~/workbench/editor/defineEditor'
 import { JsonVisualEditor } from './JsonVisualEditor'
 
-function createJsonFormSession(context: EditorSessionFactoryContext<IdeJsonFormTab>) {
+function createJsonFormSession(context: EditorSessionFactoryContext<JsonFormTab>) {
   const { sourceResource, services } = createSessionTools(context)
   const source = sourceResource(context.tab.path)
   return { resources: [source], context: { listFiles: services.listFiles } }
@@ -45,7 +45,7 @@ export const jsonFormSessionDefinition = {
   createViewState: () => ({}),
   createSession: createJsonFormSession,
   actionAdapter: jsonFormActionAdapter
-} satisfies SessionDefinition<IdeJsonFormTab>
+} satisfies SessionDefinition<JsonFormTab>
 
 /** The pane for forms. It works on the document of the session, and owns nothing of it. */
 export function jsonFormPane(

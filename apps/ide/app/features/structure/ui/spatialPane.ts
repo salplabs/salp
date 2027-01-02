@@ -1,5 +1,5 @@
 import { getContext } from '@solidjs/signals'
-import { useIdePrefs } from '~/settings/useIdePrefs'
+import { useAppPrefs } from '~/settings/useAppPrefs'
 import type {
   CreateSpatialSource,
   SpatialResource
@@ -18,7 +18,7 @@ export function spatialPane<Resource extends SpatialResource>(
   createSource: CreateSpatialSource<Resource>
 ): PaneContent<SpatialPaneModel> {
   const clipboard = getContext(VoxelClipboardKey)
-  const { worldRenderDistance, worldFarDistance } = useIdePrefs()
+  const { worldRenderDistance, worldFarDistance } = useAppPrefs()
   const { session } = pane
   const { props, commands } = studioPane(pane, (): SpatialProps => {
     const { tab, readonly, viewState } = pane.context()

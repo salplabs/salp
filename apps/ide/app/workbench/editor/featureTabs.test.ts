@@ -1,17 +1,17 @@
 import { editorCatalog, replaceEditors } from '../../../test/editors'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { useIdeWorkspace } from '../../../test/workspace'
-import { EditorGroupStore } from '~/workbench/tabs/ideGroups'
-import { createFileTab } from '~/workbench/tabs/ideTabs'
+import { useWorkspace } from '../../../test/workspace'
+import { EditorGroupStore } from '~/workbench/tabs/editorGroups'
+import { createFileTab } from '~/workbench/tabs/editorTabs'
 import { createFeatureCompositeProbe, reuseFeatureCompositeProbe } from './featureTabTestFixtures'
 
-const workspaces: ReturnType<typeof useIdeWorkspace>[] = []
+const workspaces: ReturnType<typeof useWorkspace>[] = []
 afterEach(async () => {
   for (const workspace of workspaces.splice(0)) await workspace.disposeActivation()
   vi.restoreAllMocks()
 })
 function setup() {
-  const workspace = useIdeWorkspace()
+  const workspace = useWorkspace()
   workspaces.push(workspace)
   const first = workspace.open({ path: 'BP/entities/cow.json', content: '{}', preview: false }).tab
   const open = (path: string) => workspace.open({ path, content: '{}', preview: false }).tab.id
@@ -306,7 +306,7 @@ it('keeps the file ownership rules of the window that created a tab', () => {
   const file = workspace.editors.definitions.find(editor => editor.kind === 'file')!
   const restore = replaceEditors([{ ...file, tab: { ...file.tab, keepsFile: false } }])
   try {
-    const other = useIdeWorkspace()
+    const other = useWorkspace()
     workspaces.push(other)
     expect(other.tabHost.sourcePaths(first)).toEqual([])
     expect(workspace.tabHost.sourcePaths(first)).toEqual([first.path])

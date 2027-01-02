@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { actionMenuItem, menuSectionsFromActions, menuSectionsFromEntries } from './contextMenu'
-import type { ActionContext, IdeActionGroup } from '../actions/actions'
+import type { ActionContext, AppActionGroup } from '../actions/actions'
 
 const context: ActionContext = {
   hasProject: true,
@@ -47,7 +47,7 @@ describe('context menu normalization', () => {
   })
 
   it('filters actions opted out of the contextual surface', () => {
-    const groups: IdeActionGroup[] = [
+    const groups: AppActionGroup[] = [
       {
         id: 'tab',
         actions: [

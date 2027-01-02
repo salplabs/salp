@@ -19,7 +19,7 @@ import { createToolBroker, type ToolResult } from './toolBroker'
 import { createQuestionBroker, parseAskUser, QUESTION_TIMEOUT_MS } from './questions'
 import type { AgentEvent, AgentHostLimits, AgentHostStatus, AgentProviderStatus } from './protocol'
 import { AGENT_PROVIDERS, PROVIDER_LABELS, errorMessage } from './protocol'
-import { findTool, type IdeToolSpec } from './tools'
+import { findTool, type ToolSpec } from './tools'
 import { providerBinary, providerBinaryOrNull } from './binaries'
 import type { CodexSession } from './codex'
 
@@ -34,7 +34,7 @@ export function createAgentHost() {
     mcp: McpProtocolState
     record: (callId: string, data: ToolResultData) => void
     capabilities?: AgentProjectCapabilities
-    tools: readonly IdeToolSpec[]
+    tools: readonly ToolSpec[]
   }
   const toolSessions = new Map<string, LiveToolSession>()
 

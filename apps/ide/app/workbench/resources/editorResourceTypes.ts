@@ -13,7 +13,7 @@ import type { DocumentHistory } from '~/workbench/editor/documentHistory'
 import type { EditorServices, FileServices } from './editorServices'
 import type { DiskRead } from './fileSync'
 import type { OpenFile } from './openFiles'
-import type { SavedBinary, SaveResult } from '~/files/documentWriter'
+import type { SavedBinary, SavedDocument, SaveResult } from '~/files/documentWriter'
 import type { HistorySelections, ReversibleHistory } from '~/workbench/editor/history'
 
 export type EditorResourceKind =
@@ -214,8 +214,6 @@ export type DocumentResource = Omit<
     observedDisk(): string | null
     /** `observedDisk`, but undefined while nobody could tell whether the file exists. */
     diskBaseline(): DiskRead<string>
-    /** Null means missing, undefined means the read failed. */
-    isExpected(disk: DiskRead<string>): boolean
     /**
      * Restore a working copy without writing to project storage. `baseline` is
      * the disk text the draft was based on (`null`: the file did not exist);
@@ -335,7 +333,7 @@ export type DocumentResourceOptions = DocumentStart & {
   ) => void | Promise<void>
   /** Optional initial project read, owned and cancelled with the document graph. */
   initialRead?: (signal: AbortSignal) => Promise<DiskRead<string>>
-  save?: (text: string) => SaveResult
+  save?: (text: string, authorizeWrite: SavedDocument['authorizeWrite']) => SaveResult
   revert?: () => Promise<DiskRead<string>>
 }
 

@@ -33,7 +33,6 @@ const RECOVERY_HEALTHY_RESET_MS = 30_000
  * Connects Salp LSP after project activation and tears it down on dispose/switch.
  */
 export function useLanguageService({ projectNow, subscribeProjectChange }: ProjectSelection) {
-  let requests: LanguageRequests | undefined
   const outsideListeners = new Set<(changes: OutsideChanges) => void>()
 
   const [status, setStatus] = createSignal<LanguageServiceStatus>('idle')
@@ -87,57 +86,6 @@ export function useLanguageService({ projectNow, subscribeProjectChange }: Proje
     return server.close()
   }
 
-  function scheduleRecovery(project: OpenedProject, signal: AbortSignal, cause: unknown) {
-    if (signal.aborted || projectNow()?.id !== project.id || recoveryTimer !== null) {
-      return
-    }
-    const detail = messageOf(cause)
-    // Linked-asset readers waiting on this handshake belong to the failed
-    // connection. Retire their gate even if host disposal prevents a reconnect.
-    pendingReady?.reject(new Error(`Language server connection failed: ${detail}`))
-    pendingReady = null
-    // A connection that stayed healthy for a while earns a fresh budget; one
-    // that fails right after each handshake must not reconnect forever.
-    if (connectedAt !== null && Date.now() - connectedAt >= RECOVERY_HEALTHY_RESET_MS) {
-      recoveryAttempt = 0
-    }
-    connectedAt = null
-    const recovery = replaceConnection()
-    if (recoveryAttempt >= LANGUAGE_SERVICE_MAX_RECOVERY_ATTEMPTS) {
-      setStatus('error')
-      const problem = `Language server stopped after ${recoveryAttempt} reconnect attempts (${detail}).`
-      setError(problem)
-      log.add('error', `${problem} Restart it from the status bar.`)
-      void closeServer().catch(cause => {
-        log.add('error', `Disposal failed: ${messageOf(cause)}`)
-      })
-      return
-    }
-    setStatus('recovering')
-    setError(() => `Language server stopped responding (${detail}). Reconnecting…`)
-    // Detach the failed client immediately. Leaving it attached during the
-    // reconnect backoff lets viewport features keep issuing requests to an
-    // already-evicted native session and produces a cascade of failures.
-    void closeServer().catch(cause => {
-      if (recovery.aborted) return
-      clearRecovery(false)
-      replaceConnection()
-      setStatus('error')
-      setError(() => messageOf(cause))
-    })
-    const delay = Math.min(250 * 2 ** recoveryAttempt, 4_000)
-    recoveryAttempt += 1
-    log.add(
-      'warning',
-      `Connection failed: ${detail}. Reconnect ${recoveryAttempt}/${LANGUAGE_SERVICE_MAX_RECOVERY_ATTEMPTS} in ${delay} ms.`
-    )
-    recoveryTimer = setTimeout(() => {
-      recoveryTimer = null
-      if (recovery.aborted || projectNow()?.id !== project.id) return
-      void openConnection(project, 'recover')
-    }, delay)
-  }
-
   async function disconnect() {
     pendingReady?.reject(new Error('Language service is disconnected.'))
     pendingReady = null
@@ -158,158 +106,211 @@ export function useLanguageService({ projectNow, subscribeProjectChange }: Proje
     }
   }
 
-  async function openConnection(project: OpenedProject, mode: 'connect' | 'recover' = 'connect') {
-    const recovering = mode === 'recover'
-    pendingReady?.reject(new Error('Workspace operation is stale'))
-    const readyGate = Promise.withResolvers<ReadyConnection>()
-    void readyGate.promise.catch(() => undefined)
-    pendingReady = readyGate
-    setIndexDisconnected(() => false)
-    if (!recovering) clearRecovery()
-    const signal = replaceConnection()
-    setStatus(recovering ? 'recovering' : 'connecting')
-    setError(() => null)
-    connectedAt = null
-    const started = Date.now()
-    log.add(
-      'info',
-      recovering ? 'Reconnecting to the language server…' : 'Connecting to the language server…'
-    )
-    try {
-      // Load the client module in parallel with the handshake.
-      const clientModule = import('./client/ideLanguageClient')
-      void clientModule.catch(() => undefined)
-      await closeServer()
-      if (signal.aborted) return
-      const lsp = await server.open(
-        {
-          signal,
-          projectId: project.id,
-          projectPath: project.origin === 'native' ? project.locationKey : undefined,
-          directoryHandle: project.directoryHandle,
-          onConnectionError: cause => scheduleRecovery(project, signal, cause),
-          onOutsideChanges: changes => {
-            if (signal.aborted) return
-            server.clientNow()?.storedOutside(changes)
-            index.changed()
-            for (const listener of outsideListeners) listener(changes)
-          },
-          onBusy: isBusy => {
-            if (!signal.aborted) setBusy(isBusy)
-          }
-        },
-        clientModule
-      )
-      const { IdeLanguageClient } = await clientModule
-      if (signal.aborted) return
-      const answers = requests
-      if (!answers) throw new Error('Nothing answers the requests of the language server.')
-
-      // Do not wait for the workspace seed here: the editor connects as soon
-      // as the protocol handshake completes so bundled-schema completions and
-      // diagnostics work during indexing. Project-derived completions appear
-      // once the background seed lands (the server tolerates an empty index).
-      const owner: LanguageOperationOwner = {
-        project,
-        isCurrent: () => projectNow() === project && !signal.aborted && server.isOpen(lsp)
+  function activate(answers: LanguageRequests) {
+    function scheduleRecovery(project: OpenedProject, signal: AbortSignal, cause: unknown) {
+      if (signal.aborted || projectNow()?.id !== project.id || recoveryTimer !== null) {
+        return
       }
-      const created = new IdeLanguageClient({
-        ...clientRequests(lsp, answers, owner),
-        onServerLog: log.add,
-        onDiagnostics: (uri, diagnostics) => {
-          // The user has no such file: visual editors ask questions with it.
-          if (!signal.aborted && !isLspScratchUri(uri))
-            problems.record(lsp.toProjectPath(uri) ?? uri, diagnostics)
-        },
-        knownProblems: uri =>
-          !signal.aborted
-            ? problems.table.languageProblems(lsp.toProjectPath(uri) ?? uri)
-            : undefined,
-        onProgress: (token, value) => {
-          if (!signal.aborted) index.recordProgress(token, value)
-        },
-        onBuilt: () => {
-          if (!signal.aborted) index.built()
-        }
-      })
-      server.attach(created)
-
-      await created.connect(lsp)
-      if (signal.aborted) return
-
-      const connected = { connection: lsp, client: created, signal }
-      ready.set(connected)
-      readyGate.resolve(connected)
+      const detail = messageOf(cause)
+      // Linked-asset readers waiting on this handshake belong to the failed
+      // connection. Retire their gate even if host disposal prevents a reconnect.
+      pendingReady?.reject(new Error(`Language server connection failed: ${detail}`))
       pendingReady = null
-      setStatus('ready')
-      markStartup(STARTUP_MARKS.lspReady)
-      setError(() => null)
-      connectedAt = Date.now()
-      log.add('info', `Connected in ${connectedAt - started} ms.`)
-      void lsp.ready.then(
-        () => {
-          if (signal.aborted) return
-          index.complete()
-          log.add('info', `Project indexed in ${Date.now() - started} ms.`)
-          void lsp
-            .waitForDiagnostics()
-            .then(() => {
-              if (signal.aborted) return
-              problems.flush()
-              index.settleDiagnostics()
-              markStartup(STARTUP_MARKS.diagnosticsSettled)
-            })
-            .catch(() => undefined)
-        },
-        cause => {
-          if (!signal.aborted) {
-            const message = `Project indexing failed: ${messageOf(cause)}`
-            index.fail(message)
-            log.add('error', message)
-          }
-        }
-      )
-    } catch (err) {
-      if (signal.aborted) return
-      readyGate.reject(err)
-      // Editing remains available without LSP.
-      let failure = err
-      try {
-        await closeServer()
-      } catch (cause) {
-        failure = new AggregateError(
-          [err, cause],
-          'Language service connection and disposal failed',
-          { cause: err }
-        )
+      // A connection that stayed healthy for a while earns a fresh budget; one
+      // that fails right after each handshake must not reconnect forever.
+      if (connectedAt !== null && Date.now() - connectedAt >= RECOVERY_HEALTHY_RESET_MS) {
+        recoveryAttempt = 0
       }
-      if (signal.aborted) return
-      if (recovering) {
-        scheduleRecovery(project, signal, failure)
-      } else {
-        const message = messageOf(failure)
-        setError(message)
+      connectedAt = null
+      const recovery = replaceConnection()
+      if (recoveryAttempt >= LANGUAGE_SERVICE_MAX_RECOVERY_ATTEMPTS) {
         setStatus('error')
-        log.add('error', `Connection failed: ${message}`)
+        const problem = `Language server stopped after ${recoveryAttempt} reconnect attempts (${detail}).`
+        setError(problem)
+        log.add('error', `${problem} Restart it from the status bar.`)
+        void closeServer().catch(cause => {
+          log.add('error', `Disposal failed: ${messageOf(cause)}`)
+        })
+        return
+      }
+      setStatus('recovering')
+      setError(() => `Language server stopped responding (${detail}). Reconnecting…`)
+      // Detach the failed client immediately. Leaving it attached during the
+      // reconnect backoff lets viewport features keep issuing requests to an
+      // already-evicted native session and produces a cascade of failures.
+      void closeServer().catch(cause => {
+        if (recovery.aborted) return
+        clearRecovery(false)
+        replaceConnection()
+        setStatus('error')
+        setError(() => messageOf(cause))
+      })
+      const delay = Math.min(250 * 2 ** recoveryAttempt, 4_000)
+      recoveryAttempt += 1
+      log.add(
+        'warning',
+        `Connection failed: ${detail}. Reconnect ${recoveryAttempt}/${LANGUAGE_SERVICE_MAX_RECOVERY_ATTEMPTS} in ${delay} ms.`
+      )
+      recoveryTimer = setTimeout(() => {
+        recoveryTimer = null
+        if (recovery.aborted || projectNow()?.id !== project.id) return
+        void openConnection(project, 'recover')
+      }, delay)
+    }
+
+    async function openConnection(project: OpenedProject, mode: 'connect' | 'recover' = 'connect') {
+      const recovering = mode === 'recover'
+      pendingReady?.reject(new Error('Workspace operation is stale'))
+      const readyGate = Promise.withResolvers<ReadyConnection>()
+      void readyGate.promise.catch(() => undefined)
+      pendingReady = readyGate
+      setIndexDisconnected(() => false)
+      if (!recovering) clearRecovery()
+      const signal = replaceConnection()
+      setStatus(recovering ? 'recovering' : 'connecting')
+      setError(() => null)
+      connectedAt = null
+      const started = Date.now()
+      log.add(
+        'info',
+        recovering ? 'Reconnecting to the language server…' : 'Connecting to the language server…'
+      )
+      try {
+        // Load the client module in parallel with the handshake.
+        const clientModule = import('./client/appLanguageClient')
+        void clientModule.catch(() => undefined)
+        await closeServer()
+        if (signal.aborted) return
+        const lsp = await server.open(
+          {
+            signal,
+            projectId: project.id,
+            projectPath: project.origin === 'native' ? project.locationKey : undefined,
+            directoryHandle: project.directoryHandle,
+            onConnectionError: cause => scheduleRecovery(project, signal, cause),
+            onOutsideChanges: changes => {
+              if (signal.aborted) return
+              server.clientNow()?.storedOutside(changes)
+              index.changed()
+              for (const listener of outsideListeners) listener(changes)
+            },
+            onBusy: isBusy => {
+              if (!signal.aborted) setBusy(isBusy)
+            }
+          },
+          clientModule
+        )
+        const { AppLanguageClient } = await clientModule
+        if (signal.aborted) return
+
+        // Do not wait for the workspace seed here: the editor connects as soon
+        // as the protocol handshake completes so bundled-schema completions and
+        // diagnostics work during indexing. Project-derived completions appear
+        // once the background seed lands (the server tolerates an empty index).
+        const owner: LanguageOperationOwner = {
+          project,
+          isCurrent: () => projectNow() === project && !signal.aborted && server.isOpen(lsp)
+        }
+        const created = new AppLanguageClient({
+          ...clientRequests(lsp, answers, owner),
+          onServerLog: log.add,
+          onDiagnostics: (uri, diagnostics) => {
+            // The user has no such file: visual editors ask questions with it.
+            if (!signal.aborted && !isLspScratchUri(uri))
+              problems.record(lsp.toProjectPath(uri) ?? uri, diagnostics)
+          },
+          knownProblems: uri =>
+            !signal.aborted
+              ? problems.table.languageProblems(lsp.toProjectPath(uri) ?? uri)
+              : undefined,
+          onProgress: (token, value) => {
+            if (!signal.aborted) index.recordProgress(token, value)
+          },
+          onBuilt: () => {
+            if (!signal.aborted) index.built()
+          }
+        })
+        server.attach(created)
+
+        await created.connect(lsp)
+        if (signal.aborted) return
+
+        const connected = { connection: lsp, client: created, signal }
+        ready.set(connected)
+        readyGate.resolve(connected)
+        pendingReady = null
+        setStatus('ready')
+        markStartup(STARTUP_MARKS.lspReady)
+        setError(() => null)
+        connectedAt = Date.now()
+        log.add('info', `Connected in ${connectedAt - started} ms.`)
+        void lsp.ready.then(
+          () => {
+            if (signal.aborted) return
+            index.complete()
+            log.add('info', `Project indexed in ${Date.now() - started} ms.`)
+            void lsp
+              .waitForDiagnostics()
+              .then(() => {
+                if (signal.aborted) return
+                problems.flush()
+                index.settleDiagnostics()
+                markStartup(STARTUP_MARKS.diagnosticsSettled)
+              })
+              .catch(() => undefined)
+          },
+          cause => {
+            if (!signal.aborted) {
+              const message = `Project indexing failed: ${messageOf(cause)}`
+              index.fail(message)
+              log.add('error', message)
+            }
+          }
+        )
+      } catch (err) {
+        if (signal.aborted) return
+        readyGate.reject(err)
+        // Editing remains available without LSP.
+        let failure = err
+        try {
+          await closeServer()
+        } catch (cause) {
+          failure = new AggregateError(
+            [err, cause],
+            'Language service connection and disposal failed',
+            { cause: err }
+          )
+        }
+        if (signal.aborted) return
+        if (recovering) {
+          scheduleRecovery(project, signal, failure)
+        } else {
+          const message = messageOf(failure)
+          setError(message)
+          setStatus('error')
+          log.add('error', `Connection failed: ${message}`)
+        }
       }
     }
-  }
 
-  const applyProject = (next: OpenedProject | null) => {
-    if (next) void openConnection(next)
-    else void disconnect().catch(() => undefined)
-  }
-  onCleanup(subscribeProjectChange((_previous, next) => applyProject(next)))
-  const initialProject = projectNow()
-  runWithOwner(null, () => applyProject(initialProject))
-  onCleanup(() => void disconnect().catch(() => undefined))
+    const applyProject = (next: OpenedProject | null) => {
+      if (next) void openConnection(next)
+      else void disconnect().catch(() => undefined)
+    }
+    onCleanup(subscribeProjectChange((_previous, next) => applyProject(next)))
+    const initialProject = projectNow()
+    runWithOwner(null, () => applyProject(initialProject))
+    onCleanup(() => void disconnect().catch(() => undefined))
 
-  /** Reconnect on user request with a fresh recovery budget. */
-  async function restart() {
-    const project = projectNow()
-    if (!project) return
-    log.add('info', 'Restart requested.')
-    await openConnection(project)
+    /** Reconnect on user request with a fresh recovery budget. */
+    async function restart() {
+      const project = projectNow()
+      if (!project) return
+      log.add('info', 'Restart requested.')
+      await openConnection(project)
+    }
+
+    return { restart, bindProject: (project: OpenedProject) => openConnection(project) }
   }
 
   /** Plain-text summary for bug reports. */
@@ -368,10 +369,7 @@ export function useLanguageService({ projectNow, subscribeProjectChange }: Proje
   })
 
   return {
-    /** Sets what answers requests. Call this before a project opens. */
-    answerRequests(answers: LanguageRequests) {
-      requests = answers
-    },
+    activate,
     /** Calls `listener` after other programs changed project files and the index knows. */
     onOutsideChanges(listener: (changes: OutsideChanges) => void) {
       outsideListeners.add(listener)
@@ -397,13 +395,11 @@ export function useLanguageService({ projectNow, subscribeProjectChange }: Proje
     problemRevision: problems.revision,
     log: log.entries,
     clearLog: log.clear,
-    restart,
     diagnosticsReport,
     toFileUri,
     captureWorkspaceFileChanges,
     waitForIndex,
     updateFileReferences,
-    bindProject: (project: OpenedProject) => openConnection(project),
     disconnect
   }
 }

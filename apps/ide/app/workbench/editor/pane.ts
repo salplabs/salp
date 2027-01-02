@@ -18,7 +18,7 @@ import type {
   EditorPaneRenderContext,
   EditorPaneServices
 } from './editorRegistry'
-import type { IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorTab } from '~/workbench/tabs/editorTabs'
 import type { EditorCode, SessionPane } from './paneInput'
 import { paneViewState } from './paneViewState'
 import type { TabHost } from './tabHost'
@@ -26,20 +26,20 @@ import type { TabSession } from './useTabSession'
 
 export type EditorPaneInput = {
   editors: Pick<EditorCatalog, 'parts'>
-  readonly tab: IdeTab | null
+  readonly tab: EditorTab | null
   /** The session of the tab, which the group has acquired. */
   session: TabSession
   readonly services: EditorPaneServices
   readonly actions: EditorPaneActionBridge
   tabHost: Pick<TabHost, 'get' | 'identity' | 'connectPane'>
   /** Whether the group has the tab, according to the plain state that commands change first. */
-  isCurrentTab(tab: IdeTab): boolean
+  isCurrentTab(tab: EditorTab): boolean
   /** Whether the user sees the pane. A hidden one saves its state, but opens nothing. */
   isShown?(): boolean
 }
 
 /** Names a tab and what it edits. */
-export const paneKey = (tabHost: Pick<TabHost, 'identity'>, tab: IdeTab) =>
+export const paneKey = (tabHost: Pick<TabHost, 'identity'>, tab: EditorTab) =>
   `${tab.id}:${tabHost.identity(tab)}`
 
 /** An editor that has given its commands to the workbench. */

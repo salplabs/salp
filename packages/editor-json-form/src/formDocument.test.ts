@@ -699,6 +699,66 @@ describe('a second look', () => {
     expect(read(document)).toEqual({ g: { a: 9, b: 9, o: '' }, c: 9, p: '' })
   })
 
+  it('edits hidden numbers but skips other literals and read-only selections in one undo step', () => {
+    const original = { count: 1, enabled: true, optional: null, fixed: 4, hidden: { count: 2 } }
+    const { document, form: view } = form(original)
+    setModel(view, '', schema({ fixed: { readOnly: true } }))
+    view.setOpen(view.tape.find('/hidden'), false)
+    select(view, '/count', '/enabled', '/optional', '/fixed', '/hidden/count')
+    const group = Symbol()
+    view.commit(row(view, '/count'), 5, group)
+    view.commit(row(view, '/count'), 6, group)
+    expect(read(document)).toEqual({ ...original, count: 6, hidden: { count: 6 } })
+    undo(document)
+    expect(read(document)).toEqual(original)
+  })
+
+  it('skips nested, mixed and read-only lists with the same tape length as a vector', () => {
+    const original = { a: [1, 2, 3], nested: [4, [5]], mixed: [1, false, 3], fixed: [4, 5, 6] }
+    const { document, form: view } = form(original)
+    setModel(view, '', schema({ fixed: { readOnly: true } }))
+    select(view, '/a', '/nested', '/mixed', '/fixed')
+    view.commitPart(row(view, '/a'), 0, 9)
+    expect(read(document)).toEqual({ ...original, a: [9, 2, 3] })
+  })
+
+  it('rejects a component edit after the starting vector changed shape', () => {
+    const { form: view } = form({ a: [1, [2]] })
+    expect(view.commitPart(row(view, '/a'), 1, 9)).toBe(false)
+  })
+
+  it('blocks additions and paste into read-only lists', () => {
+    const { form: view } = form({ fixed: [] })
+    setModel(view, '', schema({ fixed: { readOnly: true } }))
+    activate(view, '/fixed')
+    expect(view.addMember(view.tape.find('/fixed'), null, 1)).toBe(false)
+    expect(view.paste('[1]')).toBe(false)
+  })
+
+  it('checks the entire paste against remaining capacity', () => {
+    const { document, form: view } = form({ a: [1, 2] })
+    setModel(view, '', schema({ a: { constraints: { max_items: 3 } } }))
+    activate(view, '/a')
+    expect(view.paste('[3,4]')).toBe(false)
+    expect(view.paste('[[3,4]]')).toBe(true)
+    expect(read(document)).toEqual({ a: [1, 2, [3, 4]] })
+  })
+
+  it('admits a duplicate selection atomically by destination', () => {
+    const original = { a: [1, 2], b: [3, 4] }
+    const { document, form: view } = form(original)
+    const list = { constraints: { max_items: 3 } }
+    setModel(view, '', schema({ a: list, b: list }))
+    select(view, '/a/0', '/b/0', '/b/1')
+    expect(view.duplicate()).toBe(false)
+    expect(read(document)).toEqual(original)
+    view.values.setSelected(view.tape.find('/b/1'), false)
+    expect(view.duplicate()).toBe(true)
+    expect(read(document)).toEqual({ a: [1, 1, 2], b: [3, 3, 4] })
+    undo(document)
+    expect(read(document)).toEqual(original)
+  })
+
   it('writes a part only into lists of the same kind', () => {
     const { document, form: it } = form({ a: [1, 2, 3], b: [4, 5, 6], c: ['x', 'y', 'z'] })
     select(it, '/a', '/b', '/c')

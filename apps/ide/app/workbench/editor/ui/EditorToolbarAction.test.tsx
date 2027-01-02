@@ -2,14 +2,14 @@ import { fireEvent, render } from '@solidjs/testing-library'
 import { screen } from '@testing-library/dom'
 import { createSignal, flush } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
-import type { IdeAction, IdeActionGroup } from '~/shell/actions/actions'
+import type { AppAction, AppActionGroup } from '~/shell/actions/actions'
 import { testEditorGroup } from '../../../../test/editorGroup'
 import { EditorToolbar } from './EditorToolbar'
 import { EditorToolbarAction } from './EditorToolbarAction'
 
 const context = { hasProject: true, dirtyCount: 0, editorFocused: true }
 /** The action bar; `refresh` stands for a change to what the groups read. */
-function toolbar(groups: IdeActionGroup[]) {
+function toolbar(groups: AppActionGroup[]) {
   const [shown, setShown] = createSignal(groups)
   const view = render(() => (
     <EditorToolbar
@@ -32,7 +32,7 @@ describe('editor action presentation contract', () => {
     const toggleRun = vi.fn(() => {
       pressed = !pressed
     })
-    const actions: IdeAction[] = [
+    const actions: AppAction[] = [
       { id: 'undo', title: 'Undo', active: true, run: ordinaryRun },
       {
         id: 'grid',
@@ -75,7 +75,7 @@ describe('editor action presentation contract', () => {
   it('preserves structural entries, diagnostic badges and semantic tones', async () => {
     let severity: 'warning' | 'error' = 'warning'
     let count: string | number = 3
-    const groups: IdeActionGroup[] = [
+    const groups: AppActionGroup[] = [
       {
         id: 'tools',
         displayMode: 'expanded',
@@ -167,7 +167,7 @@ describe('editor action presentation contract', () => {
               ]
             }
           : {})
-      } as IdeAction
+      } as AppAction
       const [current, setCurrent] = createSignal(action)
       const [expanded, setExpanded] = createSignal(true)
       const view = render(() => (

@@ -4,8 +4,8 @@
  */
 export default {
   'salp/no-signal-tuple': [
-    'apps/ide/app/files/useIdeFileOpeners.test.ts',
-    'apps/ide/app/files/useIdePreviewServices.test.ts',
+    'apps/ide/app/files/useFileOpeners.test.ts',
+    'apps/ide/app/files/usePreviewServices.test.ts',
     'apps/ide/app/language/useProjectDiagnostics.test.ts',
     'apps/ide/app/files/useTexturePreviews.test.ts',
     'apps/ide/app/features/model/animationSoundBinding.test.ts',

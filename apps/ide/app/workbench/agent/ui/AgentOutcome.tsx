@@ -16,6 +16,12 @@ export const asOutcome = (part: OutcomePart): Outcome | null => ('raw' in part ?
 
 const CHECK_LABELS = { lint: 'Diagnostics', build: 'Build', verify: 'Verification' } as const
 
+const DIAGNOSTICS = {
+  clean: { icon: 'check', label: 'No diagnostics' },
+  issues: { icon: 'circle-alert', label: 'Diagnostics reported issues' },
+  pending: { icon: 'info', label: 'Diagnostics pending' }
+} as const
+
 /** Pixel art stays crisp when it is drawn larger than its source. */
 export function crispWhenSmall(event: Event & { currentTarget: HTMLImageElement }) {
   if (event.currentTarget.naturalWidth <= 512)
@@ -102,7 +108,8 @@ export function AgentOutcome(props: { part: Outcome; onOpen(path: string): void 
     const part = props.part
     if (part.status === 'running') return 'loader-circle'
     if (part.type === 'explore') return 'telescope'
-    if (part.type === 'check') return failed() || part.ok === false ? 'circle-x' : 'circle-check'
+    // AgentToolRow supplies the success and failure icons from the tone.
+    if (part.type === 'check') return tone() === 'default' ? 'info' : undefined
     if (part.type === 'command') return 'square-terminal'
     if (part.type === 'agent') return 'bot'
     if (part.type === 'action') return part.icon
@@ -111,7 +118,8 @@ export function AgentOutcome(props: { part: Outcome; onOpen(path: string): void 
   const tone = () => {
     if (props.part.status === 'running') return 'running' as const
     if (failed()) return 'danger' as const
-    if (props.part.type === 'check' && props.part.ok !== false) return 'success' as const
+    if (props.part.type === 'check' && props.part.ok !== null)
+      return props.part.ok ? ('success' as const) : ('danger' as const)
     return 'default' as const
   }
   const images = () =>
@@ -176,10 +184,8 @@ export function AgentOutcome(props: { part: Outcome; onOpen(path: string): void 
             </Show>
             <Show when={props.part.type === 'change' && props.part.diagnostics}>
               {verdict => (
-                <TooltipArea
-                  content={verdict() === 'clean' ? 'No diagnostics' : 'Diagnostics reported issues'}
-                >
-                  <Icon name={verdict() === 'clean' ? 'check' : 'circle-alert'} size={12} />
+                <TooltipArea content={DIAGNOSTICS[verdict()].label}>
+                  <Icon name={DIAGNOSTICS[verdict()].icon} size={12} />
                 </TooltipArea>
               )}
             </Show>

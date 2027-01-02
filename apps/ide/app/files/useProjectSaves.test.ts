@@ -4,7 +4,7 @@ import { createProbedServices } from '../../test/documentServices'
 import { isNotFound } from './notFound'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createBinaryResource } from '~/workbench/resources/binaryResource'
-import { useIdeWorkspace } from '../../test/workspace'
+import { useWorkspace } from '../../test/workspace'
 import { createFlowSession } from '~/features/flow/ui/parts'
 import { createFlowTab } from '~/features/flow/flowContracts'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
@@ -18,7 +18,7 @@ beforeEach(() => void toastAdd.mockClear())
 it.each([false, true])(
   'stops resource Save All after a project changes during persistence (reject: %s)',
   async reject => {
-    const documents = useIdeWorkspace()
+    const documents = useWorkspace()
     const report = vi.spyOn(console, 'error').mockImplementation(() => {})
     const failure = new Error('Old project closed')
     const releases: Array<() => void> = []
@@ -80,7 +80,7 @@ it.each([false, true])(
 it.each([false, true])(
   'drains accepted image storage and preserves failure diagnostics without marking the next source clean (failure: %s)',
   async fails => {
-    const documents = useIdeWorkspace()
+    const documents = useWorkspace()
     const report = vi.spyOn(console, 'error').mockImplementation(() => {})
     let resolve!: () => void, reject!: (error: Error) => void
     const writeBytes = vi.fn(
@@ -138,7 +138,7 @@ it.each([false, true])(
 it('protects Undo after a physical write overtaken by an edit', async () => {
   const path = 'example.txt'
   let disk = 'initial'
-  const documents = useIdeWorkspace()
+  const documents = useWorkspace()
   const started = Promise.withResolvers<void>()
   const finish = Promise.withResolvers<void>()
   const services = createProbedServices({
@@ -190,7 +190,7 @@ it.each(['project', 'project closed', 'closed', 'revision', 'conflict'] as const
       session: { applyChanges },
       fs: { exists: async () => true, readText: async () => 'disk', writeText }
     })
-    const documents = useIdeWorkspace()
+    const documents = useWorkspace()
     const notifyWorkspaceFileChange = vi.fn(async () => {})
     const services = createProbedServices({
       workspace: project as never,
@@ -227,7 +227,7 @@ it.each(['project', 'project closed', 'closed', 'revision', 'conflict'] as const
 )
 
 it('saves a binary transaction admitted before its native publication settles', async () => {
-  const documents = useIdeWorkspace()
+  const documents = useWorkspace()
   const path = 'RP/textures/transaction.png'
   const handle = documents.resources.acquire('binary:transaction', () =>
     createBinaryResource({
@@ -315,7 +315,7 @@ it.each([false, true])(
         fs: { exists: async () => externalAppeared, createDirectory, readText, writeText }
       }) as never,
       documents: {
-        controller: useIdeWorkspace().controller,
+        controller: useWorkspace().controller,
         getResource: (path: string) => (path === layoutPath ? layout : source),
         tabs: () => []
       } as never
@@ -367,11 +367,11 @@ it.each([
           writeText
         }
       }) as never,
-      documents: useIdeWorkspace() as never
+      documents: useWorkspace() as never
     })
     const document = {
       path: 'file.json',
-      isExpected: (disk: string | null) => disk === (observed ?? null),
+      authorizeWrite: (disk: string | null) => disk === (observed ?? null),
       snapshot: () => ({ source: 'new' })
     }
     const saved = await services.saves
@@ -385,7 +385,7 @@ it.each([
 )
 
 it('does not start a save write after its preflight read loses the project owner', async () => {
-  const documents = useIdeWorkspace()
+  const documents = useWorkspace()
   let finishRead!: (source: string) => void
   const readText = vi.fn(
     () =>
@@ -427,7 +427,7 @@ it.each([
       session: { applyChanges: vi.fn(async () => {}) },
       fs: { exists: async () => true, writeBytes: async () => {} }
     }) as never,
-    documents: useIdeWorkspace() as never,
+    documents: useWorkspace() as never,
     emitAssetChange
   })
   await services.saves.saveBytes({ path }, new Uint8Array([1]))

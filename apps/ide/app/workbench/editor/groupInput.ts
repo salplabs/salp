@@ -1,11 +1,11 @@
 import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
-import type { IdeLanguageClient } from '~/language/client/ideLanguageClient'
+import type { AppLanguageClient } from '~/language/client/appLanguageClient'
 import type { FooterHint } from '~/workbench/editorPanels/footerHints'
 import type { EditorActionGroup } from './editorActions'
 import type { EditorPaneEvent, EditorPaneHandle, SourcePosition } from './editorRegistry'
 import type { HistoryController } from './history'
-import type { EditorGroup, EditorGroupStore } from '~/workbench/tabs/ideGroups'
-import type { IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorGroup, EditorGroupStore } from '~/workbench/tabs/editorGroups'
+import type { EditorTab } from '~/workbench/tabs/editorTabs'
 import type { EditorTabCommand } from './tabCommands'
 import type { EditorCatalog } from './editorCatalog'
 import type { TabHost } from './tabHost'
@@ -14,13 +14,13 @@ import type { TabHost } from './tabHost'
 export type EditorGroupInput = {
   /** The group as published. Commands ask the store, which changes first. */
   readonly group: EditorGroup
-  readonly tabs: readonly IdeTab[]
+  readonly tabs: readonly EditorTab[]
   editors: EditorCatalog
   store: EditorGroupStore
   readonly focused: boolean
   /** Whether the tab that activates now was opened without taking the keyboard focus. */
   preservesFocus(): boolean
-  readonly lspClient: IdeLanguageClient | null
+  readonly lspClient: AppLanguageClient | null
   readonly lspConnection: LanguageServerConnection | null
   readonly toFileUri: ((path: string) => string) | null
   readonly canSplit: boolean

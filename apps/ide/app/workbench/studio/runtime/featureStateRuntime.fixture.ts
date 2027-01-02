@@ -1,5 +1,5 @@
 import { useToast } from '~/shell/notifications/useToast'
-import { useIdePrefs } from '~/settings/useIdePrefs'
+import { useAppPrefs } from '~/settings/useAppPrefs'
 import { createEditorPanelLayout } from '~/workbench/editorPanels/createEditorPanelLayout'
 import { editorPanelsOf } from '~/workbench/editorPanels/editorPanelLayoutCache'
 import { useFooterHintBinding } from '~/workbench/editorPanels/useFooterHintBinding'
@@ -28,7 +28,7 @@ export function featureStateRuntime(
     footerHints: useFooterHintBinding,
     expressionVariables: () => {},
     notify: message => useToast().add(message as never),
-    previewLocale: useIdePrefs().previewLocale,
+    previewLocale: useAppPrefs().previewLocale,
     translations: useFeatureTranslations
   }
 }

@@ -4,7 +4,7 @@ import { vi } from 'vitest'
 import type * as lsp from 'vscode-languageserver-protocol'
 import { createCodeEditor } from '~/workbench/codeEditor/codeEditor'
 import type { CodeEditorInput, CodeEditorOptions } from '~/workbench/codeEditor/types'
-import { IdeLanguageClient, type LanguageClientOptions } from '~/language/client/ideLanguageClient'
+import { AppLanguageClient, type LanguageClientOptions } from '~/language/client/appLanguageClient'
 
 const cleanups: (() => void)[] = []
 
@@ -106,7 +106,7 @@ export async function connectProject(
       async (): Promise<Awaited<ReturnType<LanguageClientOptions['layeredDefinitions'] & {}>>> => []
     )
   } satisfies LanguageClientOptions
-  const client = new IdeLanguageClient(project)
+  const client = new AppLanguageClient(project)
   const server = new TestServer(true, capabilities)
   await client.connect(server)
   cleanups.push(() => client.disconnect())

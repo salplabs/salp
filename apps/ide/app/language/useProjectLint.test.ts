@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { LintDiagnostic, LintReport } from '@salplabs/ide-runtime/protocol'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import { createMissingFixTargets, createProjectLintPlanApplier } from './projectLintOperations'
-import { createIdeDocuments } from '../../test/workspace'
+import { createWorkspaceDocuments } from '../../test/workspace'
 import { createProjectLifetime } from '~/project/projectOperation'
 import { lintProblems, matchingDiagnostic, planFixes, safeFixes } from './lintFixes'
 import { useProjectLint } from './useProjectLint'
@@ -255,7 +255,7 @@ describe('lint fixes', () => {
   })
 })
 
-function openProject(project: OpenedProject | null, documents = createIdeDocuments()) {
+function openProject(project: OpenedProject | null, documents = createWorkspaceDocuments()) {
   const workspace = createTestProjectWorkspace(project, documents)
   return { workspace, lifetime: createProjectLifetime(workspace, documents) }
 }
@@ -379,7 +379,7 @@ describe('useProjectLint', () => {
     async command => {
       const path = 'BP/notes.txt'
       const finding = diagnostic({ fixes: [todoFix(0, 4)] })
-      const documents = createIdeDocuments()
+      const documents = createWorkspaceDocuments()
       documents.open({ path, content: '', preview: false })
       const resource = documents.getResource(path)!
       await resource.commit('TODO')
@@ -509,7 +509,7 @@ describe('useProjectLint', () => {
 
 it('does not read replacement overlays or start lint after a same-project document reset during preparation', async () => {
   vi.useFakeTimers()
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   let finish!: () => void
   const ready = new Promise<void>(resolve => {
     finish = resolve
@@ -546,7 +546,7 @@ it('does not read replacement overlays or start lint after a same-project docume
 })
 
 it('does not apply a report resolved by a retired controller owner', async () => {
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   let finish!: (value: LintReport) => void
   const lint = vi.fn(
     () =>

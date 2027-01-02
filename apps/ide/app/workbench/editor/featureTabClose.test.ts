@@ -3,11 +3,11 @@ import { workspaceActions, workspaceDefaults } from '../../../test/editorWorkspa
 import { mountOwner } from '../../../test/owner'
 
 import { expect, it } from 'vitest'
-import { useIdeWorkspace } from '../../../test/workspace'
+import { useWorkspace } from '../../../test/workspace'
 import { useSalpEditorWorkspace } from './useSalpEditorWorkspace'
 
 it('closes every member of a collapsed feature tab, each of them once', async () => {
-  const documents = useIdeWorkspace()
+  const documents = useWorkspace()
   const first = documents.open({ path: 'a.json', content: '{}', preview: false }).tab
   await documents.tabGroups.switchMember(
     first.id,

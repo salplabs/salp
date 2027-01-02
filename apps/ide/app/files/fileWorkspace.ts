@@ -1,26 +1,27 @@
 import type { PersistentStorage } from '~/shared/persistentStorage'
-import { useIdeFileIntake } from './useIdeFileIntake'
-import { useIdeFileOpeners } from './useIdeFileOpeners'
-import { preferenceSnapshot } from '~/settings/idePreferences'
+import { useFileIntake } from './useFileIntake'
+import { useFileOpeners } from './useFileOpeners'
+import { preferenceSnapshot } from '~/settings/preferences'
 import { useProjectFiles } from './useProjectFiles'
-import { useIdePreviewServices } from './useIdePreviewServices'
-import { useIdeFileMutations } from './useIdeFileMutations'
+import { usePreviewServices } from './usePreviewServices'
+import { useFileMutations } from './useFileMutations'
 import { useProjectSearch } from '~/workbench/search/useProjectSearch'
 import { useCommandBarSearch } from '~/shell/commandBar/useCommandBarSearch'
 import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
 import { createSignal, onCleanup } from '@solidjs/signals'
 import type { Build } from '~/builds/projectBuild'
-import { useIdeGitStatus } from '~/workbench/sourceControl/useIdeGitStatus'
+import { useGitStatus } from '~/workbench/sourceControl/useGitStatus'
 import type { Layout } from '~/session/layout'
 import {
-  restoreProject,
+  createProjectDocuments,
   watchProject,
   type EditorProject,
   type ProjectServices
 } from '~/session/project'
 import { createSavedGroups } from '~/session/documents'
 import { createFileCommands, trackFiles, watchGit } from '~/session/files'
-import { answerLanguageRequests } from '~/language/projectDiagnostics'
+import { useProjectActivation } from '~/project/useProjectActivation'
+import { connectLanguageService } from '~/language/projectDiagnostics'
 
 export type FileWorkspace = ReturnType<typeof createFileWorkspace>
 
@@ -45,19 +46,19 @@ export function createFileWorkspace(
   }: Pick<Layout, 'panels' | 'dialogs' | 'gitStatusPanelVisible'>,
   build: Pick<Build['build'], 'state' | 'snapshot' | 'scheduleWatchBuild'>,
   options: Pick<
-    Parameters<typeof restoreProject>[0],
-    'languageService' | 'editorPrefs' | 'idePrefs' | 'toast'
+    Parameters<typeof createProjectDocuments>[0],
+    'languageService' | 'editorPrefs' | 'appPrefs' | 'toast'
   > & {
     startupSettled(): boolean
     persistentStorage: PersistentStorage | null
   }
 ) {
-  const { languageService, editorPrefs, idePrefs, toast, persistentStorage, startupSettled } =
+  const { languageService, editorPrefs, appPrefs, toast, persistentStorage, startupSettled } =
     options
   const { documents, lifetime, openedFiles, config, workspace } = project
   const status = trackFiles(project)
   const { activeFilePath, refreshExplorer } = status
-  const git = useIdeGitStatus({
+  const git = useGitStatus({
     project: workspace.project,
     projectNow: workspace.projectNow,
     panelVisible: gitStatusPanelVisible
@@ -73,7 +74,7 @@ export function createFileWorkspace(
     refreshGitStatus: refreshGitStatusQuietly
   })
   const { publisher } = projectFiles
-  const mutations = useIdeFileMutations({
+  const mutations = useFileMutations({
     lifetime,
     documents,
     publisher,
@@ -82,22 +83,22 @@ export function createFileWorkspace(
   })
   const savedTabGroups = createSavedGroups({
     project,
-    syncMode: idePrefs.savedTabGroupSync,
+    syncMode: appPrefs.savedTabGroupSync,
     refreshGitStatus: refreshGitStatusQuietly
   })
-  const { projectDocuments, restorePhase, editorFiles } = restoreProject({
+  const { projectDocuments, editorFiles } = createProjectDocuments({
     project,
     config,
     publisher,
     languageService,
     editorPrefs,
-    idePrefs,
+    appPrefs,
     toast,
     refreshExplorer
   })
 
   // Previews, and opening files
-  const previewServices = useIdePreviewServices({
+  const previewServices = usePreviewServices({
     build,
     lifetime,
     documents,
@@ -113,7 +114,7 @@ export function createFileWorkspace(
   /** What the studios read, if there is a file to open. */
   const contextsNow = () =>
     workspace.hasProject() || openedFiles.count() ? documents.resources.services.contexts : null
-  const fileOpeners = useIdeFileOpeners({
+  const fileOpeners = useFileOpeners({
     panels,
     languageService,
     editor,
@@ -138,12 +139,18 @@ export function createFileWorkspace(
     toast,
     scheduleWatchBuild: build.scheduleWatchBuild
   })
-  answerLanguageRequests(project, languageService, {
+  const { restart: restartLanguageServer } = connectLanguageService(project, languageService, {
     openFileLocation: fileOpeners.openFileLocation,
     captureFileChangeNotifications: publisher.captureFileChangeNotifications,
     rename: mutations.applyExplorerMutation
   })
 
+  const selected = workspace.activate(projectDocuments.closing.protection)
+  const activation = useProjectActivation({
+    workspace: selected,
+    recovery: projectDocuments.recovery,
+    report: cause => console.error('[salp] Initial workspace restore failed', cause)
+  })
   const commandBar = useCommandBarSearch({
     lifetime,
     queries: previewServices.queries,
@@ -161,13 +168,13 @@ export function createFileWorkspace(
   })
   const { packRoots, refreshProjectContext } = config
   const { captureFileChangeNotifications, markProjectIndexDirty } = publisher
-  const fileIntake = useIdeFileIntake({
-    workspace,
+  const fileIntake = useFileIntake({
+    workspace: selected,
     lifetime,
     documents,
     files: openedFiles,
     toast,
-    initialWorkspaceReady: projectDocuments.activation.ready,
+    initialWorkspaceReady: activation.ready,
     packRoots,
     open: (path, placement) =>
       fileOpeners.openExplorerFile(path, {
@@ -193,7 +200,9 @@ export function createFileWorkspace(
     projectFiles,
     mutations,
     projectDocuments,
-    restorePhase,
+    workspace: selected,
+    activation,
+    restartLanguageServer,
     editorFiles,
     previewServices,
     fileOpeners,

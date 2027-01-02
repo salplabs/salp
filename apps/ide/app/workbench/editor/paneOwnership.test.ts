@@ -11,7 +11,7 @@ import {
 } from '~/workbench/resources/editorResources'
 import type { SessionDefinition, EditorSessionFactoryContext } from './editorDefinitions'
 import type { EditorPaneActionBridge, EditorPaneHandle, EditorPaneServices } from './editorRegistry'
-import { createFileTab, type IdeFileTab } from '~/workbench/tabs/ideTabs'
+import { createFileTab, type FileTab } from '~/workbench/tabs/editorTabs'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { TabHost } from './tabHost'
 import { useTabSession } from './useTabSession'
@@ -50,7 +50,7 @@ function createHost(definition = createDefinition(), resources = new EditorResou
 /** Observe the canonical props and expose a native pane's handle. */
 async function mountPane(
   tabHost: TabHost,
-  tab: IdeFileTab,
+  tab: FileTab,
   actionBridge = actions,
   positionHandle?: () => EditorPaneHandle | null
 ) {
@@ -74,7 +74,7 @@ async function mountPane(
       return readTab()
     },
     session: owner.run(() => useTabSession(readTab, tabHost)),
-    isCurrentTab: (tab: import('~/workbench/tabs/ideTabs').IdeTab) => acceptedTab === tab,
+    isCurrentTab: (tab: import('~/workbench/tabs/editorTabs').EditorTab) => acceptedTab === tab,
     services,
     actions: actionBridge,
     tabHost
@@ -89,7 +89,7 @@ async function mountPane(
         const shown = pane()
         return shown?.type === 'feature' && (shown.model as { source(): unknown }).source()
       }),
-    async setTab(next: IdeFileTab) {
+    async setTab(next: FileTab) {
       acceptedTab = next
       publishTab(next)
       await whenSettled()

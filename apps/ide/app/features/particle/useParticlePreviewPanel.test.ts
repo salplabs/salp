@@ -19,6 +19,53 @@ const source = {
 }
 
 describe('particle live preview updates', () => {
+  it('continues a scrub and a restored session, and creates the effect once per reset', async () => {
+    const resource = createPreviewResource<ParticleRuntime>('resume-preview', runtime =>
+      runtime.dispose()
+    )
+    let api!: ReturnType<typeof createParticlePreviewPanel>
+    const wrapper = mountOwner(() => {
+      api = createParticlePreviewPanel(
+        { path: 'test.json', context: null, previewResource: resource },
+        featureStateRuntime()
+      )
+    })
+    try {
+      await flushPromises()
+      const runtime = new ParticleRuntime({ fixedStep: 0.25 })
+      let starts = 0
+      const root = await runtime.loadEffect(
+        { source },
+        {
+          beforeStep: time => {
+            if (time === 0) starts++
+          }
+        }
+      )
+      resource.attach(runtime, resource.generation())
+      const batch = root.billboardBatch
+      await api.exposed.pauseParticlePlayback()
+      await api.exposed.seekParticle(1)
+      await api.exposed.resumeParticlePlayback()
+      runtime.advance(0.25)
+      expect(root.elapsedTimeSeconds).toBe(1.25)
+      await api.exposed.restoreParticlePlayback(2, true)
+      runtime.advance(0.25)
+      expect(root.elapsedTimeSeconds).toBe(2.25)
+      await flushPromises()
+      const before = starts
+      await api.exposed.resetParticlePlayback()
+      expect(starts).toBe(before + 1)
+      expect(root.billboardBatch).toBe(batch)
+      expect(root.active).toBe(true)
+      await api.exposed.stopParticlePlayback()
+      expect(root.active).toBe(false)
+    } finally {
+      wrapper.unmount()
+      resource.dispose()
+    }
+  })
+
   it('steps from absolute simulation time after loops without clamping to the timeline range', async () => {
     const resource = createPreviewResource<ParticleRuntime>('stepping-preview', runtime =>
       runtime.dispose()

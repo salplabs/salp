@@ -8,9 +8,9 @@ import { Lifetime, createLifetime } from '~/shared/owner'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createOpenedFileStore } from '~/files/openedFiles'
-import { useIdeWorkspace } from '../../test/workspace'
+import { useWorkspace } from '../../test/workspace'
 
-const fixtures: Array<{ documents: ReturnType<typeof useIdeWorkspace>; scope: Lifetime }> = []
+const fixtures: Array<{ documents: ReturnType<typeof useWorkspace>; scope: Lifetime }> = []
 const toastAdd = vi.hoisted(() => vi.fn())
 vi.mock('~/shell/notifications/useToast', () => ({ useToast: () => ({ add: toastAdd }) }))
 afterEach(async () => {
@@ -23,7 +23,7 @@ afterEach(async () => {
 })
 
 function setup(count = 1) {
-  const documents = useIdeWorkspace()
+  const documents = useWorkspace()
   const scope = createLifetime()
   fixtures.push({ documents, scope })
   const files = createOpenedFileStore(editorCatalog().tabs)

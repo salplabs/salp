@@ -30,7 +30,7 @@ export type PreferenceDefinition = {
   | { kind: 'text' | 'secret' | 'select'; default: string }
 )
 
-export const IDE_PREFERENCES = {
+export const APP_PREFERENCES = {
   defaultSidebarSide: {
     key: 'salp-ide-default-sidebar-side',
     section: 'appearance',

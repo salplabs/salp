@@ -30,13 +30,13 @@ import {
   subscribePreferences,
   type PreferenceId,
   type PreferenceValues
-} from '~/settings/idePreferences'
+} from '~/settings/preferences'
 import { showError } from '~/shell/notifications/showMessage'
 import {
   DOCUMENTATION_HOST,
   serverLanguageOf,
-  type IdeLanguageClient
-} from '~/language/client/ideLanguageClient'
+  type AppLanguageClient
+} from '~/language/client/appLanguageClient'
 import { languageFromPath, type EditorLanguage } from './editorLanguage'
 import './editorTheme.css'
 import { attachKeys } from './keys'
@@ -99,7 +99,7 @@ export class CodeEditor {
   readonly hovers = new Set<HoverContribution>()
   /** Suggestions that take the place of those from the server. */
   readonly completions = new Set<(position: number) => lsp.CompletionList | null>()
-  get client(): IdeLanguageClient | null {
+  get client(): AppLanguageClient | null {
     return this.input.lspClient ?? null
   }
 
@@ -111,7 +111,7 @@ export class CodeEditor {
   private sticky: (() => void) | undefined
   private stopDirectives: (() => void) | undefined
   private attachment?: {
-    client: IdeLanguageClient
+    client: AppLanguageClient
     file: OpenDocument
     features: LanguageFeatures | null
   }

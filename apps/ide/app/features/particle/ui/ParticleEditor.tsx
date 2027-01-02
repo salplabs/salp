@@ -88,7 +88,7 @@ function ParticleContent(props: { model: DocumentStudioModel<ParticleStudioProps
     get part() {
       return studio?.part()
     },
-    isShown: studio?.isShown,
+    isShown: studio?.parts.isShown,
     entity: studio?.entity,
     get effectDuration() {
       return studio?.endsAt()

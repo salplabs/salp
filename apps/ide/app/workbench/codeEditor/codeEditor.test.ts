@@ -2,8 +2,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { closeEditors, connectProject, openEditor, uriOf } from '../../../test/codeEditor'
 import { setKeybindOverride } from '~/shell/actions/keybinds'
-import { resetPreference, updatePreference } from '~/settings/idePreferences'
-import { useIdeWorkspace } from '../../../test/workspace'
+import { resetPreference, updatePreference } from '~/settings/preferences'
+import { useWorkspace } from '../../../test/workspace'
 import { createDocumentResource } from '~/workbench/resources/documentResource'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { commitDocumentTransaction } from '~/workbench/resources/resourceCollection'
@@ -19,7 +19,7 @@ afterEach(() => {
 })
 
 function openFile(path: string, content: string) {
-  const documents = useIdeWorkspace()
+  const documents = useWorkspace()
   documents.open({ path, content, preview: false })
   return documents.getResource(path)!
 }

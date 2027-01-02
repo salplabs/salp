@@ -1,4 +1,4 @@
-import { DESK_TOOLS, IDE_TOOLS, type IdeToolSpec } from './tools'
+import { DESK_TOOLS, IDE_TOOLS, type ToolSpec } from './tools'
 import {
   record,
   type AgentProjectCapabilities,
@@ -17,10 +17,10 @@ export {
 const PROJECT: readonly ToolRequirement[] = ['project']
 
 export function toolAvailability(
-  tool: IdeToolSpec,
+  tool: ToolSpec,
   capabilities?: AgentProjectCapabilities,
   input?: Record<string, unknown>,
-  catalog: readonly IdeToolSpec[] = IDE_TOOLS
+  catalog: readonly ToolSpec[] = IDE_TOOLS
 ): CapabilityStatus {
   if (!capabilities)
     return { state: 'unknown', reason: 'Legacy client did not capture project capabilities.' }
@@ -78,7 +78,7 @@ export function toolAvailability(
 export function availableTools(
   capabilities?: AgentProjectCapabilities,
   desk = false
-): readonly IdeToolSpec[] {
+): readonly ToolSpec[] {
   const catalog = desk ? DESK_TOOLS : IDE_TOOLS
   return capabilities
     ? catalog.filter(tool => toolAvailability(tool, capabilities).state === 'ready')

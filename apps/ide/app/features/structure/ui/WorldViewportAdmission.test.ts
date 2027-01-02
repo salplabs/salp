@@ -40,7 +40,7 @@ vi.mock('~/features/voxel-studio/engine/navigation', () => ({
     restore: () => true,
     snapshot: () => pose,
     frame: () => rendererState.moving,
-    dispose() {}
+    cancelInput() {}
   })
 }))
 vi.mock('~/features/voxel-studio/engine/overlays', () => ({
@@ -75,6 +75,7 @@ async function restoreStudio(owner: Lifetime, update: NonNullable<VoxelStudioSou
     canEdit: () => true,
     readBox: async () => [],
     apply: async () => 0,
+    history: () => ({ index: 0, entries: [] }),
     undo: async () => false,
     redo: async () => false,
     canUndo: () => false,

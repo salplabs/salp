@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { editorServices } from '../../../../test/editorServices'
+import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
+import { acquireStructureResource } from '~/features/structure/structureResource'
+import { createStructureStudioSource } from '../adapters/structureStudioSourceModel'
+import { setContext } from '@solidjs/signals'
+import { ViewShown } from '@salplabs/ui/view-shown'
 import { Cell } from '~/shared/cell'
 import { useToast } from '~/shell/notifications/useToast'
 import { whenSettled } from '~/shared/settled'
@@ -51,7 +57,6 @@ function mountStudio(
 ) {
   // Surface sampling misses this buried cell; the authoritative read does not.
   const historyGeneration = new Cell(0)
-  const resetHistory = () => historyGeneration.set(historyGeneration.now + 1)
   const source = {
     kind: 'world',
     editable: () => true,
@@ -59,6 +64,7 @@ function mountStudio(
     error: () => null,
     revision: () => 0,
     historyGeneration,
+    history: () => ({ index: 0, entries: [] }),
     blockAt: () => null,
     canEdit: (_cell: { x: number }): boolean => true,
     apply: vi.fn(async (_edits: StudioEdit[]) => 1),
@@ -75,8 +81,10 @@ function mountStudio(
     usedBlocks: () => []
   } satisfies VoxelStudioSource
   const clipboard = createVoxelClipboardStore()
+  const shown = new Cell(true)
   let studio!: VoxelStudio
   app = mountOwner(() => {
+    setContext(ViewShown, () => shown.value)
     studio = createVoxelStudio({
       source,
       viewState,
@@ -86,7 +94,7 @@ function mountStudio(
     })
   })
   studio.setSelection({ min: { x: 1, y: 1, z: 1 }, max: { x: 1, y: 1, z: 1 } })
-  return { source, studio, resetHistory, clipboard }
+  return { source, studio, clipboard, shown }
 }
 
 describe('world studio commits', () => {
@@ -113,7 +121,11 @@ describe('world studio commits', () => {
     const next = { x: 4, y: 5, z: 6 }
     studio.setSelection({ min: next, max: next })
     expect(await cutting).toBe(true)
-    expect(source.apply).toHaveBeenCalledWith([{ x: 1, y: 1, z: 1, block: null, voxelData: {} }])
+    expect(source.apply).toHaveBeenCalledWith(
+      [{ x: 1, y: 1, z: 1, block: null, voxelData: {} }],
+      undefined,
+      'Delete'
+    )
     expect(studio.persistTransientState().selection).toEqual({ min: next, max: next })
   })
 
@@ -202,6 +214,42 @@ describe('world studio commits', () => {
     send('pointermove', 1, 6)
     send('pointerup', 1, 6)
     expect(selection()?.max.x).toBe(6)
+  })
+
+  it('cancels a stroke before releasing the pointer in another tab', async () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    )
+    const { studio, source, shown } = mountStudio()
+    const canvas = document.createElement('canvas')
+    studio.setSelection(null)
+    studio.setTool('pencil')
+    studio.chooseBlock({ name: 'minecraft:stone', states: {}, version: 1 })
+    studio.setCanvas(canvas)
+    studio.setViewport(document.createElement('div'))
+    await flushPromises()
+    await vi.waitFor(() => expect(studio.ready()).toBe(true))
+    const send = (type: string, clientX: number, button: number, buttons: number) =>
+      (type === 'pointerdown' ? canvas : window).dispatchEvent(
+        new PointerEvent(type, { pointerId: 1, clientX, button, buttons })
+      )
+    send('pointerdown', 2, 0, 1)
+    send('pointermove', 4, -1, 1)
+    shown.set(false)
+    await whenSettled()
+    send('pointerup', 4, 0, 0)
+    await studio.flush()
+    expect(source.apply).not.toHaveBeenCalled()
+    shown.set(true)
+    await whenSettled()
+    send('pointerdown', 9, 0, 1)
+    send('pointerup', 9, 0, 0)
+    await studio.flush()
+    expect(source.apply.mock.calls.map(([edits]) => edits.map(edit => edit.x))).toEqual([[9]])
   })
 
   it('ends a pencil stroke when the secondary button is released last', async () => {
@@ -318,26 +366,6 @@ describe('world studio commits', () => {
     expect(shifted).toBeLessThanOrEqual(1)
   })
 
-  it.each(['undo', 'redo'] as const)('shows both parts of a partial %s', async direction => {
-    const { source, studio } = mountStudio()
-    studio.setSelection({ min: { x: 1, y: 0, z: 0 }, max: { x: 3, y: 0, z: 0 } })
-    source.apply.mockResolvedValueOnce(3)
-    await studio.selectionOps.clear()
-    source.canUndo = () => true
-    source.canRedo = () => true
-    if (direction === 'redo') {
-      source.undo.mockResolvedValueOnce(true)
-      await studio.undo()
-    }
-    source[direction].mockRejectedValueOnce(new PartialVoxelEditError(1, new Error('failed')))
-    await studio[direction]()
-    await whenSettled()
-    expect(studio.persisted.history).toEqual({
-      index: 1,
-      entries: (direction === 'undo' ? [2, 1] : [1, 2]).map(count => ({ label: 'Delete', count }))
-    })
-  })
-
   it('stops a history jump on partial redo', async () => {
     const { source, studio } = mountStudio()
     studio.setSelection({ min: { x: 1, y: 0, z: 0 }, max: { x: 3, y: 0, z: 0 } })
@@ -358,13 +386,12 @@ describe('world studio commits', () => {
     expect(message()).toMatchObject({ color: 'error' })
   })
 
-  it('records the staged count and reports a partial edit failure', async () => {
+  it('reports a partial edit failure', async () => {
     const { source, studio } = mountStudio()
     studio.setSelection({ min: { x: 1, y: 0, z: 0 }, max: { x: 2, y: 0, z: 0 } })
     source.apply.mockRejectedValueOnce(new PartialVoxelEditError(1, new Error('write failed')))
     await studio.selectionOps.clear()
     await whenSettled()
-    expect(studio.persisted.history.entries).toEqual([{ label: 'Delete', count: 1 }])
     expect(message()).toMatchObject({
       color: 'error',
       title: expect.stringContaining('write failed')
@@ -374,33 +401,11 @@ describe('world studio commits', () => {
   it('forwards buried-cell erases to the authoritative world adapter', async () => {
     const { source, studio } = mountStudio()
     await studio.selectionOps.clear()
-    expect(source.apply).toHaveBeenCalledWith([{ x: 1, y: 1, z: 1, block: null, voxelData: {} }])
-    expect(studio.persisted.history.entries).toEqual([{ label: 'Delete', count: 1 }])
-  })
-
-  it('clears displayed history when the source discards retained history', async () => {
-    const { studio, resetHistory } = mountStudio()
-    await studio.selectionOps.clear()
-    resetHistory()
-    await whenSettled()
-    expect(studio.persisted.history).toEqual({ entries: [], index: 0 })
-  })
-
-  it('does not add a stale history label after a reset during an edit', async () => {
-    const { source, studio, resetHistory } = mountStudio()
-    let resolve!: (count: number) => void
-    source.apply.mockImplementationOnce(
-      () =>
-        new Promise<number>(done => {
-          resolve = done
-        })
+    expect(source.apply).toHaveBeenCalledWith(
+      [{ x: 1, y: 1, z: 1, block: null, voxelData: {} }],
+      undefined,
+      'Delete'
     )
-    const operation = studio.selectionOps.clear()
-    await vi.waitFor(() => expect(source.apply).toHaveBeenCalledTimes(1))
-    resetHistory()
-    resolve(1)
-    await operation
-    expect(studio.persisted.history).toEqual({ entries: [], index: 0 })
   })
 
   it('flush waits for queued edits before a caller reverts the resource', async () => {
@@ -495,6 +500,69 @@ it('clears only the uncovered source cells when a move overlaps its destination'
       { x: 2, y: 1, z: 1, block, voxelData: {} },
       { x: 3, y: 1, z: 1, block, voxelData: {} }
     ],
-    'move'
+    'move',
+    'Move'
   )
+})
+
+it('jumps to Opened across a stroke and a resize shared by two views', async () => {
+  const block = { name: 'minecraft:stone', states: {}, version: 1 }
+  const initial = {
+    size: { x: 1, y: 1, z: 1 },
+    palette: [block],
+    primaryBlockIndices: [-1],
+    regions: []
+  }
+  const placed = { ...initial, primaryBlockIndices: [0] }
+  const undo = vi.fn().mockResolvedValueOnce(placed).mockResolvedValueOnce(initial)
+  const handle = acquireStructureResource(
+    'house.mcstructure',
+    new EditorResourceRegistry(
+      editorServices({
+        openMcstructureSession: async () => ({
+          preview: async () => initial,
+          applyEdits: async () => placed,
+          resize: async size => ({ ...placed, size }),
+          undo,
+          redo: async () => null,
+          write: async () => new Uint8Array([0]),
+          close: async () => {}
+        })
+      })
+    )
+  )
+  const { resource } = handle
+  try {
+    await resource.load(new Uint8Array([0]))
+    const view = () =>
+      createVoxelStudio({
+        source: createStructureStudioSource({
+          resource: () => resource,
+          editable: () => true,
+          layer: () => 'primary'
+        }),
+        viewState: {},
+        textureContext: () => null,
+        library: () => null,
+        clipboard: createVoxelClipboardStore()
+      })
+    const views = mountOwner(() => [view(), view()] as const)
+    app = views
+    const [first, second] = views.value
+    await resource.applyEdits([{ x: 0, y: 0, z: 0, paletteIndex: 0 }], 'Place')
+    await resource.resize({ x: 2, y: 1, z: 1 })
+    await whenSettled()
+    expect(resource.studioHistory?.()).toEqual({
+      index: 2,
+      entries: [{ label: 'Place', count: 1 }, { label: 'Resize' }]
+    })
+    await second.jumpHistory(0)
+    expect(undo).toHaveBeenCalledTimes(2)
+    expect(resource.studioHistory?.().index).toBe(0)
+    expect(resource.snapshot().value?.preview.primaryBlockIndices).toEqual([-1])
+    expect(first.persistTransientState()).not.toHaveProperty('history')
+  } finally {
+    await resource.close!()
+    handle.release()
+  }
 })

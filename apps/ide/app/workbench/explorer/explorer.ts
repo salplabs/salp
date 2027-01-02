@@ -5,7 +5,7 @@ import type { MenuItem } from '@salplabs/ui'
 import { createKeySet } from '@salplabs/ui/key-set'
 import type { ExplorerHost } from './explorerHost'
 import type { SidebarProjectOperation } from '~/shell/sidebar/sidebarHost'
-import type { IdeMenuSections } from '~/shell/menus/contextMenu'
+import type { AppMenuSections } from '~/shell/menus/contextMenu'
 import type { ExplorerClipboardStore } from './explorerClipboard'
 import {
   directoryOf,
@@ -14,7 +14,7 @@ import {
   parentPath,
   type FileTreeEntry
 } from './fileTree'
-import { preferenceSnapshot } from '~/settings/idePreferences'
+import { preferenceSnapshot } from '~/settings/preferences'
 import type { VanillaImportMode } from '~/vanillaPacks/vanillaImport'
 import type { NotificationSink } from '~/shell/notifications/notifications'
 import { resolveDirectoryIcon } from '~/project/packAppearance'
@@ -169,9 +169,9 @@ export function createExplorer(options: {
   }))
 
   /** A menu acts only in the project that it was opened in. */
-  function menuItems(sections: IdeMenuSections, stillValid?: () => boolean): MenuItem[][] {
+  function menuItems(sections: AppMenuSections, stillValid?: () => boolean): MenuItem[][] {
     const owner = host.captureProjectOperation()
-    const map = (groups: IdeMenuSections, prefix: string): MenuItem[][] =>
+    const map = (groups: AppMenuSections, prefix: string): MenuItem[][] =>
       groups
         .map((group, section) =>
           group
@@ -207,7 +207,7 @@ export function createExplorer(options: {
     )
     // Imports land in a folder, so they sit with its New… items; files don't offer them.
     if (host.fs && target?.kind !== 'file' && sections[0]) {
-      const imports: IdeMenuSections = []
+      const imports: AppMenuSections = []
       if (host.pickImportFiles)
         imports.push([
           {

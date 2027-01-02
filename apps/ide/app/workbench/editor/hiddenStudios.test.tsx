@@ -13,7 +13,7 @@ import type { WorldPreviewResource } from '~/features/world/worldResource'
 import { createWorldTab } from '~/features/world/worldContracts'
 import { encodeImageBytes } from '~/shared/image/imageCodec'
 import { linkedFilesOf } from './linkedFiles'
-import type { IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorTab } from '~/workbench/tabs/editorTabs'
 import { fakeStructureSession } from './studioRenderers.fixture'
 import { TapeReader } from '@salplabs/json-source/tape'
 import { formRow } from '../../../test/jsonForm'
@@ -137,7 +137,7 @@ type Studio = {
     | Record<string, string | Uint8Array<ArrayBuffer>>
     | Promise<Record<string, string | Uint8Array<ArrayBuffer>>>
   services?: object
-  tab(group: Group): IdeTab
+  tab(group: Group): EditorTab
   /** Waits until the studio is built and returns what it shows. */
   content(group: Group): string
   /** Changes what it shows, from outside. */

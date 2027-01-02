@@ -2,6 +2,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  createStore,
   onCleanup,
   untrack,
   type Accessor
@@ -83,6 +84,19 @@ export function createParticleParts(options: {
   trace: Accessor<ParticleEffectTrace | null>
 }) {
   const [parts, setParts] = createSignal<readonly ParticlePart[]>([])
+  const linked = createMemo(() => parts().length > 1)
+  /** Linked effects left out on the stage; a solo leaves out everything else. */
+  const [muted, setMuted] = createStore<Record<string, boolean>>({})
+  const [solo, setSolo] = createSignal<string | null>(null)
+  const isShown = (path: string) => {
+    // An edit can unlink the soloed or muted effect, and with it the button to undo that.
+    if (!linked()) return true
+    const alone = solo()
+    return alone !== null && parts().some(entry => entry.path === alone)
+      ? alone === path
+      : !muted[path]
+  }
+
   const [runs, setRuns] = createSignal<Readonly<Record<string, ParticlePartRun>>>({})
   const [covered, setCovered] = createSignal<ParticleBounds | null>(null)
   /** When the last linked effect is over; looping ones do not count. */
@@ -303,7 +317,15 @@ export function createParticleParts(options: {
     /** The open file first, then what it starts; empty until it was read. */
     list: parts,
     /** Whether the effect consists of more than its own file. */
-    linked: createMemo(() => parts().length > 1),
+    linked,
+    muted: (path: string) => !!muted[path],
+    setMuted: (path: string, value: boolean) =>
+      setMuted(draft => {
+        draft[path] = value
+      }),
+    solo,
+    setSolo,
+    isShown,
     run: (id: string): ParticlePartRun | null => runs()[id] ?? null,
     bounds: covered,
     settled,

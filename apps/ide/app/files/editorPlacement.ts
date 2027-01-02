@@ -1,5 +1,5 @@
 import type { Accessor } from '@solidjs/signals'
-import type { IdeDocuments } from './useIdeDocuments'
+import type { WorkspaceDocuments } from './useWorkspaceDocuments'
 import { whenSettled } from '~/shared/settled'
 import type { EditorPlacement } from './fileOpeners'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
@@ -13,7 +13,7 @@ import {
 
 /** Decides in which group and tab a file shows, and keeps or moves the focus. */
 export function createEditorPlacement(
-  documents: IdeDocuments,
+  documents: WorkspaceDocuments,
   requests: OpenRequests,
   editor: Accessor<{ focusEditor?: () => void } | null>,
   fail: (title: string, error: unknown) => void
@@ -135,7 +135,7 @@ export function createEditorPlacement(
   function documentsFor(
     openOptions: ExplorerOpenOptions,
     onAdmitted: (tabId: string) => void
-  ): IdeDocuments {
+  ): WorkspaceDocuments {
     // Feature sources may attach after admission; the returned view is the
     // authoritative member, independent of lazy resource-path discovery.
     const admitted = <T extends { tab: { id: string } }>(result: T): T => {

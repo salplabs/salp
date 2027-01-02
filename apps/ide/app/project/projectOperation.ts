@@ -2,7 +2,7 @@ import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import { OperationRetiredError, type OperationRetirement } from '@salplabs/ide-core/workspace'
 import type { OpenedProject, ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
 import type { Accessor } from '@solidjs/signals'
-import type { ProjectController } from '~/workbench/editor/useIdeWorkspace'
+import type { ProjectController } from '~/workbench/editor/useWorkspace'
 
 /** The open project, for rendering and for commands. */
 export type ProjectSelection = {

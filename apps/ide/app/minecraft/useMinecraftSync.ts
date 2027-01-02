@@ -180,7 +180,7 @@ export function useMinecraftSync(options: {
     () => {
       setBuilt(null)
       noticedMissing.clear()
-      shownPrompt = null
+      offered = null
       pendingRules.clear()
     },
     { defer: true }
@@ -285,8 +285,8 @@ export function useMinecraftSync(options: {
   }
 
   const noticedMissing = new Set<MinecraftEdition>()
-  /** The Replace prompt on screen, so watch builds don't stack copies of it. */
-  let shownPrompt: { rule: string } | null = null
+  /** Only the latest set of destinations may be approved, and only once. */
+  let offered: Map<string, string> | null = null
   // One publication can stop at several foreign packs in succession.
   const pendingRules = new Map<string, string>()
   function overwriteTarget(rule: string) {
@@ -339,7 +339,7 @@ export function useMinecraftSync(options: {
     disable: () => choose('off'),
     /** After a successful build: follow the edition it used, and say once when it fell back. */
     afterBuild(stats: BuildStats) {
-      shownPrompt = null
+      offered = null
       pendingRules.clear()
       // Builds outside the desktop app never reach Minecraft, so there is nothing to say.
       if (!untrack(available)) return
@@ -359,13 +359,7 @@ export function useMinecraftSync(options: {
     /** After a build stopped at a pack Salp didn't write. */
     afterUnmanagedPack(rule: string) {
       const profile = untrack(options.profile)
-      if (profile !== pendingProfile) {
-        shownPrompt = null
-        pendingRules.clear()
-      }
-      if (shownPrompt?.rule === rule) return
-      const prompt = { rule }
-      shownPrompt = prompt
+      if (profile !== pendingProfile) pendingRules.clear()
       pendingProfile = profile
       const project = options.projectNow()
       const approvals = new Map(pendingRules)
@@ -375,6 +369,7 @@ export function useMinecraftSync(options: {
         if (outdated || overwriteTarget(item).where !== where) approvals.delete(item)
       }
       approvals.set(rule, overwriteTarget(rule).where)
+      offered = approvals
       const rules = [...approvals.keys()]
       const current = () =>
         project !== null &&
@@ -382,6 +377,7 @@ export function useMinecraftSync(options: {
         untrack(options.profile) === profile &&
         rules.every(item => overwriteTarget(item).where === approvals.get(item))
       options.toast.add({
+        id: 'minecraft:replace-pack',
         title: 'A pack is in the way',
         description: rules
           .map(item => replaceDescription(item, overwriteTarget(item).fellBack))
@@ -391,8 +387,8 @@ export function useMinecraftSync(options: {
           {
             label: 'Replace It',
             onClick: () => {
-              if (shownPrompt !== prompt) return
-              shownPrompt = null
+              if (offered !== approvals) return
+              offered = null
               if (!current()) {
                 options.toast.add({
                   title: 'Nothing was replaced',

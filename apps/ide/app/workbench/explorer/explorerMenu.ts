@@ -10,7 +10,7 @@ import { createFileOpenActions } from '~/files/fileOpeners'
 import type { ActionKeybind } from '~/shell/actions/actions'
 import { displayKeybindParts } from '~/shell/actions/keybinds'
 import { bedrockFileType } from '~/files/bedrockFileTypes'
-import type { IdeMenuItem, IdeMenuSections } from '~/shell/menus/contextMenu'
+import type { AppMenuItem, AppMenuSections } from '~/shell/menus/contextMenu'
 import type { FileTreeEntry } from './fileTree'
 import type { ExplorerHost } from './explorerHost'
 import type { useExplorerTree } from './useExplorerTree'
@@ -50,7 +50,7 @@ export function createExplorerMenu(
     copyPaths
   } = commands
 
-  function openWithItems(entry: FileTreeEntry): IdeMenuItem[] {
+  function openWithItems(entry: FileTreeEntry): AppMenuItem[] {
     if (entry.kind !== 'file') return []
     const actions = createFileOpenActions(
       {
@@ -79,7 +79,7 @@ export function createExplorerMenu(
   }
 
   /** Extension actions for one file, such as unwrapping a Blockbench project. */
-  function extensionActionItems(entry: FileTreeEntry, placement?: 'open'): IdeMenuItem[] {
+  function extensionActionItems(entry: FileTreeEntry, placement?: 'open'): AppMenuItem[] {
     if (entry.kind !== 'file') return []
     return extensionFileActions(entry.path)
       .filter(action => action.placement === placement)
@@ -94,7 +94,7 @@ export function createExplorerMenu(
   }
 
   /** Asset creators that apply in this directory; others stay out of the menu. */
-  function createItems(directory: string): IdeMenuItem[] {
+  function createItems(directory: string): AppMenuItem[] {
     const structureDirectory = structureDirectoryFor(host, directory)
     const behaviorPack = host.packRoots.behaviorPack ?? 'BP'
     const jigsawRoot = joinProjectPath(behaviorPack, 'worldgen/structures')
@@ -143,7 +143,7 @@ export function createExplorerMenu(
     ]
   }
 
-  function newItems(directory: string): IdeMenuItem[] {
+  function newItems(directory: string): AppMenuItem[] {
     return [
       {
         label: 'New File…',
@@ -159,7 +159,7 @@ export function createExplorerMenu(
     ]
   }
 
-  function revealItem(target: FileTreeEntry): IdeMenuItem[] {
+  function revealItem(target: FileTreeEntry): AppMenuItem[] {
     if (!host.revealInFileManager) return []
     return [
       {
@@ -173,7 +173,7 @@ export function createExplorerMenu(
     ]
   }
 
-  function pasteItem(target: FileTreeEntry | null): IdeMenuItem {
+  function pasteItem(target: FileTreeEntry | null): AppMenuItem {
     return {
       label: 'Paste',
       icon: 'i-lucide-clipboard-paste',
@@ -201,10 +201,10 @@ export function createExplorerMenu(
         onSelect: () => setClipboard(subjects, 'copy')
       },
       pasteItem(target)
-    ] satisfies IdeMenuItem[]
+    ] satisfies AppMenuItem[]
   }
 
-  function duplicateItems(target: FileTreeEntry): IdeMenuItem[] {
+  function duplicateItems(target: FileTreeEntry): AppMenuItem[] {
     const featureDuplicate = host.duplicateFeature
     const featureLabel = target.kind === 'file' ? featureDuplicate?.labelOf(target.path) : null
     return [
@@ -226,7 +226,7 @@ export function createExplorerMenu(
     ]
   }
 
-  function pathItems(subjects: readonly FileTreeEntry[]): IdeMenuItem[] {
+  function pathItems(subjects: readonly FileTreeEntry[]): AppMenuItem[] {
     const plural = subjects.length > 1 ? 's' : ''
     return [
       {
@@ -244,7 +244,7 @@ export function createExplorerMenu(
     ]
   }
 
-  function editItems(target: FileTreeEntry): IdeMenuItem[] {
+  function editItems(target: FileTreeEntry): AppMenuItem[] {
     return [
       {
         label: 'Rename…',
@@ -257,7 +257,7 @@ export function createExplorerMenu(
     ]
   }
 
-  function deleteItem(subjects: readonly FileTreeEntry[]): IdeMenuItem {
+  function deleteItem(subjects: readonly FileTreeEntry[]): AppMenuItem {
     return {
       label: subjects.length > 1 ? `Delete ${subjects.length} Items` : 'Delete',
       icon: 'i-lucide-trash-2',
@@ -268,7 +268,7 @@ export function createExplorerMenu(
     }
   }
 
-  function fileMenu(target: FileTreeEntry): IdeMenuSections {
+  function fileMenu(target: FileTreeEntry): AppMenuSections {
     const openWith = openWithItems(target)
     return [
       [
@@ -304,7 +304,7 @@ export function createExplorerMenu(
     ]
   }
 
-  function directoryMenu(target: FileTreeEntry): IdeMenuSections {
+  function directoryMenu(target: FileTreeEntry): AppMenuSections {
     return [
       newItems(target.path),
       [
@@ -327,10 +327,10 @@ export function createExplorerMenu(
       clipboardItems(selection, target),
       pathItems(selection),
       [deleteItem(selection)]
-    ] satisfies IdeMenuSections
+    ] satisfies AppMenuSections
   }
 
-  function emptyMenu(): IdeMenuSections {
+  function emptyMenu(): AppMenuSections {
     return [
       newItems(''),
       [pasteItem(null)],
@@ -349,7 +349,7 @@ export function createExplorerMenu(
   function contextMenu(
     target: FileTreeEntry | null,
     selection: readonly FileTreeEntry[]
-  ): IdeMenuSections {
+  ): AppMenuSections {
     if (!host.fs) return []
     const multi =
       target !== null && selection.length > 1 && selection.some(entry => entry.path === target.path)

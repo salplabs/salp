@@ -1,8 +1,7 @@
 import type { Accessor } from '@solidjs/signals'
 import {
-  promoteBoneField,
-  promoteCubeField,
-  promoteGeometryBones,
+  editBones,
+  setGeometryField,
   type EditableBone,
   type EditableGeometry,
   type ModelElementRef,
@@ -76,7 +75,6 @@ export function useModelStructureCommands(context: ModelStructureCommandContext)
     const name = uniqueBoneName(first.kind === 'cube' ? 'group' : `${first.bone}_group`)
     mutate(
       () => {
-        promoteGeometryBones(geometry)
         const owners = boneByName()
         if (first.kind === 'cube') {
           // Nest under the owning bone so inherited rotation keeps cubes in place.
@@ -91,12 +89,10 @@ export function useModelStructureCommands(context: ModelStructureCommandContext)
             // These fields inherit from the immediate bone, which changes below.
             // A cube without a pivot turns around its own center wherever it is.
             if (cube.inflate === undefined && source.inflate !== undefined) {
-              promoteCubeField(cube, 'inflate')
-              cube.inflate = source.inflate
+              setGeometryField(cube, 'inflate', source.inflate)
             }
             if (cube.mirror === undefined && source.mirror !== undefined) {
-              promoteCubeField(cube, 'mirror')
-              cube.mirror = source.mirror
+              setGeometryField(cube, 'mirror', source.mirror)
             }
             return [cube]
           })
@@ -111,14 +107,17 @@ export function useModelStructureCommands(context: ModelStructureCommandContext)
           const removing = new Set(moved)
           for (const bone of geometry.bones) {
             if (!bone.cubes.some(cube => removing.has(cube))) continue
-            promoteBoneField(bone, 'cubes')
-            bone.cubes = bone.cubes.filter(cube => !removing.has(cube))
+            setGeometryField(
+              bone,
+              'cubes',
+              bone.cubes.filter(cube => !removing.has(cube))
+            )
           }
           const pivot = [0, 1, 2].map(axis =>
             Number(((min[axis]! + max[axis]!) / 2).toFixed(4))
           ) as Vec3
           const group: EditableBone = { name, parent: owner.name, pivot, cubes: moved }
-          geometry.bones.splice(geometry.bones.indexOf(owner) + 1, 0, group)
+          editBones(geometry).splice(geometry.bones.indexOf(owner) + 1, 0, group)
         } else {
           const primary = owners.get(first.bone)!
           const group: EditableBone = {
@@ -130,10 +129,9 @@ export function useModelStructureCommands(context: ModelStructureCommandContext)
           for (const ref of refs) {
             const bone = owners.get(ref.bone)
             if (!bone) continue
-            promoteBoneField(bone, 'parent')
-            bone.parent = name
+            setGeometryField(bone, 'parent', name)
           }
-          geometry.bones.splice(geometry.bones.indexOf(primary), 0, group)
+          editBones(geometry).splice(geometry.bones.indexOf(primary), 0, group)
         }
       },
       'Group selection',

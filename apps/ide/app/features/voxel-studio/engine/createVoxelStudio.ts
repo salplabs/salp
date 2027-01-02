@@ -1,3 +1,5 @@
+import { createStudioAssets, type StudioAssets } from './studioAssets'
+import { createPointerDrag } from './pointerDrag'
 import { createVoxelGhost } from './voxelGhost'
 import { needsEditableSource, type StudioToolId } from '../studioToolList'
 import { createEffect, getContext } from '@solidjs/signals'
@@ -15,11 +17,7 @@ import { createVoxelSelectionCommands } from './voxelSelectionCommands'
 import { createVoxelEditQueue } from './voxelEditQueue'
 import { Cell as StateCell } from '~/shared/cell'
 import { createStudioCamera } from './studioCamera'
-import type { WorldBlockLibrary } from '@salplabs/ide-runtime/protocol'
 import type { VoxelClipboardStore } from '~/workbench/editor/voxelClipboardModel'
-import { createMissingAssets } from '~/workbench/preview/missingAssets'
-import { createBlockTextureStore, type BlockTextureContext } from './blockTextures'
-import { createBlockIconCache, type BlockIconCache } from './blockIcons'
 import { createOverlays, type Overlays, type StudioAnnotation } from './overlays'
 import type { VoxelStudioSource } from './studioSource'
 import { createRegionUploadQueue } from './regionUploadQueue'
@@ -41,31 +39,23 @@ import { studioState, createStudioHotbar, type StudioHover } from './studioState
  * Wires a document source to the shared renderer, navigation, tools and UI
  * state. Both the world and structure studios use this controller.
  */
-export function createVoxelStudio(options: {
-  source: VoxelStudioSource
-  viewState: Record<string, unknown>
-  textureContext: () => BlockTextureContext | null
-  library: Accessor<WorldBlockLibrary | null>
-  /**
-   * Whether the block library has settled (loaded or failed). Regions wait
-   * for it, so they draw once with their final materials rather than with
-   * placeholders first. Defaults to always settled.
-   */
-  librarySettled?: Accessor<boolean>
-  /** Bumps when block images or definitions change, reloading textures. */
-  assetRevision?: Accessor<number>
-  /** Active world view distance in blocks, used to scale horizon fog. */
-  worldViewBlocks?: Accessor<number>
-  clipboard: VoxelClipboardStore
-  /**
-   * Read-only inspection. A primary click on a non-editable document is
-   * offered here first; returning true consumes it.
-   */
-  inspect?: {
-    click: (pointer: ToolPointer) => boolean
-    hover?: (pointer: ToolPointer | null) => void
+export function createVoxelStudio(
+  options: StudioAssets & {
+    source: VoxelStudioSource
+    viewState: Record<string, unknown>
+    /** Active world view distance in blocks, used to scale horizon fog. */
+    worldViewBlocks?: Accessor<number>
+    clipboard: VoxelClipboardStore
+    /**
+     * Read-only inspection. A primary click on a non-editable document is
+     * offered here first; returning true consumes it.
+     */
+    inspect?: {
+      click: (pointer: ToolPointer) => boolean
+      hover?: (pointer: ToolPointer | null) => void
+    }
   }
-}) {
+) {
   const { source } = options
   const { selection: initialSelection, ...initialState } = studioState(options.viewState)
   const [persisted, updatePersisted] = createStore(initialState)
@@ -76,27 +66,21 @@ export function createVoxelStudio(options: {
   const [viewport, setViewport] = createSignal<HTMLElement | null>(null)
   const [ready, setReady] = createSignal(false)
   const [stats, setStats] = createSignal<RendererStats | null>(null)
-  /** What the drawn blocks lack, until the pack files change. */
-  const missing = createMissingAssets()
   const [hover, setHover] = createSignal<StudioHover>(null)
   const [hint, writeHint] = createSignal<string | null>(null)
   const [busy, writeBusy] = createSignal(false)
   const { hasClipboard } = options.clipboard
 
-  const textures = createBlockTextureStore({
-    context: options.textureContext,
-    // Icons and textures are drawn again when the library changes, so they take it as it is now.
-    library: () => untrack(options.library)
-  })
-  const icons: BlockIconCache = createBlockIconCache(textures)
-  const [iconRevision, setIconRevision] = createSignal(0)
-
   let renderer: VoxelRenderer | null = null
+  const { textures, icons, missing, iconRevision, disposeAssets } = createStudioAssets(
+    options,
+    () => renderer?.refreshMaterials()
+  )
   let overlays: Overlays | null = null
   let detachSource: (() => void) | null = null
   let regionUploads: ReturnType<typeof createRegionUploadQueue> | null = null
   let disposed = false
-  let dragPointer: number | null = null
+  const drag = createPointerDrag(onWindowPointerMove, onWindowPointerUp, cancelInteraction)
   let lastPointer: PointerEvent | null = null
   function setBusy(next: boolean) {
     if (!disposed) writeBusy(next)
@@ -108,7 +92,7 @@ export function createVoxelStudio(options: {
     updatePersisted,
     notify,
     scheduleHover,
-    dragging: () => dragPointer !== null
+    dragging: () => drag.id !== null
   })
   const { onFrame, updateGrid, tryInitialFrame } = camera
   const { gesture, setView, frameAll } = camera.controls
@@ -179,8 +163,6 @@ export function createVoxelStudio(options: {
   const edits = createVoxelEditQueue({
     rememberRecent,
     source,
-    persisted,
-    updatePersisted,
     setBusy,
     notify,
     updateHover
@@ -297,7 +279,7 @@ export function createVoxelStudio(options: {
     if (selection.placingNow() || gesture()) {
       overlays.setCursor(null, null)
     } else {
-      if (dragPointer === null) tool().pointerMove?.(pointer, false)
+      if (drag.id === null) tool().pointerMove?.(pointer, false)
       const cursor = tool().cursor?.(pointer) ?? null
       overlays.setCursor(cursor?.box ?? null, cursor?.face ?? null, cursor?.color)
     }
@@ -305,7 +287,7 @@ export function createVoxelStudio(options: {
   }
 
   function scheduleHover() {
-    if (hoverFrame !== null) return
+    if (!lastPointer || hoverFrame !== null) return
     hoverFrame = requestAnimationFrame(() => {
       hoverFrame = null
       updateHover()
@@ -313,14 +295,14 @@ export function createVoxelStudio(options: {
   }
 
   function onCanvasPointerMove(event: PointerEvent) {
-    if (dragPointer !== null && event.pointerId !== dragPointer) return
+    if (drag.id !== null && event.pointerId !== drag.id) return
     lastPointer = event
     followPointer(event)
-    if (dragPointer === null) scheduleHover()
+    if (drag.id === null) scheduleHover()
   }
 
   function onCanvasPointerLeave() {
-    if (dragPointer !== null) return
+    if (drag.id !== null) return
     lastPointer = null
     setHover(null)
     options.inspect?.hover?.(null)
@@ -329,7 +311,6 @@ export function createVoxelStudio(options: {
   }
 
   function onWindowPointerMove(event: PointerEvent) {
-    if (event.pointerId !== dragPointer) return
     // Releasing primary while another button is held sends a move, not an up.
     if (event.buttons && !(event.buttons & 1)) return onWindowPointerUp(event)
     lastPointer = event
@@ -341,30 +322,26 @@ export function createVoxelStudio(options: {
     renderer?.requestRender()
   }
 
-  function endDrag() {
-    dragPointer = null
-    window.removeEventListener('pointermove', onWindowPointerMove)
-    window.removeEventListener('pointerup', onWindowPointerUp)
-    window.removeEventListener('pointercancel', onWindowPointerCancel)
-  }
-
-  function onWindowPointerCancel(event: PointerEvent) {
-    if (event.pointerId !== dragPointer) return
-    endDrag()
+  function cancelInteraction() {
+    camera.navigation?.cancelInput()
+    if (!lastPointer && drag.id === null && hoverFrame === null) return
+    drag.end()
+    if (hoverFrame !== null) cancelAnimationFrame(hoverFrame)
+    hoverFrame = null
     tool().cancel?.()
     onCanvasPointerLeave()
   }
 
   function onWindowPointerUp(event: PointerEvent) {
-    if (event.pointerId !== dragPointer || event.buttons & 1) return
-    endDrag()
+    if (event.buttons & 1) return
+    drag.end()
     const pointer = sample(event)
     if (pointer) tool().pointerUp?.(pointer)
     updateHover()
   }
 
   function onCanvasPointerDown(event: PointerEvent) {
-    if (dragPointer !== null) return
+    if (drag.id !== null) return
     viewport()?.focus({ preventScroll: true })
     lastPointer = event
     if (camera.navigation?.pointerDown(event)) return
@@ -384,10 +361,7 @@ export function createVoxelStudio(options: {
     }
     const pointer = sample(event)
     if (!pointer) return
-    dragPointer = event.pointerId
-    window.addEventListener('pointermove', onWindowPointerMove)
-    window.addEventListener('pointerup', onWindowPointerUp)
-    window.addEventListener('pointercancel', onWindowPointerCancel)
+    drag.start(event)
     tool().pointerDown?.(pointer)
     renderer?.requestRender()
   }
@@ -541,6 +515,7 @@ export function createVoxelStudio(options: {
   const isShown = getContext(ViewShown)
   createEffect(isShown, shown => {
     if (shown) renderer?.requestRender()
+    else untrack(cancelInteraction)
   })
 
   async function mount() {
@@ -654,25 +629,6 @@ export function createVoxelStudio(options: {
       if (settled) regionUploads?.resume()
     })
   }
-  createEffect(
-    () => [options.library(), options.assetRevision?.()],
-    () => {
-      textures.clear()
-      missing.clear()
-      renderer?.refreshMaterials()
-    },
-    { defer: true }
-  )
-
-  // A row that got a fallback icon before the catalog settled needs to retry.
-  createEffect(
-    () => [options.library(), options.librarySettled?.(), options.assetRevision?.()],
-    () => {
-      icons.clear()
-      setIconRevision(value => value + 1)
-    }
-  )
-
   if (options.worldViewBlocks) {
     createEffect(
       options.worldViewBlocks,
@@ -695,17 +651,14 @@ export function createVoxelStudio(options: {
 
   onCleanup(() => {
     disposed = true
-    endDrag()
+    cancelInteraction()
     camera.save()
-    if (hoverFrame !== null) cancelAnimationFrame(hoverFrame)
     for (const run of cleanup.splice(0)) run()
     detachSource?.()
     regionUploads?.dispose()
-    camera.navigation?.dispose()
     overlays?.dispose()
     renderer?.dispose()
-    icons.clear()
-    textures.dispose()
+    disposeAssets()
     renderer = null
   })
 

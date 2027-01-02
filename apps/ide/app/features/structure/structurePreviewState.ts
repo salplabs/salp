@@ -1,5 +1,6 @@
 import type { McStructurePreview, JigsawPreviewDiagnostic } from '@salplabs/ide-runtime/protocol'
 import { sameBytes } from '~/shared/sameBytes'
+import type { StudioHistoryEntry } from '~/features/voxel-studio/engine/studioSource'
 import type { JigsawAssembly } from './structureResource'
 
 export type StructureResourceState = {
@@ -7,6 +8,7 @@ export type StructureResourceState = {
   preview: McStructurePreview
   /** Changes while a retained Rust session is dirty; bytes update on save. */
   contentRevision: number
+  edit?: StudioHistoryEntry
   /** Pack-index and approximation diagnostics for generated jigsaw previews. */
   diagnostics?: JigsawPreviewDiagnostic[]
   /** Number of assembled pieces, only present for a jigsaw preview. */
@@ -50,6 +52,7 @@ export function cloneState(state: StructureResourceState): StructureResourceStat
     bytes: state.bytes,
     preview: clonePreview(state.preview),
     contentRevision: state.contentRevision,
+    edit: state.edit,
     diagnostics: state.diagnostics?.map(diagnostic => ({ ...diagnostic })),
     jigsawPieceCount: state.jigsawPieceCount,
     // Assembly data is replaced wholesale on every reload, never mutated.

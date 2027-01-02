@@ -5,7 +5,7 @@ import type { JigsawGraph, McStructurePreview } from '@salplabs/ide-runtime/prot
 import { createEditorDefinitionRegistry } from '../../../../test/editorRegistry'
 import { TabHost } from '~/workbench/editor/tabHost'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
-import { useIdeWorkspace } from '../../../../test/workspace'
+import { useWorkspace } from '../../../../test/workspace'
 import { createStructureTab } from '../structureContracts'
 import { structureSessionDefinition } from '../ui/parts'
 import type { JigsawAssembly, StructureResource } from '../structureResource'
@@ -126,7 +126,7 @@ function assembly(): JigsawAssembly {
     error: null
   }
 }
-const workspaces: ReturnType<typeof useIdeWorkspace>[] = []
+const workspaces: ReturnType<typeof useWorkspace>[] = []
 afterEach(async () => {
   for (const workspace of workspaces.splice(0)) await workspace.disposeActivation()
 })
@@ -153,7 +153,7 @@ describe('Jigsaw navigation representation', () => {
         })
       )
     })
-    const workspace = useIdeWorkspace([], { tabHost: host })
+    const workspace = useWorkspace([], { tabHost: host })
     workspaces.push(workspace)
     const tab = workspace.openEditorTab(createStructureTab({ path: seed, preview: false })).tab
     const resource = host.acquire(tab).resources[0] as StructureResource

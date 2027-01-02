@@ -4,7 +4,7 @@ import type {
   OpenedProject,
   ProjectFileSystem
 } from '@salplabs/ide-runtime/protocol'
-import { createIdeDocuments } from './workspace'
+import { createWorkspaceDocuments } from './workspace'
 import { createLateFeaturePlanner } from '~/features/featureStudio/lateFeaturePlanner'
 import type { FeatureGenerator } from '~/project/featurePlanning'
 import { createAgentFeatureHost } from '~/workbench/agent/tools/featureAgentHost'
@@ -30,7 +30,7 @@ export function testFeatureHost(
     generators?: readonly FeatureGenerator[]
   } = {}
 ) {
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   const session = { applyChanges: async () => {} }
   const opened = { id: 'test', name: 'Demo', fs, session } as unknown as OpenedProject
   const version = { edition: 'stable' as const, version: '1.21.50', revision: 'a'.repeat(40) }

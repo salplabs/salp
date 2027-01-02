@@ -7,43 +7,44 @@ import {
   type PortableEditorTab,
   type SerializedEditorTab
 } from './editorTabRecovery'
-import { isSourceDocumentTab, titleFromPath, type IdeTab } from './ideTabs'
+import { isSourceDocumentTab, titleFromPath, type EditorTab } from './editorTabs'
 import type { TabDefinition } from '~/workbench/editor/tabDefinition'
 
 export type TabDescriptions = ReturnType<typeof describeTabs>
 
 export function describeTabs(tabDefinition: (kind: string) => TabDefinition | undefined) {
-  function definitionOf({ kind }: IdeTab): TabDefinition {
+  function definitionOf({ kind }: EditorTab): TabDefinition {
     const definition = tabDefinition(kind)
     if (!definition) throw new Error('There is no editor of the kind ' + kind)
     return definition
   }
 
-  const fieldOf = (tab: IdeTab, field: string) => (tab as unknown as Record<string, unknown>)[field]
+  const fieldOf = (tab: EditorTab, field: string) =>
+    (tab as unknown as Record<string, unknown>)[field]
 
-  const valueFor = <Value>(tab: IdeTab, value: Value | ((tab: IdeTab) => Value)): Value =>
-    typeof value === 'function' ? (value as (tab: IdeTab) => Value)(tab) : value
+  const valueFor = <Value>(tab: EditorTab, value: Value | ((tab: EditorTab) => Value)): Value =>
+    typeof value === 'function' ? (value as (tab: EditorTab) => Value)(tab) : value
 
-  const tabIcon = (tab: IdeTab): string => valueFor(tab, definitionOf(tab).icon)
+  const tabIcon = (tab: EditorTab): string => valueFor(tab, definitionOf(tab).icon)
 
-  const tabTitlePrefix = (tab: IdeTab): string | undefined =>
+  const tabTitlePrefix = (tab: EditorTab): string | undefined =>
     valueFor(tab, definitionOf(tab).titlePrefix)
 
-  const isReloadableTab = (tab: IdeTab): boolean =>
+  const isReloadableTab = (tab: EditorTab): boolean =>
     valueFor(tab, definitionOf(tab).reloadable) === true
 
-  const usesLanguageServer = (tab: IdeTab): boolean => definitionOf(tab).languageSource === true
+  const usesLanguageServer = (tab: EditorTab): boolean => definitionOf(tab).languageSource === true
 
-  const keepsSessionOnRename = (tab: IdeTab): boolean =>
+  const keepsSessionOnRename = (tab: EditorTab): boolean =>
     definitionOf(tab).keepsSessionOnRename === true
 
   /** Whether the editor of the tab changes files, also if this one is only open for reading. */
-  const editsFiles = (tab: IdeTab): boolean => valueFor(tab, definitionOf(tab).editable) === true
+  const editsFiles = (tab: EditorTab): boolean => valueFor(tab, definitionOf(tab).editable) === true
 
-  const isEditableTab = (tab: IdeTab): boolean => !isReadonlyTab(tab) && editsFiles(tab)
+  const isEditableTab = (tab: EditorTab): boolean => !isReadonlyTab(tab) && editsFiles(tab)
 
   /** Two tabs with the same identity show the same. A tab gets another session when it changes. */
-  function tabIdentity(tab: IdeTab): string {
+  function tabIdentity(tab: EditorTab): string {
     const { paths = [], view = [] } = definitionOf(tab)
     return JSON.stringify([
       tab.kind,
@@ -54,7 +55,7 @@ export function describeTabs(tabDefinition: (kind: string) => TabDefinition | un
   }
 
   /** The files that the tab keeps open, as far as the tab itself knows them. */
-  function tabSourcePaths(tab: IdeTab): string[] {
+  function tabSourcePaths(tab: EditorTab): string[] {
     const { keepsFile, paths = [] } = definitionOf(tab)
     if (keepsFile === false) return []
     return [
@@ -64,17 +65,17 @@ export function describeTabs(tabDefinition: (kind: string) => TabDefinition | un
   }
 
   /** The file that the tab stands for in a tab group, such as the animation of a model. */
-  function tabGroupMemberPath(tab: IdeTab): string {
+  function tabGroupMemberPath(tab: EditorTab): string {
     const { memberPath } = definitionOf(tab)
     const shown = memberPath && (fieldOf(tab, memberPath) as string | null | undefined)
     return tab.groupMemberPath ?? shown ?? tab.path
   }
 
   /** Whether the tab moves with its file, and closes when that is deleted. */
-  const followsFile = (tab: IdeTab): boolean => definitionOf(tab).followsFile !== false
+  const followsFile = (tab: EditorTab): boolean => definitionOf(tab).followsFile !== false
 
   /** Changes all paths of a tab after a file or folder was moved. Returns whether it had any. */
-  function moveTabPaths(tab: IdeTab, change: WorkspaceMove): boolean {
+  function moveTabPaths(tab: EditorTab, change: WorkspaceMove): boolean {
     if (!followsFile(tab)) return false
     const { paths = [] } = definitionOf(tab)
     function move(owner: object, field: string): boolean {
@@ -95,16 +96,16 @@ export function describeTabs(tabDefinition: (kind: string) => TabDefinition | un
     return hasMoved || isMemberMoved || others.includes(true)
   }
   /** Whether the tab opens again after a restart. */
-  const isRestorable = (tab: IdeTab): boolean => !!tabDefinition(tab.kind)?.restore
+  const isRestorable = (tab: EditorTab): boolean => !!tabDefinition(tab.kind)?.restore
 
   /** Creates a stored tab again. Its editor doesn't have to be loaded. */
-  function restoredTab(stored: SerializedEditorTab): IdeTab | null {
+  function restoredTab(stored: SerializedEditorTab): EditorTab | null {
     const { kind, id, path, title, preview } = stored
     const definition = typeof kind === 'string' ? tabDefinition(kind) : undefined
     const isPathless = definition?.keepsFile === false && path === ''
     if (!definition?.restore || typeof id !== 'string' || !id) return null
     if (!isPathless && !isRecoveryPath(path)) return null
-    const tab: IdeTab | null = definition.restore(
+    const tab: EditorTab | null = definition.restore(
       {
         id,
         path: path as string,
@@ -120,7 +121,7 @@ export function describeTabs(tabDefinition: (kind: string) => TabDefinition | un
   }
 
   /** What a saved group keeps of a tab, for every window and without unsaved work. */
-  function portableTab(tab: IdeTab): PortableEditorTab {
+  function portableTab(tab: EditorTab): PortableEditorTab {
     const definition = tabDefinition(tab.kind)
     if (!definition?.restore)
       throw new Error(`The ${tab.kind} view cannot be saved in a tab group.`)

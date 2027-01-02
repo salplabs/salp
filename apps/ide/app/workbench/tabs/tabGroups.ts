@@ -1,6 +1,6 @@
 import { createContext, type Accessor } from '@solidjs/signals'
-import { createTabId, type IdeTab } from './ideTabs'
-import type { EditorGroupStore } from './ideGroups'
+import { createTabId, type EditorTab } from './editorTabs'
+import type { EditorGroupStore } from './editorGroups'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 
 export type TabGroupRecord = {
@@ -18,7 +18,7 @@ export type TabGroupRecord = {
 /** An explicit membership edit, independent of opening, recovery and whole-group closure. */
 export type TabGroupMembershipChange = {
   group: TabGroupRecord
-  tabs: IdeTab[]
+  tabs: EditorTab[]
   activeTabId: string | null
   isCurrent(): boolean
 }
@@ -26,7 +26,7 @@ export type TabGroupSection = {
   /** The id of the group, or of the only tab if there is no group. */
   id: string
   group: TabGroupRecord | null
-  tabs: IdeTab[]
+  tabs: EditorTab[]
   collapsed: boolean
 }
 export type SerializedTabGroup = TabGroupRecord
@@ -231,14 +231,14 @@ export class TabGroups {
     )
   }
 
-  visibleTabs(paneId: string): IdeTab[] {
+  visibleTabs(paneId: string): EditorTab[] {
     return this.renderSections(paneId).flatMap(section => section.tabs)
   }
 
   /** Prefer a retained view in the current group before another group with the same source. */
   activatePath(
     path: string,
-    kind?: IdeTab['kind'],
+    kind?: EditorTab['kind'],
     options?: { groupedOnly?: boolean }
   ): string | null {
     for (const pane of this.store.focusedFirst()) {
@@ -597,7 +597,7 @@ export function sectionsOf(
   ids: readonly string[],
   active: string | null,
   byTab: ReadonlyMap<string, TabGroupRecord>,
-  getTab: (id: string) => IdeTab | undefined
+  getTab: (id: string) => EditorTab | undefined
 ) {
   const grouped = new Map<string, TabGroupSection>()
   const sections: TabGroupSection[] = []

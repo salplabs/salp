@@ -62,7 +62,7 @@ function fixture(
           regionPanes: () => options.panes ?? { left: null, right: null }
         },
         actionContext: () => ({ hasProject: true, dirtyCount: dirty() }),
-        ideActions: {
+        appActions: {
           registry: { menuLabels: () => ['File'], menuEntries: menus, get: () => null },
           run: vi.fn()
         },

@@ -1,7 +1,7 @@
 import { sourceTab } from '~/workbench/editor/tabDefinition'
 
 export const createDialogueTab = sourceTab('dialogue', 'Dialogue Studio')
-export type IdeDialogueTab = ReturnType<typeof createDialogueTab>
+export type DialogueTab = ReturnType<typeof createDialogueTab>
 
 type DialogueEditorCapabilities = {
   addScene?: () => void
@@ -9,9 +9,9 @@ type DialogueEditorCapabilities = {
   deleteScene?: () => void
 }
 
-declare module '~/workbench/tabs/ideTabs' {
+declare module '~/workbench/tabs/editorTabs' {
   interface ContributedEditorTabs {
-    dialogue: IdeDialogueTab
+    dialogue: DialogueTab
   }
 }
 

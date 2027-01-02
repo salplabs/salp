@@ -1,10 +1,10 @@
-import type { IdeDocuments } from '~/files/useIdeDocuments'
-import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
+import type { WorkspaceDocuments } from '~/files/useWorkspaceDocuments'
+import type { useFileOpeners } from '~/files/useFileOpeners'
 import type { ProjectLifetime } from '~/project/projectOperation'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import { viewMatchesEditor } from '~/workbench/editor/featureViewMembership'
 import { openTabGroupView } from './savedTabViews'
-import type { IdeTab } from './ideTabs'
+import type { EditorTab } from './editorTabs'
 import type { FeatureTabProject } from './featureTabProject'
 
 export function featureFileOpener({
@@ -13,10 +13,10 @@ export function featureFileOpener({
   fileOpeners,
   captureFeatureOwner
 }: {
-  documents: IdeDocuments
+  documents: WorkspaceDocuments
   lifetime: ProjectLifetime
   fileOpeners: Pick<
-    ReturnType<typeof useIdeFileOpeners>,
+    ReturnType<typeof useFileOpeners>,
     'fileEditorChoices' | 'openExplorerFileInGroup'
   >
   captureFeatureOwner(): object | null
@@ -46,7 +46,7 @@ export function featureFileOpener({
       const choice = scope?.editorType
         ? fileOpeners.fileEditorChoices(path).find(editor => editor.id === scope?.editorType)
         : undefined
-      const matches = (tab: IdeTab) =>
+      const matches = (tab: EditorTab) =>
         tab.kind !== 'agent' &&
         tab.kind !== 'diff' &&
         documents.tabHost.representedPaths(tab).some(source => sameDocumentPath(source, path)) &&

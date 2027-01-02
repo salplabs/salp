@@ -2,11 +2,11 @@ import type { FileWorkspace } from '~/files/fileWorkspace'
 import { createShortcuts } from './shortcuts'
 import { createMemo, untrack } from '@solidjs/signals'
 import { scriptDebugging } from '#host/debugger'
-import { useIdeAppActions, type IdeAppActionsOptions } from '~/shell/actions/useIdeAppActions'
+import { useAppActions, type AppActionsOptions } from '~/shell/actions/useAppActions'
 import type { SidebarHost } from '~/shell/sidebar/sidebarHost'
 import { agentToolkits } from '~/features/featureComposition'
-import { useIdeAgent } from '~/workbench/agent/useIdeAgent'
-import { updatePreference } from '~/settings/idePreferences'
+import { useWorkspaceAgent } from '~/workbench/agent/useWorkspaceAgent'
+import { updatePreference } from '~/settings/preferences'
 import type { createLibrary } from '~/project/library/createLibrary'
 import type { ProjectServices, ProjectScope } from './project'
 import type { Layout } from './layout'
@@ -16,10 +16,11 @@ import type { ProjectTools } from './output'
 import type { Features } from './features'
 
 export function createActions(
-  project: Pick<ProjectServices, 'workspace' | 'documents' | 'config'>,
+  project: Pick<ProjectServices, 'documents' | 'config'>,
   layout: Pick<Layout, 'panels' | 'panelLayout' | 'sidebarLayout' | 'dialogs' | 'requests'>,
   access: Pick<
     FileWorkspace,
+    | 'workspace'
     | 'status'
     | 'commandBar'
     | 'editorFiles'
@@ -35,16 +36,17 @@ export function createActions(
   options: {
     library: Pick<ReturnType<typeof createLibrary>, 'openRecent' | 'openProjectCreation'>
     features: Pick<Features, 'featureStudio' | 'featureTabs'>
-    toast: IdeAppActionsOptions['file']['toast']
-    agentActions: IdeAppActionsOptions['agentActions']
+    toast: AppActionsOptions['file']['toast']
+    agentActions: AppActionsOptions['agentActions']
   }
 ) {
-  const { workspace, documents, config } = project
+  const { documents, config } = project
   const { panels, panelLayout, sidebarLayout, dialogs, requests } = layout
   const {
     fileIntake,
     fileOpeners,
     editorFiles,
+    workspace,
     projectDocuments: { closing }
   } = access
   const { builds, targets, worlds, debugging, diagnostics } = tools
@@ -87,7 +89,7 @@ export function createActions(
     sendToDeviceAction: desktop ? () => void deviceLink.show() : undefined,
     sendToDeviceAvailable: () => deviceLink.available() && workspace.project() !== null
   }
-  const actions = useIdeAppActions({
+  const actions = useAppActions({
     workspace,
     dirtyCount,
     editorRevision: () => documents.tabState.revision() + documents.historyRevision(),
@@ -181,7 +183,7 @@ export function createActions(
     }
   })
   const shortcuts = createShortcuts({
-    ideActions: actions.ideActions,
+    appActions: actions.appActions,
     navigation: fileOpeners.navigation,
     focusedGroupId: documents.focusedGroupId
   })
@@ -205,9 +207,9 @@ export function connectAgent(
   {
     projectSearch,
     projectFiles,
-    projectDocuments,
+    activation,
     previewServices
-  }: Pick<FileWorkspace, 'projectSearch' | 'projectFiles' | 'projectDocuments' | 'previewServices'>,
+  }: Pick<FileWorkspace, 'projectSearch' | 'projectFiles' | 'activation' | 'previewServices'>,
   {
     panels,
     draftTests,
@@ -220,8 +222,8 @@ export function connectAgent(
     sidebarHost: SidebarHost
   }
 ) {
-  return useIdeAgent({
-    ready: () => workspace.hasProject() && !projectDocuments.activation.pending(),
+  return useWorkspaceAgent({
+    ready: () => workspace.hasProject() && !activation.pending(),
     projectNow: workspace.projectNow,
     sidebarHost,
     workspace: {

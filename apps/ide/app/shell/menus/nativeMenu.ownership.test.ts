@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest'
 import { createLifetime } from '~/shared/owner'
 import { whenSettled } from '~/shared/settled'
 import { useNativeMenu } from './nativeMenu'
-import type { IdeMenuGroup } from '../actions/actions'
+import type { AppMenuGroup } from '../actions/actions'
 
 const send = vi.hoisted(() => vi.fn(async () => {}))
 vi.mock('@salplabs/ide-runtime/desktop', () => ({ updateNativeMenu: send }))
@@ -15,7 +15,7 @@ it('keeps equal menu publications off native IPC and sends only real availabilit
   const state = scope.run(() => {
     const [revision, setRevision] = createSignal(0),
       [dirty, setDirty] = createSignal(false)
-    const groups: IdeMenuGroup[] = [
+    const groups: AppMenuGroup[] = [
       {
         id: 'File',
         entries: [
@@ -33,7 +33,7 @@ it('keeps equal menu publications off native IPC and sends only real availabilit
           dirtyCount: dirty() ? 1 : 0,
           actionRevision: revision()
         }),
-        ideActions: {
+        appActions: {
           registry: {
             menuGroups: () => groups
           }
@@ -106,7 +106,7 @@ it('resolves the latest menu only after paint and cancels pending frames on disp
       useNativeMenu({
         shell: {
           actionContext: () => ({ hasProject: true, dirtyCount: count[0]() }),
-          ideActions: { registry: { menuGroups: groups } }
+          appActions: { registry: { menuGroups: groups } }
         },
         library: { workspace: { runtimeKind: () => 'tauri' } }
       })
@@ -143,7 +143,7 @@ it.each(['finishes', 'hangs'])('holds the menu back until the restore %s', async
     useNativeMenu({
       shell: {
         actionContext: () => ({ hasProject: true, dirtyCount: 0 }),
-        ideActions: { registry: { menuGroups: groups } },
+        appActions: { registry: { menuGroups: groups } },
         restorePhase: phase
       },
       library: { workspace: { runtimeKind: () => 'tauri' } }

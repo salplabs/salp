@@ -30,7 +30,7 @@ import {
   savedNativeCatalog,
   type CatalogListing
 } from './nativeProjects'
-import type { ActiveProject } from './activeProject'
+import type { ActiveProject, ProjectCommands } from './activeProject'
 
 export const messageOf = (cause: unknown) =>
   cause instanceof Error ? cause.message : String(cause)
@@ -68,10 +68,7 @@ export function useProjectCatalog({
   isNative,
   initialProjectId
 }: {
-  openProject: Pick<
-    ActiveProject,
-    'projectNow' | 'subscribeProjectChange' | 'change' | 'rename' | 'remove'
-  >
+  openProject: Pick<ActiveProject, 'projectNow' | 'subscribeProjectChange' | 'rename'>
   reopen: (previous: OpenedProject) => Promise<OpenedProject>
   isNative: boolean
   initialProjectId?: string | null
@@ -383,11 +380,10 @@ export function useProjectCatalog({
     }
     await desktop.removeNativeProjectLibrary(id)
   }
-  const unlinkLibrary = (id: string) =>
+  const unlinkLibrary = (commands: ProjectCommands, id: string) =>
     load(async () => {
       try {
-        if (projectNow()?.libraryId === id && !(await openProject.change({ close: 'catalog' })))
-          return
+        if (projectNow()?.libraryId === id && !(await commands.change({ close: 'catalog' }))) return
         await (isNative ? removeNativeLibrary(id) : unlinkProjectsLibrary(id))
       } catch (cause) {
         setError(messageOf(cause))
@@ -408,12 +404,12 @@ export function useProjectCatalog({
     }
   }
 
-  async function removeFromCatalog(id: string, deleteFiles = false) {
+  async function removeFromCatalog(commands: ProjectCommands, id: string, deleteFiles = false) {
     const entry = findProject(id)
     if (entry?.origin === 'fsa-library' || entry?.libraryId) return
     setError(null)
     try {
-      await openProject.remove(
+      await commands.remove(
         id,
         async () => {
           if (isNative) await (await loadDesktopRuntime()).removeNativeRecentProject(id)
@@ -511,6 +507,8 @@ export function useProjectCatalog({
     catalogAction,
     /** Whether no action of the library is running. */
     isSettledNow: () => !catalogChanges && !loads.now,
+    unlinkLibrary,
+    removeFromCatalog,
     /** What the workspace passes on. */
     library: {
       initialProjectPlan,
@@ -523,9 +521,7 @@ export function useProjectCatalog({
       error: createMemo(() => actionError.value ?? scanError.value),
       refreshCatalog,
       linkLibrary: catalogAction(linkLibrary),
-      unlinkLibrary: catalogAction(unlinkLibrary),
       toggleFavorite: catalogAction(toggleFavorite),
-      removeFromCatalog: catalogAction(removeFromCatalog),
       locateProject: catalogAction(locateProject),
       renameInCatalog: catalogAction(renameInCatalog),
       catalogProjectFileSystem

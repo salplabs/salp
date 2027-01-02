@@ -1,4 +1,4 @@
-import type { PreviewInputs } from '~/files/useIdePreviewServices'
+import type { PreviewInputs } from '~/files/usePreviewServices'
 import {
   noFeatureVisual,
   noModelAssets,

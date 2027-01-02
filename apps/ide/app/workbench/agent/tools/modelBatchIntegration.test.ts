@@ -1,17 +1,17 @@
 import { createSignal } from '@solidjs/signals'
 import { expect, it, vi } from 'vite-plus/test'
 import { agentToolkits } from '~/features/agentToolkits'
-import { createIdeDocuments } from '../../../../test/workspace'
+import { createWorkspaceDocuments } from '../../../../test/workspace'
 import { captureProjectOperation } from '~/project/projectOperation'
 import type {
   LanguageServerConnection,
   OpenedProject,
   ProjectFileSystem
 } from '@salplabs/ide-runtime/protocol'
-import { createIdeAgentWorkspace } from '../changes/ideAgentWorkspace'
+import { createAgentWorkspace } from '../changes/agentWorkspace'
 import { createAgentDraft } from '../changes/drafts'
 import { memoryProjectDraft } from '../../../../test/agentDrafts'
-import { executeIdeTool, scopeAgentWorkspace, type AgentWorkspace } from './tools'
+import { executeTool, scopeAgentWorkspace, type AgentWorkspace } from './tools'
 
 vi.mock('@salplabs/ide-runtime/browser', async importOriginal => ({
   ...(await importOriginal<typeof import('@salplabs/ide-runtime/browser')>()),
@@ -36,12 +36,12 @@ function fileSystem(files: Map<string, Uint8Array>) {
 function draftOver(
   id: string,
   fs: ProjectFileSystem,
-  documents: ReturnType<typeof createIdeDocuments>,
+  documents: ReturnType<typeof createWorkspaceDocuments>,
   files: Map<string, Uint8Array>,
   afterRead: (path: string) => Promise<void> = async () => {}
 ) {
   const project = { id, origin: 'browser', fs, session: {} } as unknown as OpenedProject
-  const live = createIdeAgentWorkspace({
+  const live = createAgentWorkspace({
     documents,
     captureOperation: (owns?: () => boolean) =>
       captureProjectOperation(() => project, documents, owns),
@@ -54,7 +54,7 @@ function draftOver(
       indexError: () => null
     },
     toolkits: agentToolkits
-  } as unknown as Parameters<typeof createIdeAgentWorkspace>[0])
+  } as unknown as Parameters<typeof createAgentWorkspace>[0])
   live.listFiles = async () => [...files.keys()]
   const lint = vi.fn(() => [])
   const stored = memoryProjectDraft({ live: live as unknown as AgentWorkspace, lint }, id)
@@ -95,10 +95,10 @@ it.each(['model', 'animation'] as const)(
     const source = '// preserve comment\n' + JSON.stringify(value, null, 2)
     const path = kind === 'model' ? 'RP/models/test.geo.json' : 'RP/animations/test.animation.json'
     const files = new Map([[path, new TextEncoder().encode(source)]])
-    const documents = createIdeDocuments()
+    const documents = createWorkspaceDocuments()
     const fs = fileSystem(files)
     const { draft, workspace, lint } = draftOver(kind, fs, documents, files)
-    const read = await executeIdeTool(workspace, 'Read', { path })
+    const read = await executeTool(workspace, 'Read', { path })
     const input = {
       path,
       expected_revision: read.data!.revisions![0]!.after,
@@ -123,7 +123,7 @@ it.each(['model', 'animation'] as const)(
           })
     }
     try {
-      const result = await executeIdeTool(
+      const result = await executeTool(
         workspace,
         kind === 'model' ? 'EditModel' : 'EditAnimation',
         input
@@ -145,7 +145,7 @@ it.each(['model', 'animation'] as const)(
       expect(await draft.changes()).toMatchObject([
         { path, before: { kind: 'text', text: source }, after: edited }
       ])
-      const stale = await executeIdeTool(
+      const stale = await executeTool(
         workspace,
         kind === 'model' ? 'EditModel' : 'EditAnimation',
         input
@@ -167,13 +167,13 @@ it('preserves curve metadata created after planning in the production animation 
   })
   const bytes = (source: string) => new TextEncoder().encode(source)
   const files = new Map([[path, bytes(source)]])
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   const fs = fileSystem(files)
   const { draft, workspace } = draftOver('curves', fs, documents, files, async target => {
     if (target === sidecar) files.set(sidecar, bytes('{"curves":"user change"}'))
   })
   try {
-    const result = await executeIdeTool(workspace, 'EditAnimation', {
+    const result = await executeTool(workspace, 'EditAnimation', {
       path,
       expected_source: source,
       animation: 'animation.test',

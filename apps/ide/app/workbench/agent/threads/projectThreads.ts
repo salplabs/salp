@@ -1,6 +1,6 @@
 import { errorMessage } from '@salplabs/agent-host/protocol'
 import { Cell } from '~/shared/cell'
-import { usePreferenceValues } from '~/settings/idePreferences'
+import { usePreferenceValues } from '~/settings/preferences'
 import { expireDeadlines } from './deadlines'
 import { createThreadPersistence, type ThreadStore } from './threadStore'
 import { threadFamily } from './threadTree'

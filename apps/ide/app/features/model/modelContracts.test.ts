@@ -3,14 +3,14 @@ import { editorCatalog } from '../../../test/editors'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { describe, expect, it } from 'vitest'
 import { createModelEditTab, createModelPreviewTab, reuseModelEditTab } from './modelContracts'
-import { useIdeWorkspace } from '../../../test/workspace'
-import { EditorGroupStore } from '~/workbench/tabs/ideGroups'
+import { useWorkspace } from '../../../test/workspace'
+import { EditorGroupStore } from '~/workbench/tabs/editorGroups'
 import { TabHost } from '~/workbench/editor/tabHost'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 
 describe('Model feature tab ownership', () => {
   it('materializes a background document without replacing the active visual tab', () => {
-    const workspace = useIdeWorkspace()
+    const workspace = useWorkspace()
     const model = workspace.openEditorTab(
       createModelEditTab({
         path: 'RP/models/entity/test.geo.json',
@@ -34,7 +34,7 @@ describe('Model feature tab ownership', () => {
   })
 
   it('retires background documents when the last model-edit tab for a path closes', () => {
-    const workspace = useIdeWorkspace()
+    const workspace = useWorkspace()
     const model = workspace.openEditorTab(
       createModelEditTab({
         path: 'RP/models/entity/test.geo.json',
@@ -54,7 +54,7 @@ describe('Model feature tab ownership', () => {
   })
 
   it('keeps a shared document when a file tab still references the path after model-edit closes', () => {
-    const workspace = useIdeWorkspace()
+    const workspace = useWorkspace()
     workspace.open({
       path: 'RP/models/entity/test.geo.json',
       content: '{"minecraft:geometry":[]}',
@@ -106,7 +106,7 @@ describe('Model feature tab ownership', () => {
   })
 
   it('reopens animation mode while preserving omitted associations and clearing explicit null', () => {
-    const workspace = useIdeWorkspace()
+    const workspace = useWorkspace()
     const input = {
       path: 'RP/models/cow.geo.json',
       animationPath: 'RP/animations/cow.json',

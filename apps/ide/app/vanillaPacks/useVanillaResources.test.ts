@@ -4,7 +4,7 @@ import { savesText } from '../../test/savedFiles'
 import { createProjectLifetime } from '~/project/projectOperation'
 import { expect, it, vi } from 'vitest'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
-import { createIdeDocuments } from '../../test/workspace'
+import { createWorkspaceDocuments } from '../../test/workspace'
 import { useVanillaResources } from './useVanillaResources'
 import { vanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import { readVanillaFile } from './vanillaSource'
@@ -53,7 +53,7 @@ function fixture(extra: Partial<Parameters<typeof useVanillaResources>[0]> = {})
     session: { applyChanges: vi.fn(async () => {}) }
   }
   const workspace = createTestProjectWorkspace(project as never)
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   const imported = vi.fn()
   const resources = useVanillaResources({
     lifetime: createProjectLifetime(workspace, documents),

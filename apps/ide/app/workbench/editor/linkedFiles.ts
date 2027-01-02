@@ -134,7 +134,7 @@ export function acquireLinkedFiles(
           if (typeof content !== 'string') return services.saveBytes({ path }, content)
           const file = {
             path,
-            isExpected: (disk: string | null) => disk === null,
+            authorizeWrite: (disk: string | null) => disk === null,
             snapshot: () => ({ source: content })
           }
           const result = await services.saveText(file, content).published

@@ -1,6 +1,6 @@
 import { createEffect, createMemo, untrack } from '@solidjs/signals'
 import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
-import type { useIdePrefs } from '~/settings/useIdePrefs'
+import type { useAppPrefs } from '~/settings/useAppPrefs'
 import { useSessionProfile } from './useSessionProfile'
 import { DEFAULT_PROFILE, findProfile, withServerTarget } from './buildProfiles'
 import type { NotificationSink } from '~/shell/notifications/notifications'
@@ -45,7 +45,7 @@ export function createBuildProfile(options: {
   project: ProjectServices
   server: ReturnType<typeof createServer>
   build: Build['build']
-  idePrefs: ReturnType<typeof useIdePrefs>
+  appPrefs: ReturnType<typeof useAppPrefs>
   persistentStorage: PersistentStorage | null
   toast: NotificationSink
 }) {
@@ -66,7 +66,7 @@ export function createBuildProfile(options: {
     profiles: buildProfiles,
     profilesState,
     serverInUse,
-    defaultProfile: options.idePrefs.defaultBuildProfile,
+    defaultProfile: options.appPrefs.defaultBuildProfile,
     stored: {
       read: id => readStored(persistentStorage, `salp-build-profile:${id}`),
       write: (id, profile) => writeStored(persistentStorage, `salp-build-profile:${id}`, profile)

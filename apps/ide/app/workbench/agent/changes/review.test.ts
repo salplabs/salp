@@ -5,7 +5,7 @@ import { boxTemplate } from '../../../../test/featureFixtures'
 import { describe, expect, it } from 'vite-plus/test'
 import { classifyPath, featureName, groupByConcept } from '../tools/concepts'
 import { activityLine, exploreLabel, toOutcomeParts, visibleParts } from '../threads/outcomes'
-import { executeIdeTool, type AgentWorkspace } from '../tools/tools'
+import { executeTool, type AgentWorkspace } from '../tools/tools'
 import type { AgentTranscriptMessage } from '../threads/threads'
 
 function memory(
@@ -271,15 +271,15 @@ describe('feature tools', () => {
 
   it('lists kinds, named bases, and a base with its files and settings', async () => {
     const workspace = withFeatures({})
-    const kinds = await executeIdeTool(workspace, 'ListFeatures', {})
+    const kinds = await executeTool(workspace, 'ListFeatures', {})
     expect(kinds.output).toContain('entity — Entity')
     expect(kinds.output).not.toContain('other')
     expect(kinds.output).toContain('vanilla (the release chosen in settings, the default)')
-    const bases = await executeIdeTool(workspace, 'ListFeatures', { kind: 'entity', query: 'pig' })
+    const bases = await executeTool(workspace, 'ListFeatures', { kind: 'entity', query: 'pig' })
     expect(bases.output).toContain('1 vanilla entity base matching "pig"')
     expect(bases.output).toContain('behavior_pack/entities/pig.json — Pig (minecraft:pig)')
     expect(bases.output).not.toContain('cow')
-    const base = await executeIdeTool(workspace, 'ListFeatures', {
+    const base = await executeTool(workspace, 'ListFeatures', {
       kind: 'entity',
       path: 'behavior_pack/entities/pig.json'
     })
@@ -293,7 +293,7 @@ describe('feature tools', () => {
       'attack — Attack damage (number, min 0): not set; can be added: attack'
     )
     expect(base.output).toContain('Suggested: identifier demo:pig_2, name "Pig".')
-    expect(await executeIdeTool(workspace, 'ListFeatures', { kind: 'dimension' })).toMatchObject({
+    expect(await executeTool(workspace, 'ListFeatures', { kind: 'dimension' })).toMatchObject({
       ok: false,
       output: expect.stringContaining('Unknown feature kind dimension')
     })
@@ -337,7 +337,7 @@ describe('feature tools', () => {
         'is not a block definition (its kind is entity)'
       ]
     ] as const)
-      expect(await executeIdeTool(workspace, tool, args), `${tool} ${message}`).toMatchObject({
+      expect(await executeTool(workspace, tool, args), `${tool} ${message}`).toMatchObject({
         ok: false,
         output: expect.stringContaining(message)
       })
@@ -346,12 +346,12 @@ describe('feature tools', () => {
   it('previews with dryRun, creates with settings everywhere and refuses existing files', async () => {
     const files: Record<string, string> = {}
     const workspace = withFeatures(files)
-    const dry = await executeIdeTool(workspace, 'CreateFeature', { ...input, dryRun: true })
+    const dry = await executeTool(workspace, 'CreateFeature', { ...input, dryRun: true })
     expect(dry.ok).toBe(true)
     expect(dry.output).toContain('Dry run: creating demo:mud_pig')
     expect(dry.output).toContain('BP/entities/mud_pig.json')
     expect(files).toEqual({})
-    const created = await executeIdeTool(workspace, 'CreateFeature', input)
+    const created = await executeTool(workspace, 'CreateFeature', input)
     expect(created.ok).toBe(true)
     expect(created.output).toContain(
       'Created entity demo:mud_pig ("Mud Pig") from behavior_pack/entities/pig.json with 2 files'
@@ -363,13 +363,13 @@ describe('feature tools', () => {
       ]
     ).toEqual({ value: 30, max: 30 })
     expect(files['RP/texts/en_US.lang']).toBe('entity.demo:mud_pig.name=Mud Pig\n')
-    expect(await executeIdeTool(workspace, 'CreateFeature', input)).toMatchObject({
+    expect(await executeTool(workspace, 'CreateFeature', input)).toMatchObject({
       ok: false,
       output: expect.stringContaining('Already in the project')
     })
     expect(
       (
-        await executeIdeTool(workspace, 'CreateFeature', {
+        await executeTool(workspace, 'CreateFeature', {
           ...input,
           identifier: 'demo:pig_two',
           dryRun: true
@@ -381,18 +381,18 @@ describe('feature tools', () => {
   it('defaults to project bases without vanilla packs and infers the source from a path', async () => {
     const files: Record<string, string> = { 'BP/entities/pig.json': projectPig }
     const workspace = withFeatures(files, { vanilla: false })
-    expect((await executeIdeTool(workspace, 'ListFeatures', {})).output).toContain(
+    expect((await executeTool(workspace, 'ListFeatures', {})).output).toContain(
       'No vanilla release is downloaded'
     )
-    const bases = await executeIdeTool(workspace, 'ListFeatures', { kind: 'entity' })
+    const bases = await executeTool(workspace, 'ListFeatures', { kind: 'entity' })
     expect(bases.output).toContain('BP/entities/pig.json — Demo Pig (demo:pig)')
     expect(
-      await executeIdeTool(workspace, 'ListFeatures', { kind: 'entity', source: 'vanilla' })
+      await executeTool(workspace, 'ListFeatures', { kind: 'entity', source: 'vanilla' })
     ).toMatchObject({
       ok: false,
       output: expect.stringContaining('No vanilla release is downloaded')
     })
-    const created = await executeIdeTool(workspace, 'CreateFeature', {
+    const created = await executeTool(workspace, 'CreateFeature', {
       kind: 'entity',
       path: 'BP/entities/pig.json',
       identifier: 'demo:pig',
@@ -404,7 +404,7 @@ describe('feature tools', () => {
     })
     expect(
       (
-        await executeIdeTool(workspace, 'CreateFeature', {
+        await executeTool(workspace, 'CreateFeature', {
           kind: 'entity',
           path: 'BP/entities/pig.json',
           identifier: 'demo:pig_copy',
@@ -433,13 +433,13 @@ describe('feature tools', () => {
     expect(other.test.host.sourceOf('behavior_pack/entities/pig.json')).toBe('vanilla')
     expect(other.test.host.sourceOf('BP/entities/pig.json')).toBe('project')
     // A `__vanilla__/` path is a vanilla base at its pack path.
-    const base = await executeIdeTool(other, 'ListFeatures', {
+    const base = await executeTool(other, 'ListFeatures', {
       kind: 'entity',
       path: `__vanilla__/stable/1.21.50/${'a'.repeat(40)}/behavior_pack/entities/pig.json`
     })
     expect(base.output).toContain('behavior_pack/entities/pig.json — Pig (minecraft:pig), vanilla')
     expect(
-      await executeIdeTool(other, 'ListFeatures', { kind: 'entity', source: 'template' })
+      await executeTool(other, 'ListFeatures', { kind: 'entity', source: 'template' })
     ).toMatchObject({ ok: false, output: expect.stringContaining('has no templates') })
   })
 
@@ -449,7 +449,7 @@ describe('feature tools', () => {
       packRoots: { behaviorPack: 'behavior_pack', resourcePack: 'resource_pack' }
     })
     // Listed with the release's path, so passing it back is unambiguous.
-    const bases = await executeIdeTool(workspace, 'ListFeatures', {
+    const bases = await executeTool(workspace, 'ListFeatures', {
       kind: 'entity',
       source: 'vanilla',
       query: 'pig'
@@ -457,7 +457,7 @@ describe('feature tools', () => {
     expect(bases.output).toContain(
       `__vanilla__/stable/1.21.50/${'a'.repeat(40)}/behavior_pack/entities/pig.json — Pig (minecraft:pig)`
     )
-    const dryRun = await executeIdeTool(workspace, 'CreateFeature', {
+    const dryRun = await executeTool(workspace, 'CreateFeature', {
       ...input,
       source: 'vanilla',
       dryRun: true
@@ -482,7 +482,7 @@ describe('feature tools', () => {
 
   it('reports in a dry run the unsaved files a commit would refuse', async () => {
     const { files, workspace } = await unsavedTranslation()
-    const dryRun = await executeIdeTool(workspace, 'CreateFeature', { ...input, dryRun: true })
+    const dryRun = await executeTool(workspace, 'CreateFeature', { ...input, dryRun: true })
     expect(dryRun.output).toContain(
       'CreateFeature would refuse: RP/texts/en_US.lang has unsaved editor changes'
     )
@@ -507,15 +507,15 @@ describe('feature tools', () => {
       })
     }
     const workspace = withFeatures(files, { generators: [generator] })
-    expect((await executeIdeTool(workspace, 'ListFeatures', {})).output).toContain(
+    expect((await executeTool(workspace, 'ListFeatures', {})).output).toContain(
       'box — Box (source template)'
     )
-    const bases = await executeIdeTool(workspace, 'ListFeatures', { kind: 'box' })
+    const bases = await executeTool(workspace, 'ListFeatures', { kind: 'box' })
     expect(bases.output).toContain('templates/box — Box (demo:box)')
     expect(
-      await executeIdeTool(workspace, 'ListFeatures', { kind: 'box', source: 'vanilla' })
+      await executeTool(workspace, 'ListFeatures', { kind: 'box', source: 'vanilla' })
     ).toMatchObject({ ok: false, output: expect.stringContaining('box is a template kind') })
-    const created = await executeIdeTool(workspace, 'CreateFeature', {
+    const created = await executeTool(workspace, 'CreateFeature', {
       kind: 'box',
       source: 'template',
       path: 'templates/box',
@@ -527,7 +527,7 @@ describe('feature tools', () => {
 
   it('refuses to write over a file with unsaved editor changes', async () => {
     const { files, workspace } = await unsavedTranslation()
-    expect(await executeIdeTool(workspace, 'CreateFeature', input)).toMatchObject({
+    expect(await executeTool(workspace, 'CreateFeature', input)).toMatchObject({
       ok: false,
       output: expect.stringContaining('RP/texts/en_US.lang has unsaved editor changes')
     })
@@ -540,7 +540,7 @@ describe('feature tools', () => {
       'RP/entity/firefly.entity.json': '"identifier": "salp:firefly"',
       'RP/texts/en_US.lang': 'entity.salp:firefly.name=Firefly'
     })
-    const result = await executeIdeTool(workspace, 'FindReferences', { identifier: 'salp:firefly' })
+    const result = await executeTool(workspace, 'FindReferences', { identifier: 'salp:firefly' })
     expect(result.output).toContain('Behavior pack\n  BP/entities/firefly.json:1 [Entity]')
     expect(result.output).toContain(
       'Resource pack\n  RP/entity/firefly.entity.json:1 [Client entity]'
@@ -553,7 +553,7 @@ describe('feature tools', () => {
       { path: 'BP/items/a.json', line: 3, severity: 'error', message: 'Unknown component' },
       { path: 'BP/other.json', line: 1, severity: 'error', message: 'Elsewhere' }
     ])
-    const result = await executeIdeTool(workspace, 'Write', {
+    const result = await executeTool(workspace, 'Write', {
       path: 'BP/items/a.json',
       contents: '{}'
     })
@@ -644,7 +644,7 @@ describe('knowledge tools', () => {
         throw new Error('unused')
       }
     }
-    const result = await executeIdeTool(workspace, 'LookupSchema', {
+    const result = await executeTool(workspace, 'LookupSchema', {
       path: 'BP/entities/firefly.json',
       pointer: '/minecraft:entity/components/minecraft:rideable'
     })
@@ -675,7 +675,7 @@ describe('knowledge tools', () => {
       throw new Error('unused')
     }
     workspace.knowledge = { schemaModels: async () => [null], request: unused }
-    const result = await executeIdeTool(workspace, 'LookupSchema', { path: 'notes/readme.json' })
+    const result = await executeTool(workspace, 'LookupSchema', { path: 'notes/readme.json' })
     expect(result).toMatchObject({ ok: false, output: expect.stringContaining('no schema') })
   })
 
@@ -690,7 +690,7 @@ describe('knowledge tools', () => {
         throw new Error('unused')
       }
     }
-    const result = await executeIdeTool(workspace, 'LookupSchema', {
+    const result = await executeTool(workspace, 'LookupSchema', {
       path: 'BP/entities/cow.json',
       pointer: '/minecraft:entity/unknown'
     })
@@ -739,17 +739,17 @@ describe('knowledge tools', () => {
         }
       }
     }
-    const search = await executeIdeTool(workspace, 'BedrockDocs', { query: 'riding seats' })
+    const search = await executeTool(workspace, 'BedrockDocs', { query: 'riding seats' })
     expect(search.output).toContain(
       '1. Riding [Bedrock Wiki]\n   https://wiki.bedrock.dev/entities/riding\n   Seats.'
     )
-    const page = await executeIdeTool(workspace, 'BedrockDocs', {
+    const page = await executeTool(workspace, 'BedrockDocs', {
       url: 'https://learn.microsoft.com/x'
     })
     expect(page.output).toBe(
       '# Rideable\nSource: https://learn.microsoft.com/x\n\nBody\n\n(The page was shortened.)'
     )
-    const vanilla = await executeIdeTool(workspace, 'VanillaExample', {
+    const vanilla = await executeTool(workspace, 'VanillaExample', {
       identifier: 'minecraft:bee',
       preview: true
     })
@@ -761,7 +761,7 @@ describe('knowledge tools', () => {
       { type: 'readDoc', url: 'https://learn.microsoft.com/x' },
       { type: 'vanillaExample', identifier: 'minecraft:bee', edition: 'preview' }
     ])
-    expect(await executeIdeTool(workspace, 'BedrockDocs', {})).toMatchObject({ ok: false })
+    expect(await executeTool(workspace, 'BedrockDocs', {})).toMatchObject({ ok: false })
   })
 
   it('folds knowledge lookups into the explore line as Bedrock references', () => {

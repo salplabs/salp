@@ -2,7 +2,7 @@ import { resolveFileIcon } from '@salplabs/ide-runtime/browser/shell'
 import type { FileSearch } from './fileSearch'
 import { commandBarScope, commandBarSearchText } from './commandBarText'
 import type { FeatureGroupView } from '~/workbench/tabs/featureGroups'
-import type { ActionKeybind, ActionRegistry, IdeAction } from '../actions/actions'
+import type { ActionKeybind, ActionRegistry, AppAction } from '../actions/actions'
 import { resolveKeybind } from '../actions/keybinds'
 
 export type CommandBarSymbol = {
@@ -14,7 +14,7 @@ export type CommandBarSymbol = {
 }
 
 type CommandBarItem =
-  | { kind: 'action'; action: IdeAction; keybind?: ActionKeybind }
+  | { kind: 'action'; action: AppAction; keybind?: ActionKeybind }
   | { kind: 'file'; path: string; label: string }
   | { kind: 'symbol'; symbol: CommandBarSymbol }
   | { kind: 'feature'; feature: FeatureGroupView }
@@ -158,7 +158,7 @@ export function commandBarFiles(
 /** Commands, symbols and features as palette rows. They are already filtered and in order. */
 export function commandBarResults(input: {
   items: Exclude<CommandBarItem, { kind: 'file' }>[]
-  resolveAction: (action: IdeAction) => { title: string; icon?: string; disabled?: boolean }
+  resolveAction: (action: AppAction) => { title: string; icon?: string; disabled?: boolean }
   keybindParts?: (keybind: ActionKeybind) => string[]
 }): CommandBarResults {
   const rows = input.items.map((entry, index): CommandBarPaletteItem => {

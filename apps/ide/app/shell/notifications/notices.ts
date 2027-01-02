@@ -1,6 +1,6 @@
 import { createMemo, createSignal, onCleanup, untrack } from '@solidjs/signals'
 import type { Accessor } from '@solidjs/signals'
-import type { IdeDocuments } from '~/files/useIdeDocuments'
+import type { WorkspaceDocuments } from '~/files/useWorkspaceDocuments'
 import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
 import type { useWorkspaceRecovery } from '~/workbench/recovery/useWorkspaceRecovery'
 import type { useOpenedFileConflicts } from '~/files/useOpenedFileConflicts'
@@ -28,8 +28,8 @@ export type NoticeDependencies = {
     >
   }
   editor: {
-    readonly documents: Pick<IdeDocuments, 'activationRevision'> & {
-      readonly resources: Pick<IdeDocuments['resources'], 'forPath'>
+    readonly documents: Pick<WorkspaceDocuments, 'activationRevision'> & {
+      readonly resources: Pick<WorkspaceDocuments['resources'], 'forPath'>
     }
   }
   shell: { readonly hasProject: Accessor<boolean> }

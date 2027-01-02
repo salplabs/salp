@@ -1,10 +1,10 @@
 import { createMemo, setContext } from '@solidjs/signals'
 import { requestFeatureView } from '@salplabs/ide-runtime/browser/shell'
-import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
-import type { PreviewServices } from '~/files/useIdePreviewServices'
+import type { useFileOpeners } from '~/files/useFileOpeners'
+import type { PreviewServices } from '~/files/usePreviewServices'
 import type { useCommandBarSearch } from '~/shell/commandBar/useCommandBarSearch'
 import type { ProjectConfig } from '~/project/useProjectConfig'
-import { preferenceSnapshot } from '~/settings/idePreferences'
+import { preferenceSnapshot } from '~/settings/preferences'
 import type { NotificationSink } from '~/shell/notifications/notifications'
 import type { ProjectOperation } from '~/project/projectOperation'
 import { FeatureTabProjectKey, useFeatureTabProject } from '~/workbench/tabs/featureTabProject'
@@ -21,7 +21,7 @@ export function createFeatureTabs(options: {
   previewServices: PreviewServices
   commandBar: ReturnType<typeof useCommandBarSearch>
   config: ProjectConfig
-  fileOpeners: ReturnType<typeof useIdeFileOpeners>
+  fileOpeners: ReturnType<typeof useFileOpeners>
   showEditor(): void
   toast: NotificationSink
 }) {

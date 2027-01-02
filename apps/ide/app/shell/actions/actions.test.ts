@@ -9,7 +9,7 @@ import {
   resolveAction,
   invokeAction,
   type ActionContext,
-  type IdeAction
+  type AppAction
 } from './actions'
 import {
   actionKeybindFromEvent,
@@ -331,7 +331,7 @@ describe('createActionRegistry', () => {
 
   it('skips cycles without hiding the same command in sibling menus', () => {
     const leaf = { id: 'leaf', title: 'Leaf', run: () => {} }
-    const root: IdeAction = { id: 'root', title: 'Root' }
+    const root: AppAction = { id: 'root', title: 'Root' }
     const nested = {
       id: 'nested',
       title: 'Nested',
@@ -865,7 +865,7 @@ describe('explicit action control state', () => {
     let count: number | string = 0
     let severity: 'warning' | 'error' = 'warning'
     let runs = 0
-    const action: IdeAction = {
+    const action: AppAction = {
       id: 'grid',
       title: 'Pixel grid',
       control: 'toggle',
@@ -905,7 +905,7 @@ describe('action tree traversal', () => {
     const registry = createTestActionRegistry()
     const [names, setNames] = createSignal(['F1'])
     const run = vi.fn()
-    const actions = vi.fn((): IdeAction[] =>
+    const actions = vi.fn((): AppAction[] =>
       names().map(title => ({
         id: title,
         title,
@@ -934,8 +934,8 @@ describe('action tree traversal', () => {
   })
 
   it('flattens nested and cyclic submenus without duplicating self-id wrappers', () => {
-    const leaf: IdeAction = { id: 'leaf', title: 'Leaf', run: () => {} }
-    const parent: IdeAction = {
+    const leaf: AppAction = { id: 'leaf', title: 'Leaf', run: () => {} }
+    const parent: AppAction = {
       id: 'parent',
       title: 'Parent',
       submenu: () => [

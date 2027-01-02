@@ -4,8 +4,8 @@ import { createLifetime } from '~/shared/owner'
 import { useBuildMethod } from './useBuildMethod'
 
 const preferences = vi.hoisted(() => ({ updatePreference: vi.fn() }))
-vi.mock('~/settings/idePreferences', async original => ({
-  ...(await original<typeof import('~/settings/idePreferences')>()),
+vi.mock('~/settings/preferences', async original => ({
+  ...(await original<typeof import('~/settings/preferences')>()),
   ...preferences
 }))
 

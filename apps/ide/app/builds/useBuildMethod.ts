@@ -1,6 +1,6 @@
 import { Cell } from '~/shared/cell'
 import { untrack, type Accessor } from '@solidjs/signals'
-import { updatePreference } from '~/settings/idePreferences'
+import { updatePreference } from '~/settings/preferences'
 
 /** The built-in profile for each way to test; its targets decide where builds go. */
 export type BuildMethod = 'dev' | 'server' | 'device'

@@ -14,8 +14,8 @@ it('rejects an incompatible native parser before dispatch', async () => {
   ports.invoke.mockResolvedValue(
     protocolInfoEnvelope({ protocolVersion: PROTOCOL_VERSION - 1, capabilities: ['build'] })
   )
-  const { parseIdeProjectConfig } = await import('./projectConfig')
-  await expect(parseIdeProjectConfig('{}')).rejects.toMatchObject({ code: 'protocol-mismatch' })
+  const { parseProjectConfig } = await import('./projectConfig')
+  await expect(parseProjectConfig('{}')).rejects.toMatchObject({ code: 'protocol-mismatch' })
   expect(ports.invoke.mock.calls.map(([command]) => command)).toEqual(['salp_dispatch'])
 })
 it('retains shared soft-config metadata without coercing or renaming it', async () => {
@@ -30,6 +30,6 @@ it('retains shared soft-config metadata without coercing or renaming it', async 
       ? protocolInfoEnvelope({ protocolVersion: PROTOCOL_VERSION, capabilities: ['build'] })
       : { domain: 'project', response: { type: 'config', ...snapshot } }
   )
-  const { parseIdeProjectConfig } = await import('./projectConfig')
-  expect(await parseIdeProjectConfig('{}')).toMatchObject(snapshot)
+  const { parseProjectConfig } = await import('./projectConfig')
+  expect(await parseProjectConfig('{}')).toMatchObject(snapshot)
 })

@@ -1,5 +1,5 @@
 import { createEffect, createMemo, getContext } from '@solidjs/signals'
-import type { IdeAgentReviewTab, IdeAgentTab } from './agentContracts'
+import type { AgentReviewTab, AgentTab } from './agentContracts'
 import type { PaneContent, SessionPane } from '~/workbench/editor/paneInput'
 import { agentSettled } from './agentSettled'
 import type { AgentView } from './agentView'
@@ -18,7 +18,7 @@ export function agentPane({
   key,
   context,
   connect
-}: SessionPane<IdeAgentTab | IdeAgentReviewTab>): PaneContent<AgentPaneModel> {
+}: SessionPane<AgentTab | AgentReviewTab>): PaneContent<AgentPaneModel> {
   const part = getContext(AgentViewKey)
   part?.show()
   createEffect(

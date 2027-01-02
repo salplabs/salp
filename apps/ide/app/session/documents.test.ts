@@ -1,7 +1,7 @@
 import { createProjectLifetime } from '~/project/projectOperation'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '../../test/workspace'
+import { createWorkspaceDocuments } from '../../test/workspace'
 import { createLifetime } from '~/shared/owner'
 import { useSavedTabGroups } from '~/workbench/tabs/useSavedTabGroups'
 import { createSavedGroups } from './documents'
@@ -13,7 +13,7 @@ vi.mock('~/workbench/tabs/useSavedTabGroups', async importOriginal => ({
 
 it('retires captured bookmark writes before the next project publishes its tabs', async () => {
   const scope = createLifetime()
-  const documents = scope.run(createIdeDocuments)
+  const documents = scope.run(createWorkspaceDocuments)
   const writeText = vi.fn()
   const first = {
     id: 'one',

@@ -1,4 +1,4 @@
-import type { IdeFileTab, IdeMediaTab, IdeDiffTab } from '~/workbench/tabs/ideTabs'
+import type { FileTab, MediaTab, DiffTab } from '~/workbench/tabs/editorTabs'
 import {
   createPreviewResource,
   createReadonlyResource,
@@ -42,7 +42,7 @@ export function createSessionTools({ resources }: Pick<EditorSessionFactoryConte
   return { acquire, sourceResource, previewResource, services }
 }
 
-export function createFileSession(context: EditorSessionFactoryContext<IdeFileTab>) {
+export function createFileSession(context: EditorSessionFactoryContext<FileTab>) {
   const { sourceResource } = createSessionTools(context)
   return { resources: [sourceResource(context.tab.path)] }
 }
@@ -50,7 +50,7 @@ export function createFileSession(context: EditorSessionFactoryContext<IdeFileTa
 /** A sound that the browser can play, or a bank whose sounds have to be decoded first. */
 export type Sound = { url: string } | { bank: Uint8Array }
 
-export function createAudioSession(context: EditorSessionFactoryContext<IdeMediaTab>) {
+export function createAudioSession(context: EditorSessionFactoryContext<MediaTab>) {
   const { acquire, services } = createSessionTools(context)
   const { path } = context.tab
   const identity = `readonly:${normalizeDocumentPath(path)}`
@@ -81,7 +81,7 @@ export function createAudioSession(context: EditorSessionFactoryContext<IdeMedia
   return { resources: [acquire(identity, createSound)] }
 }
 
-export function createDiffSession(context: EditorSessionFactoryContext<IdeDiffTab>) {
+export function createDiffSession(context: EditorSessionFactoryContext<DiffTab>) {
   const { acquire, services } = createSessionTools(context)
   return {
     context: services.contexts.git,

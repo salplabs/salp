@@ -2,7 +2,7 @@ import { createSignal } from '@solidjs/signals'
 import { expect, it, vi } from 'vite-plus/test'
 import { requestDocumentSymbols, requestWorkspaceSymbols } from '@salplabs/ide-runtime/browser'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
-import { createIdeDocuments } from '../../../test/workspace'
+import { createWorkspaceDocuments } from '../../../test/workspace'
 import { createLifetime } from '~/shared/owner'
 import { whenSettled } from '~/shared/settled'
 import { createProjectLifetime } from '~/project/projectOperation'
@@ -15,7 +15,7 @@ vi.mock('@salplabs/ide-runtime/browser', () => ({
 }))
 
 function setup() {
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   const opened = createTestProjectWorkspace(
     { id: 'project', name: 'demo', origin: 'native', locationKey: '/tmp/demo' },
     documents

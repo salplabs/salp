@@ -2,7 +2,7 @@ import { editorCatalog } from '../../../test/editors'
 // @vitest-environment jsdom
 import { createRoot, createSignal, flush, onCleanup } from '@solidjs/signals'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorTab } from '~/workbench/tabs/editorTabs'
 import { createGroupPanes } from './groupPanes'
 import { createKeptStudios, viewBytes } from './keptStudios'
 import type { EditorPaneInput } from './pane'
@@ -42,12 +42,12 @@ vi.mock('./pane', () => ({
   }
 }))
 
-const FILE = { id: 'file', kind: 'file' } as IdeTab
-const TEXTURE = { id: 'texture', kind: 'image' } as IdeTab
-const MODEL = { id: 'model', kind: 'model-edit' } as IdeTab
-const PARTICLE = { id: 'particle', kind: 'particle-edit' } as IdeTab
-const WORLD = { id: 'world', kind: 'world' } as IdeTab
-const FLOW = { id: 'flow', kind: 'flow' } as IdeTab
+const FILE = { id: 'file', kind: 'file' } as EditorTab
+const TEXTURE = { id: 'texture', kind: 'image' } as EditorTab
+const MODEL = { id: 'model', kind: 'model-edit' } as EditorTab
+const PARTICLE = { id: 'particle', kind: 'particle-edit' } as EditorTab
+const WORLD = { id: 'world', kind: 'world' } as EditorTab
+const FLOW = { id: 'flow', kind: 'flow' } as EditorTab
 
 const disposals: (() => void)[] = []
 afterEach(() => {
@@ -57,12 +57,12 @@ afterEach(() => {
 
 /** As in the app, commands read the tabs from plain state, which is published a little later. */
 function openGroup(
-  first: IdeTab,
+  first: EditorTab,
   keptStudios = createKeptStudios(100),
   session: Partial<EditorPaneInput['session']> = {}
 ) {
-  const [tab, show] = createSignal<IdeTab | null>(first)
-  let open: readonly IdeTab[] = [FILE, TEXTURE, MODEL, PARTICLE, WORLD, FLOW]
+  const [tab, show] = createSignal<EditorTab | null>(first)
+  let open: readonly EditorTab[] = [FILE, TEXTURE, MODEL, PARTICLE, WORLD, FLOW]
   const [published, publish] = createSignal(open)
   const { studios, shown } = createRoot(stop => {
     disposals.push(stop)
@@ -96,18 +96,18 @@ function openGroup(
       studios()
         .filter(studio => !studio.isShown())
         .map(studio => studio.id),
-    show(next: IdeTab) {
+    show(next: EditorTab) {
       show(next)
       flush()
     },
-    close(closed: IdeTab) {
+    close(closed: EditorTab) {
       publish((open = open.filter(tab => tab !== closed)))
       flush()
     },
     kept: () => studios().map(studio => studio.id),
     setView: (view: HTMLElement) => studios()[0]!.setView(view),
     /** The pane last built for a tab. */
-    paneOf: (tab: IdeTab) => panes.findLast(pane => pane.input.tab === tab)!
+    paneOf: (tab: EditorTab) => panes.findLast(pane => pane.input.tab === tab)!
   }
 }
 

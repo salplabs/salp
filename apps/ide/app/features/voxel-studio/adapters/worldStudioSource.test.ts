@@ -1085,12 +1085,18 @@ describe('world edit history', () => {
   it.each(['undo', 'redo'] as const)('splits history after partial %s', async direction => {
     const { source, applyEdits } = fixture()
     await settledTick()
-    await source.apply(twoBatches())
+    await source.apply(twoBatches(), undefined, 'Delete')
     if (direction === 'redo') await source.undo()
     applyEdits
       .mockResolvedValueOnce({ voxelsChanged: MAX_WORLD_EDITS_PER_REQUEST })
       .mockRejectedValueOnce(new Error('batch failed'))
     await expect(source[direction]()).rejects.toThrow('batch failed')
+    const counts = [1, MAX_WORLD_EDITS_PER_REQUEST]
+    if (direction === 'redo') counts.reverse()
+    expect(source.history()).toEqual({
+      index: 1,
+      entries: counts.map(count => ({ label: 'Delete', count }))
+    })
     expect(source.canUndo()).toBe(true)
     expect(source.canRedo()).toBe(true)
     applyEdits.mockClear()
@@ -1226,7 +1232,10 @@ describe('world edit history', () => {
     applyEdits
       .mockResolvedValueOnce({ voxelsChanged: MAX_WORLD_EDITS_PER_REQUEST })
       .mockRejectedValueOnce(new Error('second batch failed'))
-    await expect(source.apply(edits)).rejects.toThrow('second batch failed')
+    await expect(source.apply(edits, undefined, 'Delete')).rejects.toThrow('second batch failed')
+    expect(source.history().entries).toEqual([
+      { label: 'Delete', count: MAX_WORLD_EDITS_PER_REQUEST }
+    ])
     expect(source.canUndo()).toBe(true)
     expect(resource.loadRegions).toHaveBeenCalled()
     applyEdits.mockClear()
@@ -1262,6 +1271,7 @@ describe('world edit history', () => {
     expect(applyEdits).toHaveBeenCalledTimes(2)
     expect(applyEdits.mock.calls.map(call => call[1])).toEqual(['overworld', 'overworld'])
     expect(source.canUndo()).toBe(false)
+    expect(source.history()).toEqual({ index: 0, entries: [] })
     source.dispose?.()
   })
 
@@ -1277,6 +1287,7 @@ describe('world edit history', () => {
     const historyGeneration = source.historyGeneration!.value
     await source.reset()
     expect(source.historyGeneration!.value).toBe(historyGeneration + 1)
+    expect(source.history()).toEqual({ index: 0, entries: [] })
     expect(source.canUndo()).toBe(false)
     expect(source.canRedo()).toBe(false)
     applyEdits.mockClear()

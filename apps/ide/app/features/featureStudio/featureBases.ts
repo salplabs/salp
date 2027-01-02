@@ -16,7 +16,7 @@ import type {
   VanillaVersion
 } from '@salplabs/ide-runtime/protocol'
 import { vanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
-import type { IdeDocuments } from '~/files/useIdeDocuments'
+import type { WorkspaceDocuments } from '~/files/useWorkspaceDocuments'
 import { readableName } from '@salplabs/json-source'
 import {
   featureBaseOf,
@@ -45,7 +45,10 @@ import { featureKindSettings, mergeFeatureSettings, scanFeatureSettings } from '
 
 export type FeaturePlannerOptions = {
   project(): OpenedProject | null
-  documents: Pick<IdeDocuments, 'controller' | 'getResource' | 'readResourceSource' | 'resources'>
+  documents: Pick<
+    WorkspaceDocuments,
+    'controller' | 'getResource' | 'readResourceSource' | 'resources'
+  >
   /** The project's pack roots by type; a pack the project lacks is absent. */
   packRoots(): Readonly<Record<string, string | undefined>>
   /** The project namespace for suggested identifiers, such as `demo`. */

@@ -1,9 +1,9 @@
 import { createEffect, createMemo, onCleanup, runWithOwner, untrack } from '@solidjs/signals'
 import { exportProject } from '@salplabs/ide-runtime/browser'
-import type { useIdePrefs } from '~/settings/useIdePrefs'
+import type { useAppPrefs } from '~/settings/useAppPrefs'
 import { useProjectExport } from './useProjectExport'
 import type { ProjectConfig } from '~/project/useProjectConfig'
-import { updatePreference } from '~/settings/idePreferences'
+import { updatePreference } from '~/settings/preferences'
 import type { NotificationSink } from '~/shell/notifications/notifications'
 import { StaleProjectOperation } from '~/project/projectOperation'
 import type { DraftTests } from '~/workbench/agent/tools/draftTest'
@@ -44,7 +44,7 @@ export function createBuild(options: { project: ProjectScope }) {
     configuration: workspace.configurationNow
   })
   const buildSession = useBuildSession({
-    source: buildSource.session,
+    source: buildSource.resolve,
     workspace,
     beforeBuild: async () => {
       const operation = lifetime.capture()
@@ -71,7 +71,7 @@ export type Builds = ReturnType<typeof createBuilds>
 /** What builds the open project: its server, the builds themselves and the profile they use. */
 export function createBuilds(
   options: Parameters<typeof createServer>[0] &
-    Pick<Parameters<typeof createBuildProfile>[0], 'idePrefs' | 'persistentStorage'>
+    Pick<Parameters<typeof createBuildProfile>[0], 'appPrefs' | 'persistentStorage'>
 ) {
   const server = createServer(options)
   const engine = createBuild({ project: options.project })
@@ -103,14 +103,14 @@ export function createBuildTargets(
   builds: Builds,
   { openConsole, showServerPanel }: { openConsole(): void; showServerPanel(): void },
   options: {
-    idePrefs: Pick<ReturnType<typeof useIdePrefs>, 'askBuildProfile' | 'watchBuilds'>
+    appPrefs: Pick<ReturnType<typeof useAppPrefs>, 'askBuildProfile' | 'watchBuilds'>
     scriptDebugger: ScriptDebugger | undefined
     toast: NotificationSink
     markBuild(): void
     saveAll(): Promise<boolean>
   }
 ) {
-  const { idePrefs, scriptDebugger, toast, saveAll } = options
+  const { appPrefs, scriptDebugger, toast, saveAll } = options
   const { build, buildSession, buildSource, exportStatus, server, projectExport } = builds
   const { native, bdsServer, serverInUse } = server
   const { selectProfile, ensureDevelopmentProfile } = builds.profile
@@ -164,15 +164,17 @@ export function createBuildTargets(
       return { name, profile, ...(label ? { label } : {}) }
     },
     async developmentExport() {
-      const opened = workspace.project()
+      const opened = workspace.projectNow()
       if (!opened) throw new Error('No project is open.')
       // Without the session, the export would leave out unsaved edits.
       if (!opened.session) throw new Error('The project’s build session isn’t open yet.')
-      const session = await buildSource.session(opened)
-      sentDraft = session === opened.session ? null : (buildSource.selected()?.title ?? null)
+      const selection = await buildSource.resolve(opened)
+      if (workspace.projectNow() !== opened || !selection.isCurrent())
+        throw new StaleProjectOperation()
+      sentDraft = selection.draft?.title ?? null
       const [result] = await exportProject({
         rootPath: opened.locationKey,
-        session,
+        session: selection.session,
         // The same profile as the build session, so that its built packs are reused.
         profile: developmentProfile(untrack(workspace.buildMode), untrack(workspace.buildProfile)),
         format: 'mcaddon',
@@ -191,7 +193,7 @@ export function createBuildTargets(
    * Whether Build will ask where to test first. Until then, nothing builds on its own, because a
    * watch build would go where the user hasn't chosen.
    */
-  const unanswered = () => native() && idePrefs.askBuildProfile()
+  const unanswered = () => native() && appPrefs.askBuildProfile()
   const liveReload = useLiveReload({
     debugger: scriptDebugger,
     projectPath: createMemo(() => {
@@ -211,7 +213,7 @@ export function createBuildTargets(
     notify: (title, description) => void toast.add({ title, description, color: 'info' })
   })
   const buildMethod = useBuildMethod({
-    asking: idePrefs.askBuildProfile,
+    asking: appPrefs.askBuildProfile,
     profile: workspace.buildProfile,
     targets: profile => findProfile(config.buildProfiles(), profile).targets,
     async chooseProfile(profile) {
@@ -350,7 +352,7 @@ export function createBuildTargets(
   // Build after every save while a server is running, even if watch builds are off.
   createEffect(
     () =>
-      (idePrefs.watchBuilds() && !unanswered() && !buildMethod.exports()) || bdsServer.running(),
+      (appPrefs.watchBuilds() && !unanswered() && !buildMethod.exports()) || bdsServer.running(),
     enabled => untrack(() => build.setWatchEnabled(enabled))
   )
 

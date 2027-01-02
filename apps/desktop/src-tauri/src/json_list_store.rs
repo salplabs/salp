@@ -3,68 +3,115 @@
 use crate::error::AppError;
 use serde::{de::DeserializeOwned, Serialize};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 pub struct JsonListStore {
-    file_name: &'static str,
+    path: PathBuf,
     max_entries: usize,
+    writer: Mutex<()>,
 }
 
 impl JsonListStore {
-    pub const fn new(file_name: &'static str, max_entries: usize) -> Self {
+    pub fn new(file_name: &str, max_entries: usize) -> Self {
         Self {
-            file_name,
+            path: salp_host::device_dir(salp_protocol::StorageArea::Ide.path()).join(file_name),
             max_entries,
+            writer: Mutex::new(()),
         }
     }
 
-    fn store_path(&self) -> Result<PathBuf, AppError> {
-        let dir = salp_host::device_dir(salp_protocol::StorageArea::Ide.path());
-        fs::create_dir_all(&dir)?;
-        Ok(dir.join(self.file_name))
-    }
-
-    pub fn list<T>(&self) -> Result<Vec<T>, AppError>
-    where
-        T: DeserializeOwned,
-    {
-        let path = self.store_path()?;
-        if !path.exists() {
-            return Ok(Vec::new());
+    pub fn list<T: DeserializeOwned>(&self) -> Result<Vec<T>, AppError> {
+        match fs::read(&self.path) {
+            Ok(body) => Ok(serde_json::from_slice(&body)?),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+            Err(error) => Err(error.into()),
         }
-        let body = fs::read_to_string(path)?;
-        Ok(serde_json::from_str(&body)?)
     }
 
-    fn write_list<T>(&self, list: &[T]) -> Result<(), AppError>
-    where
-        T: Serialize,
-    {
-        let path = self.store_path()?;
-        let body = serde_json::to_string_pretty(list)?;
-        fs::write(path, body)?;
+    fn update<T: DeserializeOwned + Serialize>(
+        &self,
+        edit: impl FnOnce(&mut Vec<T>),
+    ) -> Result<(), AppError> {
+        let _writer = self
+            .writer
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let mut list = self.list()?;
+        edit(&mut list);
+        let body = serde_json::to_vec_pretty(&list)?;
+        fs::create_dir_all(self.path.parent().unwrap())?;
+        salp_host::write_atomic(&self.path, &body)?;
         Ok(())
     }
 
-    pub fn upsert<T, F>(&self, entry: T, is_duplicate: F) -> Result<(), AppError>
-    where
-        T: DeserializeOwned + Serialize + Clone,
-        F: Fn(&T, &T) -> bool,
-    {
-        let mut list = self.list()?;
-        list.retain(|item| !is_duplicate(item, &entry));
-        list.insert(0, entry);
-        list.truncate(self.max_entries);
-        self.write_list(&list)
+    pub fn upsert<T: DeserializeOwned + Serialize>(
+        &self,
+        entry: T,
+        is_duplicate: impl Fn(&T, &T) -> bool,
+    ) -> Result<(), AppError> {
+        self.update(|list| {
+            list.retain(|item| !is_duplicate(item, &entry));
+            list.insert(0, entry);
+            list.truncate(self.max_entries);
+        })
     }
 
-    pub fn remove_if<T, F>(&self, predicate: F) -> Result<(), AppError>
-    where
-        T: DeserializeOwned + Serialize,
-        F: FnMut(&T) -> bool,
-    {
-        let mut list = self.list::<T>()?;
-        list.retain(predicate);
-        self.write_list(&list)
+    pub fn retain<T: DeserializeOwned + Serialize>(
+        &self,
+        predicate: impl FnMut(&T) -> bool,
+    ) -> Result<(), AppError> {
+        self.update(|list| list.retain(predicate))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{sync::Barrier, thread};
+
+    #[test]
+    fn updates_keep_the_newest_unique_entries_and_preserve_unreadable_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = JsonListStore {
+            path: dir.path().join("list.json"),
+            max_entries: 2,
+            writer: Mutex::new(()),
+        };
+        for id in [1, 2, 1, 3] {
+            store.upsert(id, i32::eq).unwrap();
+        }
+        assert_eq!(store.list::<i32>().unwrap(), [3, 1]);
+        store.retain::<i32>(|id| *id != 3).unwrap();
+        assert_eq!(store.list::<i32>().unwrap(), [1]);
+
+        fs::write(&store.path, "invalid").unwrap();
+        assert!(store.upsert(4, i32::eq).is_err());
+        assert_eq!(fs::read_to_string(&store.path).unwrap(), "invalid");
+    }
+
+    #[test]
+    fn concurrent_updates_keep_every_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("list.json");
+        let store = JsonListStore {
+            path,
+            max_entries: 16,
+            writer: Mutex::new(()),
+        };
+        let start = Barrier::new(16);
+        thread::scope(|scope| {
+            for id in 0..16 {
+                let (store, start) = (&store, &start);
+                scope.spawn(move || {
+                    start.wait();
+                    store.upsert(id, i32::eq).unwrap();
+                });
+            }
+        });
+        let mut entries = store.list::<i32>().unwrap();
+        entries.sort_unstable();
+        assert_eq!(entries, (0..16).collect::<Vec<_>>());
     }
 }

@@ -9,8 +9,8 @@ import {
   updatePreference,
   usePreferenceValues,
   type PreferenceId
-} from './idePreferences'
-import { IDE_PREFERENCES, type PreferenceDefinition } from './preferenceDefinitions'
+} from './preferences'
+import { APP_PREFERENCES, type PreferenceDefinition } from './preferenceDefinitions'
 import {
   IDE_SETTINGS_CATEGORIES,
   IDE_SETTINGS_SECTIONS,
@@ -21,8 +21,8 @@ import { editorChoices, editorDefaultsStore, selectedEditor } from '~/files/edit
 import type { MinecraftSyncController } from '~/minecraft/useMinecraftSync'
 import type { Accessor } from '@solidjs/signals'
 import type { PanelHost } from '~/workbench/output/panelHost'
-import type { IdeDocuments } from '~/files/useIdeDocuments'
-import type { ExtensionHost } from '~/extensions/useIdeExtensions'
+import type { WorkspaceDocuments } from '~/files/useWorkspaceDocuments'
+import type { ExtensionHost } from '~/extensions/useExtensions'
 import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
 import type { ActionRegistry } from '~/shell/actions/actions'
 import type { createLayoutDialogs } from '~/session/layout'
@@ -63,7 +63,7 @@ export type SettingsDependencies = {
       'settingsOpen' | 'settingsSection' | 'closeSettings' | 'showSettings'
     >
     readonly hasProject: Accessor<boolean>
-    readonly ideActions: { readonly registry: ActionRegistry }
+    readonly appActions: { readonly registry: ActionRegistry }
     readonly extensions: Pick<
       ExtensionHost,
       'themeOptions' | 'globalThemes' | 'workspaceThemes' | 'setTheme'
@@ -99,13 +99,13 @@ export type SettingsDependencies = {
   output: {
     readonly host: Pick<PanelHost, 'server'>
   }
-  editor: { readonly documents: Pick<IdeDocuments, 'tabState' | 'editors'> }
+  editor: { readonly documents: Pick<WorkspaceDocuments, 'tabState' | 'editors'> }
 }
 
 /** The open project's `salp.format.indent`, kept in its `config.json` rather than preferences. */
 const PROJECT_INDENT = 'project.indent'
 function isPreference(id: string): id is PreferenceId {
-  return Object.hasOwn(IDE_PREFERENCES, id)
+  return Object.hasOwn(APP_PREFERENCES, id)
 }
 
 const SERVER_SECTION: SettingsSectionDefinition = {
@@ -285,7 +285,7 @@ export function createSettings(
     return [...versions].map(value => ({ value, label: value }))
   }
   const preferenceField = (id: PreferenceId) => {
-    const definition: PreferenceDefinition = IDE_PREFERENCES[id]
+    const definition: PreferenceDefinition = APP_PREFERENCES[id]
     return {
       ...definition,
       id,
@@ -339,7 +339,7 @@ export function createSettings(
         void minecraft.choose(value, undefined, row.edition)
       return
     }
-    if (isPreference(id)) writePreference(id, value ?? IDE_PREFERENCES[id].default, false)
+    if (isPreference(id)) writePreference(id, value ?? APP_PREFERENCES[id].default, false)
   }
   return {
     open: shell.dialogs.settingsOpen,
@@ -354,13 +354,13 @@ export function createSettings(
     editors: catalog,
     registeredActions() {
       void editor.documents.tabState.revision()
-      return shell.ideActions.registry.list()
+      return shell.appActions.registry.list()
     },
     fields,
     change,
     reset(id: string) {
       if (MACHINE_ROWS.some(row => row.id === id)) change(id, 'auto')
-      else if (isPreference(id)) writePreference(id, IDE_PREFERENCES[id].default, true)
+      else if (isPreference(id)) writePreference(id, APP_PREFERENCES[id].default, true)
     },
     hasProject: shell.hasProject,
     themes: shell.extensions.themeOptions,
@@ -420,7 +420,7 @@ export function createSettings(
     },
     /** First-run workflow choice; Custom continues in Settings. */
     chooseWorkflow(workflow: string) {
-      const choice = IDE_PREFERENCES.editorWorkflow.options.find(
+      const choice = APP_PREFERENCES.editorWorkflow.options.find(
         option => option.value === workflow
       )
       if (!choice) return

@@ -4,6 +4,7 @@ import { createEditableGeometryPreview } from './editableGeometryPreview'
 import { layoutUvTemplate, scaleGeometryUvs } from './uvLayout'
 import { compileBedrockGeometry } from '@salplabs/model-viewer/core'
 import {
+  setGeometryField,
   parseGeometryDocument,
   serializeGeometryDocument,
   type EditableBone,
@@ -123,7 +124,7 @@ describe('UV edits', () => {
       size: [4, 4, 4],
       uv: { north: { uv: [8, 8], uv_size: [4, null, 7] } }
     })
-    cube.size = [4, 2, 4]
+    setGeometryField(cube, 'size', [4, 2, 4])
     followCubeSize(cube, [4, 4, 4])
     expect(cubeUvRects(cube, bone).north?.size).toEqual([4, 2])
   })
@@ -320,7 +321,7 @@ describe('following a cube resize', () => {
       }
     })
     const before = [...cube.size]
-    cube.size = [8, 6, 2]
+    setGeometryField(cube, 'size', [8, 6, 2])
     followCubeSize(cube, before)
     const uv = saved(document).uv
     expect(uv.north.uv_size).toEqual([-8, 6])

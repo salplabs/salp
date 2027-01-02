@@ -4,7 +4,7 @@ import type { EditorSession } from './editorDefinitions'
 import type { PaneModel } from './editorPane'
 import type { EditorPaneActionBridge, EditorPaneServices } from './editorRegistry'
 import type { TabSession } from './useTabSession'
-import type { IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorTab } from '~/workbench/tabs/editorTabs'
 import { paneEditors, type PaneParts } from '../../../test/editors'
 import { createEditorPane } from './pane'
 
@@ -19,7 +19,7 @@ type Options = {
 }
 
 /** Shows sessions in the pane of the app, each with the editor that the test gives. */
-export function showSession<Tab extends IdeTab = IdeTab>(
+export function showSession<Tab extends EditorTab = EditorTab>(
   parts: PaneParts<Tab>,
   first: EditorSession | null,
   { services = () => ({}), isShown, emit, waiting, provide }: Options = {}

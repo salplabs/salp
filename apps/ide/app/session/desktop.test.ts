@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createClosing } from '~/files/closing'
-import { createIdeDocuments } from '../../test/workspace'
+import { createWorkspaceDocuments } from '../../test/workspace'
 import { createLifetime } from '~/shared/owner'
 import { createNativeUpdater } from '~/shell/useNativeUpdate'
 import { createTaskProgress } from '~/shell/taskProgress'
@@ -15,7 +15,7 @@ afterEach(async () => {
 /** Two open tabs. The pane of the first one still has the text that `typing` resolves with. */
 function fixture(pending = false) {
   const scope = createLifetime()
-  const documents = scope.run(createIdeDocuments)
+  const documents = scope.run(createWorkspaceDocuments)
   disposers.push(async () => {
     scope.dispose()
     await documents.dispose()
@@ -35,7 +35,6 @@ function fixture(pending = false) {
   const closing = scope.run(() =>
     createClosing({
       lifetime: { onEnd: documents.subscribeActivation },
-      workspace: { setClosing() {} },
       documents,
       editor: {
         async flushTab(id) {

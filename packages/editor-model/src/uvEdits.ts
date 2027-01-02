@@ -11,9 +11,8 @@ import {
 } from '@salplabs/model-viewer/core'
 import { previewFace } from './editableGeometryPreview'
 import {
+  setGeometryField,
   isFaceUv,
-  promoteCubeField,
-  promoteFaceField,
   type EditableBone,
   type EditableCube,
   type FaceUv,
@@ -78,22 +77,16 @@ function writeFace(face: FaceUv, rect: Partial<FaceUvRect>, previous?: FaceUvRec
   const { uv = previous?.uv, size = previous?.size } = rect
   // Resize gestures also send copies of coordinates that have not changed.
   if (uv && (face.rawFields?.uv === undefined || !sameCoordinates(uv, previous?.uv))) {
-    promoteFaceField(face, 'uv')
-    face.uv = [...uv]
+    setGeometryField(face, 'uv', [...uv])
   }
   if (size && (face.rawFields?.uv_size === undefined || !sameCoordinates(size, previous?.size))) {
-    promoteFaceField(face, 'uv_size')
-    face.uv_size = [...size]
+    setGeometryField(face, 'uv_size', [...size])
   }
   if (rect.rotation !== undefined) {
-    promoteFaceField(face, 'uv_rotation')
-    if (rect.rotation) face.uv_rotation = rect.rotation * 90
-    else delete face.uv_rotation
+    setGeometryField(face, 'uv_rotation', rect.rotation ? rect.rotation * 90 : undefined)
   }
   if (rect.material !== undefined) {
-    promoteFaceField(face, 'material_instance')
-    if (rect.material) face.material_instance = rect.material
-    else delete face.material_instance
+    setGeometryField(face, 'material_instance', rect.material || undefined)
   }
 }
 
@@ -101,13 +94,11 @@ function writeFace(face: FaceUv, rect: Partial<FaceUvRect>, previous?: FaceUvRec
 export function makePerFace(cube: EditableCube, bone: EditableBone): FaceUvMap {
   if (isFaceUv(cube.uv)) return cube.uv
   const rects = boxUvFaceRects(cube.uv, cube.size, cubeMirror(cube, bone))
-  promoteCubeField(cube, 'uv')
-  promoteCubeField(cube, 'mirror')
   const map: FaceUvMap = {}
   for (const face of FACE_NAMES) writeFace((map[face] = {}), rects[face])
-  cube.uv = map
+  setGeometryField(cube, 'uv', map)
   // Mirror only flips box UVs; per-face mappings carry their own flips.
-  delete cube.mirror
+  setGeometryField(cube, 'mirror', undefined)
   return map
 }
 
@@ -127,12 +118,9 @@ export function makeBoxUv(cube: EditableCube, bone: EditableBone): { exact: bool
     : regions.length
       ? [Math.min(...regions.map(r => r.x)), Math.min(...regions.map(r => r.y))]
       : [0, 0]
-  promoteCubeField(cube, 'uv')
-  promoteCubeField(cube, 'mirror')
   delete cube.uvExtras
-  cube.uv = start
-  if (found && found.mirror !== inherited) cube.mirror = found.mirror
-  else delete cube.mirror
+  setGeometryField(cube, 'uv', start)
+  setGeometryField(cube, 'mirror', found && found.mirror !== inherited ? found.mirror : undefined)
   return { exact: !!found }
 }
 
@@ -153,8 +141,10 @@ function changeFaces(
 /** Move faces by whole or part texels. A box-UV cube moves its whole unwrap. */
 export function moveUv(target: UvFaces, delta: Vec2) {
   if (!isFaceUv(target.cube.uv)) {
-    promoteCubeField(target.cube, 'uv')
-    target.cube.uv = [target.cube.uv[0] + delta[0], target.cube.uv[1] + delta[1]]
+    setGeometryField(target.cube, 'uv', [
+      target.cube.uv[0] + delta[0],
+      target.cube.uv[1] + delta[1]
+    ])
     return
   }
   changeFaces(target, rect => ({ uv: [rect.uv[0] + delta[0], rect.uv[1] + delta[1]] }))
@@ -224,8 +214,7 @@ export function resetUv(target: UvFaces) {
 export function snapUv(target: UvFaces, step = 1) {
   const round = (value: number) => Math.round(value / step) * step
   if (!isFaceUv(target.cube.uv)) {
-    promoteCubeField(target.cube, 'uv')
-    target.cube.uv = [round(target.cube.uv[0]), round(target.cube.uv[1])]
+    setGeometryField(target.cube, 'uv', [round(target.cube.uv[0]), round(target.cube.uv[1])])
     return
   }
   // A face never snaps to nothing: it keeps at least one step, and its flip.
@@ -280,8 +269,10 @@ export function followCubeSize(cube: EditableCube, before: readonly number[]) {
     const next = faceUvSize(cube.size, face)
     const [width, height] = entry.uv_size
     if (Math.abs(width) !== old[0] || Math.abs(height) !== old[1]) continue
-    promoteFaceField(entry, 'uv_size')
-    entry.uv_size = [Math.sign(width || 1) * next[0], Math.sign(height || 1) * next[1]]
+    setGeometryField(entry, 'uv_size', [
+      Math.sign(width || 1) * next[0],
+      Math.sign(height || 1) * next[1]
+    ])
   }
 }
 

@@ -1,5 +1,10 @@
 import type { EditorRecoveryDraft, RestoredTabInput } from '~/workbench/tabs/editorTabRecovery'
-import { createTabId, titleFromPath, type IdeTab, type IdeTabBase } from '~/workbench/tabs/ideTabs'
+import {
+  createTabId,
+  titleFromPath,
+  type EditorTab,
+  type EditorTabBase
+} from '~/workbench/tabs/editorTabs'
 
 /** The same for all tabs of an editor, or a function of the tab. */
 type PerTab<Tab, Value> = Value | { of(tab: Tab): Value }['of']
@@ -13,7 +18,7 @@ type PathField<Tab> = {
  * What the workbench has to know about the tabs of an editor before it has loaded. A tab itself is
  * plain data. `tabs.ts` reads these definitions, and everybody else asks there.
  */
-export type TabDefinition<Tab extends IdeTab = any> = {
+export type TabDefinition<Tab extends EditorTab = any> = {
   icon: PerTab<Tab, string>
   /** Match the full view in this pane or in the entire workspace. Defaults to kind and path. */
   reuse?: 'view' | 'workspace'
@@ -53,13 +58,13 @@ export type TabDefinition<Tab extends IdeTab = any> = {
 }
 
 /** A pinned visual tab on a source document, also used to restore a saved tab. */
-export function sourceTab<Kind extends IdeTabBase['kind']>(kind: Kind, title: string) {
+export function sourceTab<Kind extends EditorTabBase['kind']>(kind: Kind, title: string) {
   return (input: {
     path: string
     id?: string
     title?: string
     preview?: boolean
-  }): IdeTabBase & {
+  }): EditorTabBase & {
     kind: Kind
     path: string
     sourceDocument: true

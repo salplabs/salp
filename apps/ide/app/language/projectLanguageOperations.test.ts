@@ -12,7 +12,7 @@ import { createDocumentServices } from '../../test/documentServices'
 import { trackLifetimes } from '../../test/lifetimes'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createProjectLifetime } from '~/project/projectOperation'
-import { createIdeDocuments } from '../../test/workspace'
+import { createWorkspaceDocuments } from '../../test/workspace'
 import { createProjectLanguageOperations } from './projectLanguageOperations'
 
 vi.mock('@salplabs/ide-runtime/browser/shell', () => ({
@@ -34,7 +34,7 @@ function harness() {
     session: { applyChanges: vi.fn(async () => ({ revision: 5 })) }
   } as unknown as OpenedProject
   const workspace = createTestProjectWorkspace<OpenedProject | null>(first)
-  const documents = createIdeDocuments()
+  const documents = createWorkspaceDocuments()
   const notify = vi.fn(async () => {})
   const callbacks = createProjectLanguageOperations({
     lifetime: createProjectLifetime(workspace, documents),

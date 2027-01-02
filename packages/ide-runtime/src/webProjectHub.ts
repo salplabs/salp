@@ -163,19 +163,6 @@ async function requireHandlePermission(handle: FileSystemDirectoryHandle): Promi
   requireGranted(await ensureHandlePermission(handle))
 }
 
-/** What another tab or the user can take back after the early check. Asks for nothing. */
-async function confirmPickedProject(
-  project: Pick<ProjectCatalogEntry, 'id' | 'origin' | 'locationKey'>,
-  handle: FileSystemDirectoryHandle
-): Promise<void> {
-  const [isListed, permission] = await Promise.all([
-    isCurrentProject(project),
-    queryHandlePermission(handle)
-  ])
-  if (!isListed) throw new Error('Project not found in catalog.')
-  requireGranted(permission)
-}
-
 async function openFromHandle(
   handle: FileSystemDirectoryHandle,
   meta: {
@@ -188,38 +175,27 @@ async function openFromHandle(
     favorite?: boolean
   },
   options?: BuildOptions,
-  /**
-   * How the project relates to the catalog when the caller already knows:
-   * `new` has no entry yet, `existing` reopens one. Otherwise it is matched by handle.
-   */
-  catalog?: 'new' | 'existing',
-  /** Permission and config were read at startup. */
-  checked = false
+  // Without a known catalog entry, match the picked folder by handle.
+  catalog?: 'new' | 'existing' | 'restore'
 ): Promise<OpenedProject> {
-  if (!checked) {
+  if (catalog !== 'restore') {
     await requireHandlePermission(handle)
     if (!(await directoryHasConfig(handle))) {
       throw new Error('Selected folder is not a Salp project (missing config.json).')
     }
   }
 
-  const matched = catalog
-    ? {
-        id: meta.id,
-        createdAt: meta.createdAt ?? Date.now(),
-        locationKey: meta.locationKey,
-        favorite: meta.favorite
-      }
-    : await findMatchingCatalogId(handle, meta.origin, meta.libraryId)
+  const matched = catalog ? meta : await findMatchingCatalogId(handle, meta.origin, meta.libraryId)
   const id = matched?.id ?? meta.id
+  const createdAt = matched?.createdAt ?? meta.createdAt ?? Date.now()
   // Prefer a stable unique location key when available; basename alone is not unique.
   const locationKey =
     matched?.locationKey ?? (meta.origin === 'fsa-direct' ? `fsa:${id}` : meta.locationKey)
 
-  // Beside the session, so the restore doesn't wait for it. Browser storage is confirmed below.
-  const confirmed =
-    checked && meta.origin !== 'opfs' ? confirmPickedProject(meta, handle) : undefined
-  void confirmed?.catch(() => undefined)
+  // Recheck startup permission without prompting while the lazy session opens.
+  const permission =
+    catalog === 'restore' && meta.origin !== 'opfs' ? queryHandlePermission(handle) : undefined
+  void permission?.catch(() => undefined)
   const { openWebProjectSession } = await import('./webAdapter')
   const session = await openWebProjectSession(handle, { ...options, lazy: true })
   const entry: ProjectCatalogEntry = {
@@ -230,43 +206,32 @@ async function openFromHandle(
     libraryId: meta.libraryId,
     favorite: matched?.favorite ?? meta.favorite,
     lastOpenedAt: Date.now(),
-    createdAt: matched?.createdAt ?? meta.createdAt ?? Date.now(),
+    createdAt,
     permission: 'granted',
     valid: true
   }
-  if (catalog === 'existing') {
-    // Config validation and lazy session startup can outlive a deletion
-    // and recreation. Never hand a stale session to the editor.
-    try {
-      await confirmed
-      if (
-        entry.origin === 'opfs' &&
-        !(await withCatalogLock(PROJECTS_LOCK, () => isCurrentProject(entry), 'shared'))
-      )
+  try {
+    if (catalog === 'existing' || catalog === 'restore') {
+      // A project can be removed or replaced while its session starts.
+      if (permission) requireGranted(await permission)
+      if (!(await withCatalogLock(PROJECTS_LOCK, () => isCurrentProject(entry), 'shared')))
         throw new Error('Project not found in catalog.')
-    } catch (error) {
-      await session.dispose().catch(() => {})
-      throw error
-    }
-    // Reopening an existing catalog entry: handle & metadata already live in IDB,
-    // so update `lastOpenedAt` in the background instead of stalling activation.
-    // One transaction, so a project removed while it opened stays removed.
-    void updateCatalogMeta(
-      current => {
-        refreshProject(current, entry)
-      },
-      [{ id, kind: 'project', handle }]
-    ).catch(cause => {
-      console.warn('[salp] Failed to update recent project timestamp.', cause)
-    })
-  } else {
-    // Persist handle and metadata under the same resolved id.
-    try {
+
+      // Refresh recency in the background only if the entry still exists.
+      void updateCatalogMeta(
+        current => {
+          refreshProject(current, entry)
+        },
+        [{ id, kind: 'project', handle }]
+      ).catch(cause => {
+        console.warn('[salp] Failed to update recent project timestamp.', cause)
+      })
+    } else {
       await upsertProject(entry, handle)
-    } catch (error) {
-      await session.dispose().catch(() => {})
-      throw error
     }
+  } catch (error) {
+    await session.dispose().catch(() => {})
+    throw error
   }
 
   return {
@@ -546,21 +511,7 @@ export async function openCatalogProject(
   if (!handle) {
     throw new Error('Stored folder handle is missing. Re-open the project folder.')
   }
-  return openFromHandle(
-    handle,
-    {
-      id: entry.id,
-      name: entry.name,
-      origin: entry.origin,
-      locationKey: entry.locationKey,
-      libraryId: entry.libraryId,
-      createdAt: entry.createdAt,
-      favorite: entry.favorite
-    },
-    options,
-    'existing',
-    !!checked?.handle
-  )
+  return openFromHandle(handle, entry, options, checked?.handle ? 'restore' : 'existing')
 }
 
 export async function removeCatalogProject(projectId: string, deleteFiles: boolean): Promise<void> {

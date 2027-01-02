@@ -60,7 +60,7 @@ export {
   requestTranslationLookup
 } from './lightningCache'
 export type { CiReport } from '@salplabs/protocol'
-export { parseIdeProjectConfig } from './projectConfig'
+export { parseProjectConfig } from './projectConfig'
 export { base64ToBytes } from './binary'
 export { parseTextureSet } from './textureSet'
 export {

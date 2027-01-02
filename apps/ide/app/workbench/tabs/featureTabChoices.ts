@@ -6,7 +6,7 @@ import { normalizeDocumentPath, sameDocumentPath } from '~/workbench/editor/docu
 import type { FeatureTabProject } from './featureTabProject'
 import type { TabGroupRecord } from './tabGroups'
 import type { TabDescriptions } from './tabs'
-import type { IdeTab } from './ideTabs'
+import type { EditorTab } from './editorTabs'
 import type {
   FeatureTabEditorChoice,
   FeatureTabMenuGroup,
@@ -15,7 +15,7 @@ import type {
 
 export type FeatureTabList = {
   descriptions: TabDescriptions
-  tabs(): readonly IdeTab[]
+  tabs(): readonly EditorTab[]
   activeTabId?(): string | null
   resolveFileIcon?: (path: string) => { icon: string; color?: string }
 }
@@ -24,21 +24,22 @@ export function createFeatureTabChoices(
   project: FeatureTabProject | null,
   options: FeatureTabList,
   readGroupForTab: (id: string) => TabGroupRecord | undefined,
-  anchored: (item: IdeTab) => FeatureGroupView | undefined
+  anchored: (item: EditorTab) => FeatureGroupView | undefined
 ) {
   const { tabGroupMemberPath: path, tabIcon } = options.descriptions
-  const available = (item: IdeTab) => item.kind !== 'agent' && item.kind !== 'diff' && !!path(item)
+  const available = (item: EditorTab) =>
+    item.kind !== 'agent' && item.kind !== 'diff' && !!path(item)
   const workspaceTabs = () => project?.tabs?.() ?? options.tabs()
   /** Every path that a view stands for, in the form that `sameDocumentPath` compares. */
-  const pathsOf = (item: IdeTab) =>
+  const pathsOf = (item: EditorTab) =>
     new Set(
       representedViewPaths(options.descriptions, item, project?.representedPaths).map(
         normalizeDocumentPath
       )
     )
   /** The views that stand for each path, in the order of `items`. */
-  const viewsByPath = (items: readonly IdeTab[]) => {
-    const views = new Map<string, IdeTab[]>()
+  const viewsByPath = (items: readonly EditorTab[]) => {
+    const views = new Map<string, EditorTab[]>()
     for (const item of items)
       for (const path of pathsOf(item)) {
         const list = views.get(path)
@@ -50,7 +51,7 @@ export function createFeatureTabChoices(
   const dirty = (path: string) => project?.isDirty(path) ?? false
   const icon = (path: string, kind?: string) =>
     resolveFileIcon(path, project?.packRoots(), kind && kind !== 'file' ? kind : undefined)
-  function appearance(item: IdeTab) {
+  function appearance(item: EditorTab) {
     if (!available(item)) return undefined
     const memberPath = path(item)
     const named = (feature: FeatureGroupView | undefined) =>
@@ -62,7 +63,7 @@ export function createFeatureTabChoices(
     const resolved = icon(memberPath, member.kind)
     return resolved.fileTypeId ? resolved : undefined
   }
-  function editors(memberPath: string, local: readonly IdeTab[]): FeatureTabEditorChoice[] {
+  function editors(memberPath: string, local: readonly EditorTab[]): FeatureTabEditorChoice[] {
     return (project?.editors?.(memberPath) ?? []).map(editor => ({
       ...editor,
       added: local.some(item => viewMatchesEditor(item, editor))
@@ -82,7 +83,7 @@ export function createFeatureTabChoices(
       }
     })
   function sections(
-    active: IdeTab,
+    active: EditorTab,
     feature: FeatureGroupView | undefined
   ): FeatureTabMenuSection[] {
     const currentTabId = options.activeTabId?.()

@@ -1,6 +1,14 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 
+// The Marketplace encodes prereleases as numeric versions.
+declare const __SALP_CLI_VERSION__: string
+
+export function serverVersionWarning(version?: string) {
+  if (version && version !== __SALP_CLI_VERSION__)
+    return `Salp CLI ${version} differs from extension ${__SALP_CLI_VERSION__}. Language features may be out of sync.`
+}
+
 const EXIT_GRACE_MS = 2000
 
 /**

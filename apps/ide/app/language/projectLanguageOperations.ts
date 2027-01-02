@@ -1,7 +1,7 @@
 import { SourceText } from '~/workbench/editor/sourceText'
 import type { CaptureFileChangeNotifications, ProjectLifetime } from '~/project/projectOperation'
 import { fileEvents, writeEntries } from '~/files/projectFiles'
-import type { IdeDocuments } from '~/files/useIdeDocuments'
+import type { WorkspaceDocuments } from '~/files/useWorkspaceDocuments'
 import type { LanguageOperationOwner, LanguageRequests } from './languageRequests'
 
 type LanguageCallbacks = Pick<
@@ -20,7 +20,7 @@ type LanguageCallbacks = Pick<
 /** Storage and canonical document callbacks belong to the requesting LSP owner. */
 export function createProjectLanguageOperations(options: {
   lifetime: ProjectLifetime
-  documents: IdeDocuments
+  documents: WorkspaceDocuments
   captureFileChangeNotifications: CaptureFileChangeNotifications
   rename(input: { kind: 'rename'; path: string; to: string; content?: string }): Promise<void>
 }): LanguageCallbacks {

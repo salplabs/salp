@@ -1,4 +1,6 @@
 import type { FormDocument } from './formDocument'
+import { isVector } from './control'
+import { typeOf } from './formText'
 import { FIELD } from './rows'
 import { grown } from '@salplabs/columns'
 import { ARRAY, Edits, NONE, type Tags, type Tape } from '@salplabs/json-source/tape'
@@ -243,17 +245,30 @@ export class FormEntries {
     this.selectedCount = 0
   }
 
-  /** The selected values that something fits, without those inside of others. */
-  chosen(fits: (entry: number) => boolean): number[] {
+  /** Without a starting value, commands take the whole selection. Edits take compatible peers. */
+  chosen(entry = NONE, size = 0, comments?: Tape['comments']): number[] {
+    const { tape } = this
+    if (entry !== NONE && (this.selectedCount <= 1 || !this.isMarked(entry))) return [entry]
+    const type = entry === NONE ? null : typeOf(tape, entry)
     const chosen: number[] = []
     for (let id = 0; id < this.idCount; id++)
       if (this.flags[id]! & SELECTED) chosen.push(this.entries[id]!)
     chosen.sort((a, b) => a - b)
     let end = 0
-    return chosen.filter(entry => {
-      if (entry < end || !fits(entry)) return false
-      end = this.tape.after(entry)
-      return true
-    })
+    let count = 0
+    for (let i = 0; i < chosen.length; i++) {
+      const at = chosen[i]!
+      if (at < end) continue
+      if (type && at !== entry) {
+        // A selected ancestor would replace the value being edited.
+        if (at < entry && tape.after(at) > entry) continue
+        if (typeOf(tape, at) !== type || this.schemaAt(at)?.readOnly) continue
+        if (size && !isVector(tape, at, size, comments)) continue
+      }
+      chosen[count++] = at
+      end = tape.after(at)
+    }
+    chosen.length = count
+    return chosen
   }
 }

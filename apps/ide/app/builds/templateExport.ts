@@ -1,7 +1,7 @@
 import type { ExportFormat } from '@salplabs/ide-runtime/protocol'
 
 type WorldArchiveFormat = Extract<ExportFormat, 'mcworld' | 'mctemplate'>
-import type { IdeAction, IdeActionEntry } from '~/shell/actions/actions'
+import type { AppAction, AppActionEntry } from '~/shell/actions/actions'
 
 /** A world the IDE can package into a Bedrock `.mcworld` or `.mctemplate`. */
 export type TemplateExportTarget = {
@@ -53,10 +53,10 @@ export function worldArchiveMenuAction(
   worlds: readonly TemplateExportTarget[],
   run: (target: TemplateExportTarget) => void | Promise<void>,
   discovery: WorldDiscoveryStatus = 'ready'
-): IdeAction {
+): AppAction {
   const project = worlds.filter(world => world.location === 'project')
   const installed = worlds.filter(world => world.location === 'minecraft')
-  const worldAction = (target: TemplateExportTarget): IdeAction => ({
+  const worldAction = (target: TemplateExportTarget): AppAction => ({
     id: `pack.export.${format}:${target.location}:${target.path}`,
     title: target.displayName ?? target.name,
     category: 'Build',
@@ -64,7 +64,7 @@ export function worldArchiveMenuAction(
     keywords: [format, 'world', ...(format === 'mctemplate' ? ['template'] : []), target.name],
     run: () => void run(target)
   })
-  const entries: IdeActionEntry[] = [
+  const entries: AppActionEntry[] = [
     ...project.map(worldAction),
     ...(project.length > 0 && installed.length > 0 ? [{ type: 'divider' as const }] : []),
     ...installed.map(worldAction)

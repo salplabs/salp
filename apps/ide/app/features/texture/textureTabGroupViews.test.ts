@@ -1,7 +1,7 @@
 import { whenSettled } from '~/shared/settled'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
-import { useIdeWorkspace } from '../../../test/workspace'
+import { useWorkspace } from '../../../test/workspace'
 import { TabHost } from '~/workbench/editor/tabHost'
 import {
   createEditorDefinitionRegistry,
@@ -17,7 +17,7 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 function setup(exists = async (_path: string) => true) {
-  const documents = useIdeWorkspace([], {
+  const documents = useWorkspace([], {
     tabHost: new TabHost(
       createEditorDefinitionRegistry([...workbenchSessionDefinitions, textureSessionDefinition])
     )

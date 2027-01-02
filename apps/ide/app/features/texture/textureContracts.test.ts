@@ -4,7 +4,7 @@ import { TabHost } from '~/workbench/editor/tabHost'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createTextureHostContext, createTextureTab, reuseTextureTab } from './textureContracts'
-import { EditorGroupStore } from '~/workbench/tabs/ideGroups'
+import { EditorGroupStore } from '~/workbench/tabs/editorGroups'
 import { textureActionAdapter } from './textureActionAdapter'
 import { flattenActionGroups } from '~/workbench/editor/editorActions'
 

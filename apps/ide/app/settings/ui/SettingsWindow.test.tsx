@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { expect, it, vi } from 'vitest'
-import { createPreferenceStore } from '../idePreferences'
-import { IDE_PREFERENCES } from '../preferenceDefinitions'
+import { createPreferenceStore } from '../preferences'
+import { APP_PREFERENCES } from '../preferenceDefinitions'
 import { UPDATES_SETTINGS_SECTION } from '../sections'
 import { editorPanelLayoutCache } from '~/workbench/editorPanels/editorPanelLayoutCache'
 import type { NativeUpdater } from '~/shell/useNativeUpdate'
@@ -440,7 +440,7 @@ it('edits, persists, searches and resets a text preference', async () => {
       fields: [
         {
           id: 'previewLocale',
-          ...IDE_PREFERENCES.previewLocale,
+          ...APP_PREFERENCES.previewLocale,
           get value() {
             changes()
             return store.snapshot().previewLocale
@@ -460,11 +460,11 @@ it('edits, persists, searches and resets a text preference', async () => {
     fireEvent.input(locale, { target: { value: 'de_DE' } })
     flush()
     expect(preference).toHaveBeenLastCalledWith('previewLocale', 'de_DE')
-    expect(saved.get(IDE_PREFERENCES.previewLocale.key)).toBe('de_DE')
+    expect(saved.get(APP_PREFERENCES.previewLocale.key)).toBe('de_DE')
     fireEvent.click(await screen.findByRole('button', { name: 'Reset Preview locale to default' }))
     flush()
     expect(resetPreference).toHaveBeenCalledWith('previewLocale')
-    expect(saved.get(IDE_PREFERENCES.previewLocale.key)).toBe('en_US')
+    expect(saved.get(APP_PREFERENCES.previewLocale.key)).toBe('en_US')
     expect(
       (screen.getByRole('textbox', { name: 'Preview locale' }) as HTMLInputElement).value
     ).toBe('en_US')

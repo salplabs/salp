@@ -1,11 +1,11 @@
 import { createSidebar } from '~/session/sidebar'
-import type { IdeDocuments } from '~/files/useIdeDocuments'
+import type { WorkspaceDocuments } from '~/files/useWorkspaceDocuments'
 import { createProjectLifetime } from '~/project/projectOperation'
 import type { ProjectSelection } from '~/project/projectOperation'
 import { useSidebarRequests } from './useSidebarRequests'
 
 export function testSidebar(
-  documents: IdeDocuments,
+  documents: WorkspaceDocuments,
   workspace: ProjectSelection,
   projectSearch = {}
 ) {

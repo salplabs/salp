@@ -1,4 +1,4 @@
-import { type IdeModelPreviewTab, type IdeModelEditTab } from '../modelContracts'
+import { type ModelPreviewTab, type ModelEditTab } from '../modelContracts'
 import {
   type EditorSessionFactoryContext,
   type SessionDefinition
@@ -16,7 +16,7 @@ import { type ModelPaneCallbacks, type ModelPaneModel } from './contracts'
 import { editorParts } from '~/workbench/editor/defineEditor'
 import { ModelEditor } from './ModelEditor'
 
-export function createModelEditSetup(context: EditorSessionFactoryContext<IdeModelEditTab>) {
+export function createModelEditSetup(context: EditorSessionFactoryContext<ModelEditTab>) {
   const tab = context.tab
   const { previewResource, sourceResource, services } = createSessionTools(context)
   const handle = acquireModelResource(
@@ -38,9 +38,7 @@ export function createModelEditSetup(context: EditorSessionFactoryContext<IdeMod
   }
 }
 
-export function createModelPreviewSession(
-  context: EditorSessionFactoryContext<IdeModelPreviewTab>
-) {
+export function createModelPreviewSession(context: EditorSessionFactoryContext<ModelPreviewTab>) {
   const { sourceResource, previewResource, services } = createSessionTools(context)
   return {
     resources: [
@@ -61,7 +59,7 @@ export const modelPreviewSessionDefinition = {
   createSession: createModelPreviewSession,
   actionAdapter: modelPreviewActionAdapter,
   toolbarControls: modelPreviewControls
-} satisfies SessionDefinition<IdeModelPreviewTab>
+} satisfies SessionDefinition<ModelPreviewTab>
 
 export const modelEditSessionDefinition = {
   kind: 'model-edit',
@@ -78,7 +76,7 @@ export const modelEditSessionDefinition = {
   }),
   createSession: createModelEditSetup,
   actionAdapter: modelActionAdapter
-} satisfies SessionDefinition<IdeModelEditTab>
+} satisfies SessionDefinition<ModelEditTab>
 
 /** The pane for models, which a preview only shows. */
 export function modelPane(

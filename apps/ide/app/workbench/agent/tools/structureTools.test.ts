@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vite-plus/test'
 import type { AgentWorkspace } from './tools'
-import { executeIdeTool } from './tools'
+import { executeTool } from './tools'
 import type { StructureGrid, StructureToolkit } from './structureToolkit'
 import type { AgentVisualHost } from './visualToolkit'
 
@@ -96,7 +96,7 @@ describe('agent structure tools', () => {
   it('pages lossless region cells and reports region-scoped palette counts', async () => {
     const f = fixture()
     const path = 'BP/structures/floor.mcstructure'
-    const summary = await executeIdeTool(f.workspace, 'InspectStructure', {
+    const summary = await executeTool(f.workspace, 'InspectStructure', {
       path,
       mode: 'summary',
       from: [0, 1, 0],
@@ -110,7 +110,7 @@ describe('agent structure tools', () => {
     const revision = summary.data!.revisions![0]!.after
     expect(
       (
-        await executeIdeTool(f.workspace, 'InspectStructure', {
+        await executeTool(f.workspace, 'InspectStructure', {
           path,
           mode: 'detail',
           expected_revision: revision
@@ -119,7 +119,7 @@ describe('agent structure tools', () => {
     ).toBe(true)
     expect(
       (
-        await executeIdeTool(f.workspace, 'InspectStructure', {
+        await executeTool(f.workspace, 'InspectStructure', {
           path,
           mode: 'detail',
           expected_revision: `sha256:${'0'.repeat(64)}`
@@ -128,7 +128,7 @@ describe('agent structure tools', () => {
     ).toBe('CONFLICT')
     expect(
       (
-        await executeIdeTool(f.workspace, 'EditStructure', {
+        await executeTool(f.workspace, 'EditStructure', {
           path,
           expected_revision: `sha256:${'0'.repeat(64)}`,
           operations: [{ op: 'set', at: [[0, 1, 0]], block: 'stone' }]
@@ -139,7 +139,7 @@ describe('agent structure tools', () => {
     const cells: string[] = []
     let offset = 0
     for (;;) {
-      const result = await executeIdeTool(f.workspace, 'InspectStructure', {
+      const result = await executeTool(f.workspace, 'InspectStructure', {
         path,
         mode: 'detail',
         limit: 5,
@@ -162,7 +162,7 @@ describe('agent structure tools', () => {
     ])
     expect(
       (
-        await executeIdeTool(f.workspace, 'InspectStructure', {
+        await executeTool(f.workspace, 'InspectStructure', {
           path,
           mode: 'detail',
           layers: [1],
@@ -186,7 +186,7 @@ describe('agent structure tools', () => {
     })
     expect(
       (
-        await executeIdeTool(f.workspace, 'InspectStructure', {
+        await executeTool(f.workspace, 'InspectStructure', {
           path: 'BP/structures/floor.mcstructure',
           mode: 'detail'
         })
@@ -196,14 +196,14 @@ describe('agent structure tools', () => {
   it('defaults to a summary with bounds and jigsaws, and to detailed cells for layers', async () => {
     const f = fixture()
     const path = 'BP/structures/floor.mcstructure'
-    const result = await executeIdeTool(f.workspace, 'InspectStructure', { path })
+    const result = await executeTool(f.workspace, 'InspectStructure', { path })
     expect(JSON.parse(result.output)).toMatchObject({
       mode: 'summary',
       regionCells: 12,
       bounds: { min: [0, 0, 0], max: [2, 0, 1] },
       jigsaws: [{ at: [1, 0, 1], facing: 'north' }]
     })
-    const layer = await executeIdeTool(f.workspace, 'InspectStructure', { path, layers: [1] })
+    const layer = await executeTool(f.workspace, 'InspectStructure', { path, layers: [1] })
     expect(JSON.parse(layer.output)).toMatchObject({
       mode: 'detail',
       layers: [1],
@@ -221,7 +221,7 @@ describe('agent structure tools', () => {
       entities: []
     })
     const path = 'BP/structures/floor.mcstructure'
-    const result = await executeIdeTool(f.workspace, 'InspectStructure', { path })
+    const result = await executeTool(f.workspace, 'InspectStructure', { path })
     expect(result.ok).toBe(true)
     expect(JSON.parse(result.output)).toMatchObject({
       region: { min: [0, 0, 0], max: [0, 4095, 0] },
@@ -256,7 +256,7 @@ describe('agent structure tools', () => {
     set(2, 1, 1, 0)
     vi.mocked(f.toolkit.read).mockResolvedValue(wall)
     const path = 'BP/structures/floor.mcstructure'
-    const summary = await executeIdeTool(f.workspace, 'InspectStructure', { path, mode: 'summary' })
+    const summary = await executeTool(f.workspace, 'InspectStructure', { path, mode: 'summary' })
     expect(JSON.parse(summary.output).counts).toEqual([
       { block: 'minecraft:air', count: 1 },
       { block: 'minecraft:dirt', count: 1 },
@@ -267,7 +267,7 @@ describe('agent structure tools', () => {
 
   it('reads unsaved editor bytes for inspection and views', async () => {
     const f = fixture()
-    await executeIdeTool(f.workspace, 'ViewStructure', {
+    await executeTool(f.workspace, 'ViewStructure', {
       path: 'BP/structures/floor.mcstructure',
       views: ['isometric', 'top'],
       cut_y: 0
@@ -283,7 +283,7 @@ describe('agent structure tools', () => {
 
   it('edits an existing structure through the overwrite port and returns a preview', async () => {
     const f = fixture()
-    const result = await executeIdeTool(f.workspace, 'EditStructure', {
+    const result = await executeTool(f.workspace, 'EditStructure', {
       path: 'BP/structures/floor.mcstructure',
       operations: [{ op: 'set', at: [[0, 1, 0]], block: 'minecraft:stone' }]
     })
@@ -300,13 +300,13 @@ describe('agent structure tools', () => {
     const missing = fixture({ exists: false })
     expect(
       (
-        await executeIdeTool(missing.workspace, 'EditStructure', {
+        await executeTool(missing.workspace, 'EditStructure', {
           path: 'BP/structures/new.mcstructure',
           operations: [{ op: 'set', at: [[0, 0, 0]], block: 'stone' }]
         })
       ).output
     ).toMatch(/Pass create/)
-    const created = await executeIdeTool(missing.workspace, 'EditStructure', {
+    const created = await executeTool(missing.workspace, 'EditStructure', {
       path: 'BP/structures/new.mcstructure',
       create: { size: [2, 2, 2] },
       operations: [{ op: 'set', at: [[0, 0, 0]], block: 'stone' }],
@@ -318,7 +318,7 @@ describe('agent structure tools', () => {
     const existing = fixture()
     expect(
       (
-        await executeIdeTool(existing.workspace, 'EditStructure', {
+        await executeTool(existing.workspace, 'EditStructure', {
           path: 'BP/structures/floor.mcstructure',
           create: { size: [1, 1, 1] }
         })
@@ -328,7 +328,7 @@ describe('agent structure tools', () => {
 
   it('writes nothing when an operation fails', async () => {
     const f = fixture()
-    const result = await executeIdeTool(f.workspace, 'EditStructure', {
+    const result = await executeTool(f.workspace, 'EditStructure', {
       path: 'BP/structures/floor.mcstructure',
       operations: [{ op: 'set', at: [[0, 0, 0]], block: 'bad' }]
     })
@@ -340,7 +340,7 @@ describe('agent structure tools', () => {
 
   it('validates create.fill identifiers even without operations', async () => {
     const f = fixture({ exists: false })
-    const result = await executeIdeTool(f.workspace, 'EditStructure', {
+    const result = await executeTool(f.workspace, 'EditStructure', {
       path: 'BP/structures/new.mcstructure',
       create: { size: [1, 1, 1], fill: 'minecraft:typo' },
       view: false
@@ -353,7 +353,7 @@ describe('agent structure tools', () => {
     expect(f.workspace.writeStructure).not.toHaveBeenCalled()
     expect(
       (
-        await executeIdeTool(f.workspace, 'EditStructure', {
+        await executeTool(f.workspace, 'EditStructure', {
           path: 'BP/structures/new.mcstructure',
           create: { size: [1, 1, 1], fill: 'minecraft:stone' },
           view: false
@@ -365,7 +365,7 @@ describe('agent structure tools', () => {
   it('reports a successful save when the optional preview cannot render', async () => {
     const f = fixture()
     vi.mocked(f.toolkit.render).mockRejectedValue(new Error('Canvas2D is unavailable.'))
-    const result = await executeIdeTool(f.workspace, 'EditStructure', {
+    const result = await executeTool(f.workspace, 'EditStructure', {
       path: 'BP/structures/floor.mcstructure',
       operations: [{ op: 'set', at: [[0, 1, 0]], block: 'stone' }]
     })
@@ -387,10 +387,10 @@ describe('agent structure tools', () => {
       },
       { path: 'BP/structures/floor.mcstructure', create: { size: [0, 1, 1] } }
     ])
-      expect((await executeIdeTool(f.workspace, 'EditStructure', input)).ok).toBe(false)
+      expect((await executeTool(f.workspace, 'EditStructure', input)).ok).toBe(false)
     expect(
       (
-        await executeIdeTool(f.workspace, 'ViewStructure', {
+        await executeTool(f.workspace, 'ViewStructure', {
           path: 'BP/structures/floor.mcstructure',
           views: ['diagonal']
         })
@@ -402,7 +402,7 @@ describe('agent structure tools', () => {
   it('refuses paths that are not structures', async () => {
     const f = fixture()
     expect(
-      (await executeIdeTool(f.workspace, 'InspectStructure', { path: 'BP/structures/floor.json' }))
+      (await executeTool(f.workspace, 'InspectStructure', { path: 'BP/structures/floor.json' }))
         .output
     ).toMatch(/\.mcstructure/)
   })

@@ -1,14 +1,14 @@
 import { expect, it } from 'vitest'
-import { createTabId, type IdeTabBase } from '~/workbench/tabs/ideTabs'
+import { createTabId, type EditorTabBase } from '~/workbench/tabs/editorTabs'
 import { installEditor } from '../../test/editors'
-import { useIdeWorkspace } from '../../test/workspace'
+import { useWorkspace } from '../../test/workspace'
 
-interface ExampleSourceTab extends IdeTabBase {
+interface ExampleSourceTab extends EditorTabBase {
   kind: 'example-source'
   sourceDocument: true
   path: string
 }
-declare module '~/workbench/tabs/ideTabs' {
+declare module '~/workbench/tabs/editorTabs' {
   interface ContributedEditorTabs {
     'example-source'?: ExampleSourceTab
   }
@@ -17,7 +17,7 @@ declare module '~/workbench/tabs/ideTabs' {
 installEditor('example-source', { icon: 'i-example', titlePrefix: 'Example' })
 
 it('opens, reuses, renames and closes a feature-defined source tab without shell cases', async () => {
-  const workspace = useIdeWorkspace()
+  const workspace = useWorkspace()
   const input = { path: 'BP/entities/cow.json', content: '{}' }
   const open = () =>
     workspace.openSourceEditor(input, (document): ExampleSourceTab => ({

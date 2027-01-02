@@ -1,5 +1,5 @@
 import { createMemo } from '@solidjs/signals'
-import type { ActionKeybind, IdeAction } from '~/shell/actions/actions'
+import type { ActionKeybind, AppAction } from '~/shell/actions/actions'
 import type { LatePart } from '~/shared/latePart'
 import type { AgentController } from './agentController'
 
@@ -19,7 +19,7 @@ const AGENT_KEYBINDS = {
 export function agentActions(
   agent: LatePart<AgentController>,
   project: () => unknown
-): IdeAction[] {
+): AppAction[] {
   const shown = () => {
     const threads = agent()?.threads
     const id = threads?.activeId.value
@@ -117,7 +117,7 @@ const TESTED_LIMIT = 8
  * What Build uses: a thread's draft, or the project again. The list changes only when what
  * the menu shows does.
  */
-export function draftTestActions(part: LatePart<AgentController>): () => IdeAction[] {
+export function draftTestActions(part: LatePart<AgentController>): () => AppAction[] {
   const drafts = createMemo(() => {
     const agent = part()
     if (!agent?.providers.native) return '[]'
@@ -144,9 +144,9 @@ export function draftTestActions(part: LatePart<AgentController>): () => IdeActi
     menuSection: 'Test',
     when: (ctx: { hasProject: boolean }) => ctx.hasProject
   } as const
-  return createMemo((): IdeAction[] => [
+  return createMemo((): AppAction[] => [
     ...(JSON.parse(drafts()) as { id: string; title: string }[]).map(
-      ({ id, title }): IdeAction => ({
+      ({ id, title }): AppAction => ({
         ...base,
         id: `work.test.${id}`,
         title: `Test “${title}”`,

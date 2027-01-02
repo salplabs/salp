@@ -1,5 +1,5 @@
 import { FORM_COMMANDS, type FormCommand } from '@salplabs/editor-json-form/view'
-import type { IdeActionGroup } from '~/shell/actions/actions'
+import type { AppActionGroup } from '~/shell/actions/actions'
 import type { JsonFormCommandTarget } from './jsonFormContracts'
 
 const titles: Record<FormCommand, string> = {
@@ -30,7 +30,7 @@ export const rowCommands = FORM_COMMANDS.map(([command, defaultKeybind]) => ({
 }))
 
 /** Shared by standalone forms, the editor action registry, and Settings. */
-export function createJsonFormRowActionGroup(target: JsonFormCommandTarget): IdeActionGroup {
+export function createJsonFormRowActionGroup(target: JsonFormCommandTarget): AppActionGroup {
   return {
     id: 'json-form-rows',
     label: 'Visual Editor',

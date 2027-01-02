@@ -6,11 +6,11 @@ import { workspaceActions, workspaceDefaults } from '../../../test/editorWorkspa
 import { createLifetime } from '~/shared/owner'
 import { flush } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
-import { useIdeWorkspace } from '../../../test/workspace'
+import { useWorkspace } from '../../../test/workspace'
 import { useSalpEditorWorkspace } from './useSalpEditorWorkspace'
 
 it('does not republish a pending canonical document after activation clear', async () => {
-  const documents = useIdeWorkspace()
+  const documents = useWorkspace()
   let finish!: (value: string) => void
   const publishOverlay = vi.fn()
   documents.provideServices(controller => {
@@ -55,7 +55,7 @@ it('does not republish a pending canonical document after activation clear', asy
 })
 
 it('closes the old path on the language server when a file moves', async () => {
-  const documents = useIdeWorkspace()
+  const documents = useWorkspace()
   const dropFile = vi.fn()
   const props = {
     documents,
@@ -86,7 +86,7 @@ it.each([
 ] as const)(
   'on %s with format on save %s, formats a file rewritten by a studio (%s) without an undo step',
   async (command, formatOnSaveJson, rewritten) => {
-    const documents = useIdeWorkspace()
+    const documents = useWorkspace()
     const saveText = vi.fn(async () => true)
     documents.provideServices(() =>
       editorServices({
@@ -120,7 +120,7 @@ it.each([
 )
 
 it('keeps unsaved documents when the workspace view is replaced', async () => {
-  const documents = useIdeWorkspace()
+  const documents = useWorkspace()
   const saveText = vi.fn()
   documents.provideServices(() => editorServices({ saveText: savesText(saveText) }))
   const props = { documents, ...workspaceDefaults() }

@@ -14,7 +14,7 @@ import type {
   BinaryResource,
   DocumentResource
 } from '~/workbench/resources/editorResources'
-import type { IdeDocuments } from './useIdeDocuments'
+import type { WorkspaceDocuments } from './useWorkspaceDocuments'
 
 /** Private conflict-resolve phase. resolve() owns bump/begin/finish. */
 
@@ -72,7 +72,7 @@ function hasConflict(resource: ConflictedResource) {
 }
 
 /** Conflicts for original files have their own lifetime, independent of project recovery. */
-export function useOpenedFileConflicts(files: OpenedFileStore, documents: IdeDocuments) {
+export function useOpenedFileConflicts(files: OpenedFileStore, documents: WorkspaceDocuments) {
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string | null>(null)
   let machine: ConflictResolveMachine = initialConflictResolve()

@@ -1,5 +1,9 @@
 import { expect, it } from 'vitest'
-import { createEditableGeometryPreview, parseGeometryDocument } from '@salplabs/editor-model'
+import {
+  setGeometryField,
+  createEditableGeometryPreview,
+  parseGeometryDocument
+} from '@salplabs/editor-model'
 import type { GeometryDocument } from '@salplabs/editor-model'
 import { geometryDraft, plainGeometry } from './geometryDraft'
 
@@ -35,7 +39,7 @@ it('keeps a held bone in its new place when the list moves', () => {
   const { bones } = draft.view.geometries[0]!
   const [bone] = bones.splice(2, 1)
   bones.splice(0, 0, bone!)
-  bone!.parent = 'b1'
+  setGeometryField(bone!, 'parent', 'b1')
   expect(plain(bones).map((b: { name: string; parent?: string }) => [b.name, b.parent])).toEqual([
     ['b2', 'b1'],
     ['b0', undefined],
@@ -48,7 +52,7 @@ it('does not write a removed element back into its list', () => {
   const draft = geometryDraft(freeze(model()))
   const { bones } = draft.view.geometries[0]!
   const [removed] = bones.splice(0, 1)
-  removed!.name = 'gone'
+  setGeometryField(removed!, 'name', 'gone')
   expect(bones.map(b => b.name)).toEqual(['b1', 'b2'])
 })
 
@@ -58,7 +62,7 @@ it('hands plain data to the viewport, which a worker can take', () => {
   const preview = createEditableGeometryPreview()
   const first = preview.build(plainGeometry(geometry), undefined, geometry)
   expect(() => structuredClone(first)).not.toThrow()
-  geometry.bones[1]!.cubes[0]!.origin = [7, 8, 9]
+  setGeometryField(geometry.bones[1]!.cubes[0]!, 'origin', [7, 8, 9])
   const change = { kind: 'cube-geometry', bone: 'b1', cube: 0 } as const
   const next = preview.build(plainGeometry(geometry), [change], geometry)
   expect(next.bones![0]).toBe(first.bones![0])
@@ -109,7 +113,11 @@ it.each(seeds)('behaves like plain objects for held elements with seed %i', seed
         bones[(i + axis) % bones.length]!.cubes.splice(0, 0, moved!)
       } else if (operation === 6 && bone.cubes.length) {
         const first = bone.cubes[0]
-        bone.cubes = bone.cubes.filter(entry => entry !== first)
+        setGeometryField(
+          bone,
+          'cubes',
+          bone.cubes.filter(entry => entry !== first)
+        )
       } else if (operation === 7) {
         bone.cubes.push({ origin: [step, 0, 0], size: [2, 2, 2], uv: [0, 0] })
       } else if (operation === 8 && bones.length > 2) {
