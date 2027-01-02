@@ -58,14 +58,13 @@ jobs:
       - run: >-
           node apps/desktop/scripts/build-frontend.mjs --targets
           aarch64-apple-darwin,x86_64-unknown-linux-gnu,x86_64-pc-windows-msvc
-      - uses: actions/upload-artifact@v7
+      - uses: ./.github/actions/upload
         with:
           name: parts
           path: |
             target/agent-host
             target/bedrock-data
             target/desktop-frontends
-          if-no-files-found: error
           retention-days: 7
 
   # The WASM engines for the websites. The app has native ones, so its packages don't wait for them.
@@ -95,15 +94,14 @@ jobs:
       - run: >-
           tar -czPf engines.tar.gz packages/salp-wasm/generated packages/molang/src/generated
           packages/image-codec/src/generated packages/data/source ~/.local/share/salp/cache/data
-      - uses: actions/upload-artifact@v7
+      - uses: ./.github/actions/upload
         with:
           name: engines
           path: engines.tar.gz
-          if-no-files-found: error
           retention-days: 7
 
   native:
-    name: Package ${{ matrix.products }} (${{ matrix.asset }})
+    name: Package ${{ matrix.product }} (${{ matrix.asset }})
     needs: parts
     # The updater signing key is a secret of this environment, not of the repository.
     environment: Build App
@@ -112,15 +110,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # One job, as waiting for a second of these Macs takes longer than using one twice. Older
-          # and newer images than `macos-latest` have few machines, and jobs wait for long.
-          - { os: macos-latest, asset: darwin-aarch64, products: CLI and desktop }
+          # Older and newer images than `macos-latest` have few machines, and jobs wait for long.
+          - { os: macos-latest, asset: darwin-aarch64, product: CLI }
+          - { os: macos-latest, asset: darwin-aarch64, product: desktop }
           # Programs need at least the glibc of the system they were built on, so a newer one would
           # shut out users of Ubuntu 22.04 and Debian 12.
-          - { os: ubuntu-22.04, asset: linux-x86_64, products: CLI }
-          - { os: ubuntu-22.04, asset: linux-x86_64, products: desktop }
-          - { os: windows-latest, asset: windows-x86_64, products: CLI }
-          - { os: windows-latest, asset: windows-x86_64, products: desktop }
+          - { os: ubuntu-22.04, asset: linux-x86_64, product: CLI }
+          - { os: ubuntu-22.04, asset: linux-x86_64, product: desktop }
+          - { os: windows-latest, asset: windows-x86_64, product: CLI }
+          - { os: windows-latest, asset: windows-x86_64, product: desktop }
     runs-on: ${{ matrix.os }}
     env:
       SALP_PREBUILT_PARTS: 1
@@ -131,7 +129,7 @@ jobs:
         with:
           node-version-file: .node-version
       - name: Install Linux WebView dependencies
-        if: ${{ runner.os == 'Linux' && contains(matrix.products, 'desktop') }}
+        if: ${{ runner.os == 'Linux' && matrix.product == 'desktop' }}
         run: >-
           sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev
           libappindicator3-dev librsvg2-dev patchelf
@@ -150,15 +148,14 @@ jobs:
         with:
           name: parts
           path: target
-      - if: ${{ contains(matrix.products, 'CLI') }}
+      - if: ${{ matrix.product == 'CLI' }}
         run: node .github/scripts/package-cli.mjs --platform ${{ matrix.asset }}
-      - if: ${{ contains(matrix.products, 'CLI') }}
-        uses: actions/upload-artifact@v7
+      - if: ${{ matrix.product == 'CLI' }}
+        uses: ./.github/actions/upload
         with:
           name: salp-cli-${{ matrix.asset }}
           path: dist/salp-${{ matrix.asset }}.tar.gz
-          if-no-files-found: error
-      - if: ${{ contains(matrix.products, 'desktop') }}
+      - if: ${{ matrix.product == 'desktop' }}
         run: node .github/scripts/package-desktop.mjs --platform ${{ matrix.asset }}
         env:
           # Updater bundles are signed with the key whose public half is in tauri.conf.json.
@@ -171,12 +168,11 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      - if: ${{ contains(matrix.products, 'desktop') }}
-        uses: actions/upload-artifact@v7
+      - if: ${{ matrix.product == 'desktop' }}
+        uses: ./.github/actions/upload
         with:
           name: salp-desktop-${{ matrix.asset }}
           path: dist/salp-ide-*
-          if-no-files-found: error
 
   # Around the packaged CLI, so nothing is compiled and no Mac is needed.
   vscode:
@@ -203,11 +199,10 @@ jobs:
           path: dist
           merge-multiple: true
       - run: node apps/vscode/scripts/package-platform.mjs --archives dist
-      - uses: actions/upload-artifact@v7
+      - uses: ./.github/actions/upload
         with:
           name: salp-vscode
           path: apps/vscode/salp-vscode-*.vsix
-          if-no-files-found: error
 
   test:
     if: ${{ inputs.test }}
