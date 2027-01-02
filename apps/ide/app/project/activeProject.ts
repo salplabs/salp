@@ -4,7 +4,7 @@ import type {
   SessionConfiguration,
   SalpBuildMode
 } from '@salplabs/ide-runtime/protocol'
-import { trackProjectWrites } from './projectWrites'
+import { trackProjectWrites } from '~/files/projectChanges'
 import { DEFAULT_PROFILE } from '~/builds/buildProfiles'
 import type { ProjectController } from '~/workbench/editor/useWorkspace'
 import { createProjectLifetime, type ProjectSelection } from './projectOperation'
@@ -34,10 +34,10 @@ async function runAll(
   )
 }
 
-type Prepare = () => Promise<OpenedProject> | OpenedProject
+type Prepare = (signal: AbortSignal) => Promise<OpenedProject> | OpenedProject
 type Change =
   | { prepare: Prepare; catalogId?: string }
-  | { choose: () => Promise<Prepare | null> }
+  | { choose: (signal: AbortSignal) => Promise<Prepare | null> }
   | { close: 'missing' | 'catalog' }
 
 type Target = OpenedProject | 'missing' | 'catalog'
@@ -188,11 +188,12 @@ export function createActiveProject(documents: Documents) {
 
   const removing = new Set<string>()
   const requests = new Set<ProjectChange>()
+  let latestChoice: symbol | undefined
 
   class ProjectChange {
     private readonly cancellation = new AbortController()
     candidate?: OpenedProject
-    claimed = false
+    readonly choice = Symbol()
 
     constructor(
       readonly protection: ProjectClosing,
@@ -201,12 +202,6 @@ export function createActiveProject(documents: Documents) {
 
     cancel() {
       if (requests.delete(this)) this.cancellation.abort()
-    }
-
-    /** A cancelled picker leaves an earlier request in charge of the selection. */
-    private claim() {
-      for (const other of requests) if (other.claimed) other.cancel()
-      this.claimed = true
     }
 
     async run(plan: Change): Promise<boolean> {
@@ -229,24 +224,39 @@ export function createActiveProject(documents: Documents) {
     }
 
     private async select(plan: Change, confirm: ConfirmProjectChange): Promise<boolean> {
-      if (!requests.has(this)) return false
+      const { signal } = this.cancellation
+      if (signal.aborted) return false
       let target: Target
-      if ('close' in plan) {
-        this.claim()
-        target = plan.close
-      } else {
-        const prepare = 'choose' in plan ? await plan.choose() : plan.prepare
-        if (!prepare || !requests.has(this)) return false
-        this.claim()
-        const prepared = prepare()
-        this.candidate = prepared instanceof Promise ? await prepared : prepared
-        if (!requests.has(this)) return false
-        trackProjectWrites(this.candidate)
-        target = this.candidate
+      try {
+        if ('choose' in plan) {
+          const prepare = await plan.choose(signal)
+          if (!prepare || signal.aborted) return false
+          plan = { prepare }
+        }
+
+        // Requests are ordered by start time. A choice supersedes only older requests,
+        // including pickers and guards that have not returned yet.
+        latestChoice = this.choice
+        for (const other of requests) {
+          if (other === this || signal.aborted) break
+          other.cancel()
+        }
+        if (signal.aborted) return false
+        if ('close' in plan) target = plan.close
+        else {
+          const prepared = plan.prepare(signal)
+          this.candidate = prepared instanceof Promise ? await prepared : prepared
+          if (signal.aborted) return false
+          trackProjectWrites(this.candidate)
+          target = this.candidate
+        }
+      } catch (error) {
+        if (signal.aborted) return false
+        throw error
       }
 
       if (closing) await closing.done.catch(() => {})
-      if (!requests.has(this)) return false
+      if (signal.aborted) return false
       return confirm(target, () => this.commit())
     }
 
@@ -267,7 +277,7 @@ export function createActiveProject(documents: Documents) {
     async function remove(
       id: string,
       removeEntry: () => Promise<void>,
-      reopen?: (previous: OpenedProject) => Promise<OpenedProject>
+      reopen?: (previous: OpenedProject, signal: AbortSignal) => Promise<OpenedProject>
     ) {
       if (removing.has(id)) return
       removing.add(id)
@@ -277,7 +287,8 @@ export function createActiveProject(documents: Documents) {
         if (closing) await closing.done.catch(() => {})
         const previous = projectNow()
         const wasOpen = previous?.id === id
-        if (wasOpen && !(await change({ close: 'catalog' }))) return
+        const closingProject = wasOpen ? new ProjectChange(protection) : null
+        if (closingProject && !(await closingProject.run({ close: 'catalog' }))) return
         const owner = controller
         try {
           await removeEntry()
@@ -289,10 +300,10 @@ export function createActiveProject(documents: Documents) {
             owner === controller &&
             !owner.signal.aborted &&
             !projectNow() &&
-            ![...requests].some(request => request.claimed)
+            latestChoice === closingProject?.choice
           ) {
             try {
-              await change({ prepare: () => reopen(previous) })
+              await change({ prepare: signal => reopen(previous, signal) })
             } catch (restore) {
               throw new AggregateError([error, restore], `${error} (could not reopen: ${restore})`)
             }

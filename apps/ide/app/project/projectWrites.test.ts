@@ -4,7 +4,7 @@ import type { BuildChange, OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { configuredWorldDirectories } from '@salplabs/ide-runtime/browser/shell'
 import { WorkspaceSources } from '@salplabs/ide-core/workspace'
 import { writeProjectAsset } from '~/files/projectAssetWriter'
-import { trackProjectWrites } from './projectWrites'
+import { trackProjectWrites } from '~/files/projectChanges'
 
 vi.mock('@salplabs/ide-runtime/browser/shell', () => ({
   configuredWorldDirectories: vi.fn(async () => ['maps', 'custom/worlds'])
@@ -30,7 +30,14 @@ function setup() {
       rename: write,
       copy: write
     },
-    session: { applyChanges, build, cancel: vi.fn() }
+    session: {
+      applyChanges,
+      build,
+      cancel: vi.fn(),
+      async exportSession() {
+        calls.push('export')
+      }
+    }
   } as unknown as OpenedProject
   trackProjectWrites(opened)
   return { opened, calls, write, applyChanges, build }
@@ -77,7 +84,7 @@ it('retries a saved change the session did not take', async () => {
   applyChanges.mockRejectedValueOnce(new Error('busy'))
   await expect(opened.session.build(undefined, { tracked: true })).rejects.toThrow('busy')
   await opened.session.build(undefined, { tracked: true })
-  expect(calls).toEqual(['tracked', [{ path: 'BP/a.json', kind: 'upsert' }], 'tracked'])
+  expect(calls).toEqual([[{ path: 'BP/a.json', kind: 'upsert' }], 'tracked'])
 })
 
 it('checks world metadata once per batch before starting the tracked build', async () => {
@@ -96,6 +103,7 @@ it('checks world metadata once per batch before starting the tracked build', asy
   )
   expect(configuredWorldDirectories).toHaveBeenCalledOnce()
   const pending = opened.session.build(undefined, { tracked: true })
+  await pending
   expect(calls).toEqual([
     [
       { path: 'BP/a.json', kind: 'upsert' },
@@ -103,7 +111,6 @@ it('checks world metadata once per batch before starting the tracked build', asy
     ],
     'tracked'
   ])
-  await pending
 })
 
 it('scans for ambiguous pack writes after a configuration error, even after cancellation', async () => {
@@ -179,7 +186,7 @@ it('does not retry a rejected build upsert over a later draft', async () => {
   gate.reject(new Error('busy'))
   await expect(building).rejects.toThrow('busy')
   await opened.session.build(undefined, { tracked: true })
-  expect(calls).toEqual(['tracked', [draft], 'full'])
+  expect(calls).toEqual([[draft], 'full'])
 })
 
 it('refreshes partial writes behind a draft published during disk I/O', async () => {
@@ -240,4 +247,35 @@ it('preserves accepted drafts after a partial write and another save', async () 
   await opened.fs.writeText('b.json', 'saved')
   await opened.session.build(undefined, { tracked: true })
   expect(calls).toEqual([drafts, 'full'])
+})
+
+it('reconciles an unreported binary rename before exporting the same profile', async () => {
+  const { opened, calls, applyChanges } = setup()
+  await opened.session.build()
+  await opened.fs.rename('RP/a.png', 'RP/b.png')
+  applyChanges.mockRejectedValueOnce(new Error('busy'))
+  await expect(opened.session.exportSession!({})).rejects.toThrow('busy')
+  await opened.session.exportSession!({})
+  expect(calls).toEqual([
+    'full',
+    [
+      { path: 'RP/a.png', kind: 'rescan' },
+      { path: 'RP/b.png', kind: 'rescan' }
+    ],
+    'export'
+  ])
+})
+
+it('shares a pending change across builds and exports and cancels both before publication', async () => {
+  const { opened, calls, applyChanges } = setup()
+  const gate = Promise.withResolvers<{ revision: number; changed: string[] }>()
+  await opened.fs.writeText('a.json', 'saved')
+  applyChanges.mockReturnValueOnce(gate.promise)
+  const build = opened.session.build(undefined, { tracked: true })
+  const exporting = opened.session.exportSession!({})
+  opened.session.cancel()
+  gate.resolve({ revision: 1, changed: [] })
+  await expect(build).rejects.toMatchObject({ name: 'AbortError' })
+  await expect(exporting).rejects.toMatchObject({ name: 'AbortError' })
+  expect(calls).toEqual([])
 })

@@ -323,3 +323,88 @@ it('tells the language index which images come and go, but not about world files
     { path: 'RP/textures/old.png', source: null, revision: undefined }
   ])
 })
+
+it('waits for the admitted editor revision before a development export', async () => {
+  const events: string[] = []
+  const pending = Promise.withResolvers<void>()
+  const { session } = projectChanges({
+    async applyChanges() {
+      await pending.promise
+      events.push('edit')
+    },
+    async exportSession() {
+      events.push('export')
+    }
+  } as unknown as ProjectSession)
+  const edit = session.applyChanges([{ kind: 'overlay', path: 'a', source: 'new' }])
+  const exporting = session.exportSession!({})
+  pending.resolve()
+  await Promise.all([edit, exporting])
+  expect(events).toEqual(['edit', 'export'])
+})
+
+it('retries a rejected rename before exporting and honors cancellation while waiting', async () => {
+  const applyChanges = vi.fn(async () => ({ revision: 3 })).mockRejectedValueOnce(new Error('busy'))
+  const exportSession = vi.fn(async () => ({}))
+  const owner = projectChanges({
+    applyChanges,
+    exportSession,
+    cancel: vi.fn()
+  } as unknown as ProjectSession)
+  const notifyLsp = vi.fn()
+  await expect(
+    owner.publish({ fs, notifyLsp }, [
+      { kind: 'rename', path: 'old.json', to: 'new.json', content: 'saved' }
+    ])
+  ).rejects.toThrow('busy')
+  const aborted = owner.session.exportSession!({})
+  owner.session.cancel()
+  await expect(aborted).rejects.toMatchObject({ name: 'AbortError' })
+  expect(exportSession).not.toHaveBeenCalled()
+  await owner.session.exportSession!({})
+  expect(applyChanges).toHaveBeenCalledTimes(2)
+  expect(notifyLsp).toHaveBeenLastCalledWith('new.json', 'saved', 3)
+  expect(exportSession).toHaveBeenCalledOnce()
+})
+
+it('retires a deleted draft even if the first publication fails', async () => {
+  const applyChanges = vi.fn(async () => ({ revision: 4 })).mockRejectedValueOnce(new Error('busy'))
+  const owner = projectChanges({ applyChanges, build: vi.fn() } as unknown as ProjectSession)
+  const notifyLsp = vi.fn()
+  await expect(
+    owner.publish({ fs, notifyLsp }, [{ kind: 'unlink', path: 'a.json' }])
+  ).rejects.toThrow('busy')
+  await owner.session.build()
+  expect(applyChanges).toHaveBeenCalledTimes(2)
+  expect(notifyLsp).toHaveBeenCalledExactlyOnceWith('a.json', null, 4)
+})
+
+it('refreshes saved inputs when a worktree rescan fails before a tracked build', async () => {
+  const applyChanges = vi.fn().mockRejectedValueOnce(new Error('busy'))
+  const build = vi.fn(async () => ({}))
+  const { session } = projectChanges({ applyChanges, build } as unknown as ProjectSession)
+  const applying = session.applyChanges([{ kind: 'rescan', path: '' }])
+  const building = session.build(undefined, { tracked: true })
+  await expect(applying).rejects.toThrow('busy')
+  await building
+  expect(build).toHaveBeenCalledExactlyOnceWith(undefined, { tracked: false })
+})
+
+it('announces an accepted save even if indexing an earlier move fails', async () => {
+  const applyChanges = vi.fn(async () => ({ revision: 7 })).mockRejectedValueOnce(new Error('busy'))
+  const owner = projectChanges({ applyChanges } as unknown as ProjectSession)
+  await expect(
+    owner.publish({ fs, notifyLsp: vi.fn().mockRejectedValue(new Error('index unavailable')) }, [
+      { kind: 'rename', path: 'a.json', to: 'moved.json', content: '{}' }
+    ])
+  ).rejects.toThrow('busy')
+  const notifyLsp = vi.fn()
+  const scheduleWatch = vi.fn()
+  await expect(
+    owner.publish({ fs, notifyLsp, scheduleWatch }, [
+      { kind: 'save', path: 'b.json', content: 'saved' }
+    ])
+  ).rejects.toThrow('index unavailable')
+  expect(notifyLsp).toHaveBeenCalledExactlyOnceWith('b.json', 'saved', 7)
+  expect(scheduleWatch).toHaveBeenCalledOnce()
+})

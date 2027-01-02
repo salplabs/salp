@@ -142,31 +142,52 @@ async function prepareMove(
     async function move() {
       const release = await documents.resources.reserveMove(pairs, fs.exists)
       let movedCompanions: readonly PathMove[]
-      let open: CommittedMove['open']
+      let open: CommittedMove['open'] = []
       let drafts: readonly PathMove[] = []
+      const errors: unknown[] = []
+      // A failed observer must not prevent the session from retiring the old paths.
+      function update(run: () => void) {
+        assertCurrent()
+        try {
+          run()
+        } catch (error) {
+          errors.push(error)
+        }
+      }
       try {
         movedCompanions = await moveOnDisk(operation, pairs)
         assertCurrent()
         onDisk = true
-        open = documents.resources.documentsWithin(path).map(document => ({
-          document,
-          path: document.path,
-          to: to + documentPathSuffix(document.path, path)
-        }))
-        controller.sources.invalidate(path)
-        controller.sources.invalidate(to)
+        update(() => {
+          open = documents.resources.documentsWithin(path).map(document => ({
+            document,
+            path: document.path,
+            to: to + documentPathSuffix(document.path, path)
+          }))
+        })
+        update(() => controller.sources.invalidate(path))
+        update(() => controller.sources.invalidate(to))
       } finally {
-        // Release and remap together, even if a document or preview failed.
         release()
-        if (onDisk) drafts = documents.remapPath(path, to, companions)
       }
-      await publishMove(operation, documents, events, {
-        ...change,
-        directory,
-        movedCompanions,
-        open,
-        drafts
+      update(() => {
+        const result = documents.remapPath(path, to, companions)
+        drafts = result.drafts
+        errors.push(...result.errors)
       })
+      assertCurrent()
+      try {
+        await publishMove(operation, documents, events, {
+          ...change,
+          directory,
+          movedCompanions,
+          open,
+          drafts
+        })
+      } catch (error) {
+        errors.push(error)
+      }
+      if (errors.length) throw errors[0]
       assertCurrent()
     }
     try {
@@ -236,7 +257,10 @@ async function publishMove(
     return publish([{ kind: 'rename', path, to, content }, ...studioChanges])
   }
   // Saves wait for this reservation. Flush only edits and read their text in the session turn.
-  await operation.run(() => Promise.all(open.map(({ document }) => document.flushEdits())))
+  // The disk move has committed. Even a failed edit must retire its old path.
+  const flushed = await operation.run(() =>
+    Promise.allSettled(open.map(async ({ document }) => document.flushEdits()))
+  )
   const scans: WorkspaceMutation[] = directory
     ? [
         { kind: 'rescan', path },
@@ -262,6 +286,7 @@ async function publishMove(
       await publishFolder(operation, documents, index, to, new Set(open.map(file => file.to)))
     }
   }
+  for (const result of flushed) if (result.status === 'rejected') throw result.reason
 }
 
 /** Index readable files first so a locked folder cannot hide its siblings. */

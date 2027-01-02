@@ -1533,3 +1533,60 @@ it('keeps a newer selection when deletion of the previous project fails', async 
   expect(ports.openCatalog).not.toHaveBeenCalled()
   expect(workspace.projectNow()).toBe(next)
 })
+
+it('ignores a late catalog failure after a different project opens', async () => {
+  const workspace = setup()
+  const pending = Promise.withResolvers<OpenedProject>()
+  ports.openCatalog.mockReturnValueOnce(pending.promise)
+  const opening = workspace.openProject('old')
+  const next = preparedProject('next')
+  await activate(workspace, next)
+  pending.reject(new Error('Old project unavailable'))
+  await opening
+  expect(workspace.projectNow()).toBe(next)
+  expect(shown(workspace).error).toBeNull()
+})
+
+it('does not retry the removed project after a newer selection already failed', async () => {
+  const workspace = setup()
+  const removed = Promise.withResolvers<void>()
+  ports.removeCatalog.mockReturnValue(removed.promise)
+  await activate(workspace, preparedProject('saved'))
+  const removal = workspace.removeFromCatalog('saved', true)
+  await vi.waitFor(() => expect(ports.removeCatalog).toHaveBeenCalledOnce())
+  ports.openCatalog.mockRejectedValueOnce(new Error('Cannot open other project'))
+  await workspace.openProject('other')
+  removed.reject(new Error('File is open'))
+  await removal
+  expect(ports.openCatalog).toHaveBeenCalledOnce()
+  expect(workspace.projectNow()).toBeNull()
+})
+
+it('skips the native destination picker when a newer selection supersedes an archive read', async () => {
+  nativeCatalog()
+  const workspace = setup()
+  await flushPromises()
+  const bytes = Promise.withResolvers<Uint8Array>()
+  ports.pickImport.mockRejectedValueOnce(new DOMException('Cancelled', 'AbortError'))
+  const importing = workspace.importArchive('old.mcaddon', () => bytes.promise)
+  await activate(workspace, preparedProject('next'))
+  bytes.resolve(new Uint8Array())
+  expect(await importing).toBeNull()
+  expect(ports.pickImport).not.toHaveBeenCalled()
+})
+
+it('stops a superseded native open after its folder check', async () => {
+  nativeCatalog()
+  ports.libraries.mockResolvedValue([])
+  const workspace = setup()
+  await flushPromises()
+  const exists = Promise.withResolvers<boolean>()
+  ports.exists.mockClear().mockReturnValueOnce(exists.promise)
+  ports.openSession.mockResolvedValue({ dispose: vi.fn(async () => {}) })
+  const opening = workspace.openProject('native')
+  await vi.waitFor(() => expect(ports.exists).toHaveBeenCalledOnce())
+  await activate(workspace, preparedProject('next'))
+  exists.resolve(true)
+  await opening
+  expect(ports.openSession).not.toHaveBeenCalled()
+})

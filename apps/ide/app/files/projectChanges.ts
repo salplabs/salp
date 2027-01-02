@@ -1,5 +1,11 @@
 import { SerialQueue, createLatestValueQueue, type LatestValueQueue } from '@salplabs/task-queue'
-import type { BuildChange, ProjectFileSystem, ProjectSession } from '@salplabs/ide-runtime/protocol'
+import { sessionWrites } from './sessionWrites'
+import type {
+  BuildChange,
+  ProjectFileSystem,
+  ProjectSession,
+  OpenedProject
+} from '@salplabs/ide-runtime/protocol'
 import { documentPathSuffix, normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 import { workspaceBatch, type WorkspaceMutation } from './workspaceEvents'
 import {
@@ -16,7 +22,6 @@ export type IndexEntry = {
   source: string | null
   document?: { snapshot(): { readonly source: string } }
 }
-type DiskChanges = Map<string, 'upsert' | 'rescan' | 'refresh'>
 type Sinks = {
   fs: ProjectFileSystem
   isCurrent?: () => boolean
@@ -58,17 +63,22 @@ export function projectChanges(session: ProjectSession) {
   return owner
 }
 
+export function trackProjectWrites(opened: OpenedProject) {
+  const owner = projectChanges(opened.session)
+  opened.session = owner.session
+  opened.fs = owner.track(opened.fs)
+}
+
 function createChanges(session: ProjectSession) {
   const turns = new SerialQueue({ defer: true })
-  let written: DiskChanges = new Map()
-  const pendingDisk = new Set<DiskChanges>()
+  const disk = sessionWrites(session)
   const edits = new Map<string, { edit: Edit; done: Promise<void> }>()
   const language = new Map<string, LatestValueQueue<Edit>>()
   let lifetime: AbortSignal | undefined
   const flushing = new Set<unknown[]>()
   // A rescan preserves drafts, including any still attached to a retired path.
-  // Keep failed move updates until the session acknowledges their replacements.
-  let moved:
+  // Keep failed removals and moves until the session acknowledges their replacements.
+  let retrying:
     | {
         changes: Map<string, Exclude<BuildChange, string> | ProjectOperation['sources']>
         notifications: Map<string, Notification>
@@ -76,7 +86,6 @@ function createChanges(session: ProjectSession) {
         assertCurrent(): void
       }
     | undefined
-  let scanRequired = false
   let waiting: AbortController | undefined
 
   // The language server can take seconds. Subsequent edits and builds need only the session.
@@ -116,12 +125,8 @@ function createChanges(session: ProjectSession) {
   }
 
   const waitFor = {
-    // Builds take a snapshot of admitted work and may start synchronously.
-    get session() {
-      return turns.pending
-    },
     // A queued draft must never restore the old name after a move.
-    async language(changes: readonly (WorkspaceMutation | IndexEntry)[]) {
+    async language(changes: readonly (WorkspaceMutation | { path: string })[]) {
       for (const change of changes) {
         const { path } = change
         if ('kind' in change && (change.kind === 'unlink' || change.kind === 'rescan')) {
@@ -153,48 +158,29 @@ function createChanges(session: ProjectSession) {
     }
   }
 
-  // A late upsert would clear the draft. A saved-source refresh keeps overlays intact.
-  function protectDraft(file: string) {
-    const path = normalizeDocumentPath(file)
-    for (const batch of pendingDisk) if (batch.get(path) === 'upsert') batch.set(path, 'refresh')
-  }
-
-  /** Tell the session; changes it didn't take stay due. */
-  async function tell<T>(changes: DiskChanges, told: Promise<T>): Promise<T> {
-    pendingDisk.add(changes)
-    try {
-      return await told
-    } catch (error) {
-      for (const [path, kind] of changes) if (!written.has(path)) written.set(path, kind)
-      throw error
-    } finally {
-      pendingDisk.delete(changes)
-    }
-  }
-
   async function send(
     changes: BuildChange[],
     progress?: Parameters<ProjectSession['applyChanges']>[1],
     publication?: Publication & { mutations: WorkspaceMutation[] }
   ) {
     const retry: BuildChange[] = []
-    if (moved) {
+    if (retrying) {
       const replaced = new Set<string>()
       for (const change of changes) {
         if (typeof change !== 'string' && (change.kind === 'rescan' || change.kind === 'directory'))
           continue
         const path = normalizeDocumentPath(typeof change === 'string' ? change : change.path)
-        if (!moved.changes.has(path)) continue
+        if (!retrying.changes.has(path)) continue
         replaced.add(path)
         // Another rejection must not restore older text in either consumer.
         const next = typeof change === 'string' ? { path, kind: 'upsert' as const } : change
-        moved.changes.set(path, next)
-        if (next.kind === 'remove') moved.notifications.set(path, { path, source: null })
+        retrying.changes.set(path, next)
+        if (next.kind === 'remove') retrying.notifications.set(path, { path, source: null })
         else if (next.kind === 'overlay' && next.source !== undefined)
-          moved.notifications.set(path, { path, source: next.source.toString() })
-        else if (next.kind !== 'binary-overlay') moved.notifications.delete(path)
+          retrying.notifications.set(path, { path, source: next.source.toString() })
+        else if (next.kind !== 'binary-overlay') retrying.notifications.delete(path)
       }
-      for (const [path, change] of moved.changes)
+      for (const [path, change] of retrying.changes)
         if (!replaced.has(path))
           retry.push(
             'captureDraft' in change
@@ -204,16 +190,15 @@ function createChanges(session: ProjectSession) {
     }
     let result
     try {
-      result = await apply(retry.length ? [...retry, ...changes] : changes, progress)
+      result = await disk.apply(retry.length ? [...retry, ...changes] : changes, progress)
     } catch (error) {
-      const move = publication?.mutations.some(m => 'to' in m)
-      // A folder without open drafts publishes only rescans. If rejected,
-      // the next tracked build also needs to rediscover its contents.
-      if (publication && !move && publication.mutations.some(m => m.kind === 'rescan'))
-        scanRequired = true
-      if (publication && move) {
+      const retire = publication?.mutations.some(m => 'to' in m || m.kind === 'unlink')
+      // A Git worktree change can request a rescan directly, without a publication.
+      if (!retire && changes.some(change => typeof change !== 'string' && change.kind === 'rescan'))
+        disk.requireScan()
+      if (publication && retire) {
         const { sinks, assertCurrent, mutations } = publication
-        const pending = (moved ??= {
+        const pending = (retrying ??= {
           changes: new Map(),
           notifications: new Map(),
           sinks,
@@ -229,102 +214,75 @@ function createChanges(session: ProjectSession) {
           )
         }
       }
-      if (moved && publication)
+      if (retrying && publication)
         for (const entry of publication.notifications) {
           const path = normalizeDocumentPath(entry.path)
-          if (move || moved.changes.has(path)) moved.notifications.set(path, entry)
+          if (retire || retrying.changes.has(path)) retrying.notifications.set(path, entry)
         }
       throw error
     }
     // A language failure must never replay changes the session already accepted.
-    if (moved) {
-      const accepted = moved
-      moved = undefined
+    if (retrying) {
+      const accepted = retrying
+      retrying = undefined
       if (publication)
         for (const entry of publication.notifications)
           accepted.notifications.delete(normalizeDocumentPath(entry.path))
-      await announce(
+      const earlier = announce(
         { ...accepted, notifications: [...accepted.notifications.values()] },
         result?.revision
       )
-    }
-    if (publication) await announce(publication, result?.revision)
+      if (!publication) await earlier
+      else {
+        // Each publisher owns its notifications, even when the session took both at once.
+        const outcomes = await Promise.allSettled([
+          earlier,
+          announce(publication, result?.revision)
+        ])
+        for (const outcome of outcomes) if (outcome.status === 'rejected') throw outcome.reason
+      }
+    } else if (publication) await announce(publication, result?.revision)
     return result
   }
-  const apply: ProjectSession['applyChanges'] = (changes, progress) => {
-    if (pendingDisk.size)
-      for (const change of changes)
-        if (
-          typeof change !== 'string' &&
-          (change.kind === 'overlay' || change.kind === 'binary-overlay')
-        )
-          protectDraft(change.path)
-    if (!written.size)
-      return progress ? session.applyChanges(changes, progress) : session.applyChanges(changes)
-    const repeated: DiskChanges = new Map()
-    const before: BuildChange[] = []
-    for (const change of changes) {
-      const path = normalizeDocumentPath(typeof change === 'string' ? change : change.path)
-      const kind = typeof change === 'string' ? 'upsert' : (change.kind ?? 'upsert')
-      const overlay = kind === 'overlay' || kind === 'binary-overlay'
-      const own = written.get(path)
-      if (!own) continue
-      // An upsert is safe in the same batch as the draft that replaces it.
-      if (overlay) before.push({ path, kind: own === 'refresh' ? 'upsert' : own })
-      else if (kind !== 'upsert' && kind !== 'rescan' && kind !== 'remove') continue
-      written.delete(path)
-      repeated.set(path, own)
-    }
-    const batch = before.length ? [...before, ...changes] : changes
-    const told = progress ? session.applyChanges(batch, progress) : session.applyChanges(batch)
-    return repeated.size ? tell(repeated, told) : told
-  }
-  const build: ProjectSession['build'] = (progress, options) => {
-    if (!scanRequired && !written.size) return session.build(progress, options)
-    const due = written
-    written = new Map()
-    const changes: BuildChange[] = []
-    if (options?.tracked && !scanRequired)
-      for (const [path, kind] of due) {
-        if (kind === 'refresh') {
-          scanRequired = true
-          break
-        }
-        changes.push({ path, kind })
+
+  // Path reservations allow independent plans to write concurrently. Publication
+  // must see the whole plan, including compensation after a failed handoff.
+  const plans = new Set<Promise<unknown>>()
+  function afterChanges<T>(mode: 'tracked' | 'full' | 'export', run: () => Promise<T>): Promise<T> {
+    const pending = turns.pending
+    const admitted = plans.size
+      ? Promise.allSettled(pending ? [...plans, pending] : plans)
+      : pending?.catch(() => {})
+    const ready =
+      admitted || retrying
+        ? afterTurns((waiting ??= new AbortController()).signal)
+        : disk.reconcile(mode)
+    if (!ready) return run()
+    const { signal } = (waiting ??= new AbortController())
+    return ready.then(() => {
+      signal.throwIfAborted()
+      return run()
+    })
+
+    async function afterTurns(signal: AbortSignal) {
+      if (admitted) await admitted
+      signal.throwIfAborted()
+      if (retrying) {
+        await turns.enqueue(() => retrying && send([]))
+        signal.throwIfAborted()
       }
-    if (scanRequired || !options?.tracked) {
-      scanRequired = false
-      return session
-        .build(progress, options?.tracked ? { ...options, tracked: false } : options)
-        .catch(error => {
-          scanRequired = true
-          throw error
-        })
+      return disk.reconcile(mode)
     }
-    // The session runs both in order; a cancel in between stops the build.
-    const told = tell(due, session.applyChanges(changes))
-    return Promise.all([session.build(progress, options), told]).then(([stats]) => stats)
   }
 
   const tracked: ProjectSession = {
     ...session,
     applyChanges: (changes, progress) => turns.enqueue(() => send(changes, progress)),
-    build(progress, options) {
-      const pending = waitFor.session
-      if (!pending && !moved) return build(progress, options)
-      const { signal } = (waiting ??= new AbortController())
-      const start = () => {
-        signal.throwIfAborted()
-        return build(progress, options)
-      }
-      const ready = () => {
-        signal.throwIfAborted()
-        if (!moved) return start()
-        return turns.enqueue(() => moved && send([])).then(start)
-      }
-      // The sender of a change reports its failure.
-      return pending ? pending.then(ready, ready) : ready()
-    },
+    build: (progress, options) =>
+      afterChanges(options?.tracked ? 'tracked' : 'full', () => disk.build(progress, options)),
+    ...(session.exportSession && {
+      exportSession: request => afterChanges('export', () => session.exportSession!(request))
+    }),
     cancel() {
       waiting?.abort()
       waiting = undefined
@@ -352,21 +310,8 @@ function createChanges(session: ProjectSession) {
 
   return {
     session: tracked,
-    protectDraft,
-    beginWrite(paths: string[], kind: 'upsert' | 'rescan') {
-      const batch: DiskChanges = new Map()
-      for (const path of paths) batch.set(path, kind)
-      pendingDisk.add(batch)
-      return (committed: boolean, include: (path: string) => boolean) => {
-        pendingDisk.delete(batch)
-        // A partial write may change the saved copy, but never acknowledges a draft.
-        for (const [path, change] of batch)
-          if (include(path)) written.set(path, committed ? change : 'refresh')
-      }
-    },
-    requireScan() {
-      scanRequired = true
-    },
+    protectDraft: disk.protectDraft,
+    track: disk.track,
     /** Reserve only this path during I/O. Enter the session order once the write succeeds. */
     commit(
       document: SavedDocument,
@@ -405,10 +350,25 @@ function createChanges(session: ProjectSession) {
       })
     },
     waitFor,
-    apply(snapshot: () => BuildChange[]) {
+    async runPlan<T>(work: () => Promise<T>) {
+      const plan = work()
+      plans.add(plan)
+      try {
+        return await plan
+      } finally {
+        plans.delete(plan)
+      }
+    },
+    publishPlan(
+      paths: readonly { path: string }[],
+      snapshot: () => BuildChange[],
+      announce: () => Promise<void>
+    ) {
       return turns.enqueue(async () => {
+        if (language.size) await waitFor.language(paths)
         const changes = snapshot()
         if (changes.length) await send(changes)
+        await announce()
       })
     },
     /** A rescan already covered these paths in the build. Only the index needs their text. */
