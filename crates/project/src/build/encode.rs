@@ -243,7 +243,6 @@ pub(crate) async fn commit_outputs(
     rewrite: bool,
     permit: &OutputCommitPermit<'_>,
 ) -> Result<usize, BuildError> {
-    permit.authorize()?;
     permit.begin_commit()?;
     match crate::output::publish_pending(fs.as_ref(), writes, removals, clones, respelled, rewrite)
         .await

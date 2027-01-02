@@ -894,8 +894,25 @@ impl ProjectBuildHost {
         permit: CommitPermit,
         pipeline: &dyn BuildPipeline,
     ) -> Result<CommittedBuild, BuildError> {
-        let gate = OutputCommitPermit::for_build(permit, pipeline);
-        let committed = self.inner.commit_pending_output(&gate).await?;
+        self.commit_build_if(permit, pipeline, || true).await
+    }
+
+    /// Check host inputs again at the first write. A failed attempt retires
+    /// only its own permit and keeps the staged bytes for the next evaluation.
+    pub async fn commit_build_if(
+        &mut self,
+        permit: CommitPermit,
+        pipeline: &dyn BuildPipeline,
+        current: impl Fn() -> bool + Sync,
+    ) -> Result<CommittedBuild, BuildError> {
+        let gate = OutputCommitPermit::for_build(permit, pipeline, current);
+        let committed = self
+            .inner
+            .commit_pending_output(&gate)
+            .await
+            .inspect_err(|_| {
+                self.abandon_permit(gate.identity());
+            })?;
         let mut stats = committed.stats;
         self.inner.flush_profiled_cache(&mut stats).await;
         #[cfg(not(target_arch = "wasm32"))]

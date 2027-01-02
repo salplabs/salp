@@ -30,12 +30,17 @@ impl<'a> OutputCommitPermit<'a> {
     pub(crate) fn for_build(
         identity: salp_protocol::CommitPermit,
         pipeline: &'a dyn BuildPipeline,
+        current: impl Fn() -> bool + Sync + 'a,
     ) -> Self {
-        Self::new(identity, move || {
-            pipeline
-                .registry()
-                .check_cancelled()
-                .map_err(BuildError::from)
+        Self::new(identity.clone(), move || {
+            pipeline.registry().check_cancelled()?;
+            if !current() {
+                return Err(BuildError::StaleRevision {
+                    session: identity.session.clone(),
+                    revision: identity.revision,
+                });
+            }
+            Ok(())
         })
     }
 }
@@ -771,7 +776,7 @@ impl BuildHost {
             &self.output_session_id,
             false,
         )?;
-        let gate = OutputCommitPermit::for_build(identity, pipeline);
+        let gate = OutputCommitPermit::for_build(identity, pipeline, || true);
         Ok(self.commit_pending_output(&gate).await?.stats)
     }
 

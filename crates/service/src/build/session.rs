@@ -49,6 +49,12 @@ impl EditorPreview {
 }
 
 impl SavedSessionSource {
+    pub(super) fn matches(&self, expected: &str) -> bool {
+        self.sources
+            .saved_revision(&self.config_path)
+            .is_some_and(|text| text.equals(expected))
+    }
+
     async fn read_config(
         &self,
         admitted: &AdmittedProject,
@@ -62,7 +68,7 @@ impl SavedSessionSource {
             .map(Arc::<str>::from)
             .map_err(|source| {
                 error::fs(salp_fs::FsError::InvalidUtf8 {
-                    path: self.config_path.clone(),
+                    path: self.config_path.clone().into(),
                     source,
                 })
             })?;
@@ -115,21 +121,16 @@ impl BuildSession {
             .inputs
             .as_ref()
             .map_or(&self.config_source, |inputs| &inputs.config_source);
-        let saved = &handles.saved_source;
-        if saved
-            .sources
-            .saved_revision(&saved.config_path)
-            .is_some_and(|text| !text.equals(expected))
-        {
+        if !self.saved_source.matches(expected) {
             return Err(HostError::new(
                 salp_protocol::ErrorCode::StaleRevision,
                 "The project configuration changed while preparing the build",
             )
-            .with_paths([saved.config_path.to_string()]));
+            .with_paths([self.saved_source.config_path.to_string()]));
         }
-        self.cancel.preparing.store(true, Ordering::SeqCst);
+        self.cancel.begin_prepare()?;
         let prepared = self.prepare_build(plan, handles).await;
-        self.cancel.preparing.store(false, Ordering::SeqCst);
+        self.cancel.finish_prepare();
         #[cfg(not(target_arch = "wasm32"))]
         {
             if let Some(reported) = &mut self.reported {
@@ -160,7 +161,7 @@ impl BuildSession {
         }
         let planned = self
             .session
-            .plan_changes(changes, Some(&self.sources), false, |path| {
+            .plan_changes(changes, Some(&self.saved_source.sources), false, |path| {
                 self.dash.as_ref().is_some_and(|dash| dash.stages(path))
             })
             .await
@@ -176,7 +177,9 @@ impl BuildSession {
             let mut echoes = Vec::new();
             for (path, file) in &mut files {
                 if let Some(disk) = &mut file.disk {
-                    let is_new = reported.record(path, disk, fs, &self.sources).await;
+                    let is_new = reported
+                        .record(path, disk, fs, &self.saved_source.sources)
+                        .await;
                     // The session may have read the file before its event came.
                     // Of a compiled pack, it holds the compiled files.
                     let is_staged = self.dash.as_ref().is_some_and(|dash| dash.stages(path));
@@ -194,7 +197,7 @@ impl BuildSession {
         // The run read its configuration outside the actor. Ordinary edits
         // are picked up during preparation, but that captured input is stale.
         if files
-            .get(&self.config_path)
+            .get(&self.saved_source.config_path)
             .is_some_and(|file| file.disk.is_some())
         {
             self.session.invalidate_refresh();
@@ -221,13 +224,16 @@ impl BuildSession {
         let mut delta = applied.map_err(error::build)?;
         let owner = self.session.output_session_id();
         if let Some(compiled) = compiled {
-            self.sources.set_overlays(owner, self.overlays());
+            self.saved_source
+                .sources
+                .set_overlays(owner, self.overlays());
             if !compiled.is_empty() {
                 self.session.checking_sources();
             }
             delta.changed.extend(compiled);
         } else {
-            self.session.share_overlays(&self.sources, owner);
+            self.session
+                .share_overlays(&self.saved_source.sources, owner);
         }
         Ok(SourceDelta::from(delta))
     }
@@ -253,7 +259,10 @@ impl BuildSession {
             reread,
             full,
         } = inputs;
-        let source_fs = self.sources.filesystem(Arc::clone(&admitted.source_fs));
+        let source_fs = self
+            .saved_source
+            .sources
+            .filesystem(Arc::clone(&admitted.source_fs));
         if reread && self.refresh == Refresh::Unread {
             self.refresh = Refresh::Reread;
         }
@@ -305,11 +314,6 @@ impl BuildSession {
         plan: RunInputs,
         handles: &SessionHandles,
     ) -> Result<PreparedBuild, HostError> {
-        if self.cancel.disposing.load(Ordering::SeqCst)
-            || self.cancel.requested.load(Ordering::Acquire)
-        {
-            return Err(error::build(salp_project::BuildError::Cancelled));
-        }
         let full = plan.inputs.as_ref().is_some_and(|inputs| inputs.full);
         if let Some(inputs) = plan.inputs {
             self.install(*inputs, &handles.admitted).await?;
@@ -341,13 +345,13 @@ impl BuildSession {
         ticket: u64,
         prepared: &PreparedBuild,
     ) -> Result<Option<EditorPreview>, HostError> {
-        if self.config_path.as_str() != "config.json"
+        if self.saved_source.config_path.as_str() != "config.json"
             || self.session.mode() != salp_project_config::BuildMode::Debug
-            || self.sources.has_overlays(self.session.output_session_id())
             || self
+                .saved_source
                 .sources
-                .saved_revision(camino::Utf8Path::new("config.json"))
-                .is_none_or(|text| !text.equals(&self.config_source))
+                .has_overlays(self.session.output_session_id())
+            || !self.saved_source.matches(&self.config_source)
         {
             return Ok(None);
         }
@@ -359,7 +363,9 @@ impl BuildSession {
             .map_err(error::build)?;
         let outputs = match &self.dash {
             Some(dash) => dash
-                .effective_outputs(&outputs, |path| self.sources.saved_revision(path))
+                .effective_outputs(&outputs, |path| {
+                    self.saved_source.sources.saved_revision(path)
+                })
                 .into(),
             None => outputs,
         };
@@ -373,7 +379,8 @@ impl BuildSession {
 
 impl Drop for BuildSession {
     fn drop(&mut self) {
-        self.sources
+        self.saved_source
+            .sources
             .set_overlays(self.session.output_session_id(), Default::default());
     }
 }
@@ -393,10 +400,11 @@ impl BuildSessions {
         let artifacts = self.artifacts.get(&admitted.source_id)?;
         let config_path = config_path.unwrap_or_else(|| "config.json".into());
         let config_path = crate::paths::project_relative(&path, &config_path)?;
-        let saved_source = SavedSessionSource {
-            config_path: config_path.clone(),
-            sources: Arc::clone(&sources),
-        };
+        let saved_source = Arc::new(SavedSessionSource {
+            config_path: config_path.into(),
+            sources,
+        });
+        let saved_for_init = Arc::clone(&saved_source);
         let (config_source, config) = saved_source.read_config(&admitted).await?;
         let saved_only = options.saved_only.unwrap_or(false);
         let build_opts = build_options(
@@ -405,7 +413,9 @@ impl BuildSessions {
             host.target_resolver(admitted.root_path()),
         )?;
         let output_fs = admitted.output_fs_for(host, &config, &build_opts.targets)?;
-        let source_fs = sources.filesystem(Arc::clone(&admitted.source_fs));
+        let source_fs = saved_source
+            .sources
+            .filesystem(Arc::clone(&admitted.source_fs));
 
         let cancel = Arc::new(Cancellation::default());
         let cancel_for_init = Arc::clone(&cancel);
@@ -431,10 +441,9 @@ impl BuildSessions {
                         session,
                         pipeline,
                         closed: false,
-                        sources,
+                        saved_source: saved_for_init,
                         artifacts,
                         config_source,
-                        config_path: config_path.into(),
                         // Replacing a foreign pack covers one publication.
                         options: Arc::new(BuildOptionsDto {
                             overwrite: None,
@@ -479,23 +488,21 @@ impl BuildSessions {
         let session_id = request.session_id;
         let handles = self.lookup(&session_id)?;
         let actor = handles.actor.clone();
+        let queued_at = handles.cancel.state().cancellations;
         let (mut plan, refresh) = actor
             .call(move |entry| {
                 Box::pin(async move {
                     if entry.closed {
                         return Err(closed_session(&session_id));
                     }
-                    entry.cancel.requested.store(false, Ordering::Release);
+                    entry.cancel.begin_run(queued_at)?;
                     let work = RunInputs {
                         run: entry.session.begin_run(),
                         ticket: entry.artifacts.begin_outputs(),
                         inputs: None,
                     };
                     let saved = &handles.saved_source;
-                    let config_changed = saved
-                        .sources
-                        .saved_revision(&saved.config_path)
-                        .is_none_or(|text| !text.equals(&entry.config_source));
+                    let config_changed = !saved.matches(&entry.config_source);
                     if entry.options.saved_only.unwrap_or(false) && (!tracked || config_changed) {
                         entry.refresh.request_reread();
                     }

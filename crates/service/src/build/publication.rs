@@ -21,12 +21,11 @@ impl BuildSession {
         }
         let committed = self
             .session
-            .commit_build(permit.clone(), &self.pipeline)
+            .commit_build_if(permit, &self.pipeline, || {
+                self.saved_source.matches(&self.config_source)
+            })
             .await
-            .map_err(|error| {
-                self.session.abandon_permit(&permit);
-                error::build(error)
-            })?;
+            .map_err(error::build)?;
         if self.refresh == Refresh::Unread {
             self.session.checking_sources();
         }

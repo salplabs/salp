@@ -57,10 +57,10 @@ async fn concurrent_dispose_callers_receive_the_same_stopped_worker_error() {
             actor: Actor::stopped_for_test(),
             cancel: Arc::default(),
             admitted: AdmittedProject::retained("test", Arc::new(salp_fs::MemFs::new()), "test"),
-            saved_source: SavedSessionSource {
+            saved_source: Arc::new(SavedSessionSource {
                 config_path: "config.json".into(),
                 sources: Arc::default(),
-            },
+            }),
             watch: Mutex::default(),
         })
         .unwrap();
@@ -1809,6 +1809,74 @@ async fn configuration_saved_by_another_session_supersedes_a_captured_plan() {
     );
     drop(handles);
     assert_code(plan.build().await.unwrap_err(), ErrorCode::StaleRevision);
+    sessions.run(&host, id.clone().into()).await.unwrap();
+    sessions.dispose_session(&id).await.unwrap();
+}
+
+#[tokio::test]
+async fn run_guard_rejects_a_config_save_while_the_browser_decides() {
+    let host = demo_host();
+    let sessions = BuildSessions::default();
+    let id = sessions
+        .open_session(&host, "/project".into(), None, demo_options())
+        .await
+        .unwrap();
+    let (_, permit) = sessions
+        .prepare_session(&host, id.clone().into())
+        .await
+        .unwrap();
+    let handles = sessions.lookup(&id).unwrap();
+    let updated = r#"{"name":"Changed","packs":{"behavior":"BP"}}"#;
+    handles
+        .admitted
+        .source_fs
+        .write("config.json".into(), updated.as_bytes())
+        .await
+        .unwrap();
+    handles.saved_source.sources.publish_documents(
+        "editor",
+        std::iter::once(("config.json".into(), Some(updated.into()))),
+        std::iter::empty(),
+    );
+    assert_code(
+        sessions.commit_session(&id, permit).await.unwrap_err(),
+        ErrorCode::StaleRevision,
+    );
+    assert!(!handles
+        .admitted
+        .source_fs
+        .exists("out/BP/hello.molang".into())
+        .await
+        .unwrap());
+    drop(handles);
+    sessions
+        .apply_changes(&id, vec![SessionChange::Path("config.json".into())])
+        .await
+        .unwrap();
+    sessions.run(&host, id.clone().into()).await.unwrap();
+    sessions.dispose_session(&id).await.unwrap();
+}
+
+#[tokio::test]
+async fn run_guard_keeps_cancellation_while_waiting_for_the_actor() {
+    use futures_util::FutureExt;
+    let host = demo_host();
+    let sessions = BuildSessions::default();
+    let id = sessions
+        .open_session(&host, "/project".into(), None, demo_options())
+        .await
+        .unwrap();
+    let actor = sessions.lookup(&id).unwrap().actor.clone();
+    let (release, held) = tokio::sync::oneshot::channel();
+    let mut blocked =
+        std::pin::pin!(actor.call(move |_| Box::pin(async move { held.await.unwrap() })));
+    assert!(blocked.as_mut().now_or_never().is_none());
+    let mut run = Box::pin(sessions.run(&host, id.clone().into()));
+    assert!(run.as_mut().now_or_never().is_none());
+    sessions.cancel_session(&id);
+    release.send(()).unwrap();
+    blocked.await.unwrap();
+    assert_code(run.await.unwrap_err(), ErrorCode::Cancelled);
     sessions.run(&host, id.clone().into()).await.unwrap();
     sessions.dispose_session(&id).await.unwrap();
 }
