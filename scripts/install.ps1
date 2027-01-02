@@ -3,12 +3,24 @@ param([switch]$NoModifyPath)
 $ErrorActionPreference = 'Stop'
 $platform = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { throw 'Windows ARM64 is not published yet.' } else { 'windows-x86_64' }
 $asset = "salp-$platform.tar.gz"
-$base = if ($env:SALP_RELEASE_BASE_URL) { $env:SALP_RELEASE_BASE_URL } else { 'https://github.com/salplabs/salp/releases/latest/download' }
+$releases = 'https://github.com/salplabs/salp/releases'
 $root = if ($env:SALP_INSTALL_DIR) { $env:SALP_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'salp' }
 $bin = Join-Path $root 'bin'
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("salp-install-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Force -Path $tmp, $bin | Out-Null
 try {
+  $base = $env:SALP_RELEASE_BASE_URL
+  if (!$base) {
+    # GitHub redirects to the latest stable release, or to the list if there is none.
+    $response = (Invoke-WebRequest "$releases/latest" -UseBasicParsing).BaseResponse
+    # Windows PowerShell and PowerShell 7 name the final address differently.
+    $latest = if ($response.ResponseUri) { $response.ResponseUri } else { $response.RequestMessage.RequestUri }
+    if ("$latest" -match '/tag/([^/]+)$') { $tag = $Matches[1] } else {
+      Invoke-WebRequest "$releases/download/channel-beta/latest.json" -OutFile (Join-Path $tmp 'latest.json')
+      $tag = 'v' + (Get-Content (Join-Path $tmp 'latest.json') -Raw | ConvertFrom-Json).version
+    }
+    $base = "$releases/download/$tag"
+  }
   Invoke-WebRequest "$base/$asset" -OutFile (Join-Path $tmp $asset)
   Invoke-WebRequest "$base/SHA256SUMS" -OutFile (Join-Path $tmp 'SHA256SUMS')
   $checksumLines = @(Get-Content (Join-Path $tmp 'SHA256SUMS') | Where-Object { $_ -match ('^[0-9a-fA-F]{64}\s+' + [regex]::Escape($asset) + '$') })

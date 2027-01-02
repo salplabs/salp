@@ -132,6 +132,40 @@ installerTest('installer refuses directories in place of its executable', async 
     assert.equal(existsSync(join(existing, 'salp.next')), false)
   }
 })
+installerTest('installer takes the newest prerelease until there is a stable release', async () => {
+  const { root, install } = await installerFixture()
+  const tools = join(root, 'tools')
+  mkdirSync(tools)
+  writeFileSync(join(root, 'latest.json'), '{\n  "version": "1.2.0-beta.3"\n}\n')
+  // Stands in for GitHub: $LATEST is where `releases/latest` leads, and only $TAG has files.
+  writeFileSync(
+    join(tools, 'curl'),
+    `#!/bin/sh
+releases=https://github.com/salplabs/salp/releases
+for argument; do
+  case "$argument" in https:*) url="$argument" ;; esac
+  [ "\${previous:-}" != -o ] || output="$argument"
+  previous="$argument"
+done
+case "$url" in
+  "$releases/latest") printf %s "$releases$LATEST" ;;
+  "$releases/download/channel-beta/latest.json") cat latest.json ;;
+  "$releases/download/$TAG/"*) cp "\${url##*/}" "$output" ;;
+  *) exit 22 ;;
+esac
+`,
+    { mode: 0o755 }
+  )
+  const env = { PATH: `${tools}:${process.env.PATH}`, SALP_RELEASE_BASE_URL: '' }
+  for (const [LATEST, TAG] of [
+    ['', 'v1.2.0-beta.3'],
+    ['/tag/v1.1.0', 'v1.1.0']
+  ]) {
+    const result = await install(join(root, TAG), { ...env, LATEST, TAG })
+    assert.equal(result.status, 0, result.stderr)
+    assert.ok(existsSync(join(root, TAG, 'bin/salp')))
+  }
+})
 const mac = process.platform === 'darwin'
 installerTest.each([
   ['zsh', '.zshrc', 'export PATH="$HOME/my salp/bin:$PATH"'],

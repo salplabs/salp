@@ -1,8 +1,7 @@
 #!/bin/sh
 set -eu
 
-repo="salplabs/salp"
-base="${SALP_RELEASE_BASE_URL:-https://github.com/$repo/releases/latest/download}"
+releases="https://github.com/salplabs/salp/releases"
 case "$(uname -s)-$(uname -m)" in
   Darwin-arm64) platform="darwin-aarch64" ;;
   Darwin-x86_64)
@@ -16,6 +15,20 @@ case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) platform="linux-x86_64" ;;
   *) echo "Salp does not publish a binary for $(uname -s)-$(uname -m)." >&2; exit 1 ;;
 esac
+
+base="${SALP_RELEASE_BASE_URL:-}"
+if [ -z "$base" ]; then
+  # GitHub redirects to the latest stable release, or to the list if there is none.
+  latest="$(curl --fail --location --silent --show-error --output /dev/null --write-out '%{url_effective}' "$releases/latest")"
+  case "$latest" in
+    */tag/*) tag="${latest##*/tag/}" ;;
+    *)
+      tag="v$(curl --fail --location --silent --show-error "$releases/download/channel-beta/latest.json" |
+        sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p')"
+      [ "$tag" != v ] || { echo "No published release was found." >&2; exit 1; } ;;
+  esac
+  base="$releases/download/$tag"
+fi
 
 asset="salp-$platform.tar.gz"
 root="${SALP_INSTALL_DIR:-$HOME/.salp}"
