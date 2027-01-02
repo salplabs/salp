@@ -431,6 +431,43 @@ fn hover_explains_only_the_property_under_the_pointer() {
 }
 
 #[test]
+fn hovering_an_edited_number_reads_its_property_without_joining_the_file() {
+    use lsp_types::{HoverParams, TextDocumentIdentifier, TextDocumentPositionParams};
+    let uri = "file:///perf/BP/entities/health.json";
+    let before = r#"{"format_version":"1.21.0","minecraft:entity":{"components":{"minecraft:health":{"value":"#;
+    let padding = "    \r\n".repeat(12_000);
+    let source = |value: &str| [padding.as_str(), before, value, "}}}}"].concat();
+    let at = (12_000, before.len() as u32);
+    let params = HoverParams {
+        text_document_position_params: TextDocumentPositionParams {
+            text_document: TextDocumentIdentifier {
+                uri: uri.parse().unwrap(),
+            },
+            position: Position::new(at.0, at.1 + 1),
+        },
+        work_done_progress_params: Default::default(),
+    };
+    let mut analysis = crate::Analysis::try_new().unwrap();
+    analysis.open_document(uri.into(), "jsonc".into(), 1, source("20"), false);
+    let change = crate::DocumentContentChange {
+        range: Some((at, at)),
+        text: "1".into(),
+    };
+    let change = analysis
+        .prepare_document_change(uri, 2, vec![change])
+        .unwrap();
+    assert!(analysis.apply_document_change(change, true));
+    let document = analysis.document(uri).unwrap();
+    document.share_json_parse(&analysis.db);
+    assert!(document.text.contiguous().is_none());
+    let hover = analysis.hover(params.clone()).expect("health value");
+    assert!(document.text.contiguous().is_none());
+    let mut flat = crate::Analysis::try_new().unwrap();
+    flat.open_document(uri.into(), "jsonc".into(), 1, source("120"), false);
+    assert_eq!(Some(hover), flat.hover(params));
+}
+
+#[test]
 fn indexed_key_hover_preserves_value_and_comment_hover_dispatch() {
     use lsp_types::{HoverParams, TextDocumentIdentifier, TextDocumentPositionParams};
     let cases = [

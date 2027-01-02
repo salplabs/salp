@@ -74,6 +74,27 @@ fn typed_symbol_at(analysis: &Analysis, document: &Document, offset: usize) -> O
     })
 }
 
+/// A JSON literal cannot contain an embedded language, translation or
+/// transformer comment. Skip those readers before any of them joins a split
+/// revision. Malformed input still goes through the tolerant token lookup.
+fn split_literal_at(
+    snapshot: &DocumentSnapshot,
+    offset: usize,
+) -> Option<(&salp_json::JsonDocument, std::ops::Range<usize>)> {
+    use salp_json::JsonSourceTokenKind::{Keyword, Number};
+    if snapshot.source.contiguous().is_some() {
+        return None;
+    }
+    let tokens = snapshot.json_index()?.tokens();
+    let at = tokens.partition_point(|token| token.range.end <= offset);
+    let token = tokens.get(at)?;
+    if !matches!(token.kind, Number | Keyword) || !token.range.contains(&offset) {
+        return None;
+    }
+    let parsed = snapshot.parsed_json_document()?;
+    parsed.issues().is_empty().then_some((parsed, token.range))
+}
+
 impl LanguageFeatures for Json {
     fn completion(&self, analysis: &Analysis, request: &CompletionRequest<'_>) -> CompletionResult {
         let mut result = json_completion(analysis, request);
@@ -89,7 +110,15 @@ impl LanguageFeatures for Json {
     fn hover(&self, analysis: &Analysis, document: &Document, position: Position) -> Option<Hover> {
         let snapshot = document.effective_snapshot();
         let text = &document.text;
-        let offset = snapshot.position_to_offset(text, position);
+        let offset = snapshot.line_index.offset(text.len(), position);
+        if let Some((parsed, range)) = split_literal_at(snapshot, offset) {
+            return crate::json_document::literal_hover(
+                snapshot,
+                analysis.bedrock.as_ref()?,
+                parsed,
+                range,
+            );
+        }
         if let Some(hover) = crate::material_hover::material_key_hover(analysis, document, offset) {
             return Some(hover);
         }

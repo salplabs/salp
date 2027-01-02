@@ -13,7 +13,7 @@ use salp_json::{
 };
 use serde_json::{json, Value};
 
-use crate::documents::{json_string_values, DocumentSnapshot, JsonInstance};
+use crate::documents::{json_string_values, token_range, DocumentSnapshot, JsonInstance};
 
 use salp_revision::Revision;
 use salp_text::LineIndex;
@@ -596,9 +596,9 @@ impl ValueEdit {
             whole.end += usize::from(quote(replace.end));
         }
         Self {
-            in_string: in_string.then(|| edit_range(lines, replace.start..whole.end)),
+            in_string: in_string.then(|| token_range(lines, replace.start..whole.end)),
             separator: following_trivia(source, whole.end).2,
-            whole: edit_range(lines, whole),
+            whole: token_range(lines, whole),
         }
     }
 
@@ -899,15 +899,6 @@ struct PropertyEdit {
     separator: &'static str,
 }
 
-fn edit_range(lines: &LineIndex, range: std::ops::Range<usize>) -> Range {
-    let mut cursor = lines.cursor();
-    let mut position = |offset| {
-        let line = cursor.line(offset);
-        Position::new(line as u32, cursor.column(line, offset))
-    };
-    Range::new(position(range.start), position(range.end))
-}
-
 /// Length of the whitespace and comments, whether a colon follows, and
 /// the separator needed after a value ending here.
 fn following_trivia(source: &Revision, end: usize) -> (usize, bool, &'static str) {
@@ -939,7 +930,7 @@ impl PropertyEdit {
         let (_, has_colon, separator) = following_trivia(source, range.end);
         Self {
             separator: if has_colon { "" } else { separator },
-            range: edit_range(lines, range),
+            range: token_range(lines, range),
             format: if has_colon {
                 InsertTextFormat::PLAIN_TEXT
             } else {

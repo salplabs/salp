@@ -1547,6 +1547,11 @@ impl DocumentSnapshot {
         if !same_text(&self.source, source) {
             return None;
         }
+        self.parsed_json_document()
+    }
+
+    /// The current parse, including a recovered document while typing.
+    pub(crate) fn parsed_json_document(&self) -> Option<&JsonDocument> {
         if let Some(document) = self.json_document() {
             return Some(document);
         }
@@ -2021,6 +2026,17 @@ pub(crate) fn byte_range_with_index(
     line_index: &LineIndex,
 ) -> Range {
     line_index.byte_range_to_lsp(source, range)
+}
+
+/// Convert known token boundaries using the UTF-16 columns already indexed.
+/// Unlike arbitrary byte offsets these need no rounding to character boundaries.
+pub(crate) fn token_range(lines: &LineIndex, range: std::ops::Range<usize>) -> Range {
+    let mut cursor = lines.cursor();
+    let mut position = |offset| {
+        let line = cursor.line(offset);
+        Position::new(line as u32, cursor.column(line, offset))
+    };
+    Range::new(position(range.start), position(range.end))
 }
 
 pub(crate) fn is_word_byte(byte: u8) -> bool {
