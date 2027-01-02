@@ -48,7 +48,10 @@ test('runs every program, shows the output of the failed ones and names them', a
       program('broken', 'console.log("assertion failed"); process.exit(101)'),
       program('crashed', 'process.kill(process.pid, "SIGKILL")'),
       { ...program('missing', ''), executable: '/does/not/exist' },
-      program('fine', 'console.log("test result: ok. 3 passed; 0 failed")'),
+      program(
+        'fine',
+        'console.log("test result: ok. 1 passed; 0 failed"); console.log("test result: ok. 3 passed; 0 failed")'
+      ),
       program('folder', 'process.exit(process.env.CARGO_MANIFEST_DIR === process.cwd() ? 0 : 1)')
     ],
     { atOnce: 2, log: text => lines.push(text) }
