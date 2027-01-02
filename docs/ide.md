@@ -4,7 +4,7 @@ Development of the app in `apps/ide`. See the [Solid rules](solid-frontend.md) f
 
 ## Extension points
 
-Paths are relative to `apps/ide/app`. The [Solid rules](solid-frontend.md#structure) list its folders.
+Paths are relative to `apps/ide/app`. The [Solid rules](solid-frontend.md#structure) list its folders. Installable UI extensions use `@salplabs/ide-extension-api` instead and load at runtime, see [Architecture](architecture.md#extensions).
 
 | To add | Edit |
 | --- | --- |
