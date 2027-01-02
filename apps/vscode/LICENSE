@@ -39,6 +39,8 @@ Parts under other licenses
     packages/example-ui-extension The example extension
     packages/agent-host           The program that runs the agent
     packages/task-queue           A library the agent host uses
+    packages/catena               The graph view that extensions can include
+    packages/json-source          The JSON library that extensions can include
     apps/site/content/guides      Only the example packs, in the pack folders
 
   Third-party code and data keep their own licenses and notices.
