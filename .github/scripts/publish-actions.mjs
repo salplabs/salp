@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 /**
  * Copy `packages/actions` to a checkout of salplabs/actions, commit and tag it
- * with the version of the Salp release, then push. Prereleases and patches for
- * older versions only push their tag, so `main` stays at the latest stable
- * release. That repository is only a copy: whatever else it holds is removed.
+ * with the version of the Salp release, then push. `main` moves with the same
+ * releases as the websites: the latest stable one, or until there is one, the
+ * newest prerelease. Others only push their tag. That repository is only a copy:
+ * whatever else it holds is removed.
  */
 import { cpSync, existsSync, readdirSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { ROOT, run } from './commands.mjs'
-import { checkTag, isLatest, releaseChannel, remoteTags } from './release.mjs'
+import { checkTag, isOnWeb, releaseChannel, remoteTags } from './release.mjs'
 
 /** What workflows and readers need. The page sources and tests stay here. */
 const FILES = [
@@ -50,7 +51,7 @@ export function publishActions(directory, tag, root = ROOT) {
   const identity = ['-c', `user.name=${BOT}`, '-c', `user.email=${BOT_EMAIL}`]
   if (git('status', '--porcelain')) git(...identity, 'commit', '--message', `chore: release ${tag}`)
   git('tag', tag)
-  const branch = isLatest(tag, tags) ? ['HEAD:refs/heads/main'] : []
+  const branch = isOnWeb(tag, tags) ? ['HEAD:refs/heads/main'] : []
   git('push', '--atomic', 'origin', ...branch, `refs/tags/${tag}`)
   return true
 }

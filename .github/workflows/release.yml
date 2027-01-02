@@ -261,8 +261,8 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 
-  # Last, as the actions install the release and link to the phone page. A
-  # prerelease only gets a tag there, and can skip `web`.
+  # Last, as the actions install the release and link to the phone page. Once
+  # there is a stable release, a prerelease only gets a tag there and skips `web`.
   actions:
     if: >-
       ${{ !cancelled() && !failure() && needs.publish.result == 'success' &&
