@@ -1,0 +1,37 @@
+name: Upload an artifact
+description: Upload files of a build, and try again if the connection to GitHub fails
+
+inputs:
+  name:
+    description: Name of the artifact
+    required: true
+  path:
+    description: Files to upload
+    required: true
+  retention-days:
+    description: Days to keep it, if not as long as the repository's default
+    default: '0'
+
+runs:
+  using: composite
+  steps:
+    - id: first
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ inputs.path }}
+        retention-days: ${{ inputs.retention-days }}
+        if-no-files-found: error
+    - if: ${{ steps.first.outcome == 'failure' }}
+      shell: bash
+      run: sleep 60
+    - if: ${{ steps.first.outcome == 'failure' }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ inputs.path }}
+        retention-days: ${{ inputs.retention-days }}
+        if-no-files-found: error
+        # The first attempt may have created it.
+        overwrite: true
