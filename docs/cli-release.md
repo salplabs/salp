@@ -70,13 +70,13 @@ After a tag such as `v0.2.0` or `v0.2.0-alpha.1`, [`release.yml`](../.github/wor
 3. **npm:** [Pegea](../packages/pegea) as `@salplabs/pegea`. Alphas, betas and release candidates get the tag `beta`, and patches for an older version a tag such as `release-0.14`.
 4. **VS Code:** the packages go to the Visual Studio Marketplace. Alphas, betas and release candidates are pre-releases there. The Marketplace only takes plain versions, so `0.2.0-alpha.1` is `0.2.10001`, a beta `0.2.20001` and a release candidate `0.2.30001`.
 5. **Web:** the site, the browser IDE and the phone page, as in [Web deployment](web-deployment.md). Prereleases only go there until there is a stable release.
-6. **GitHub Actions:** [`salplabs/actions`](https://github.com/salplabs/actions) is replaced with a copy of `packages/actions` and gets the same tag. Don't edit it there, because the next release overwrites it. Reruns don't move tags. Alphas, betas and release candidates only add their tag, nightlies change nothing.
+6. **GitHub Actions:** [`salplabs/actions`](https://github.com/salplabs/actions) is replaced with a copy of `packages/actions` and gets the same tag. Don't edit it there, because the next release overwrites it. Reruns don't move tags. Once there is a stable release, alphas, betas and release candidates only add their tag. Nightlies change nothing.
 
 A patch for an older version, such as `v0.14.3` after `v0.15.0`, gets its GitHub release, packages and tags, but doesn't become the latest release, deploy the web apps or move `main` of the actions.
 
 If jobs fail because GitHub has no runner or the network is down, [`rerun.yml`](../.github/workflows/rerun.yml) restarts them, twice at most. For other failures, rerun the failed jobs yourself. They skip what is already published.
 
-Workflows use the actions from `@main`, which changes only with a stable release and matches the Salp version they install. Existing comments load their icons from `assets/` on `main`, so renaming or changing a file there affects them. The actions download the archives by name, so renaming an archive requires a change in the action.
+Workflows use the actions from `@main`, which has the latest stable release, or until there is one, the newest alpha, beta or release candidate. That is also the Salp version they install. Existing comments load their icons from `assets/` on `main`, so renaming or changing a file there affects them. The actions download the archives by name, so renaming an archive requires a change in the action.
 
 ### Nightlies
 
@@ -92,13 +92,13 @@ npm gets no nightlies, because its versions can't be removed later.
 
 Releases only run in `salplabs/salp` while it is public. Create these environments under **Settings → Environments** and allow only `v*` tags in them. `Build App`, `Deploy Web` and `Publish VS Code` also need the branch `main`, for nightlies:
 
-| Environment | Holds |
-| --- | --- |
-| `Build App` | The key that signs [desktop updates](desktop-updates.md#signing) |
-| `Deploy Web` | The variable `CLOUDFLARE_ACCOUNT_ID`, and the secret `CLOUDFLARE_API_TOKEN` that can edit the four Workers |
-| `Publish Data` | The secret `DATA_DEPLOY_KEY`: the private half of a deploy key of `salplabs/data` with write access |
-| `Publish Actions` | The secret `ACTIONS_DEPLOY_KEY`: the private half of a deploy key of `salplabs/actions` with write access |
-| `Publish npm`, `Publish VS Code` | Nothing. npm and the Marketplace trust them by name |
+| Environment                      | Holds                                                                                                      |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `Build App`                      | The key that signs [desktop updates](desktop-updates.md#signing)                                           |
+| `Deploy Web`                     | The variable `CLOUDFLARE_ACCOUNT_ID`, and the secret `CLOUDFLARE_API_TOKEN` that can edit the four Workers |
+| `Publish Data`                   | The secret `DATA_DEPLOY_KEY`: the private half of a deploy key of `salplabs/data` with write access        |
+| `Publish Actions`                | The secret `ACTIONS_DEPLOY_KEY`: the private half of a deploy key of `salplabs/actions` with write access  |
+| `Publish npm`, `Publish VS Code` | Nothing. npm and the Marketplace trust them by name                                                        |
 
 `salplabs/data` must be public, because every build downloads the data from there. Protect its `main` branch and its `v*` tags against moving and deleting. In `salplabs/salp`, make the checks **CI passed** and **Pull request title** required for `main`.
 

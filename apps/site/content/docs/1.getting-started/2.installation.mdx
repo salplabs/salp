@@ -1,32 +1,34 @@
 ---
-title: Installation
-headline: Install Salp or open it in your browser
-description: Open the web app with nothing to install, get the desktop app, or add the salp CLI on Windows, macOS and Linux. Includes upgrades and removal.
+title: Install and update
+headline: Install and update Salp
+description: Get the desktop app past the first warnings of macOS and Windows, install the salp CLI, update Salp, switch between stable and beta versions, or remove it.
 ---
 
-Salp comes in three forms. Pick the one that fits how you work. You can mix them: a project that builds in one builds the same in the others.
+import InstallSteps from '../../../src/components/InstallSteps.astro'
 
-| | Install | Best for |
-| --- | --- | --- |
-| **Web app** | Nothing. Open [edit.salp.app](https://edit.salp.app). | Trying Salp, quick edits, Chromebooks |
-| **Desktop app** | [Download an installer](https://github.com/salplabs/salp/releases/latest) | Daily work, testing in Minecraft, Salp Agent |
-| **CLI** | One command, see below | Terminals, scripts and CI |
+[Download the desktop app or the VS Code extension](/download), or open the [web app](https://edit.salp.app), which needs no installation. A project that builds in one of them builds the same in the others.
 
-The desktop app and the CLI need a Mac with Apple Silicon (M1 or newer). On an Intel Mac, use the web app.
+## Open the desktop app for the first time
 
-:::note
-The first native release is still being prepared. Until its installers are published on GitHub, [build the CLI from source](#build-from-source).
-:::
+Salp isn't signed with a certificate from Apple or Microsoft yet, so the system may ask you to confirm that you want to open it.
+
+### On macOS
+
+<InstallSteps system="mac" />
+
+### On Windows
+
+<InstallSteps system="windows" />
 
 ## Install the CLI
 
 ### macOS and Linux
 
 ```sh
-curl --fail --location https://raw.githubusercontent.com/salplabs/salp/main/scripts/install.sh | sh
+curl -fsSL https://salp.app/install.sh | sh
 ```
 
-The script downloads the latest stable release, checks its SHA-256 checksum, installs Salp to `~/.salp/bin` and adds that folder to your `PATH`. Open a new terminal, and `salp` is ready to go. To use it in the same terminal, run the line that the script prints at the end.
+The script downloads the latest stable release, or the newest alpha or beta until there is one. It checks its SHA-256 checksum, installs Salp to `~/.salp/bin` and adds that folder to your `PATH`. Open a new terminal, and `salp` is ready to go. To use it in the same terminal, run the line that the script prints at the end.
 
 It works with zsh, bash and fish, and tells you which file it changed.
 
@@ -41,7 +43,7 @@ Prefer to read a script before running it? Download `install.sh`, look it over, 
 Run this in PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/salplabs/salp/main/scripts/install.ps1 | iex
+irm https://salp.app/install.ps1 | iex
 ```
 
 Salp is installed to `%LOCALAPPDATA%\salp\bin` and added to your user `PATH`. `salp` works right away, in this window and in new ones.

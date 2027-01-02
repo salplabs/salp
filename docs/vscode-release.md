@@ -4,17 +4,31 @@ Stable extensions use the CLI version. Prereleases use a [numeric version](cli-r
 Use the same commit, lockfile and Rust toolchain for every native package.
 Run the packaging commands from `apps/vscode`.
 
+## Develop
+
+1. On Windows, run `node .github/scripts/fetch-crates.mjs` from the repository root.
+2. Run `cargo bedrock-data` and `cargo build --locked -p salp_cli` there, then
+   `pnpm install` and `pnpm build` in `apps/vscode`.
+3. Open `apps/vscode` in VS Code and press F5.
+
+The extension starts the CLI in `salp.lsp.serverPath`, then the bundled one, then
+`salp` on `PATH`. In development mode, it also looks for builds in the workspace
+before `PATH`. A CLI from elsewhere needs its matching Bedrock data.
+
+To work on [Salp's data](https://github.com/salplabs/data), run `salp data dev` and
+set `salp.dataPath` to the file it prints. The language server restarts after each save.
+
 ## Build and test
 
-| Native host | VSIX target |
-| --- | --- |
-| Windows x64 | `win32-x64` |
-| Linux x64 with glibc | `linux-x64` |
-| Apple Silicon Mac | `darwin-arm64` |
+| Native host          | VSIX target    |
+| -------------------- | -------------- |
+| Windows x64          | `win32-x64`    |
+| Linux x64 with glibc | `linux-x64`    |
+| Apple Silicon Mac    | `darwin-arm64` |
 
 1. Set the [release version](cli-release.md#release) from the repository root.
-   Review the changelog, license, publisher and screenshots. Confirm both
-   screenshot URLs in the packaged README are accessible while signed out
+   Review the changelog, license, publisher and screenshots. Confirm that the
+   image URLs in the packaged README are accessible while signed out
    before public distribution.
 2. Run `pnpm package:platform` on each host. This installs the locked tools,
    builds the CLI archive, puts it in a VSIX and verifies that. With

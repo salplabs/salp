@@ -29,7 +29,12 @@ export default defineConfig({
     solidAstro(),
     mdx(),
     sitemap(),
-    icon({ include: { lucide: ['*'], 'simple-icons': ['github'] } })
+    icon({
+      include: {
+        lucide: ['*'],
+        'simple-icons': ['apple', 'github', 'linux', 'visualstudiocode', 'windows']
+      }
+    })
   ],
   markdown: {
     shikiConfig: shikiColors,
