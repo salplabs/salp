@@ -827,7 +827,7 @@ mod pending_tests {
         let source = Arc::new(MemFs::with_files([
             ("salp/extensions/typed/manifest.json",r#"{"id":"typed","name":"Typed","version":"1","contributes":{"transformers":[{"name":"list","path":"list.js","formats":["json"],"reads":["**/*.item.json"]}]}}"#),
             ("salp/extensions/typed/list.js","export function apply(path, content, args, options, inputs) { return { inputs }; }"),
-            ("BP/a.gen.js",r#"const c = new Collection(); c.add("BP/list.json", {}, ["@list"]); export default c;"#),
+            ("BP/a.gen.js",r#"import { Collection } from '@salplabs/build'; const c = new Collection(); c.add("BP/list.json", {}, ["@list"]); export default c;"#),
         ]));
         let pipeline = salp_std::BuiltinPipeline::with_plugins(
             salp_std::PluginRegistry::load(source.as_ref())
@@ -842,16 +842,15 @@ mod pending_tests {
         let source = Arc::new(MemFs::with_files([
             (
                 "BP/a.gen.js",
-                r#"const c = new Collection(); c.add("BP/old.json", {value:1}); export default c;"#,
+                r#"import { Collection } from '@salplabs/build'; const c = new Collection(); c.add("BP/old.json", {value:1}); export default c;"#,
             ),
             (
                 "BP/b.gen.js",
-                r#"const c = new Collection(); c.add("BP/item.json", {value:2}); export default c;"#,
+                r#"import { Collection } from '@salplabs/build'; const c = new Collection(); c.add("BP/item.json", {value:2}); export default c;"#,
             ),
         ]));
         let pipeline = salp_std::BuiltinPipeline::new();
-        let text =
-            r#"const c = new Collection(); c.add("BP/item.json", {value:1}); export default c;"#;
+        let text = r#"import { Collection } from '@salplabs/build'; const c = new Collection(); c.add("BP/item.json", {value:1}); export default c;"#;
         assert!(rebuild_like_fresh(source, &pipeline, "BP/a.gen.js", Some(text)).await);
     }
 
@@ -1544,7 +1543,7 @@ mod pending_tests {
             ("BP/entities/c.json", br#"{"id":"c"}"#.as_slice()),
             (
                 "BP/gen.gen.js",
-                br#"const c = new Collection(); c.add("BP/entities/v1.json", { v: 1 }); export default c;"#
+                br#"import { Collection } from '@salplabs/build'; const c = new Collection(); c.add("BP/entities/v1.json", { v: 1 }); export default c;"#
                     .as_slice(),
             ),
         ]));
@@ -1658,7 +1657,7 @@ mod pending_tests {
         source
             .write(
                 Utf8Path::new("BP/gen.gen.js"),
-                br#"const c = new Collection(); c.add("BP/entities/v1.json", { v: 1 }); c.add("BP/entities/v2.json", { v: 2 }); export default c;"#,
+                br#"import { Collection } from '@salplabs/build'; const c = new Collection(); c.add("BP/entities/v1.json", { v: 1 }); c.add("BP/entities/v2.json", { v: 2 }); export default c;"#,
             )
             .await
             .unwrap();
@@ -1679,7 +1678,7 @@ mod pending_tests {
         source
             .write(
                 Utf8Path::new("BP/gen.gen.js"),
-                br#"const c = new Collection(); c.add("BP/entities/v2.json", { v: 2 }); export default c;"#,
+                br#"import { Collection } from '@salplabs/build'; const c = new Collection(); c.add("BP/entities/v2.json", { v: 2 }); export default c;"#,
             )
             .await
             .unwrap();

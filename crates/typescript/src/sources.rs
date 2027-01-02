@@ -78,7 +78,7 @@ pub async fn load_sources_with_captured(
         names.scan(path, source);
     }
     // A project without a compiler config still gets the default types.
-    if !files.keys().any(|path| compiler_config(basename(path))) {
+    if !files.keys().any(|path| is_compiler_config(path)) {
         names
             .packages
             .insert((Utf8PathBuf::new(), ALL_TYPES.to_owned()));
@@ -225,7 +225,7 @@ async fn included(
 }
 
 /// Read `paths` into `files`, sharing text the workspace already captured.
-async fn read_into(
+pub(crate) async fn read_into(
     fs: &dyn ProjectFs,
     mut paths: Vec<Utf8PathBuf>,
     captured: &BTreeMap<String, Revision>,
@@ -280,10 +280,13 @@ async fn read_into(
 }
 
 fn dependency_json(name: &str) -> bool {
-    name == "package.json" || compiler_config(name)
+    name == "package.json" || is_compiler_config(name)
 }
 
-pub(crate) fn compiler_config(name: &str) -> bool {
+/// Whether the file at `path` is a `tsconfig.json`, a `jsconfig.json` or a
+/// variant such as `tsconfig.base.json`.
+pub fn is_compiler_config(path: &str) -> bool {
+    let name = basename(path);
     (name.starts_with("tsconfig") || name.starts_with("jsconfig"))
         && (name.ends_with(".json") || name.ends_with(".jsonc"))
 }
@@ -312,9 +315,6 @@ fn types_package(name: &str) -> String {
 /// Keep the compiler inputs among `candidates`: scripts, compiler JSON and
 /// the data JSON that a project script or tsconfig names by basename. Other
 /// project JSON neither reaches the checker nor invalidates it when edited.
-///
-/// Type acquisition plans from the same capture, so the record of declarations
-/// an earlier acquisition installed is kept too.
 #[cfg(test)]
 pub(crate) fn select_inputs(candidates: &BTreeMap<String, Revision>) -> BTreeMap<String, Revision> {
     let names = candidates
@@ -323,7 +323,7 @@ pub(crate) fn select_inputs(candidates: &BTreeMap<String, Revision>) -> BTreeMap
         .collect::<BTreeSet<_>>();
     candidates
         .iter()
-        .filter(|(path, _)| required(path) || names.contains(basename(path)))
+        .filter(|(path, _)| affects_input_selection(path) || names.contains(basename(path)))
         .map(|(path, source)| (path.clone(), source.clone()))
         .collect()
 }
@@ -388,7 +388,7 @@ impl InputSelection {
         let mut files: BTreeMap<_, _> = candidates
             .into_iter()
             .filter_map(|(path, source)| {
-                if !required(&path) {
+                if !affects_input_selection(&path) {
                     data.push((path.into(), source));
                     return None;
                 }
@@ -440,7 +440,7 @@ impl InputSelection {
     ) -> bool {
         let name = basename(path);
         let compiler = compiler_json(name);
-        let always = compiler || is_script(path) || path == crate::ACQUIRED_SOURCES_PATH;
+        let always = compiler || is_script(path);
         if !always {
             self.data.set(path, text.clone());
             if !self.uses.contains_key(name) {
@@ -460,7 +460,7 @@ impl InputSelection {
             json_names(root, source, |key| {
                 if key == path {
                     text.as_ref()
-                } else if required(key) {
+                } else if affects_input_selection(key) {
                     self.sources.files.get(key)
                 } else {
                     self.data.get(key)
@@ -485,7 +485,7 @@ impl InputSelection {
             // A selected data file or a package can supply an extended config. Revisit
             // only compiler configs, never scripts or unselected JSON files.
             for (root, source) in &self.sources.files {
-                if compiler_config(basename(root)) {
+                if is_compiler_config(root) {
                     let old = old_names(root, source);
                     let new = new_names(root, source);
                     if old != new {
@@ -536,12 +536,8 @@ impl InputSelection {
     }
 }
 
-fn basename(path: &str) -> &str {
+pub(crate) fn basename(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
-}
-
-fn required(path: &str) -> bool {
-    affects_input_selection(path) || path == crate::ACQUIRED_SOURCES_PATH
 }
 
 pub(crate) fn package_config_path(
@@ -584,7 +580,10 @@ fn json_names<'a>(
     source: &Revision,
     lookup: impl Fn(&str) -> Option<&'a Revision>,
 ) -> BTreeSet<String> {
-    if path.starts_with("node_modules/") || path.contains("/node_modules/") {
+    if path.starts_with("node_modules/")
+        || path.contains("/node_modules/")
+        || salp_fs::layout::types_path(path).is_some()
+    {
         return BTreeSet::new();
     }
     let mut names = Mentions::default();
@@ -593,7 +592,7 @@ fn json_names<'a>(
         let mut visited = BTreeSet::new();
         while let Some(key) = names.extended.pop_first() {
             // Compiler files already contribute their own names independently.
-            if !required(&key) && visited.insert(key.clone()) {
+            if !affects_input_selection(&key) && visited.insert(key.clone()) {
                 if let Some(text) = lookup(&key) {
                     names.scan_json(&key, text, true);
                 } else if key.ends_with(".jsonc") {

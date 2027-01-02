@@ -451,7 +451,7 @@ mod tests {
         let loaded = load_javascript_generator(
             Utf8Path::new("BP/items/pig.gen.mjs"),
             br#"
-                import { Collection } from "@salp/generator-scripts";
+                import { Collection } from "@salplabs/build";
                 const files = new Collection();
                 files.add("./a.json", { "a": true });
                 files.add("BP/items/b.json", { "b": true });
@@ -480,6 +480,7 @@ mod tests {
         let loaded = load_javascript_generator(
             Utf8Path::new("BP/items/pig.gen.js"),
             br#"
+                import { Collection } from "@salplabs/build";
                 const files = new Collection();
                 files.add("./out.json", { "first": true });
                 files.add("./out.json", { "second": true });

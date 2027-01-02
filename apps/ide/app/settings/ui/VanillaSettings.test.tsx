@@ -1,8 +1,9 @@
 import { fireEvent, render, screen, within } from '@solidjs/testing-library'
-import { flush } from 'solid-js'
+import { createRoot, createSignal, flush } from 'solid-js'
 import { expect, it, vi } from 'vitest'
 import { APP_PREFERENCES } from '../preferenceDefinitions'
 import { IDE_SETTINGS_SECTIONS } from '../sections'
+import { createScriptTypes } from '../scriptTypes'
 import type { VanillaSettings } from '../vanillaSettings'
 import { testModel } from '../../../test/testState'
 import { testSettings } from './testSettings'
@@ -302,5 +303,52 @@ it('shows the shared missing, installing and failed states instead of its own co
     expect(retry).toHaveBeenCalledOnce()
   } finally {
     again.unmount()
+  }
+})
+
+it('can update the types when none were downloaded', async () => {
+  const read = vi.fn(async (update: boolean) => ({
+    modules: update ? [{ name: '@minecraft/server', version: '2.0.0', pack: 'BP' }] : [],
+    problems: []
+  }))
+  const scriptTypes = createRoot(() =>
+    createScriptTypes({ connection: () => ({ scriptModules: read }) })
+  )
+  const view = render(() => <SettingsWindow settings={model('vanilla', {}, { scriptTypes })} />)
+  try {
+    flush()
+    expect(await screen.findByText('Salp has downloaded no types for this project.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Update Script API types' }))
+    expect(await screen.findByText('2.0.0 · BP')).toBeTruthy()
+  } finally {
+    view.unmount()
+  }
+})
+
+it('lists the Minecraft modules of the scripts and updates them only on request', async () => {
+  const read = vi.fn(async (update: boolean) => ({
+    modules: [
+      { name: '@minecraft/server', version: update ? '2.1.0-b2' : '2.1.0-b1', pack: 'BP' },
+      { name: '@minecraft/vanilla-data', version: '1.21.90', pack: null }
+    ],
+    problems: update ? ['npm is not reachable.'] : []
+  }))
+  const [connection, setConnection] = createSignal<{ scriptModules: typeof read } | null>(null)
+  const scriptTypes = createRoot(() => createScriptTypes({ connection }))
+  const view = render(() => <SettingsWindow settings={model('vanilla', {}, { scriptTypes })} />)
+  try {
+    flush()
+    expect(await screen.findByText('Open a project to see its modules.')).toBeTruthy()
+    setConnection({ scriptModules: read })
+    flush()
+    expect(await screen.findByText('2.1.0-b1 · BP')).toBeTruthy()
+    expect(screen.getByText('1.21.90')).toBeTruthy()
+    expect(read.mock.calls).toEqual([[false]])
+    fireEvent.click(screen.getByRole('button', { name: 'Update Script API types' }))
+    expect(await screen.findByText('2.1.0-b2 · BP')).toBeTruthy()
+    expect(screen.getByText('npm is not reachable.')).toBeTruthy()
+    expect(read.mock.calls).toEqual([[false], [true]])
+  } finally {
+    view.unmount()
   }
 })

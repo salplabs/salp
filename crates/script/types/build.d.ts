@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-declare module '@salp/build' {
+declare module '@salplabs/build' {
   export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
   export type BuildContent = Json | Uint8Array
   /**
@@ -52,6 +52,19 @@ declare module '@salp/build' {
     readonly files: readonly string[]
   }
   export type Finalizer = (pack: Pack, options: Record<string, Json>) => Record<string, string | Uint8Array>
+
+  /** Collect files emitted by a generator script. */
+  export class Collection {
+    add(
+      path: string,
+      content: object | string | number | boolean | null,
+      transformers?: readonly string[]
+    ): void
+  }
+
+  /** Resolve a relative dependency path against a project file path. */
+  export function resolveRelative(file: string, dependency: string): string
+
   /** Read a path from the finalizer's filtered pack snapshot. */
   export function read(path: string): string | Uint8Array | undefined
 

@@ -21,8 +21,10 @@ pub const CACHE_DIR: &str = salp_protocol::StorageArea::ProjectCache.path();
 pub const OWNERSHIP_CACHE: &str = "build";
 /// Agent and user drafts, one directory each: changed files only.
 pub const DRAFTS_DIR: &str = salp_protocol::StorageArea::ProjectDrafts.path();
-/// Virtual mount for TypeScript libraries and acquired declarations; never on disk.
-pub const TYPES_DIR: &str = "salp/.local/types";
+/// TypeScript configs and declarations of the project's scripts, which other
+/// editors read too. Only its `libs` folder, TypeScript's own libraries, is
+/// virtual.
+pub const TYPES_DIR: &str = salp_protocol::StorageArea::ProjectTypes.path();
 
 /// Keeps `salp/.local` (itself included) out of git.
 pub const IGNORE_FILE: &str = "salp/.local/.gitignore";

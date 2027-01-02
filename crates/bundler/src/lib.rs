@@ -86,6 +86,12 @@ impl BundleError {
     }
 }
 
+pub(crate) fn minecraft_resolution_error(path: &Utf8Path, specifier: &str) -> BundleError {
+    BundleError::other(format!(
+        "{path}: cannot resolve `{specifier}`: add it to `dependencies` in the pack's manifest.json if Minecraft provides it, or install it if it is a library"
+    ))
+}
+
 fn place(path: &str, source: &str, offset: usize, message: impl std::fmt::Display) -> String {
     let before = source.get(..offset).unwrap_or_default();
     let (lines, line) = before.rsplit_once('\n').unwrap_or(("", before));

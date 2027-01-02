@@ -74,6 +74,7 @@ fn generator(case: Case, round: usize) -> String {
     };
     format!(
         r#"// round {round}
+import {{ Collection }} from "@salplabs/build";
 const files = new Collection();
 for (let index = 0; index < {GENERATED}; index++) {{
   const components = {{}};

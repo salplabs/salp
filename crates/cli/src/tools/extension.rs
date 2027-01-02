@@ -57,7 +57,7 @@ pub async fn run(name: &str, config: &str) -> Result<()> {
 }}
 "#
     );
-    let loader = r#"import type { Loader } from '@salp/build'
+    let loader = r#"import type { Loader } from '@salplabs/build'
 
 export const load: Loader = (_path, source) => ({ text: typeof source === 'string' ? source.trim() : '' })
 
@@ -68,28 +68,6 @@ export function outputPath(path: string): string {
     fs.write_string(&loader_path, loader)
         .await
         .into_diagnostic()?;
-    fs.write_string(
-        &root.join("salp.extension.d.ts"),
-        include_str!("../../../script/types/extension.d.ts"),
-    )
-    .await
-    .into_diagnostic()?;
-    fs.write_string(
-        &root.join("tsconfig.json"),
-        r#"{
-  "compilerOptions": {
-    "target": "ES2022",
-    "module": "ESNext",
-    "moduleResolution": "Bundler",
-    "strict": true,
-    "noEmit": true
-  },
-  "include": ["**/*.ts", "**/*.mts"]
-}
-"#,
-    )
-    .await
-    .into_diagnostic()?;
     fs.write_string(&manifest_path, &manifest)
         .await
         .into_diagnostic()?;

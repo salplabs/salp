@@ -217,6 +217,7 @@ export function createSession(definitions: readonly EditorDefinition[]) {
       openLicenses: files.openLicenses,
       dialogs
     },
+    languageService,
     library,
     sidebar,
     editorGroups,

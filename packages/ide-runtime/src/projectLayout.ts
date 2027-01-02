@@ -11,8 +11,8 @@ export const PROJECT_TRASH_DIR = STORAGE_AREAS.projectTrash.path
 /** Every filesystem writes this when it creates `salp/.local`, keeping the folder out of git. */
 export const PROJECT_IGNORE_FILE = '.gitignore'
 export const PROJECT_IGNORE_CONTENTS = '# Salp generates this folder; git skips all of it.\n*\n'
-/** Virtual, read-only mount for TypeScript libraries and acquired declarations. */
-export const PROJECT_TYPES_DIR = 'salp/.local/types'
+/** Read-only TypeScript configs and declarations of the project's scripts. Only `libs` is virtual. */
+export const PROJECT_TYPES_DIR = STORAGE_AREAS.projectTypes.path
 
 /** `true` for `salp/.local` itself and every project-relative path below it. */
 export function isProjectInternalPath(path: string): boolean {

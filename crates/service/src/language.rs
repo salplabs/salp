@@ -235,6 +235,14 @@ pub(crate) async fn handle<H: Host>(
             Ok(LanguageResponse::Empty)
         }
         #[cfg(feature = "language")]
+        LanguageRequest::ScriptModules(req) => {
+            service
+                .state
+                .languages
+                .script_modules(&service.host, &req.session_id, req.update)
+                .await
+        }
+        #[cfg(feature = "language")]
         LanguageRequest::AssembleJigsaw(req) => {
             let mut sources = service
                 .state
@@ -263,6 +271,7 @@ pub(crate) async fn handle<H: Host>(
         }
         #[cfg(not(feature = "language"))]
         LanguageRequest::AssembleJigsaw(_)
+        | LanguageRequest::ScriptModules(_)
         | LanguageRequest::FormatSource(_)
         | LanguageRequest::OpenSession(_)
         | LanguageRequest::AwaitWorkspaceSeed(_)

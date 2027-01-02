@@ -127,6 +127,38 @@ async fn npm_exports_and_tsconfig_aliases() {
     ], "main.ts").await.unwrap();
     assert_eq!(run(&output), serde_json::json!(42));
 }
+/// The generated configs map packages to declarations, which don't run. The
+/// project's own aliases apply whether or not the generated configs exist.
+#[tokio::test]
+async fn generated_script_types_do_not_change_what_a_build_resolves() {
+    let sources = [
+        ("BP/main.ts", "import { answer } from 'demo'; import { extra } from '#local'; export function check() { return answer + extra; }"),
+        ("node_modules/demo/package.json", r#"{"type":"module","exports":"./demo.js"}"#),
+        ("node_modules/demo/demo.js", "export const answer = 40;"),
+        ("tsconfig.json", r##"{"compilerOptions":{"paths":{"#local":["./local.ts"]}},"files":[],"references":[{"path":"./salp/.local/types"}]}"##),
+        ("local.ts", "export const extra: number = 2;"),
+    ];
+    let generated = [
+        (
+            "salp/.local/types/tsconfig.json",
+            r#"{"files":[],"references":[{"path":"./BP/tsconfig.scripts.json"}]}"#,
+        ),
+        (
+            "salp/.local/types/BP/tsconfig.scripts.json",
+            r#"{"extends":"../../../../tsconfig.json","compilerOptions":{"paths":{"demo":["../npm/demo/index.d.ts"]}},"include":["../../../../BP/**/*"]}"#,
+        ),
+        (
+            "salp/.local/types/npm/demo/index.d.ts",
+            "export declare const other: number;",
+        ),
+    ];
+    let output = bundle(&sources, "BP/main.ts").await.unwrap();
+    assert_eq!(run(&output), serde_json::json!(42));
+    let output = bundle(&[&sources[..], &generated[..]].concat(), "BP/main.ts")
+        .await
+        .unwrap();
+    assert_eq!(run(&output), serde_json::json!(42));
+}
 #[tokio::test]
 async fn module_paths_reject_lone_surrogates_before_resolution() {
     for source in [
@@ -2666,4 +2698,79 @@ async fn variable_import_allowlist_skips_unrelated_inaccessible_links() {
         native_run(&output, "main.js", &[]).unwrap(),
         serde_json::json!(42)
     );
+}
+
+#[tokio::test]
+async fn minecraft_npm_libraries_bundle_and_missing_minecraft_modules_explain_both_fixes() {
+    let installed = [
+        (
+            "BP/scripts/main.ts",
+            "import { MinecraftBlockTypes } from '@minecraft/vanilla-data';
+             import { Vector3Utils } from '@minecraft/math';
+             export const check = () => [MinecraftBlockTypes.Stone, Vector3Utils.add({ x: 1, y: 2, z: 3 }, { x: 4, y: 5, z: 6 })];",
+        ),
+        (
+            "node_modules/@minecraft/vanilla-data/package.json",
+            r#"{"name":"@minecraft/vanilla-data","exports":"./lib/index.js","types":"./lib/index.d.ts"}"#,
+        ),
+        (
+            "node_modules/@minecraft/vanilla-data/lib/index.js",
+            "export const MinecraftBlockTypes = { Stone: 'minecraft:stone' };",
+        ),
+        (
+            "node_modules/@minecraft/math/package.json",
+            r#"{"name":"@minecraft/math","type":"module","exports":{"types":"./lib/types/math-public.d.ts","import":"./lib/src/index.js"}}"#,
+        ),
+        (
+            "node_modules/@minecraft/math/lib/src/index.js",
+            "export * from './vector3/index.js';",
+        ),
+        (
+            "node_modules/@minecraft/math/lib/src/vector3/index.js",
+            "export const Vector3Utils = { add: (a, b) => ({ x: a.x + b.x, y: a.y + b.y, z: a.z + b.z }) };",
+        ),
+    ];
+    let output = bundle(&installed, "BP/scripts/main.ts").await.unwrap();
+    assert_eq!(
+        run(&output),
+        serde_json::json!(["minecraft:stone", {"x": 5, "y": 7, "z": 9}])
+    );
+
+    // A declarations-only runtime package in node_modules without a manifest dependency.
+    let types_only = [
+        (
+            "BP/scripts/main.ts",
+            "import { world } from '@minecraft/server'; export const check = () => world;",
+        ),
+        (
+            "node_modules/@minecraft/server/package.json",
+            r#"{"name":"@minecraft/server","types":"./index.d.ts"}"#,
+        ),
+        (
+            "node_modules/@minecraft/server/index.d.ts",
+            "export declare const world: unknown;",
+        ),
+    ];
+    let error = bundle(&types_only, "BP/scripts/main.ts")
+        .await
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(error.contains("@minecraft/server"), "{error}");
+    assert!(error.contains("manifest.json"), "{error}");
+    assert!(error.contains("install"), "{error}");
+
+    // An uninstalled library under @minecraft/*.
+    let uninstalled = [(
+        "BP/scripts/main.ts",
+        "import { MinecraftBlockTypes } from '@minecraft/vanilla-data'; export const check = () => MinecraftBlockTypes;",
+    )];
+    let error = bundle(&uninstalled, "BP/scripts/main.ts")
+        .await
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(error.contains("@minecraft/vanilla-data"), "{error}");
+    assert!(error.contains("manifest.json"), "{error}");
+    assert!(error.contains("install"), "{error}");
 }

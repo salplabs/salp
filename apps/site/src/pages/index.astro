@@ -60,7 +60,7 @@ const studios = await Promise.all(
   ].map(forPhone)
 )
 /** A generator and the files it makes, one for each of Minecraft's dyes. */
-const generator = `import { Collection } from '@salp/generator-scripts'
+const generator = `import { Collection } from '@salplabs/build'
 
 const files = new Collection()
 const colors = ['white', 'light_gray', 'gray', 'black', 'brown', 'red',

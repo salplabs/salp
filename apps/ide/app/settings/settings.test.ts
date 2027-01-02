@@ -47,6 +47,7 @@ function fixture() {
     })
   )
   const page = {
+    languageService: { connection: () => null },
     library: {
       workspace: { runtimeKind: () => 'tauri', project: () => null, buildProfile: () => 'dev' }
     },

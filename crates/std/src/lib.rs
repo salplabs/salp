@@ -1,4 +1,4 @@
-//! Built-in loaders and transformers (port of `@salp/std`).
+//! Built-in loaders and transformers.
 
 mod builtins;
 mod debug;

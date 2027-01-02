@@ -143,6 +143,13 @@ const CUSTOM_SETTINGS: readonly SettingsEntry[] = [
     keywords: 'installed resolved latest release samples download zip'
   },
   {
+    id: 'script-types',
+    section: 'vanilla',
+    group: 'script-types',
+    label: 'Script API types',
+    keywords: 'minecraft server modules typescript declarations update npm beta'
+  },
+  {
     id: 'vanilla-downloads',
     section: 'vanilla',
     group: 'downloads',

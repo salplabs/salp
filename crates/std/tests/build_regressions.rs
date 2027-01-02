@@ -73,7 +73,7 @@ async fn authored_imports_see_generated_modules_and_virtual_replacements() {
     for authored in [false, true] {
         let source = Arc::new(MemFs::with_files([
             ("salp/extensions/virtual/manifest.json", br#"{"id":"virtual","name":"virtual","version":"1.0.0","contributes":{"loaders":[{"name":"root","path":"./root.js"}]}}"#.as_slice()),
-            ("salp/extensions/virtual/root.js", br#"import { createVirtualFile } from '@salp/build'; export function load(path, source) {createVirtualFile("BP/generated.json", '{"generated":true}');return source;}"#.as_slice()),
+            ("salp/extensions/virtual/root.js", br#"import { createVirtualFile } from '@salplabs/build'; export function load(path, source) {createVirtualFile("BP/generated.json", '{"generated":true}');return source;}"#.as_slice()),
             ("BP/source.root", b"root".as_slice()),
             ("BP/child.json", b"/** @import(./generated.json) */\n{\"child\":true}".as_slice()),
         ]));
@@ -194,15 +194,15 @@ async fn full_and_incremental_builds_replay_the_same_transform_and_finalize_stag
     "finalizers": [{ "name": "finish", "path": "./finish.js", "files": ["*.summary"] }]
   }
 }"#.as_slice()),
-            ("salp/extensions/replay/summary.js", b"import { setTransformers } from '@salp/build'; export function load(path,source,options) { setTransformers(options.transformers); return JSON.parse(source); }".as_slice()),
+            ("salp/extensions/replay/summary.js", b"import { setTransformers } from '@salplabs/build'; export function load(path,source,options) { setTransformers(options.transformers); return JSON.parse(source); }".as_slice()),
             ("salp/extensions/replay/stamp.js", b"export function apply(path,content) { return {...content,stamped:true}; }".as_slice()),
-            ("salp/extensions/replay/finish.js", br#"import { read } from '@salp/build'; export function finalize(pack) { return { "summary-final.json": JSON.stringify({...JSON.parse(read(pack.files[0])),finalized:true}) }; }"#.as_slice()),
+            ("salp/extensions/replay/finish.js", br#"import { read } from '@salplabs/build'; export function finalize(pack) { return { "summary-final.json": JSON.stringify({...JSON.parse(read(pack.files[0])),finalized:true}) }; }"#.as_slice()),
             ("BP/base.json", br#"{"value":1,"$schema":"demo"}"#.as_slice()),
             ("BP/mixed.json", b"/**\n @import(./base.json)\n @stamp\n @extend(./overlay.json)\n */\n{\"own\":true}".as_slice()),
             ("BP/overlay.json", br#"{"overlay":true}"#.as_slice()),
             ("BP/summary.summary", br#"{"summary":1}"#.as_slice()),
             ("BP/summary_import.json", b"/** @import(./summary.summary) */\n{}".as_slice()),
-            ("BP/scripts/items.gen.js", b"const c=new Collection(); c.add('BP/generated.json',{generation:1}); export default c;".as_slice()),
+            ("BP/scripts/items.gen.js", b"import { Collection } from '@salplabs/build'; const c=new Collection(); c.add('BP/generated.json',{generation:1}); export default c;".as_slice()),
             ("BP/texts/en_US.lang", b"demo.value=One".as_slice()),
             ("BP/data.bin", b"\x00\xff\x01".as_slice()),
         ]));
@@ -225,7 +225,7 @@ async fn full_and_incremental_builds_replay_the_same_transform_and_finalize_stag
             ("BP/summary_import.json", Some(b"/** @import(./summary.summary) */\n{\"edited\":true}")),
             ("BP/summary.summary", Some(br#"{"summary":2}"#)),
             ("BP/added.json", Some(br#"{"added":true}"#)),
-            ("BP/scripts/items.gen.js", Some(b"const c=new Collection(); c.add('BP/replacement.json',{generation:2}); export default c;")),
+            ("BP/scripts/items.gen.js", Some(b"import { Collection } from '@salplabs/build'; const c=new Collection(); c.add('BP/replacement.json',{generation:2}); export default c;")),
             ("BP/texts/en_US.lang", Some(b"demo.value=Two")),
             ("BP/data.bin", Some(b"\x04\x00\xfe")),
             ("BP/added.json", None),
@@ -350,7 +350,7 @@ async fn finalizer_reuses_filtered_inputs_and_prunes_obsolete_outputs() {
     let source = Arc::new(MemFs::with_files([
         ("salp/extensions/index/manifest.json", br#"{"id":"index","name":"Index","version":"1","contributes":{"finalizers":[{"name":"index","path":"finalize.js","files":["never/**"]}]}}"#.as_slice()),
         ("salp/extensions/index/finalize.js", br#"
-            import { read } from '@salp/build';
+            import { read } from '@salplabs/build';
             export function finalize(pack, options) {
                 if (pack.id !== 'behaviorPack' || pack.root !== 'BP') throw Error('wrong pack');
                 if (read('items/debug/a.json') !== undefined || read('contents.json') !== undefined) throw Error('leaked output');
@@ -505,7 +505,7 @@ async fn release_builds_minify_finalizer_json_and_javascript_loaders_encode_pass
         ),
         (
             "salp/extensions/hooks/copy.js",
-            br#"import { passthrough } from '@salp/build';
+            br#"import { passthrough } from '@salplabs/build';
             export function load(path, source) { passthrough(); return source; }
             export function encode(path, content) { return 'encoded'; }"#
                 .as_slice(),
@@ -605,7 +605,7 @@ async fn wasm_finalizers_rerun_only_when_a_read_file_changes() {
 async fn rerun_generators_keep_unchanged_outputs() {
     let generator = |value: u32| {
         format!(
-            "const c = new Collection(); for (const n of ['a', 'b', 'c']) c.add('BP/items/' + n + '.json', {{ n, v: n === 'b' ? {value} : 0 }}, ['@extend(./base.json)']); export default c;"
+            "import {{ Collection }} from '@salplabs/build'; const c = new Collection(); for (const n of ['a', 'b', 'c']) c.add('BP/items/' + n + '.json', {{ n, v: n === 'b' ? {value} : 0 }}, ['@extend(./base.json)']); export default c;"
         )
     };
     let source = Arc::new(MemFs::with_files([
@@ -675,7 +675,7 @@ async fn rerun_generators_keep_unchanged_outputs() {
 async fn generators_renaming_their_files_rebuild_like_fresh_builds() {
     let generator = |round: u32| {
         format!(
-            "const c = new Collection(); for (let n = 0; n < 3; n++) c.add('BP/items/r{round}-' + n + '.json', {{ n, round: {round} }}, ['@extend(./base.json)']); export default c;"
+            "import {{ Collection }} from '@salplabs/build'; const c = new Collection(); for (let n = 0; n < 3; n++) c.add('BP/items/r{round}-' + n + '.json', {{ n, round: {round} }}, ['@extend(./base.json)']); export default c;"
         )
     };
     let config = r#"{"name":"t","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":[

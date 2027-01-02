@@ -15,9 +15,7 @@ mod worker;
 #[derive(Default)]
 struct CachedProject {
     sources: Arc<Sources>,
-    project: Option<Result<TypeScriptProject, String>>,
-    #[cfg(test)]
-    builds: usize,
+    project: Option<TypeScriptProject>,
     crashes: u8,
     skipped: BTreeSet<String>,
 }
@@ -46,29 +44,14 @@ impl CachedProject {
             // Construction, incremental updates and language service calls
             // all enter the checker. Never use a project after unwinding.
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                if self.project.is_none()
-                    || (changed
-                        && !self.project.as_mut().is_some_and(|project| {
-                            project.as_mut().is_ok_and(|project| {
-                                project.try_update_sources(Arc::clone(sources))
-                            })
-                        }))
-                {
-                    let next = TypeScriptProject::from_shared(Arc::clone(sources))
-                        .map_err(|e| e.to_string());
-                    if let (Ok(next), Some(Ok(previous))) = (&next, &self.project) {
-                        next.inherit_auto_imports(previous);
+                let project = match &mut self.project {
+                    Some(project) => {
+                        project.update(Arc::clone(sources));
+                        project
                     }
-                    #[cfg(test)]
-                    {
-                        self.builds += 1;
-                    }
-                    self.project = Some(next);
-                }
-                match self.project.as_ref().expect("installed project") {
-                    Ok(project) => run(project),
-                    Err(message) => Err(message.clone()),
-                }
+                    empty => empty.insert(TypeScriptProject::from_shared(Arc::clone(sources))),
+                };
+                run(project)
             }));
             match result {
                 Ok(value) => return value,
@@ -877,12 +860,8 @@ impl Analysis {
 
     /// Source for a read-only declaration in the script engine's virtual filesystem.
     pub fn typescript_source(&self, path: &str) -> Option<String> {
-        let path = salp_fs::layout::types_path(path)?;
-        let path = if let Some(lib) = path.strip_prefix("libs/") {
-            format!("bundled:///libs/{lib}")
-        } else {
-            format!("/{path}")
-        };
+        salp_fs::layout::types_path(path)?;
+        let path = library_path(path).unwrap_or_else(|| format!("/{path}"));
         self.script_snapshot(None)?
             .with_project(move |project| Ok(project.source(&path)))
             .ok()
@@ -892,12 +871,8 @@ impl Analysis {
 
 fn relevant(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
-    // The acquisition record lives in the types mount but is an input: without
-    // it, declarations installed earlier are never replaced.
-    if path == salp_typescript::ACQUIRED_SOURCES_PATH {
-        return true;
-    }
-    salp_fs::layout::types_path(path).is_none()
+    // TypeScript's own libraries are part of the checker.
+    !salp_fs::layout::types_path(path).is_some_and(|path| path.starts_with("libs/"))
         && (salp_typescript::is_script(path) || name.ends_with(".json") || name.ends_with(".jsonc"))
 }
 
@@ -906,15 +881,7 @@ fn map_uri(uri: &str, snapshot: &ScriptSnapshot, incoming: bool) -> String {
         snapshot
             .relative_path(uri)
             .map(|path| {
-                if let Some(virtual_path) = salp_fs::layout::types_path(&path) {
-                    if let Some(lib) = virtual_path.strip_prefix("libs/") {
-                        format!("bundled:///libs/{lib}")
-                    } else {
-                        crate::join_workspace_uri("file:///", virtual_path)
-                    }
-                } else {
-                    crate::join_workspace_uri("file:///", &path)
-                }
+                library_path(&path).unwrap_or_else(|| crate::join_workspace_uri("file:///", &path))
             })
             .unwrap_or_else(|| uri.to_owned())
     } else if let Some(path) = uri.strip_prefix("bundled:///libs/") {
@@ -926,17 +893,10 @@ fn map_uri(uri: &str, snapshot: &ScriptSnapshot, incoming: bool) -> String {
         .strip_prefix("file:///")
         .and_then(|_| crate::relative_path_from_workspace_uri("file:///", uri))
     {
-        if path.split('/').any(|component| component == "node_modules") {
-            crate::join_workspace_uri(
-                &snapshot.root.uri,
-                &format!("{}/{path}", salp_fs::layout::TYPES_DIR),
-            )
-        } else {
-            snapshot
-                .editor_uri(&path)
-                .map(str::to_owned)
-                .unwrap_or_else(|| crate::join_workspace_uri(&snapshot.root.uri, &path))
-        }
+        snapshot
+            .editor_uri(&path)
+            .map(str::to_owned)
+            .unwrap_or_else(|| crate::join_workspace_uri(&snapshot.root.uri, &path))
     } else {
         uri.to_owned()
     }
@@ -983,13 +943,13 @@ fn transport_uri(value: &str) -> bool {
 
 fn script_path(snapshot: &ScriptSnapshot, uri: &str) -> String {
     let path = snapshot.relative_path(uri).unwrap_or_default();
-    match salp_fs::layout::types_path(&path) {
-        Some(virtual_path) => match virtual_path.strip_prefix("libs/") {
-            Some(lib) => format!("bundled:///libs/{lib}"),
-            None => virtual_path.to_owned(),
-        },
-        None => path,
-    }
+    library_path(&path).unwrap_or(path)
+}
+
+/// The checker's path of a TypeScript library below [`TYPES_DIR`](salp_fs::layout::TYPES_DIR).
+fn library_path(path: &str) -> Option<String> {
+    let library = salp_fs::layout::types_path(path)?.strip_prefix("libs/")?;
+    Some(format!("bundled:///libs/{library}"))
 }
 
 #[cfg(test)]
@@ -1085,6 +1045,7 @@ mod tests {
         let data = "BP/data.json";
         let declaration = "node_modules/@minecraft/server/index.d.ts";
         let import = "import '../data.json';";
+        let acquired = "salp/.local/types/npm/lib/index.d.ts";
         let initial = analysis.typescript_sources().unwrap();
         for changes in [
             vec![(data, Some("{}")), ("other/data.json", Some("{}"))],
@@ -1101,9 +1062,8 @@ mod tests {
             vec![(declaration, Some(import)), ("BP/scripts/moved.ts", None)],
             vec![("tsconfig.json", Some(r#"{"extends":"./other/data"}"#))],
             vec![("tsconfig.json", Some("{}")), (declaration, None)],
-            vec![(salp_typescript::ACQUIRED_SOURCES_PATH, Some("[]"))],
-            vec![(salp_typescript::ACQUIRED_SOURCES_PATH, Some("[1]"))],
-            vec![(salp_typescript::ACQUIRED_SOURCES_PATH, None)],
+            vec![(acquired, Some("export {};"))],
+            vec![(acquired, None)],
         ] {
             for &(path, text) in &changes {
                 analysis.apply_workspace_file_change(path, text, None);
@@ -1169,19 +1129,6 @@ mod tests {
         analysis.commit_project_now();
         let sources = analysis.typescript_sources().unwrap();
         assert_eq!(sources.files[helper].as_ref(), "export const count = 9;");
-    }
-
-    #[test]
-    fn script_capture_keeps_the_type_acquisition_record() {
-        let mut analysis = project();
-        let record = salp_typescript::ACQUIRED_SOURCES_PATH;
-        analysis.apply_workspace_file_change(record, Some("[]"), None);
-        analysis.commit_project_now();
-        assert!(analysis
-            .typescript_sources()
-            .unwrap()
-            .files
-            .contains_key(salp_typescript::ACQUIRED_SOURCES_PATH));
     }
 
     #[test]
@@ -1480,7 +1427,7 @@ mod tests {
             .unwrap()
             .run(false, move |cached: &mut CachedProject| {
                 cached.sources = sources;
-                cached.project = Some(Err("broken".into()));
+                cached.crashes = u8::MAX;
             })
             .unwrap();
         assert!(!unused());
@@ -1813,14 +1760,17 @@ mod tests {
         assert!(
             value
                 .to_string()
-                .contains("salp/.local/types/node_modules/%40minecraft/server/index.d.ts"),
+                .contains("my%20project/node_modules/%40minecraft/server/index.d.ts"),
             "{value}"
         );
         assert!(analysis
-            .typescript_source("salp/.local/types/node_modules/@minecraft/server/index.d.ts")
-            .unwrap()
-            .contains("export class World"));
-        assert!(analysis.typescript_source("BP/scripts/main.ts").is_none());
+            .typescript_source("node_modules/@minecraft/server/index.d.ts")
+            .is_none());
+        // Acquired packages are no files of the workspace.
+        let declaration = "salp/.local/types/npm/lib/index.d.ts";
+        analysis.apply_workspace_file_change(declaration, Some("export const lib: 1;"), None);
+        let text = analysis.typescript_source(declaration);
+        assert_eq!(text.as_deref(), Some("export const lib: 1;"));
     }
 
     #[test]
@@ -1882,39 +1832,8 @@ mod tests {
     }
 
     #[test]
-    fn installed_api_version_mismatch_is_reported_on_its_manifest_once() {
+    fn saved_findings_depend_on_the_installed_versions() {
         let mut analysis = project();
-        analysis.open_document(
-            "file:///my%20project/BP/manifest.json".into(),
-            "json".into(),
-            1,
-            r#"{"dependencies":[{"module_name":"@minecraft/server","version":"2.0.0"}]}"#.into(),
-            false,
-        );
-        let uri = "file:///my%20project/BP/scripts/main.ts";
-        let mismatch =
-            |finding: &lsp_types::Diagnostic| finding.message.starts_with("The manifest selects");
-        assert!(!diagnostics(&analysis, uri).iter().any(mismatch));
-        let manifest_uri = "file:///my%20project/BP/manifest.json";
-        let found = diagnostics(&analysis, manifest_uri);
-        let finding = found
-            .iter()
-            .find(|finding| mismatch(finding))
-            .expect("version mismatch on manifest");
-        let rule = "std/typescript/check".to_owned();
-        assert_eq!(finding.code, Some(lsp_types::NumberOrString::String(rule)));
-        assert!(finding.message.contains("2.0.0"));
-        let job = analysis.prepare_document_diagnostics(manifest_uri).unwrap();
-        let found = crate::run_diagnostics(job).findings.unwrap();
-        assert_eq!(
-            found
-                .iter()
-                .filter(|finding| finding.code.as_deref() == Some("salp.typescript.api-version"))
-                .count(),
-            1
-        );
-
-        // Its saved findings don't hold for another installed version.
         let fingerprint = |analysis: &Analysis| {
             let fingerprint = analysis.project_sweep_fingerprint().unwrap();
             fingerprint.of("BP/manifest.json")
@@ -1948,8 +1867,11 @@ mod tests {
             .unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 2);
         assert_eq!(
-            snapshot.on_owner(false, |cached, _| cached.builds).unwrap(),
-            2
+            snapshot
+                .on_owner(false, |cached, _| cached.project.as_ref().unwrap().builds())
+                .unwrap(),
+            1,
+            "the program that panicked is gone"
         );
         assert!(found[0]
             .as_ref()

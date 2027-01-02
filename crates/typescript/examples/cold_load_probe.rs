@@ -56,7 +56,7 @@ fn main() {
                 config: None,
             };
             let start = Instant::now();
-            let project = TypeScriptProject::new(sources).unwrap();
+            let project = TypeScriptProject::new(sources);
             assert_eq!(project.check().unwrap().errors, 1);
             times.push(start.elapsed());
         }

@@ -401,11 +401,20 @@ fn only_plan_changes_invalidate_type_acquisition() {
     state
         .apply_file_change(file("BP/entities/pig.json", r#"{"changed":true}"#))
         .unwrap();
-    state
-        .apply_file_change(file("BP/scripts/plain.ts", "export const a = 1;"))
-        .unwrap();
     assert_eq!(state.types.generation, generation, "body and JSON edits");
     assert!(state.types.capture_for_test(&mut state.server).is_none());
+
+    let plain = |source: &str| file("BP/scripts/plain.ts", source);
+    state
+        .apply_file_change(plain("export const a = 1;"))
+        .unwrap();
+    assert_ne!(state.types.generation, generation, "a new script");
+    assert!(state.types.capture_for_test(&mut state.server).is_some());
+    let generation = state.types.generation;
+    state
+        .apply_file_change(plain("export const a = 2;"))
+        .unwrap();
+    assert_eq!(state.types.generation, generation, "its body");
 
     state
         .send_batch(vec![change(
@@ -420,6 +429,15 @@ fn only_plan_changes_invalidate_type_acquisition() {
     assert!(state.types.check_script_imports(&mut state.server));
     assert_ne!(state.types.generation, generation, "a new import");
     assert!(state.types.capture_for_test(&mut state.server).is_some());
+    assert!(!state.types.matches_disk(), "it is not saved");
+    state
+        .send_batch(vec![message(
+            "textDocument/didSave",
+            serde_json::json!({"textDocument": {"uri": URI}}),
+        )])
+        .unwrap();
+    assert!(state.types.capture_for_test(&mut state.server).is_some());
+    assert!(state.types.matches_disk());
 
     let config = r#"{"name":"t","targetVersion":"1.21.90","packs":{"behaviorPack":"BP"}}"#;
     state
@@ -442,6 +460,13 @@ fn only_plan_changes_invalidate_type_acquisition() {
         assert_ne!(state.types.generation, generation);
         assert!(state.types.capture_for_test(&mut state.server).is_some());
     }
+    state
+        .send_batch(vec![change(
+            5,
+            "import { world } from '@minecraft/server';",
+        )])
+        .unwrap();
+    assert!(state.types.capture_for_test(&mut state.server).is_some());
     // Closing restores the saved text, which differs from the open buffer's imports.
     state
         .send_batch(vec![message(
@@ -3320,6 +3345,53 @@ async fn unsaved_loop_output_reaches_the_index_before_save() {
     sessions.dispose_session(session_id).await.unwrap();
 }
 
+/// Other editors find the types once the project has its first script.
+#[tokio::test]
+async fn a_new_script_writes_the_types_for_other_editors() {
+    let sessions = LanguageSessions::default();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    fs::create_dir_all(root.join("BP")).unwrap();
+    let config = r#"{"name":"Types","namespace":"demo","targetVersion":"1.21.90","packs":{"behaviorPack":"BP"}}"#;
+    fs::write(root.join("config.json"), config).unwrap();
+    let manifest =
+        r#"{"format_version":2,"modules":[{"type":"script","entry":"scripts/main.js"}]}"#;
+    fs::write(root.join("BP/manifest.json"), manifest).unwrap();
+    let host = NativeTempHost {
+        root: root.to_path_buf(),
+        inner: MemHost::new(&[]),
+    };
+    let (session_id, _) = sessions
+        .open_session(&host, root.to_string_lossy().into_owned(), None)
+        .await
+        .expect("open lsp");
+    sessions.await_seed(session_id.clone()).await.expect("seed");
+    let types = root.join("salp/.local/types/BP/tsconfig.scripts.json");
+    assert!(!types.exists());
+
+    let change = WorkspaceFileChangeDto {
+        path: "BP/scripts/main.ts".into(),
+        source: Some("export {};".into()),
+        revision: None,
+    };
+    let mut batch = sessions
+        .apply_file_changes(&host, session_id.clone(), vec![change])
+        .await
+        .unwrap();
+    sessions
+        .schedule_types(&host, &session_id, &mut batch)
+        .await
+        .unwrap();
+    for _ in 0..400 {
+        if types.exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert!(types.exists());
+    sessions.dispose_session(session_id).await.unwrap();
+}
+
 /// While typing, a missing name is reported once a build of the text in the
 /// editor shows that nothing generates it, as `salp check` does.
 #[cfg(feature = "build")]
@@ -3339,7 +3411,7 @@ async fn unsaved_text_is_checked_against_what_its_build_generates() {
     );
     let generator = |name: &str| {
         format!(
-            r#"import {{ Collection }} from "@salp/generator-scripts";
+            r#"import {{ Collection }} from "@salplabs/build";
 const files = new Collection();
 files.add("./{name}.json", {{ pools: [] }});
 export default files;"#

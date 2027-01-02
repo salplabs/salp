@@ -12,7 +12,8 @@ use std::time::SystemTime;
 use tsrs_ls::lsconv::{compute_lsp_line_starts, LSPLineMap};
 use tsrs_vfs::{Entries, FileInfo, FileMode, FS};
 
-use crate::library;
+use crate::projects::{self, Definition};
+use crate::{absolute, library, Sources};
 
 /// Keep only the current revision per path. The file set is fixed for the
 /// life of a program, but a successful incremental edit replaces its text.
@@ -73,6 +74,22 @@ pub(crate) struct SnapshotFs {
 }
 
 impl SnapshotFs {
+    /// The files of `sources`, Salp's own declarations and the configs of
+    /// `definitions`.
+    pub(crate) fn capture(sources: &Sources, definitions: &[Definition]) -> Self {
+        let mut files = Vec::with_capacity(sources.files.len() + definitions.len() + 2);
+        for (path, source) in &sources.files {
+            files.push((absolute(path), source.clone()));
+        }
+        for (path, text) in projects::declarations() {
+            files.push((absolute(&path), text));
+        }
+        for definition in definitions {
+            files.push((absolute(&definition.config), definition.text.clone()));
+        }
+        Self::new(files.into_iter().collect())
+    }
+
     pub(crate) fn new(files: BTreeMap<String, Revision>) -> Self {
         let mut directories = BTreeSet::from(["/".into()]);
         let mut child_files: BTreeMap<String, Vec<String>> = BTreeMap::new();

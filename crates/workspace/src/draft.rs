@@ -22,7 +22,7 @@ use std::sync::{Arc, RwLock};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use futures_util::lock::Mutex;
-use salp_fs::layout::{is_internal, DRAFTS_DIR};
+use salp_fs::layout::{is_internal, DRAFTS_DIR, TYPES_DIR};
 use salp_fs::{
     is_within, project_child, DirEntry, FsError, FsFuture, FsMetadata, PathKey, PathMapExt,
     PathSubtreeExt, ProjectFs, Walk, WalkFile,
@@ -1694,9 +1694,13 @@ fn resolve(
     }
 }
 
-/// Caches of the project's own folder listing. A draft lists other files, so
-/// it neither trusts nor replaces them; every other cache is keyed by content.
+/// What Salp derives from the project's own files: caches of its folder listing
+/// and the types of its scripts. A draft has other files, so it neither trusts
+/// nor replaces them; every other cache is keyed by content.
 fn describes_project(path: &Utf8Path) -> bool {
+    if path.starts_with(TYPES_DIR) {
+        return true;
+    }
     let Ok(cache) = path.strip_prefix(salp_cache::PROJECT_CACHE_ROOT) else {
         return false;
     };
@@ -2063,6 +2067,9 @@ impl ProjectFs for DraftFs {
 
     fn remove_file<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, ()> {
         Box::pin(async move {
+            if describes_project(path) {
+                return Ok(());
+            }
             if is_internal(path.as_str()) {
                 return self.base.remove_file(path).await;
             }

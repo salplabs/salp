@@ -5,30 +5,20 @@ use std::{
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use salp_revision::Revision;
-use serde::{Deserialize, Serialize};
-
 use sha2::{Digest, Sha256, Sha384, Sha512};
+
+use super::ResolvedPackage;
 
 pub(super) const MAX_ARCHIVE: usize = 16 * 1024 * 1024;
 const MAX_EXPANDED: usize = 64 * 1024 * 1024;
 const MAX_FILE: usize = 8 * 1024 * 1024;
 const MAX_ENTRIES: usize = 8192;
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug)]
 pub(super) struct PackageVersion {
     pub name: String,
     pub version: String,
-    pub dist: Distribution,
-}
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub(super) struct Distribution {
-    pub tarball: String,
     pub integrity: String,
-}
-#[derive(Deserialize, Serialize)]
-pub(super) struct CachedArchive {
-    pub package: PackageVersion,
-    pub archive: String,
 }
 
 #[derive(Debug)]
@@ -42,26 +32,29 @@ pub(super) fn registry_url(url: &str) -> bool {
 }
 
 fn verify(bytes: &[u8], integrity: &str) -> Result<(), String> {
-    for (algorithm, expected) in [
-        ("sha512", Sha512::digest(bytes).to_vec()),
-        ("sha384", Sha384::digest(bytes).to_vec()),
-        ("sha256", Sha256::digest(bytes).to_vec()),
-    ] {
-        let entries = integrity
-            .split_whitespace()
-            .filter_map(|entry| entry.strip_prefix(&format!("{algorithm}-")))
-            .collect::<Vec<_>>();
-        if !entries.is_empty() {
-            return if entries.iter().any(|entry| {
-                STANDARD
-                    .decode(entry.split('?').next().unwrap_or(entry))
-                    .is_ok_and(|actual| actual == expected)
-            }) {
-                Ok(())
-            } else {
-                Err("npm package integrity verification failed".into())
-            };
+    for algorithm in ["sha512", "sha384", "sha256"] {
+        let mut expected = Vec::new();
+        for entry in integrity.split_whitespace() {
+            let hash = entry.strip_prefix(algorithm);
+            expected.extend(hash.and_then(|hash| hash.strip_prefix('-')));
         }
+        if expected.is_empty() {
+            continue;
+        }
+        let actual = match algorithm {
+            "sha512" => Sha512::digest(bytes).to_vec(),
+            "sha384" => Sha384::digest(bytes).to_vec(),
+            _ => Sha256::digest(bytes).to_vec(),
+        };
+        let actual = STANDARD.encode(actual);
+        // Options can follow the hash.
+        if expected
+            .iter()
+            .any(|entry| entry.split('?').next() == Some(&actual))
+        {
+            return Ok(());
+        }
+        return Err("npm package integrity verification failed".into());
     }
     Err("npm package has no supported SHA-256/384/512 integrity hash".into())
 }
@@ -93,10 +86,7 @@ pub(super) fn decode(package: &PackageVersion, bytes: &[u8]) -> Result<Declarati
     if bytes.len() > MAX_ARCHIVE {
         return Err("npm archive exceeds compressed byte limit".into());
     }
-    if !registry_url(&package.dist.tarball) {
-        return Err("npm archive URL must use HTTPS registry.npmjs.org".into());
-    }
-    verify(bytes, &package.dist.integrity)?;
+    verify(bytes, &package.integrity)?;
     let gzip = flate2::read::GzDecoder::new(bytes);
     let mut archive = tar::Archive::new(Limited {
         inner: gzip,
@@ -169,7 +159,7 @@ pub(super) fn decode(package: &PackageVersion, bytes: &[u8]) -> Result<Declarati
         if expanded > MAX_EXPANDED as u64 {
             return Err("npm archive exceeds expanded byte limit".into());
         }
-        if super::plan::declaration(&path) || path.ends_with(".json") {
+        if crate::is_declaration(&path) || path.ends_with(".json") {
             if size > MAX_FILE as u64 {
                 return Err("npm declaration exceeds file byte limit".into());
             }
@@ -200,29 +190,25 @@ pub(super) fn decode(package: &PackageVersion, bytes: &[u8]) -> Result<Declarati
     Ok(Declarations { files })
 }
 
-pub(super) fn cache_encode(package: &PackageVersion, bytes: &[u8]) -> Result<Vec<u8>, String> {
-    serde_json::to_vec(&CachedArchive {
-        package: package.clone(),
-        archive: STANDARD.encode(bytes),
-    })
-    .map_err(|error| error.to_string())
+/// The integrity of an archive on one line, then the archive.
+pub(super) fn cache_encode(package: &PackageVersion, bytes: &[u8]) -> Vec<u8> {
+    [package.integrity.as_bytes(), b"\n", bytes].concat()
 }
 
 pub(super) fn cache_decode(
     bytes: &[u8],
     name: &str,
     version: &str,
-) -> Result<(PackageVersion, Declarations), String> {
-    if bytes.len() > 24 * 1024 * 1024 {
-        return Err("npm cache entry exceeds byte limit".into());
-    }
-    let cached: CachedArchive = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-    if cached.package.name != name || cached.package.version != version {
-        return Err("npm cache package identity differs".into());
-    }
-    let bytes = STANDARD
-        .decode(cached.archive)
-        .map_err(|error| error.to_string())?;
-    let declarations = decode(&cached.package, &bytes)?;
-    Ok((cached.package, declarations))
+) -> Result<ResolvedPackage, String> {
+    let end = bytes.iter().position(|byte| *byte == b'\n').unwrap_or(0);
+    let package = PackageVersion {
+        name: name.to_owned(),
+        version: version.to_owned(),
+        integrity: String::from_utf8_lossy(&bytes[..end]).into_owned(),
+    };
+    let declarations = decode(&package, bytes.get(end + 1..).unwrap_or_default())?;
+    Ok(ResolvedPackage {
+        package,
+        declarations,
+    })
 }

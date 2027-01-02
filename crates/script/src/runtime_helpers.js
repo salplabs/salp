@@ -1,14 +1,4 @@
-globalThis.__salp_virtual = {
-  "@salp/json": { parse: JSON.parse, stringify: JSON.stringify },
-  "@salp/path": { resolve_relative: (file, dependency) => {
-    const parts = String(file).split('/'); parts.pop();
-    for (const part of String(dependency).replaceAll('\\', '/').split('/')) {
-      if (!part || part === '.') continue;
-      if (part === '..') parts.pop(); else parts.push(part);
-    }
-    return parts.join('/');
-  } }
-};
+globalThis.__salp_virtual = Object.create(null);
 // JSON dependencies arrive as text and are parsed on first use, once per
 // call: a hook that never asks for one never pays to parse it.
 globalThis.__salp_dependency = (input, path) => {
@@ -39,7 +29,8 @@ globalThis.__salp_finalized = (state, result) => {
   return null;
 };
 
-// Imports stay stable across calls; their targets are active only during a hook.
+// Imports stay stable across calls; hook helpers are active only during a hook,
+// while Collection and resolveRelative work during module evaluation too.
 (() => {
   const scope = { current: undefined };
   globalThis.__salp_build_scope = scope;
@@ -51,7 +42,33 @@ globalThis.__salp_finalized = (state, result) => {
       return active[name](...args);
     };
   }
-  globalThis.__salp_virtual["@salp/build"] = Object.freeze(api);
+  api.Collection = class Collection {
+    constructor() {
+      this.__salp_collection = true;
+      this.files = new Map();
+    }
+    add(path, content, transformers = []) {
+      this.files.set(String(path), { content, transformers });
+    }
+    get __files() {
+      return Array.from(this.files, ([path, entry]) => ({
+        path,
+        content: entry.content,
+        transformers: entry.transformers || [],
+      }));
+    }
+  };
+  api.resolveRelative = function resolveRelative(file, dependency) {
+    const parts = String(file).split('/');
+    parts.pop();
+    for (const part of String(dependency).replaceAll('\\', '/').split('/')) {
+      if (!part || part === '.') continue;
+      if (part === '..') parts.pop();
+      else parts.push(part);
+    }
+    return parts.join('/');
+  };
+  globalThis.__salp_virtual["@salplabs/build"] = Object.freeze(api);
   globalThis.__salp_run_build_hook = (services, hook, ...args) => {
     const previous = scope.current;
     scope.current = services;

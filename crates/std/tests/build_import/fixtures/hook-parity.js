@@ -1,4 +1,4 @@
-import { dependency, omitDependency, omitFile, passthrough, setTransformers } from '@salp/build';
+import { dependency, omitDependency, omitFile, passthrough, setTransformers } from '@salplabs/build';
 export function load(path, source) {
     if (path.endsWith('/hidden.stage')) {
         passthrough();

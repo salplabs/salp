@@ -1,5 +1,5 @@
-//! Reuse TypeScript's config parser and module resolver before acquiring npm
-//! declarations. Excludes affect root files, not modules imported by those roots.
+//! Reuse TypeScript's config parser and module resolver to select the files of
+//! each project and the modules they import.
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
@@ -8,6 +8,7 @@ use tsrs_module::{new_resolver, ResolutionHost, ResolverOptions};
 use tsrs_tsoptions::ParseConfigHost;
 use tsrs_vfs::FS;
 
+use crate::projects::Definition;
 use crate::{absolute, vfs, Sources};
 
 struct InputHost(Arc<dyn FS>);
@@ -38,74 +39,102 @@ impl Drop for OwnedHost {
     }
 }
 
+/// What one project imports, before its declarations are acquired.
 pub(super) struct ConfiguredProgram {
-    pub config: String,
-    /// Reuse the imports and ambient modules extracted during resolution.
+    /// The imports and ambient modules of every authored file it reaches.
     pub files: BTreeMap<String, super::plan::Inputs>,
     pub types: Vec<String>,
 }
 
-pub(super) fn configured_files(sources: &Sources) -> Option<ConfiguredProgram> {
-    let config = sources.config.as_deref().or_else(|| {
-        ["tsconfig.json", "jsconfig.json"]
-            .into_iter()
-            .find(|path| sources.files.contains_key(*path))
-    })?;
-    let region = Region::new(1 << 20);
-    let _scope = region.enter();
-    let files = sources
-        .files
-        .iter()
-        .map(|(path, source)| (absolute(path), source.clone()))
-        .collect();
-    let fs = Arc::new(vfs::SnapshotFs::new(files));
-    let owner = OwnedHost(Box::into_raw(Box::new(InputHost(fs))));
-    // SAFETY: upstream accepts a static host; `owner` outlives the parsed
-    // config and resolver, and we return only owned project-relative paths.
-    let host = unsafe { &*owner.0 };
-    let (parsed, _) = tsrs_tsoptions::get_parsed_command_line_of_config_file(
-        &absolute(config),
-        None,
-        None,
-        host,
-        None,
-    );
-    let Some(parsed) = parsed else {
-        // The checker publishes the configuration error. Do not guess imports
-        // from every excluded tool while the program boundary is unavailable.
-        return Some(ConfiguredProgram {
-            config: config.to_owned(),
+/// TypeScript's config parser and module resolver over a source capture.
+pub(crate) struct Compiler<'a> {
+    sources: &'a Sources,
+    host: OwnedHost,
+}
+
+impl<'a> Compiler<'a> {
+    /// `definitions` adds the generated configs to the capture.
+    pub(crate) fn new(sources: &'a Sources, definitions: &[Definition]) -> Self {
+        let fs = Arc::new(vfs::SnapshotFs::capture(sources, definitions));
+        let host = OwnedHost(Box::into_raw(Box::new(InputHost(fs))));
+        Self { sources, host }
+    }
+
+    /// Run `read` with the parsed config. `None` if it cannot be parsed: the
+    /// checker publishes that error.
+    fn parsed<T>(
+        &self,
+        config: &str,
+        read: impl FnOnce(&tsrs_tsoptions::ParsedCommandLine, &'static InputHost) -> T,
+    ) -> Option<T> {
+        let region = Region::new(1 << 20);
+        let _scope = region.enter();
+        // SAFETY: upstream accepts a static host; `self` outlives the parsed
+        // config and resolver, and callers return only owned data.
+        let host = unsafe { &*self.host.0 };
+        let (parsed, _) = tsrs_tsoptions::get_parsed_command_line_of_config_file(
+            &absolute(config),
+            None,
+            None,
+            host,
+            None,
+        );
+        Some(read(&parsed?, host))
+    }
+
+    /// Project-relative files that `config` selects.
+    pub(crate) fn files(&self, config: &str) -> Vec<String> {
+        self.parsed(config, |parsed, _| {
+            let names = parsed.parsed_config.file_names.iter();
+            names
+                .map(|path| path.trim_start_matches('/').to_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
+    /// The files of `config` and the local modules they import.
+    pub(super) fn program(&self, config: &str) -> ConfiguredProgram {
+        self.parsed(config, |parsed, host| {
+            let options = parsed.parsed_config.compiler_options?;
+            let resolver = new_resolver(ResolverOptions::new(host, options));
+            let mut queue = VecDeque::from(parsed.parsed_config.file_names.clone());
+            let mut files = BTreeMap::new();
+            while let Some(path) = queue.pop_front() {
+                let relative = path.trim_start_matches('/');
+                if !crate::is_authored_script(relative) || files.contains_key(relative) {
+                    continue;
+                }
+                let Some(source) = self.sources.files.get(relative) else {
+                    continue;
+                };
+                let mut inputs = super::plan::inputs(relative, source);
+                for specifier in std::mem::take(&mut inputs.specifiers) {
+                    if let Ok((resolved, _)) =
+                        resolver.resolve_module_name(&specifier, &path, ModuleKind::ESNext, None)
+                    {
+                        let resolved = resolved.resolved_file_name;
+                        if resolved.is_empty() {
+                            continue;
+                        }
+                        // A file of the project itself needs no package.
+                        if !resolved.contains("/node_modules/") {
+                            inputs.imports.remove(&specifier);
+                        }
+                        queue.push_back(resolved.to_owned());
+                    }
+                }
+                files.insert(relative.to_owned(), inputs);
+            }
+            Some(ConfiguredProgram {
+                files,
+                types: options.types.clone().unwrap_or_default(),
+            })
+        })
+        .flatten()
+        .unwrap_or_else(|| ConfiguredProgram {
             files: BTreeMap::new(),
             types: Vec::new(),
-        });
-    };
-    let options = parsed.parsed_config.compiler_options?;
-    let resolver = new_resolver(ResolverOptions::new(host, options));
-    let mut queue = VecDeque::from(parsed.parsed_config.file_names.clone());
-    let mut files = BTreeMap::new();
-    while let Some(path) = queue.pop_front() {
-        let relative = path.trim_start_matches('/');
-        if relative.split('/').any(|part| part == "node_modules") || files.contains_key(relative) {
-            continue;
-        }
-        let Some(source) = sources.files.get(relative) else {
-            continue;
-        };
-        let mut parsed_inputs = super::plan::inputs(relative, source);
-        for specifier in std::mem::take(&mut parsed_inputs.specifiers) {
-            if let Ok((resolved, _)) =
-                resolver.resolve_module_name(&specifier, &path, ModuleKind::ESNext, None)
-            {
-                if !resolved.resolved_file_name.is_empty() {
-                    queue.push_back(resolved.resolved_file_name.to_owned());
-                }
-            }
-        }
-        files.insert(relative.to_owned(), parsed_inputs);
+        })
     }
-    Some(ConfiguredProgram {
-        config: config.to_owned(),
-        files,
-        types: options.types.clone().unwrap_or_default(),
-    })
 }

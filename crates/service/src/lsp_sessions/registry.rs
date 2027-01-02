@@ -733,7 +733,7 @@ impl LanguageSessions {
             )
             .await??;
         if let Some(reservation) = reserved {
-            Self::start_reserved_acquisition(host, actor, reservation, &mut batch);
+            self.start_reserved_acquisition(host, &session_id, reservation, &mut batch);
         }
         // Off in the browser, where a background build would run on this same
         // thread: it delays requests while typing, and an endless project
@@ -843,21 +843,72 @@ impl LanguageSessions {
             })
             .await?;
         if let Some(reservation) = reserved {
-            Self::start_reserved_acquisition(host, actor, reservation, batch);
+            self.start_reserved_acquisition(host, session_id, reservation, batch);
         }
         Ok(())
+    }
+
+    /// The Minecraft modules that the scripts of a session are checked with.
+    /// An update looks for newer types first and installs them in this session.
+    pub(crate) async fn script_modules<H: Host + ?Sized>(
+        &self,
+        host: &H,
+        session_id: &str,
+        update: bool,
+    ) -> Result<salp_protocol::LanguageResponse, HostError> {
+        let sources = self
+            .call_session(session_id, "script modules", |state| {
+                Box::pin(async move { super::session::type_sources(&mut state.server) })
+            })
+            .await?;
+        let mut sources = sources.map(Arc::unwrap_or_clone).unwrap_or_default();
+        let mut problems = Vec::new();
+        let mut batch = LspMessageBatch {
+            messages: Vec::new(),
+            pending: false,
+        };
+        if update {
+            let report = salp_typescript::acquire_default_sources(&mut sources, true).await;
+            problems.extend(report.diagnostics.into_iter().map(|found| found.message));
+            if report.offline {
+                // The session keeps the types it has.
+                salp_typescript::acquire_default_sources(&mut sources, false).await;
+            }
+            self.call_session(session_id, "script modules", |state| {
+                Box::pin(async move { state.types.installed_package_changed() })
+            })
+            .await?;
+            self.schedule_types(host, session_id, &mut batch).await?;
+        }
+        let modules = salp_typescript::installed_modules(&sources)
+            .into_iter()
+            .map(|module| salp_protocol::ScriptModule {
+                name: module.name,
+                version: module.version,
+                pack: module.pack,
+            })
+            .collect();
+        Ok(salp_protocol::LanguageResponse::ScriptModules {
+            modules,
+            problems,
+            batch,
+        })
     }
 
     /// Start a reserved run for `batch`'s reply. The batch's edits are
     /// applied either way, so a worker that cannot start is reported in the
     /// reply instead of failing it and dropping its responses.
     fn start_reserved_acquisition<H: Host + ?Sized>(
+        &self,
         host: &H,
-        actor: Actor<LspSessionState>,
+        session_id: &str,
         reservation: WorkerReservation,
         batch: &mut LspMessageBatch,
     ) {
-        match Self::spawn_type_acquisition(host, actor, reservation) {
+        let Ok(Some(handles)) = self.sessions.lease(session_id) else {
+            return;
+        };
+        match Self::spawn_type_acquisition(host, &handles, reservation) {
             Ok(()) => batch.pending = true,
             Err(error) => {
                 let message = serde_json::json!({
@@ -879,9 +930,11 @@ impl LanguageSessions {
     /// on a worker. This starts over if the sources change in the meantime.
     fn spawn_type_acquisition<H: Host + ?Sized>(
         host: &H,
-        actor: Actor<LspSessionState>,
+        handles: &SessionHandles,
         reservation: WorkerReservation,
     ) -> Result<(), HostError> {
+        let actor = handles.actor.clone();
+        let fs = Arc::clone(&handles.fs);
         host.spawn_worker(
             "salp-type-acquisition",
             Box::new(move || {
@@ -893,7 +946,9 @@ impl LanguageSessions {
                         .await;
                     while let Ok(Some((reservation, generation, previous))) = next {
                         let mut sources = previous.as_ref().clone();
-                        let report = salp_typescript::acquire_default_sources(&mut sources).await;
+                        let report =
+                            salp_typescript::acquire_default_sources(&mut sources, false).await;
+                        let types = salp_typescript::type_files(&sources);
                         let mut changes = previous
                             .files
                             .keys()
@@ -907,19 +962,33 @@ impl LanguageSessions {
                                 .filter(|(path, source)| previous.files.get(path) != Some(source))
                                 .map(|(path, source)| (path, Some(source))),
                         );
-                        next = actor
+                        let installed = actor
                             .call(move |state| {
                                 Box::pin(async move {
                                     if !state.install_types(generation, changes, report.diagnostics)
                                     {
-                                        return reservation.capture_types(state);
+                                        return Err(reservation.capture_types(state));
                                     }
 
                                     reservation.complete();
-                                    None
+                                    Ok(state.types.matches_disk())
                                 })
                             })
                             .await;
+                        next = match installed {
+                            Ok(Err(next)) => Ok(next),
+                            Ok(Ok(true)) => {
+                                // For other editors: the session has the types already.
+                                let _ = salp_typescript::write_type_files(
+                                    fs.as_ref(),
+                                    &types,
+                                    report.offline,
+                                )
+                                .await;
+                                break;
+                            }
+                            Ok(Ok(false)) | Err(_) => break,
+                        };
                     }
                 })
             }),
@@ -973,7 +1042,7 @@ impl LanguageSessions {
                 )
                 .await??;
             if let Some(reservation) = reservation {
-                Self::start_reserved_acquisition(host, actor, reservation, &mut batch);
+                self.start_reserved_acquisition(host, &session_id, reservation, &mut batch);
             }
             if once.is_some() {
                 return Ok(batch);

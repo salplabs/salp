@@ -407,6 +407,14 @@ fn json_findings(
             normalize_findings(&mut diagnostics);
             diagnostics
         }
+        // TypeScript accepts trailing commas in its configs and reports anything
+        // else that is wrong with them.
+        Err(error)
+            if error.kind() == salp_json::JsonIssueKind::TrailingComma
+                && salp_typescript::is_compiler_config(path) =>
+        {
+            transformer_diags
+        }
         Err(error) => {
             let diagnostic = error.diagnostic();
             let diagnostic_code = diagnostic.code.clone();

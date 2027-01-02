@@ -62,7 +62,7 @@ Need an item for every gem? Return them all from one [generator](https://salp.ap
 
 ```ts
 // BP/items/gems.gen.ts
-import { Collection } from '@salp/generator-scripts'
+import { Collection } from '@salplabs/build'
 
 const files = new Collection()
 

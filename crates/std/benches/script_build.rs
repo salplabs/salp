@@ -131,7 +131,7 @@ fn script_benches(c: &mut Criterion) {
         ),
         (
             "used-dependency",
-            "import { dependency } from '@salp/build'; export function apply(path, value, args, options) { value.base = dependency(args[0])['format_version']; return value; }",
+            "import { dependency } from '@salplabs/build'; export function apply(path, value, args, options) { value.base = dependency(args[0])['format_version']; return value; }",
             true,
         ),
     ]

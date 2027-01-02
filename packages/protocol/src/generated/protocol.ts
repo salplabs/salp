@@ -1487,9 +1487,13 @@ export type LanguageQueryResult = { "type": "projectRevision", revision: number,
  */
 shapes?: Array<string | null>, } | { "type": "schemaReferencePlaces", places: Array<SchemaReferencePlace>, } | { "type": "jsonTransformers", comment?: TransformerComment | null, catalog: Array<TransformerDescriptor>, } | { "type": "featureGroup", group: FeatureGroup, } | { "type": "featureGroups", groups: Array<FeatureGroup>, } | { "type": "fileReferences", references: FileReferences, } | { "type": "unusedFiles", files: Array<UnusedFile>, revision: number, } | { "type": "modelAssets", assets: ModelAssets, } | { "type": "featureVisual", visual: FeatureVisual, } | { "type": "featureCatalog", entries: Array<FeatureCatalogEntry>, } | { "type": "symbolReferences", page: SymbolReferencePage, } | { "type": "paths", paths: Array<string>, } | { "type": "cacheValues", values: Array<string>, } | { "type": "cacheData", data: { [key in string]: Array<string> }, } | { "type": "schemaValues", values: Array<string>, } | { "type": "materials", materials: Array<ResolvedMaterial>, } | { "type": "textureFiles", paths: Array<string | null>, } | { "type": "blockTextures", textures: BlockTextureArray, } | { "type": "worldBlocks", blocks: LayeredWorldBlocks, } | { "type": "translationFiles", files: Array<TranslationFile>, } | { "type": "translationLookup", key: string, entries: Array<TranslationEntry>, } | { "type": "definitions", locations: Array<DefinitionLocation>, } | { "type": "biomeTints", tints: BiomeTints, };
 
-export type LanguageRequest = { "type": "openSession" } & LspOpenRequest | { "type": "awaitWorkspaceSeed" } & SessionIdRequest | { "type": "sendMessages" } & LspSendRequest | { "type": "pollDiagnostics" } & LspPollRequest | { "type": "awaitMessages" } & SessionIdRequest | { "type": "nextOutsideChanges" } & SessionIdRequest | { "type": "query" } & LspQueryRequest | { "type": "applyWorkspaceFileChange" } & LspFileChangeRequest | { "type": "applyWorkspaceFileChanges" } & LspFileChangesRequest | { "type": "setWorkspaceSnapshot" } & LspSnapshotRequest<string> | { "type": "disposeSession" } & SessionIdRequest | { "type": "classifyFiles" } & ClassifyFilesRequest | { "type": "parseJsonc" } & SourceRequest | { "type": "formatSource" } & FormatSourceRequest | { "type": "parseTextureSet" } & SourceRequest | { "type": "vanillaBlockModels" } | { "type": "featureView" } | { "type": "assembleJigsaw" } & JigsawPreviewRequest;
+export type LanguageRequest = { "type": "openSession" } & LspOpenRequest | { "type": "awaitWorkspaceSeed" } & SessionIdRequest | { "type": "sendMessages" } & LspSendRequest | { "type": "pollDiagnostics" } & LspPollRequest | { "type": "awaitMessages" } & SessionIdRequest | { "type": "nextOutsideChanges" } & SessionIdRequest | { "type": "query" } & LspQueryRequest | { "type": "applyWorkspaceFileChange" } & LspFileChangeRequest | { "type": "applyWorkspaceFileChanges" } & LspFileChangesRequest | { "type": "setWorkspaceSnapshot" } & LspSnapshotRequest<string> | { "type": "disposeSession" } & SessionIdRequest | { "type": "classifyFiles" } & ClassifyFilesRequest | { "type": "parseJsonc" } & SourceRequest | { "type": "formatSource" } & FormatSourceRequest | { "type": "parseTextureSet" } & SourceRequest | { "type": "vanillaBlockModels" } | { "type": "featureView" } | { "type": "assembleJigsaw" } & JigsawPreviewRequest | { "type": "scriptModules" } & ScriptModulesRequest;
 
-export type LanguageResponse = { "type": "sessionOpened" } & LspSessionOpen | { "type": "empty" } | { "type": "messages" } & LspMessageBatch | { "type": "outsideChanges" } & LspOutsideChanges | { "type": "diagnostics" } & LspMessageBatch | { "type": "queryResult", result: LanguageQueryResult, } | { "type": "classifications", kinds: Array<string | null>, } | { "type": "blockModels", models: RawJson, } | { "type": "featureView", fileTypes: { [key in string]: FeatureViewPresentation }, } | { "type": "json", value: JsonDocument, } | { "type": "jsonBuffer", buffer: Uint8Array, } | { "type": "formatted", text?: string, } | { "type": "jigsaw" } & JigsawPreviewResult<StructurePreviewWire<BlockDefinition>>;
+export type LanguageResponse = { "type": "sessionOpened" } & LspSessionOpen | { "type": "empty" } | { "type": "messages" } & LspMessageBatch | { "type": "outsideChanges" } & LspOutsideChanges | { "type": "scriptModules", modules: Array<ScriptModule>,
+/**
+ * What an update could not download.
+ */
+problems: Array<string>, batch: LspMessageBatch, } | { "type": "diagnostics" } & LspMessageBatch | { "type": "queryResult", result: LanguageQueryResult, } | { "type": "classifications", kinds: Array<string | null>, } | { "type": "blockModels", models: RawJson, } | { "type": "featureView", fileTypes: { [key in string]: FeatureViewPresentation }, } | { "type": "json", value: JsonDocument, } | { "type": "jsonBuffer", buffer: Uint8Array, } | { "type": "formatted", text?: string, } | { "type": "jigsaw" } & JigsawPreviewResult<StructurePreviewWire<BlockDefinition>>;
 
 export type LayeredWorldBlocks = { library: WorldBlockLibraryColumns, files: WorldBlockFiles, };
 
@@ -1970,6 +1974,24 @@ path: Array<string>,
  */
 titles: Array<string>, };
 
+export type ScriptModule = { name: string,
+/**
+ * The npm version of its types.
+ */
+version: string,
+/**
+ * The folder of the pack that selects it, or `None` for a library that
+ * every script can import.
+ */
+pack?: string | null, };
+
+export type ScriptModulesRequest = { sessionId: string,
+/**
+ * Look for newer types of the same Minecraft version first, and use them
+ * in every open project.
+ */
+update: boolean, };
+
 export type SearchDocument = { path: string, source: string, };
 
 export type SearchMatch = { path: string, line: number, column: number, endColumn: number, preview: string,
@@ -2039,7 +2061,7 @@ export type SourceReplacement = { path: string, before: string, after: string, r
 
 export type SourceRequest = { source: string, };
 
-export type StorageArea = "vanilla" | "bds" | "scriptTypes" | "extensions" | "dataSources" | "worldPreview" | "servers" | "ide" | "agent" | "installedExtensions" | "liveReload" | "state" | "projectCache" | "projectTrash" | "projectDrafts" | "projectLibrary" | "packIcons" | "thumbnails" | "agentThreads" | "agentImages" | "agentJournal" | "workspaceRecovery";
+export type StorageArea = "vanilla" | "bds" | "scriptTypes" | "extensions" | "dataSources" | "worldPreview" | "servers" | "ide" | "agent" | "installedExtensions" | "liveReload" | "state" | "projectCache" | "projectTypes" | "projectTrash" | "projectDrafts" | "projectLibrary" | "packIcons" | "thumbnails" | "agentThreads" | "agentImages" | "agentJournal" | "workspaceRecovery";
 
 export type StorageBackend = "files" | "browserDatabase";
 
@@ -2548,6 +2570,7 @@ export const STORAGE_AREAS = {
   agentJournal: {"path":"salp_agent_journal","scope":"device","backend":"browserDatabase","label":"Agent change history","partitioned":false,"rebuildable":false,"removable":false},
   workspaceRecovery: {"path":"salp_workspace_recovery","scope":"device","backend":"browserDatabase","label":"Browser unsaved edits","partitioned":false,"rebuildable":false,"removable":false},
   projectCache: {"path":"salp/.local/cache","scope":"project","backend":"files","label":"Project caches","partitioned":true,"rebuildable":true,"removable":true},
+  projectTypes: {"path":"salp/.local/types","scope":"project","backend":"files","label":"Types for other editors","partitioned":false,"rebuildable":true,"removable":true},
   projectTrash: {"path":"salp/.local/trash","scope":"project","backend":"files","label":"Trash","partitioned":false,"rebuildable":false,"removable":true},
   projectDrafts: {"path":"salp/.local/drafts","scope":"project","backend":"files","label":"Drafts","partitioned":true,"rebuildable":false,"removable":true},
 } as const satisfies Record<StorageArea, { path: string; scope: StorageScope; backend: StorageBackend; label: string; partitioned: boolean; rebuildable: boolean; removable: boolean }>
@@ -2685,6 +2708,7 @@ export const SERVICE_ROUTES = {
     vanillaBlockModels: ['blockModels'],
     featureView: ['featureView'],
     assembleJigsaw: ['jigsaw'],
+    scriptModules: ['scriptModules'],
   },
   hub: {
     listRecent: ['recent'],

@@ -312,7 +312,7 @@ fn acquisition_errors_follow_language_rule_severities_and_selected_paths() {
         .unwrap();
     assert_eq!(acquisition["category"], "language");
     assert_eq!(acquisition["severity"], "error");
-    assert_eq!(acquisition["path"], "BP/scripts/main.ts");
+    assert_eq!(acquisition["path"], "BP/manifest.json");
 
     let (output, report) = lint(root.path(), &["BP/scripts/other.ts"]);
     assert!(output.status.success(), "{report}");
@@ -321,7 +321,7 @@ fn acquisition_errors_follow_language_rule_severities_and_selected_paths() {
     write(
         root.path(),
         "config.json",
-        r#"{"name":"script-types","packs":{},"salp":{"check":{"rules":{"std/typescript/check":"off","std/typescript/acquisition":"warning"}}}}"#,
+        r#"{"name":"script-types","packs":{},"salp":{"check":{"rules":{"std/typescript/check":"off","std/typescript/editor-config":"off","std/typescript/acquisition":"warning"}}}}"#,
     );
     let (output, report) = lint(root.path(), &[]);
     assert!(output.status.success(), "{report}");

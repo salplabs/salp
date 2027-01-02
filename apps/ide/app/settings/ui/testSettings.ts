@@ -26,11 +26,17 @@ export function testSettings(
     packs: [],
     reloadPolicy: null,
     server: null,
-    editorDefaults: []
+    editorDefaults: [],
+    scriptTypes: {
+      state: () => ({ modules: null, updating: false, error: null }),
+      connected: () => false,
+      load: async () => {},
+      update: async () => {}
+    }
   }
   return testModel<Settings>(
     () => ({ ...shown, ...(typeof values === 'function' ? values() : values) }),
     { editors: editorCatalog(), ...actions },
-    ['categories', 'vanilla', 'profileEdits']
+    ['categories', 'vanilla', 'scriptTypes', 'profileEdits']
   )
 }

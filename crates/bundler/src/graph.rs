@@ -252,12 +252,13 @@ async fn resolve_static_edges(
         if external.contains(specifier.as_ref()) {
             edges.push((Arc::clone(specifier), None, Vec::new()));
         } else {
-            if specifier.starts_with("@minecraft/") {
-                return Err(BundleError::other(format!(
-                    "{path}: `{specifier}` must be configured as a runtime external"
-                )));
-            }
-            let (resolved, call_probes) = resolver.resolve(fs, path, specifier, ctx).await?;
+            let (resolved, call_probes) = match resolver.resolve(fs, path, specifier, ctx).await {
+                Ok(result) => result,
+                Err(BundleError::Message(_)) if specifier.starts_with("@minecraft/") => {
+                    return Err(crate::minecraft_resolution_error(path, specifier));
+                }
+                Err(error) => return Err(error),
+            };
             edges.push((
                 Arc::clone(specifier),
                 Some(Arc::from(resolved.as_str())),

@@ -515,7 +515,7 @@ async fn export_cannot_reuse_a_generator_without_checking_its_imports() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     write(root, "shared/value.ts", "export const value = 1;");
-    write(root, "BP/a.gen.ts", "import { value } from '../shared/value'; const c = new Collection(); c.add('BP/a.json', { value }); export default c;");
+    write(root, "BP/a.gen.ts", "import { Collection } from '@salplabs/build'; import { value } from '../shared/value'; const c = new Collection(); c.add('BP/a.json', { value }); export default c;");
     let config = parse_project_config(r#"{"name":"test","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":[{"name":"generator","include":["**/*.gen.ts"]},{"name":"json","include":["**/*.json"]}]}}}"#).unwrap();
     let fs = Arc::new(NativeFs::new(root));
     let pipeline = BuiltinPipeline::new();

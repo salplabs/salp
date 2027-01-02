@@ -22,6 +22,7 @@ use crate::{LanguageBackend, LintEnvironment, LintError, PathFilter};
 /// editor softens them: an incomplete document is expected while typing, but
 /// a saved file that does not parse is broken.
 const SYNTAX_RULE: &str = "std/json/syntax";
+const EDITOR_CONFIG_RULE: &str = "std/typescript/editor-config";
 /// How often an edit may interrupt the lint of a session before it gives up.
 const BACKEND_ATTEMPTS: usize = 4;
 /// Project files nothing is known to use; a hint unless configured.
@@ -98,6 +99,66 @@ pub(crate) fn convert(file: &FileFindings, rules: &RuleSet) -> Vec<LintDiagnosti
         .collect()
 }
 
+/// Whether other editors can check the scripts like Salp does.
+fn editor_config(
+    sources: &salp_typescript::Sources,
+    originals: &mut crate::fix::Originals,
+) -> Option<LintDiagnostic> {
+    use salp_typescript::EditorConfigProblem::{Missing, OwnScripts, Unreferenced};
+    let types = salp_fs::layout::TYPES_DIR;
+    let (path, edits, message, help) = match salp_typescript::editor_config_problem(sources)? {
+        Missing => (
+            "tsconfig.json".to_owned(),
+            vec![(0..0, salp_project_config::TSCONFIG.to_owned())],
+            "other editors need a `tsconfig.json` to check the scripts".to_owned(),
+            None,
+        ),
+        Unreferenced { path, edits } => {
+            let message = format!(
+                "other editors can't find the types of the scripts: `{path}` doesn't reference `./{types}`"
+            );
+            (path, edits, message, None)
+        }
+        OwnScripts { path, script } => {
+            let message =
+                format!("`{path}` checks `{script}` itself instead of referencing a config for it");
+            let help = format!(
+                "move its `include` to another config, list that one and `./{types}` under `references` in `{path}` and set `files` to `[]`"
+            );
+            (path, Vec::new(), message, Some(help))
+        }
+    };
+    let text = sources.files.get(&path);
+    originals.insert(
+        (LintCategory::Language, path.clone()),
+        text.map(hash_revision),
+    );
+    let text = text.map_or("", AsRef::as_ref);
+    let map = TextMap::new(text);
+    let fix = (!edits.is_empty()).then(|| LintFix {
+        title: format!("Reference Salp's types in {path}"),
+        safe: true,
+        edits: edits
+            .into_iter()
+            .map(|(range, new_text)| LintTextEdit {
+                path: path.clone(),
+                range: map.range(range.start, range.end),
+                new_text,
+            })
+            .collect(),
+    });
+    Some(LintDiagnostic {
+        rule: EDITOR_CONFIG_RULE.into(),
+        category: LintCategory::Language,
+        severity: LintSeverity::Warning,
+        path: Some(path),
+        message,
+        help,
+        range: None,
+        fixes: fix.into_iter().collect(),
+    })
+}
+
 pub(crate) struct CompilerConfigs {
     pub(crate) authored: BTreeSet<String>,
     pub(crate) disk: BTreeMap<String, Option<salp_revision::Revision>>,
@@ -110,6 +171,7 @@ pub(crate) async fn snapshot(
     config_source: &str,
     pack: &crate::PackFiles<'_>,
     policy: (&RuleSet, &PathFilter),
+    originals: &mut crate::fix::Originals,
 ) -> Result<(WorkspaceSnapshot, Vec<LintDiagnostic>, CompilerConfigs), LintError> {
     let (rules, filter) = policy;
     let texts = &pack.texts;
@@ -168,6 +230,26 @@ pub(crate) async fn snapshot(
         });
     }
     let acquisition = salp_typescript::acquire_project_sources(&mut captured, config_source).await;
+    // Unsaved text isn't what other editors read. They miss the types if
+    // writing fails, but the check does not depend on it.
+    if sources.overlays.is_empty() {
+        let types = salp_typescript::type_files(&captured);
+        let _ = salp_typescript::write_type_files(fs, &types, acquisition.offline).await;
+    }
+    let editor_config = editor_config(&captured, originals)
+        .filter(|finding| {
+            finding
+                .path
+                .as_ref()
+                .is_none_or(|path| filter.matches(path))
+        })
+        .and_then(|finding| {
+            let severity = rules.severity(EDITOR_CONFIG_RULE, RuleSeverity::Warning);
+            Some(LintDiagnostic {
+                severity: crate::lint_severity(severity)?,
+                ..finding
+            })
+        });
     let diagnostics = acquisition
         .diagnostics
         .into_iter()
@@ -199,6 +281,7 @@ pub(crate) async fn snapshot(
                 fixes: Vec::new(),
             })
         })
+        .chain(editor_config)
         .collect();
     let authored = salp_typescript::configuration_paths(&captured);
     let mut files = captured.files;
@@ -337,6 +420,7 @@ impl LanguageRun<'_> {
         let eligible = |path: &str| {
             authored(path)
                 && !path.split('/').any(|part| part == "node_modules")
+                && !salp_fs::layout::is_internal(path)
                 && languages.supports(path)
         };
         let mut files = Vec::new();

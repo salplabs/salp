@@ -248,6 +248,20 @@ export async function openLanguageSession(
       })
       return { ...servicePayload(result), preview: normalizeStructurePreview(result.preview) }
     },
+    async scriptModules(update) {
+      ensureOpen()
+      await ready
+      // Read the manifests with every edit the editor has already sent.
+      await link.barrier.wait()
+      ensureOpen()
+      const { modules, problems, batch } = await language({
+        type: 'scriptModules',
+        sessionId,
+        update
+      })
+      transport.applyBatch(decodeBatch(batch))
+      return { modules, problems }
+    },
     async query(query: LanguageQuery, signal?: AbortSignal) {
       ensureOpen()
       // Answer against every edit the editor has already sent.

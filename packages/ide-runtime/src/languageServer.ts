@@ -3,6 +3,7 @@ import type { LspRequestConnection } from './lspRequests'
 import type {
   LspOutsideChanges,
   LspWorkspaceSnapshot,
+  ScriptModule,
   WorkspaceFileChange
 } from '@salplabs/protocol'
 import type { JigsawPreviewInput, JigsawPreviewResult } from './jigsawPreview'
@@ -35,8 +36,16 @@ export type LanguageServerConnection = LspRequestConnection &
     setWorkspaceSnapshot?: (snapshot: WorkspaceSnapshot) => Promise<void>
     /** Assemble a jigsaw preview from the session's index, after sent edits. */
     assembleJigsaw?: (input: JigsawPreviewInput) => Promise<JigsawPreviewResult>
+    /** The Minecraft modules of the project's scripts, after looking for newer types if `update`. */
+    scriptModules: (update: boolean) => Promise<ScriptModules>
     dispose: () => Promise<void>
   }
+
+export type ScriptModules = {
+  modules: ScriptModule[]
+  /** What an update could not download. */
+  problems: string[]
+}
 
 /** Opening failed, and so did ending what it had started: a worker may still run. */
 export class LanguageServerReleaseError extends AggregateError {

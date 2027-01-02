@@ -26,10 +26,10 @@ const GREATER: &[Ordering] = &[Ordering::Greater];
 
 impl Range {
     pub(super) fn parse(text: &str) -> Option<Self> {
-        let mut alternatives = text
-            .split("||")
-            .map(alternative)
-            .collect::<Option<Vec<_>>>()?;
+        let mut alternatives = Vec::new();
+        for part in text.split("||") {
+            alternatives.push(alternative(part)?);
+        }
         // `*` stands for all others, also for their prereleases.
         if alternatives.iter().any(Vec::is_empty) {
             alternatives = vec![Vec::new()];

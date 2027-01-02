@@ -11,7 +11,7 @@ async fn plugin_loader_creates_raw_virtual_inputs() {
         VIRTUAL_MANIFEST,
         (
             "salp/extensions/virtual/loaders/virtual.js",
-            br#"import { createVirtualFile } from '@salp/build'; export function load(path, source) {
+            br#"import { createVirtualFile } from '@salplabs/build'; export function load(path, source) {
                 createVirtualFile("./generated.json", '{"from":"virtual"}');
                 createVirtualFile("BP/assets.bin", new Uint8Array([1, 2, 3]));
                 return source;
@@ -68,7 +68,7 @@ async fn plugin_virtual_collision_restores_real_source_incrementally() {
         VIRTUAL_MANIFEST,
         (
             "salp/extensions/virtual/loaders/virtual.js",
-            br#"import { createVirtualFile } from '@salp/build'; export function load(path, source) {
+            br#"import { createVirtualFile } from '@salplabs/build'; export function load(path, source) {
                 createVirtualFile("BP/generated.json", '{"virtual":true}');
                 return source;
             }"#
@@ -172,7 +172,7 @@ async fn plugin_virtual_inputs_process_nested_loaders_and_reject_cycles() {
         ),
         (
             "salp/extensions/virtual/loaders/root.js",
-            br#"import { createVirtualFile } from '@salp/build'; export function load(path, source) {
+            br#"import { createVirtualFile } from '@salplabs/build'; export function load(path, source) {
                 createVirtualFile("BP/generated.child", "child");
                 return source;
             }"#
@@ -180,7 +180,7 @@ async fn plugin_virtual_inputs_process_nested_loaders_and_reject_cycles() {
         ),
         (
             "salp/extensions/virtual/loaders/child.js",
-            br#"import { createVirtualFile } from '@salp/build'; export function load(path, source) {
+            br#"import { createVirtualFile } from '@salplabs/build'; export function load(path, source) {
                 createVirtualFile("BP/generated.json", '{"nested":true}');
                 return source;
             }"#
@@ -218,7 +218,7 @@ async fn plugin_virtual_inputs_process_nested_loaders_and_reject_cycles() {
     source
         .write(
             Utf8Path::new("salp/extensions/virtual/loaders/root.js"),
-            br#"import { createVirtualFile } from '@salp/build'; export function load(path, source) {
+            br#"import { createVirtualFile } from '@salplabs/build'; export function load(path, source) {
                 createVirtualFile("BP/loop.root", "loop");
                 return source;
             }"#,
@@ -246,7 +246,7 @@ const VIRTUAL_WRITERS: [(&str, &[u8]); 4] = [
     VIRTUAL_MANIFEST,
     (
         "salp/extensions/virtual/loaders/virtual.js",
-        br#"import { createVirtualFile } from '@salp/build'; export function load(path, source) {
+        br#"import { createVirtualFile } from '@salplabs/build'; export function load(path, source) {
                 const value = path.endsWith("a.src") ? "a" : "b";
                 createVirtualFile("BP/result.json", `{\"writer\":\"${value}\"}`);
                 return source;
@@ -387,7 +387,7 @@ async fn full_builds_and_rebuilds_give_readers_the_same_files() {
         ),
         (
             "salp/extensions/counter/load.js",
-            b"import { setTransformers } from '@salp/build'; export function load(path, source, options) { setTransformers(options.transformers); return { source }; }".as_slice(),
+            b"import { setTransformers } from '@salplabs/build'; export function load(path, source, options) { setTransformers(options.transformers); return { source }; }".as_slice(),
         ),
         ("BP/b.counted", br#""count""#.as_slice()),
         ("BP/data/a.bin", [0, 255].as_slice()),
@@ -487,7 +487,7 @@ const SHOUT: &[(&str, &[u8])] = &[
     ),
     (
         "salp/extensions/text/load.js",
-        b"import { setTransformers } from '@salp/build'; export function load(path, source, options) { setTransformers(options.transformers ?? []); return { text: source }; }",
+        b"import { setTransformers } from '@salplabs/build'; export function load(path, source, options) { setTransformers(options.transformers ?? []); return { text: source }; }",
     ),
     (
         "salp/extensions/text/shout.js",
@@ -1091,7 +1091,7 @@ async fn transformer_schemas_validate_both_runtimes_and_index_only_file_argument
     let Some(guest) = salp_extension_host::testing::shout_guest() else {
         return;
     };
-    let script = br#"import { dependency } from '@salp/build';
+    let script = br#"import { dependency } from '@salplabs/build';
         export function apply(path, content, args, options, inputs) {
             if (inputs.length !== 1 || typeof args[1] !== 'number' || typeof args[2] !== 'string')
                 throw new Error('expected typed arguments and one file input');
@@ -1201,7 +1201,7 @@ async fn transformer_schemas_validate_both_runtimes_and_index_only_file_argument
 
 #[tokio::test]
 async fn schema_backed_transformers_keep_their_reads_and_file_slots() {
-    let script = br#"import { dependency } from '@salp/build';
+    let script = br#"import { dependency } from '@salplabs/build';
         export function apply(path, content, args, options, inputs) {
             return { args, inputs, read: inputs.map(input => dependency(input) ?? null) };
         }"#;
@@ -1384,7 +1384,7 @@ async fn generated_json_gets_the_json_loaders_transformers() {
             ),
             (
                 "salp/extensions/gen/gen.js",
-                br#"import { createVirtualFile } from '@salp/build';
+                br#"import { createVirtualFile } from '@salplabs/build';
                 export function load(path, source) {
                     createVirtualFile('./made.json', '{"v":1}');
                     return source;
