@@ -1,116 +1,50 @@
 # Salp for VS Code
 
-Edit Minecraft Bedrock add-ons with Salp. Get diagnostics, completions, hover
-help and navigation in your project, then check or build it from VS Code.
+Make Minecraft Bedrock add-ons in VS Code. Salp finds mistakes while you type, suggests what comes next and builds your add-on when you save.
 
-![Bedrock commands and selectors highlighted in a function](media/functions.png)
+![Salp points out a missing equals sign in a translation file and two packs without a manifest](media/problems.png)
 
-## Build and playtest
+## What you get
 
-Run these commands from the Command Palette.
+- Salp checks your whole project, including files you haven't opened.
+- It completes and explains components, commands, Molang and the names in your own add-on. Press F12 on a name to go to its definition.
+- In dev mode, it rebuilds your add-on each time you save, so you can try it in Minecraft.
+- Functions, Molang and translations get syntax colors.
 
-| Command                                                         | What it does                                                                                                           |
-| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| **Salp: Check Project**                                         | Checks saved files, including unopened ones. Choose **Show Problems** to review findings without interrupting an edit. |
-| **Salp: Build Project**                                         | Runs a one-off release build in the task terminal.                                                                     |
-| **Salp: Start Dev Mode**                                        | Watches for saves and rebuilds with the dev profile. Follow the terminal prompts to choose a playtest target.          |
-| **Salp: Stop Dev Mode**                                         | Stops the running watcher.                                                                                             |
-| **Salp: Build with Profile** or **Start Dev Mode with Profile** | Picks a built-in profile or one defined under `salp.profiles` for this run.                                            |
-
-![A translation missing an equals sign and project warnings in Problems](media/problems.png)
-
-Save changes before checking. Run Check Project again to refresh the report after edits.
-Live diagnostics continue as you type. In JSON and JSONC, Enter after a comma
-or opening bracket starts a new line. Use **Trigger Suggest** (Ctrl+Space)
-to request completions there.
+![A function file with colored commands and selectors](media/functions.png)
 
 ## Get started
 
-1. In VS Code 1.91 or newer, install Salp from the
-   [Marketplace](https://marketplace.visualstudio.com/items?itemName=salplabs.salp-vscode).
-   For editors without it, [download a VSIX file](https://salp.app/download#vscode) and run
-   **Extensions: Install from VSIX…**. The extension includes the CLI and Bedrock data.
-2. Open a trusted folder containing a Salp `config.json` at its root, or run
-   **Salp: Create Project** to create and open a new project in its own window.
-   Salp recognizes a project by its name and pack paths. JSON comments are fine.
-3. Open an entity JSON file. Try completing a component name, hovering over a
-   field, or pressing F12 on a reference. Open **Problems** for diagnostics.
+1. Install Salp from the [Marketplace](https://marketplace.visualstudio.com/items?itemName=salplabs.salp-vscode). Your editor doesn't have it? [Download a VSIX file](https://salp.app/download#vscode) and run **Extensions: Install from VSIX…**.
+2. Open the folder of your Salp project, the one with `config.json` in it, and trust it when VS Code asks. No project yet? Run **Salp: Create Project** from the Command Palette.
+3. Open one of your entities and start typing.
 
-Project support covers JSON, JSONC, `.material`, `.lang`, `.molang` and
-`.mcfunction`. Molang and mcfunction also work as standalone files.
-The extension requires a filesystem and a trusted workspace to run native code.
+You don't need to install anything else. The extension runs on Windows and Linux (64-bit Intel or AMD) and on Macs with Apple silicon.
 
-## Work with projects
+## Commands
 
-Add each project root as a workspace folder. **Salp Projects** in Explorer
-shows each configuration and its packs. Expand a pack to browse resources.
-Each project has its own language server. Commands use the active editor's
-project or ask you to choose when several projects are open.
+All of them are in the Command Palette. The most common ones are also in the menu when you right-click a project under **Salp Projects** in the Explorer.
 
-**Salp: Export Add-on** builds the chosen profile and writes a `.mcaddon`.
-The task terminal shows the output path.
+| Command                  | What it does                                            | Shortcut       |
+| ------------------------ | ------------------------------------------------------- | -------------- |
+| **Salp: Check Project**  | Looks for mistakes in all saved files                   | Ctrl+K Shift+C |
+| **Salp: Start Dev Mode** | Asks once where you want to play, then rebuilds on save | Ctrl+K Shift+D |
+| **Salp: Stop Dev Mode**  | Stops rebuilding                                        | Ctrl+K Shift+X |
+| **Salp: Build Project**  | Makes a release build                                   | Ctrl+K Shift+B |
+| **Salp: Export Add-on**  | Makes an `.mcaddon` file to share                       |                |
 
-Right-click a project in **Salp Projects** to check, build, start or stop Dev
-Mode, export, or manage its extensions. These actions always use the selected
-root, even when another project is open in the editor.
+On a Mac, press Cmd+K instead of Ctrl+K. The shortcuts work while a file of your project is open.
 
-With a project file focused, press the two parts of a shortcut in sequence.
+To build with other settings, use **Salp: Build with Profile** or **Salp: Start Dev Mode with Profile**. [Profiles](https://salp.app/docs/configuration/profiles-and-targets) explains how to make your own.
 
-| Action         | Windows and Linux | macOS         |
-| -------------- | ----------------- | ------------- |
-| Check          | Ctrl+K Shift+C    | Cmd+K Shift+C |
-| Build          | Ctrl+K Shift+B    | Cmd+K Shift+B |
-| Start Dev Mode | Ctrl+K Shift+D    | Cmd+K Shift+D |
-| Stop Dev Mode  | Ctrl+K Shift+X    | Cmd+K Shift+X |
+## Salp extensions
 
-## Project extensions
+Projects can have [extensions](https://salp.app/docs/extensions/overview) of their own, for example to read another file format. **Salp: Install Project Extension from Folder** adds one, and **Salp: Manage Project Extensions** removes it. Extensions can run code on your computer, so only install those you trust.
 
-Use **Salp: Install Project Extension from Folder** to copy a trusted local
-extension containing `manifest.json` into `salp/extensions/<id>`. Build hooks
-can run code. Inspect the source first. Salp skips Git metadata and
-`node_modules`, rejects symbolic links and leaves existing installations
-alone. Configure loaders in `salp.build.loaders` when needed.
+## If something doesn't work
 
-Use **Salp: Manage Project Extensions** to inspect a manifest or move an
-installed folder to Trash. Remove any references in your configuration
-when uninstalling.
+- **No completions or errors?** Check that `config.json` is at the top of the folder you opened. With several projects, add each one as its own workspace folder.
+- **Salp doesn't start?** Click **Salp** in the status bar to see the logs, or run **Salp: Restart Language Server**.
+- **Want to use another version of Salp?** Set `salp.lsp.serverPath` to its `salp` program.
 
-## Troubleshooting
-
-Click the Salp status item or run **Salp: Show Language Server Logs** to see
-which executable started. Salp detects new or changed root configurations automatically.
-Run **Salp: Restart Language Server** after replacing the CLI.
-
-If startup fails, use **Open Settings** to correct the CLI path or **Retry**
-after fixing permissions or installing matching Bedrock data. Changing one
-folder’s CLI path leaves the other servers running.
-
-To override the bundled CLI, set `salp.lsp.serverPath` to an executable path
-or command name. For example, use `${workspaceFolder}/target/debug/salp`
-for a build in the workspace. Changing the setting restarts the server.
-The default looks for the bundled binary, then `salp` on PATH. An external
-CLI needs its matching Bedrock data.
-
-To work on [Salp's data](https://github.com/salplabs/data), run
-`salp data dev` and set `salp.dataPath` to the file it prints. After each
-save, the language server restarts with the new data.
-
-## Development and packaging
-
-Use Node.js 26.12.1. On Windows, first run
-`node .github/scripts/fetch-crates.mjs` from the repository root. Then run
-`cargo bedrock-data` and `cargo build --locked -p salp_cli` there, and
-`pnpm install` and `pnpm build` in `apps/vscode`. Open that directory in VS Code and press F5. In development
-mode only, the extension also looks for workspace debug and release builds
-before searching PATH.
-
-Run `pnpm package:platform` in `apps/vscode` on each target host. It
-builds the release CLI and Bedrock bundle, checks version alignment, installs
-locked dependencies and verifies a platform-specific VSIX.
-`pnpm package` creates a portable client for users with an external CLI.
-Neither command publishes anything.
-
-Run `pnpm test:host` after packaging to exercise the VSIX in an isolated
-VS Code window. `pnpm test:performance` measures startup and edits with
-1,500 extra function files. Set `VSCODE_EXECUTABLE_PATH` to an installed
-VS Code executable or allow the test runner to download stable VS Code.
+Still stuck? [Tell us on GitHub](https://github.com/salplabs/salp/issues). The [docs](https://salp.app/docs/getting-started/introduction) cover everything else, and [Develop](https://github.com/salplabs/salp/blob/main/docs/vscode-release.md#develop) explains how to work on the extension.
