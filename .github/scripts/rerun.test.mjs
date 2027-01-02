@@ -12,7 +12,7 @@ const noRunner = {
   ]
 }
 const offline = {
-  name: 'Package CLI (darwin-aarch64)',
+  name: 'Package CLI and desktop (darwin-aarch64)',
   conclusion: 'failure',
   annotations: ['Process completed with exit code 1.'],
   log: "fatal: unable to access 'https://github.com/a/b/': Could not resolve host: github.com\n##[error]Process completed with exit code 1."

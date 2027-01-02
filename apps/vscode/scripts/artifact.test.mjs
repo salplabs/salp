@@ -15,7 +15,7 @@ test('a release builds the CLI of every published target exactly once', async ()
     'utf8'
   )
   const builds = Array.from(
-    workflow.matchAll(/\basset: ([\w-]+), product: CLI\b/g),
+    workflow.matchAll(/\basset: ([\w-]+), products: CLI\b/g),
     match => match[1]
   )
   assert.deepEqual(builds.sort(), targets.map(target => PLATFORMS[target]).sort())
