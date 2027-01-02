@@ -1,6 +1,6 @@
 //! Encode, validate, and publish build outputs.
 //!
-//! Output publication is delegated to [`crate::output::commit_pending`]; this
+//! Output publication is delegated to [`crate::output::publish_pending`]; this
 //! module keeps encode preparation and the commit-permit gate.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -243,33 +243,39 @@ pub(crate) async fn commit_outputs(
     rewrite: bool,
     permit: &OutputCommitPermit<'_>,
 ) -> Result<usize, BuildError> {
-    permit.begin_commit()?;
-    match crate::output::publish_pending(fs.as_ref(), writes, removals, clones, respelled, rewrite)
-        .await
-    {
-        Ok(published) => Ok(published.files_pruned),
-        Err(error) => Err(map_commit_error(error)),
-    }
+    let published = crate::output::publish_pending(
+        fs.as_ref(),
+        writes,
+        removals,
+        clones,
+        respelled,
+        rewrite,
+        || permit.begin_commit(),
+    )
+    .await?;
+    Ok(published.files_pruned)
 }
 
-fn map_commit_error(error: crate::output::CommitError) -> BuildError {
-    use crate::output::CommitError;
-    match error {
-        CommitError::Rollback { cause, failures } => BuildError::OutputRollback {
-            cause: Box::new(map_commit_error(*cause)),
-            failures,
-        },
-        CommitError::Write { path, source } => BuildError::OutputMutation {
-            path,
-            operation: "write",
-            source,
-        },
-        CommitError::Remove { path, source } => BuildError::OutputMutation {
-            path,
-            operation: "remove",
-            source,
-        },
-        CommitError::Fs(source) => BuildError::Fs(source),
+impl From<crate::output::CommitError> for BuildError {
+    fn from(error: crate::output::CommitError) -> Self {
+        use crate::output::CommitError;
+        match error {
+            CommitError::Rollback { cause, failures } => BuildError::OutputRollback {
+                cause: Box::new(BuildError::from(*cause)),
+                failures,
+            },
+            CommitError::Write { path, source } => BuildError::OutputMutation {
+                path,
+                operation: "write",
+                source,
+            },
+            CommitError::Remove { path, source } => BuildError::OutputMutation {
+                path,
+                operation: "remove",
+                source,
+            },
+            CommitError::Fs(source) => BuildError::Fs(source),
+        }
     }
 }
 
@@ -327,7 +333,7 @@ mod commit_error_tests {
                         source,
                     }
                 };
-                let mapped = map_commit_error(error);
+                let mapped = BuildError::from(error);
                 let retained = std::error::Error::source(&mapped)
                     .unwrap()
                     .downcast_ref::<FsError>()
@@ -344,7 +350,7 @@ mod commit_error_tests {
 
     #[test]
     fn missing_written_output_is_an_internal_write_failure() {
-        let projected: HostError = map_commit_error(CommitError::Write {
+        let projected: HostError = BuildError::from(CommitError::Write {
             path: "out/file.json".into(),
             source: salp_fs::FsError::Write {
                 path: "out/file.json".into(),
@@ -371,7 +377,7 @@ mod commit_error_tests {
                 source: salp_fs::FsError::Other("backend failure".into()),
             },
         ] {
-            let projected: HostError = map_commit_error(error).into();
+            let projected: HostError = BuildError::from(error).into();
             assert_eq!(projected.code, ErrorCode::Internal);
             assert_eq!(projected.paths, ["out/file.json"]);
             assert_eq!(projected.causes, ["backend failure"]);
@@ -397,7 +403,7 @@ mod commit_error_tests {
                 },
             },
         ] {
-            let projected: HostError = map_commit_error(error).into();
+            let projected: HostError = BuildError::from(error).into();
             assert_eq!(projected.code, ErrorCode::PermissionDenied);
             assert_eq!(projected.paths, ["out/file.json"]);
             assert_eq!(projected.causes, ["localized detail"]);
@@ -772,6 +778,92 @@ mod rollback_tests {
         assert!(matches!(result, Err(BuildError::Cancelled)));
         assert!(!permit.is_consumed());
         assert_eq!(fs.read(Utf8Path::new("a.json")).await.unwrap(), b"old");
+    }
+
+    #[tokio::test]
+    async fn cancellation_during_output_reads_prevents_publication() {
+        struct CancelOnRead {
+            inner: MemFs,
+            cancel_at: &'static str,
+            cancelled: AtomicBool,
+        }
+
+        impl ProjectFs for CancelOnRead {
+            salp_fs::delegate_project_fs!(inner; write, remove_file, create_dir_all, remove_dir_all, exists, is_dir, read_dir);
+
+            fn read<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<u8>> {
+                if path == self.cancel_at {
+                    self.cancelled.store(true, Ordering::Release);
+                }
+                self.inner.read(path)
+            }
+        }
+
+        for (cancel_at, changed) in [("a.json", true), ("D.json", true), ("a.json", false)] {
+            let fs = Arc::new(CancelOnRead {
+                inner: MemFs::with_files([
+                    ("a.json", b"old".as_slice()),
+                    ("d.json", b"remove"),
+                    ("D.json", b"keep"),
+                ]),
+                cancel_at,
+                cancelled: AtomicBool::new(false),
+            });
+            let permit = OutputCommitPermit::for_revision("test", 1, || {
+                if fs.cancelled.load(Ordering::Acquire) {
+                    return Err(BuildError::Cancelled);
+                }
+                Ok(())
+            });
+            let (bytes, removals, respelled) = if changed {
+                (
+                    b"new",
+                    BTreeSet::from(["d.json".into()]),
+                    vec!["D.json".into()],
+                )
+            } else {
+                (b"old", BTreeSet::new(), vec![])
+            };
+            let result = commit_outputs(
+                fs.clone(),
+                &[("a.json".into(), bytes.to_vec().into())],
+                &removals,
+                &BTreeMap::new(),
+                &respelled,
+                false,
+                &permit,
+            )
+            .await;
+            assert!(fs.cancelled.load(Ordering::Acquire));
+            assert!(matches!(result, Err(BuildError::Cancelled)), "{result:?}");
+            assert!(!permit.is_consumed());
+            assert_eq!(
+                fs.inner.read(Utf8Path::new("a.json")).await.unwrap(),
+                b"old"
+            );
+            assert_eq!(
+                fs.inner.read(Utf8Path::new("d.json")).await.unwrap(),
+                b"remove"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn empty_commit_consumes_the_permit() {
+        let permit = OutputCommitPermit::for_revision("test", 1, || Ok(()));
+        let pruned = commit_outputs(
+            Arc::new(MemFs::new()),
+            &[],
+            &BTreeSet::new(),
+            &BTreeMap::new(),
+            &[],
+            false,
+            &permit,
+        )
+        .await
+        .unwrap();
+        assert_eq!(pruned, 0);
+        assert!(permit.is_consumed());
     }
 
     #[tokio::test]

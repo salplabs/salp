@@ -2,9 +2,8 @@
 //!
 //! Query results produce an [`EncodedOutputSet`]. [`commit`] diffs that set
 //! against the last committed snapshot, applies the mutation (removals then
-//! writes), and rolls back on failure. Commit-permit / revision rules from
-//! `docs/architecture.md` remain enforced by the service / project layer
-//! before calling into this crate.
+//! writes), and rolls back on failure. Builds check their commit permit after
+//! reading the previous outputs and before applying the batch.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -122,7 +121,16 @@ pub async fn commit_pending(
     writes: Vec<(Utf8PathBuf, SharedSource)>,
     removals: &BTreeSet<PathKey>,
 ) -> Result<CommitResult, CommitError> {
-    let published = publish_pending(fs, &writes, removals, &Default::default(), &[], false).await?;
+    let published = publish_pending(
+        fs,
+        &writes,
+        removals,
+        &Default::default(),
+        &[],
+        false,
+        || Ok::<_, CommitError>(()),
+    )
+    .await?;
     let committed = EncodedOutputSet {
         outputs: published
             .affected
@@ -156,14 +164,15 @@ pub(crate) struct Published {
 /// `respelled` outputs stay as they are but differ from a removed one only in
 /// case: on a disk that ignores case the removal takes them along, so they are
 /// written back. Folders there get the case of the outputs they hold now.
-pub(crate) async fn publish_pending(
+pub(crate) async fn publish_pending<E: From<CommitError>>(
     fs: &dyn ProjectFs,
     writes: &[(Utf8PathBuf, SharedSource)],
     removals: &BTreeSet<PathKey>,
     clones: &std::collections::BTreeMap<PathKey, crate::build::CloneSource>,
     respelled: &[PathKey],
     rewrite: bool,
-) -> Result<Published, CommitError> {
+    begin_commit: impl FnOnce() -> Result<(), E>,
+) -> Result<Published, E> {
     let mut writes = writes
         .iter()
         .map(|(path, bytes)| (PathKey::from(path), bytes.clone()))
@@ -272,6 +281,7 @@ pub(crate) async fn publish_pending(
         }))
         .collect();
     let batch = FileMutationBatch::from_originals(mutations, originals.into_iter().collect());
+    begin_commit()?;
     let files_pruned = batch.commit_verified(fs).await?;
     let mut renamed = BTreeSet::new();
     if !removed_folders.is_empty() {
@@ -696,6 +706,7 @@ mod tests {
             &BTreeMap::new(),
             &[],
             false,
+            || Ok::<_, CommitError>(()),
         )
         .await
         .unwrap();
@@ -715,6 +726,7 @@ mod tests {
             &BTreeMap::new(),
             &[],
             false,
+            || Ok::<_, CommitError>(()),
         )
         .await
         .unwrap();
@@ -733,6 +745,7 @@ mod tests {
             &BTreeMap::new(),
             &[],
             false,
+            || Ok::<_, CommitError>(()),
         )
         .await
         .unwrap();
@@ -775,6 +788,7 @@ mod tests {
             &BTreeMap::new(),
             &[],
             false,
+            || Ok::<_, CommitError>(()),
         )
         .await
         {
