@@ -96,7 +96,7 @@
   font-weight: 600;
   color: var(--ink);
 }
-.download-card :is(ul, pre, .button) {
+.download-card :is(ul, .button) {
   margin-top: 0.9rem;
 }
 .download-card .button {
@@ -138,12 +138,45 @@
   display: flex;
   gap: 1.25rem;
 }
-.download-card pre {
-  margin-bottom: 0.9rem;
-  padding: 0.75rem 0.9rem;
+.command {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-block: 0.9rem;
+  padding: 0.5rem 0.5rem 0.5rem 0.9rem;
   border-radius: 8px;
   background: var(--night);
+}
+.command pre {
+  flex: 1;
+  min-width: 0;
+  padding-block: 0.25rem;
   white-space: pre-wrap;
+}
+.command code {
+  font-size: 0.8em;
+}
+.command button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 6px;
+  color: var(--soft);
+  cursor: pointer;
+}
+.command button:hover {
+  background: #26282d;
+  color: var(--ink);
+}
+/* The check mark takes the place of the copy icon for a moment. */
+.command button:not([data-copied]) svg:last-child,
+.command button[data-copied] svg:first-child {
+  display: none;
+}
+.command button[data-copied] {
+  color: #6fdc9a;
 }
 .download-rest {
   margin-top: 2.5rem;

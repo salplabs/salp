@@ -1,5 +1,6 @@
 ---
 import { Icon } from 'astro-icon/components'
+import Command from '../components/Command.astro'
 import DetectSystem from '../components/DetectSystem.astro'
 import GuideLayout from '../layouts/GuideLayout.astro'
 import { DOWNLOAD_PAGE, EXTENSION_FILES, EXTENSION_PAGE, fileSize, RELEASE_PAGE, SYSTEMS, VERSION } from '../lib/release'
@@ -102,8 +103,8 @@ const SCRIPTS = 'https://raw.githubusercontent.com/salplabs/salp/main/scripts'
             <span data-on="windows">Run this in PowerShell:</span>
             <span data-on="mac linux web unknown">Run this on macOS or Linux:</span>
           </p>
-          <pre data-on="windows"><code>irm {SCRIPTS}/install.ps1 | iex</code></pre>
-          <pre data-on="mac linux web unknown"><code>curl -fsSL {SCRIPTS}/install.sh | sh</code></pre>
+          <Command data-on="windows" text={`irm ${SCRIPTS}/install.ps1 | iex`} />
+          <Command data-on="mac linux web unknown" text={`curl -fsSL ${SCRIPTS}/install.sh | sh`} />
           <a href={`${SITE_LINKS.installDocs}#install-the-cli`}>Other systems and options</a>
         </div>
       </div>
