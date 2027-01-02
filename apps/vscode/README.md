@@ -1,3 +1,5 @@
+![Salp: VS Code, now with teeth. A blocky mob bites into an editor window, where Salp marks a wrong damage value until it is fixed.](media/hero.webp)
+
 # Salp for VS Code
 
 Make Minecraft Bedrock add-ons in VS Code. Salp finds mistakes while you type, suggests what comes next and builds your add-on when you save.

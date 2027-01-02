@@ -9,3 +9,4 @@ node_modules/**
 bin/**
 .vscode-test/**
 release/**
+media/hero.webp

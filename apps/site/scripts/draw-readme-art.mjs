@@ -1,5 +1,5 @@
 /**
- * Draws the pictures that the READMEs show: the heroes of Salp, its GitHub Actions, Catena,
+ * Draws the pictures that the READMEs show: the heroes of Salp, its GitHub Actions, its VS Code extension, Catena,
  * the graph canvas, and Pegea, the code editor, with diagrams. The docs share the one of the engine. Run
  * `pnpm -C apps/site art` after changing their text, or add names from `pictures` below to
  * draw only those (the heroes take minutes). Run it with `screenshots` after changing a
@@ -27,6 +27,8 @@ const actionsImages = fileURLToPath(new URL('../../../packages/actions/images/',
 const catenaImages = fileURLToPath(new URL('../../../packages/catena/images/', import.meta.url))
 
 const pegeaImages = fileURLToPath(new URL('../../../packages/pegea/images/', import.meta.url))
+
+const vscodeImages = fileURLToPath(new URL('../../vscode/media/', import.meta.url))
 
 const MIST = '#9fb6b3'
 const LINE = '#2a3b3e'
@@ -128,7 +130,7 @@ async function traceBreath(period, frameCount) {
   }))
 }
 
-/** The canvas of both heroes, and where the swamp's water starts. */
+/** The canvas of the heroes, and where the swamp's water starts. */
 const width = 1280
 const height = 642
 const scale = 1.5
@@ -443,6 +445,228 @@ async function drawActions() {
     )
   }
   await writeLoop(frames, (period * 1000) / frames.length, `${actionsImages}hero.webp`)
+}
+
+/** The Overbite bites into an editor while Salp finds a wrong value there, as a loop. */
+async function drawVscode() {
+  const period = 9
+  const frameCount = 90
+  const card = { left: 690, top: 206, width: 530, height: 376 }
+  const mobWidth = 330
+  const mobAt = { left: 872, top: 70 }
+  const fontSize = 23
+  const column = fontSize * 0.602
+  const code = { left: card.left + 32, top: card.top + 146, row: 38 }
+  const colors = { key: '#9cdcfe', text: '#ce9178', number: '#b5cea8', mark: '#c8ccd4' }
+
+  const page = (...children) => box({ width: '100%', height: '100%', color: INK }, ...children)
+  const layer = async content => raster(await satori(content, { width, height, fonts }))
+  const text = await layer(
+    page(
+      await brand(),
+      at(
+        64,
+        106,
+        {
+          flexDirection: 'column',
+          fontSize: 92,
+          fontWeight: 600,
+          letterSpacing: '-0.052em',
+          lineHeight: 0.98
+        },
+        box({}, 'VS Code,'),
+        box({}, 'now with'),
+        box({}, 'teeth.')
+      ),
+      at(
+        66,
+        458,
+        { fontSize: 33, fontWeight: 600, letterSpacing: '-0.02em' },
+        'Bedrock add-ons in your own editor.'
+      ),
+      at(
+        66,
+        508,
+        {
+          flexDirection: 'column',
+          fontSize: 27,
+          fontWeight: 500,
+          lineHeight: 1.4,
+          color: '#a9c4c0'
+        },
+        box({}, 'Salp finds mistakes while you type'),
+        box({}, 'and builds when you save.')
+      )
+    )
+  )
+  const tab = await layer(
+    page(
+      at(
+        card.left,
+        card.top,
+        { height: 52, alignItems: 'center', paddingLeft: 32, fontSize: 20, fontWeight: 500 },
+        'overbite.json'
+      )
+    )
+  )
+  const message = await layer(
+    page(
+      at(
+        code.left + 2 * column,
+        code.top + 1.45 * code.row,
+        {
+          flexDirection: 'column',
+          padding: '12px 18px',
+          borderRadius: 10,
+          fontSize: 20,
+          fontWeight: 500,
+          lineHeight: 1.4,
+          background: '#1c2226',
+          border: '2px solid #b3493f'
+        },
+        box({}, 'Expected object, array or'),
+        box({}, 'number, found a string.')
+      )
+    )
+  )
+  const status = (words, color) =>
+    layer(
+      page(
+        at(
+          card.left,
+          card.top + card.height - 44,
+          {
+            height: 44,
+            alignItems: 'center',
+            paddingLeft: 32,
+            fontSize: 18,
+            fontWeight: 600,
+            color
+          },
+          words
+        )
+      )
+    )
+  const problem = await status('1 problem', '#ff8a7d')
+  const fine = await status('No problems', '#6fdc9a')
+
+  const shape = `x="${card.left}" y="${card.top}" width="${card.width}" height="${card.height}" rx="18"`
+  const window = `<rect ${shape} fill="#111519"/><path d="M${card.left} ${card.top + 52}h${card.width}M${card.left} ${card.top + card.height - 44}h${card.width}" stroke="${LINE}" stroke-width="2"/><rect ${shape} fill="none" stroke="#4f8f86" stroke-width="2"/>`
+
+  const mob = await sharp(`${site}src/landing/images/overbite.webp`)
+    .resize({ width: px(mobWidth) })
+    .png()
+    .toBuffer()
+  const { width: mobPixels, height: mobHeight } = await sharp(mob).metadata()
+  // The four front teeth, in pixels of the original. They go over the window, the rest behind it.
+  const teeth =
+    'M0 460 108 268H232L205 420 146 550 46 540ZM104 345 228 268H453L452 312 366 432 104 418ZM362 490 455 275 608 282 560 480 516 582 398 574Z'
+  const front = await sharp(mob)
+    .composite([
+      {
+        input: Buffer.from(
+          `<svg xmlns="http://www.w3.org/2000/svg" width="${mobPixels}" height="${mobHeight}" viewBox="0 0 807 812"><path d="${teeth}"/></svg>`
+        ),
+        blend: 'dest-in'
+      }
+    ])
+    .png()
+    .toBuffer()
+
+  // What is typed after the key at each moment: [second, text].
+  const wrong = '"lots"'
+  const typing = [
+    ...Array.from(wrong, (_, index) => [0.7 + index * 0.14, wrong.slice(0, index + 1)]),
+    ...Array.from(wrong, (_, index) => [
+      4.6 + index * 0.08,
+      wrong.slice(0, wrong.length - 1 - index)
+    ]),
+    [5.5, '7']
+  ]
+  const found = 1.9
+  const drawCode = (value, time) => {
+    const at = (row, indent, parts) => {
+      const x = code.left + indent * column
+      const spans = parts.map(([part, color]) => `<tspan fill="${colors[color]}">${part}</tspan>`)
+      return `<text x="${x}" y="${code.top + row * code.row}" xml:space="preserve">${spans.join('')}</text>`
+    }
+    const key = '"damage": '
+    const start = code.left + (2 + key.length) * column
+    const end = start + value.length * column
+    const base = code.top + code.row
+    const isWrong = time >= found && time < 4.6
+    let wave = ''
+    for (let x = start; isWrong && x < end; x += 6)
+      wave += `${wave ? 'L' : 'M'}${x} ${base + 8}L${x + 3} ${base + 4}`
+    const isTyping = typing.some(([second]) => time >= second && time < second + 0.3)
+    const caret = isTyping || time % 1 < 0.5
+    return `<g font-family="Menlo, monospace" font-size="${fontSize}">${[
+      at(0, 0, [
+        ['"minecraft:attack"', 'key'],
+        [': {', 'mark']
+      ]),
+      at(1, 2, [
+        ['"damage"', 'key'],
+        [': ', 'mark'],
+        [value, value.startsWith('"') ? 'text' : 'number']
+      ]),
+      at(2, 0, [['},', 'mark']]),
+      at(3, 0, [
+        ['"minecraft:movement"', 'key'],
+        [': {', 'mark']
+      ]),
+      at(4, 2, [
+        ['"value"', 'key'],
+        [': ', 'mark'],
+        ['0.3', 'number']
+      ])
+    ].join(
+      ''
+    )}</g><path d="${wave || 'M0 0'}" fill="none" stroke="#ff6f61" stroke-width="2.5"/>${caret ? `<rect x="${end + 1}" y="${base - 20}" width="3" height="27" fill="${ORANGE}"/>` : ''}`
+  }
+
+  const background = await nightSky()
+  const corners = await roundCorners()
+  const frames = []
+  for (let frame = 0; frame < frameCount; frame++) {
+    const time = (frame / frameCount) * period
+    const phase = (frame / frameCount) * Math.PI * 4
+    const { water, edge } = swamp(phase)
+    const value = typing.findLast(([second]) => time >= second)?.[1] ?? ''
+    // It lifts its jaw, then snaps shut as Salp finds the mistake.
+    const lift =
+      time > found - 0.5 && time < found
+        ? Math.sin(((time - found + 0.5) / 0.5) * Math.PI * 0.5) * 26
+        : 0
+    const position = {
+      left: px(mobAt.left),
+      top: px(mobAt.top - lift + Math.sin(phase) * 1.5)
+    }
+    const isWrong = time >= found && time < 4.6
+    frames.push(
+      await sharp(background)
+        .composite([
+          {
+            input: await raster(
+              svg(
+                `${WATER_SHADE}<path d="${water}" fill="#0c2b2f"/><path d="${water}" fill="url(#w)"/>${edge}`
+              )
+            )
+          },
+          { input: mob, ...position },
+          { input: await raster(svg(`${window}${drawCode(value, time)}`)) },
+          { input: tab },
+          { input: isWrong ? problem : fine },
+          ...(isWrong ? [{ input: message }] : []),
+          { input: front, ...position },
+          { input: text },
+          { input: corners, blend: 'dest-in' }
+        ])
+        .png()
+        .toBuffer()
+    )
+  }
+  await writeLoop(frames, (period * 1000) / frames.length, `${vscodeImages}hero.webp`)
 }
 
 /** Renders the scene of a folder in a browser. Returns a PNG. */
@@ -1120,6 +1344,7 @@ const pictures = {
   hero: drawHero,
   engine: drawEngine,
   actions: drawActions,
+  vscode: drawVscode,
   'actions-flow': drawActionsFlow,
   screenshots: roundScreenshots,
   catena: drawCatena,
