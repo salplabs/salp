@@ -1,0 +1,162 @@
+---
+title: Catena
+headline: 'Catena: a faster graph editor for the web'
+description: 'Catena is the node-graph engine behind Salp’s Flow Studio. It draws 4,800 cards and 7,680 wires at 120 Hz in under 2 MB of memory and 25 KB compressed.'
+publishedAt: 2027-01-02
+author:
+  name: solvedDev
+  role: Creator of Salp
+eyebrow: Under the hood
+tags:
+  - Engineering
+  - Catena
+  - Performance
+cover: cover.webp
+coverAlt: 'Catena cover reading "Some strings attached" above cards and glowing wires of a Minecraft cow, with a glowing chain of salps rising over a sea of cards.'
+---
+
+Salp uses node graphs in three places: [Flow Studio](/docs/app/studios/flow-studio) for entity behavior, [Dialogue Studio](/docs/app/studios/dialogue-studio) for branching NPC conversations, and Model Studio for animation controllers. A complex Minecraft mob can easily turn into dozens of components, events and component groups wired together, and a whole project view can hold thousands.
+
+Just like with [Pegea](/blog/pegea), our code editor, we wanted panning, zooming and dragging cards to stay smooth at 120 Hz (under 8.3 milliseconds per frame) while Minecraft runs beside the app. Most web graph libraries weren't built for that budget, so we wrote **Catena** (Latin for "chain", matching our salp theme).
+
+Here is what sets Catena apart from typical web node-graph libraries:
+
+- **Built for thousands of visible cards.** With 4,800 cards and 7,680 wires all on screen at once, every frame stays below 8.3 ms, a typical pan frame takes about 0.5 ms of main-thread time, and the whole graph fits in under 2 MB of memory.
+- **Data laid out straight for the graphics card.** Cards, rows, pins and wires live in flat arrays of numbers with no text inside the graph. Moving a card sends just 24 bytes to the GPU, and its wires follow automatically.
+- **Two renderers in 25 KB.** WebGPU draws the graph on the graphics card, and a hybrid DOM + 2D Canvas renderer takes over automatically on phones, older browsers and our Linux desktop app.
+- **No third-party dependencies.** Catena depends only on two small internal Salp helpers (for WebGPU and growable arrays) and has no framework dependency.
+
+<div class="post-actions">
+  <a class="button main" href="https://edit.salp.app">Try Flow Studio</a>
+  <a class="button" href="https://github.com/salplabs/salp/tree/main/packages/catena">Read the code on GitHub</a>
+</div>
+
+<BlogFigure
+  src="entities.webp"
+  alt="Catena showing thousands of Minecraft entity components, events and component groups as cards connected by colored wires, with a minimap of the full grid in the bottom-right corner."
+  caption="A graph with 4,788 nodes rendered with WebGPU, with the minimap in the bottom right."
+/>
+
+## Why existing web graph libraries hit a wall
+
+Most web node-graph libraries take one of two paths:
+
+- **HTML and SVG libraries** (such as React Flow) render each visible card as normal HTML components and each wire as an SVG path. They already hide off-screen nodes, and they shine when you want rich interactive forms inside a small graph. Zoom out to see hundreds or thousands of cards at once, though, and the browser has to lay out thousands of DOM elements and redraw thousands of SVG curves every time you drag a selection.
+- **2D Canvas libraries** (such as LiteGraph) handle more cards than pure DOM, but redraw shapes, curves and labels on the CPU every frame and give up crisp HTML text when you zoom in.
+
+Catena takes a different trade-off. Cards have a fixed, predictable structure (a header plus rows with optional pins on the left and right), while full property forms open beside the card in Salp instead of living inside the canvas. Because Catena knows the exact shape of every card, it can keep the whole graph in flat numbers and hand the heavy drawing work to WebGPU.
+
+## A graph made of numbers, not objects
+
+In Catena, a card, a row, a pin and a wire are just integer indices into flat typed arrays: one array for card boxes, one for visual flags, one for parent frames, one for rows and pins, and one for wires.
+
+There is no text stored inside the graph at all. Catena only asks the host app for a row's label and value when that card actually enters the screen. If a graph has 4,800 cards and you can see 30 of them, the other 4,770 don't even allocate strings or text layouts until you pan over to them.
+
+<BlogFigure
+  src="/blog/catena-flow.svg"
+  alt="Diagram of Catena's pipeline: a graph of 4,800 cards and 7,680 wires is stored in flat arrays (Place, Look, Rows, Wires). Moving a card sends only 24 bytes and its wires follow; moving the camera sends no cards again. Either WebGPU or the DOM draws the result."
+  caption="Catena only sends what changed. Moving a card uploads 24 bytes, and moving the camera re-uploads no cards at all."
+/>
+
+That layout also matches what the graphics card expects, so nothing has to be converted before a frame draws:
+
+- **Moving a card uploads 24 bytes:** 16 bytes for its box (position and size) and 8 bytes for its state. Catena never recalculates wire endpoints on the CPU during a drag. The wire shader reads the start and end card positions directly on the GPU and bends the curves to follow.
+- **Moving the camera uploads no cards at all:** panning or zooming only sends the new camera position and scale.
+- **Smart wire culling and busy hubs:** both renderers share one list of visible cards and wires covering the screen plus a 120-pixel border, so small pans and drags reuse it without rebuilding. Long wires whose start and end cards are both off-screen are still included whenever their curve crosses your view. And when more than eight wires land on the same pin, Catena fades them down to short stubs at each end so big hubs don't turn into a spiderweb, showing the full wires again as soon as you hover or select either card.
+- **Minimap without extra work:** the minimap only redraws its background when cards actually move or change. Panning and zooming just move a single rectangle showing where the camera is.
+
+## WebGPU when you have it, hybrid DOM and Canvas when you don't
+
+Like Pegea, Catena keeps two renderers behind one view and switches between them automatically without losing state.
+
+### Drawing the whole graph on the GPU
+
+In WebGPU mode, Catena draws the background dot grid, dashed group frames, curved wires, rounded cards with borders and shadows, directional pin arrows and text in a single GPU pass, with no HTML elements for the graph itself.
+
+Text glyphs are rendered into a shared texture at a handful of zoom levels. While you zoom smoothly, Catena scales the previous glyph size and swaps in the sharper size once it finishes rendering, so zooming never pauses waiting for text.
+
+When the editor code loads, calling `prepareGraph` compiles the GPU shaders and renders common characters a few per frame in the background. By the time you open your first graph, there is no startup hitch.
+
+### Staying smooth without WebGPU
+
+On phones, in older browsers, and in our Linux desktop app (where WebKitGTK doesn't ship WebGPU), Catena automatically uses its DOM + 2D Canvas renderer:
+
+- **Real HTML cards when zoomed in:** once cards are large enough to read (at 0.42× scale and above), Catena gives visible cards real HTML elements. To prevent stutters when zooming into a dense cluster, it creates elements for at most about 40 rows per frame and draws the rest on the canvas underneath until it is their turn.
+- **Pooled elements:** when a card scrolls off screen, its HTML element is kept in a pool and reused for the next card instead of being deleted. Freeing hundreds of DOM nodes at once takes longer than a frame, so Catena waits until the graph closes.
+- **Batched 2D Canvas for wires, frames and far-away cards:** wires, frames, pins and zoomed-out cards are drawn on 2D canvases grouped by color into one path per color. We tested browser `Path2D` objects too, but Chrome spent up to 17 ms garbage-collecting them after drags, so Catena draws straight into the canvas context instead.
+- **One moving layer:** while you pan or zoom, Catena shifts a single CSS-transformed layer holding both canvases and all card elements together. It only redraws when you leave the 120-pixel margin, zoom past 1.25×, or come to a stop.
+
+## Enforced performance budgets
+
+Rather than relying on one-off demos, Catena runs a headless browser benchmark in CI against hard limits that we never raise. On our 4,800-node, 7,680-wire stress graph, every pull request must stay below these ceilings:
+
+<figure>
+
+| Max allowed (4,800 nodes, 7,680 wires) | WebGPU | DOM + Canvas |
+| --- | ---: | ---: |
+| Pan (zoomed in) | 0.5 ms | 1.1 ms |
+| Pan (all visible) | 0.5 ms | 2.8 ms |
+| Zoom (all visible) | 0.5 ms | 1.1 ms |
+| Drag 1 card | 0.5 ms | 1.2 ms |
+| Drag 500 cards | 0.5 ms | 1.2 ms |
+| Drag all cards | 1.0 ms | 2.0 ms |
+| Memory | 2.0 MB | 1.8 MB |
+| Bundle size (both renderers, gzip) | 25 KB | 25 KB |
+
+  <figcaption>
+    CI ceilings enforced in headless Chromium on a 4,800-node, 7,680-wire graph (normalized main-thread time per frame; memory is JS heap plus typed arrays). Typical pan frames in WebGPU run around 0.5 ms. See <a href="https://github.com/salplabs/salp/blob/main/packages/catena/bench/limits.json">bench/limits.json</a> and <a href="https://github.com/salplabs/salp/blob/main/packages/catena/docs/how-it-works.md">how it works</a>.
+  </figcaption>
+</figure>
+
+The same suite also opens and closes graphs twenty times in a row and fails if more than 10 KB is left behind per graph, so memory leaks get caught before they ship.
+
+## Built for real graph editing
+
+A fast canvas isn't much help if wiring nodes feels fiddly. Catena builds the interactions Salp's studios share right into the core:
+
+- **Connect from either end:** pull a wire from an output pin or an input pin. Compatible pins light up while incompatible ones dim, and dropping a wire directly onto a card picks its matching pin.
+- **Collapsible frames:** group related cards inside a frame that moves with them. Collapse the frame, and wires connected to cards inside it automatically route to the frame's edge until you open it again.
+- **Everyday controls:** box selection, grid snapping, pinch zoom, keyboard neighbor navigation and a clickable minimap.
+
+```ts
+import { Graph, heightOf, leftPin, rightPin, rowBits } from '@salplabs/catena'
+
+const graph = new Graph()
+const names: string[] = []
+const EVENT = 1
+
+function addCard(name: string, x: number, y: number) {
+  const card = graph.addNode(0)
+  graph.setRowCount(card, 1)
+  names[card] = name
+  graph.setRow(graph.firstRow[card]!, rowBits(EVENT, EVENT))
+  graph.sizeNode(card, 240, heightOf(1))
+  graph.moveNode(card, x, y)
+  return graph.firstRow[card]!
+}
+
+const ageable = addCard('minecraft:ageable', 40, 40)
+const growUp = addCard('minecraft:ageable_grow_up', 380, 120)
+graph.connect(rightPin(ageable), leftPin(growUp))
+```
+
+## What Catena leaves out
+
+Catena is intentionally narrower than general-purpose graph frameworks:
+
+- **Structured cards, not arbitrary HTML inside nodes.** Cards are headers and rows with pins. If you need full interactive forms, dropdowns or rich widgets mounted inside every node at once, a DOM-first library like React Flow is a better fit.
+- **Not published to npm.** Catena lives inside the Salp repository as `@salplabs/catena` under the [GNU AGPL 3.0](https://github.com/salplabs/salp/blob/main/LICENSE) license rather than as a standalone npm package.
+- **Features not built yet.** Catena doesn't support canvas comments or manual wire waypoints. Screen readers can only read visible card names in DOM mode (there is no screen reader navigation between nodes yet), and touch input hasn't been tested on real devices.
+
+## Try Catena
+
+The easiest way to try Catena is inside Salp's [Flow Studio](/docs/app/studios/flow-studio) or [Dialogue Studio](/docs/app/studios/dialogue-studio), either [in your browser](https://edit.salp.app) or in the [desktop app](/download).
+
+If you want to run the 4,800-node stress test or explore the code yourself, clone the repository and run:
+
+```sh
+pnpm install
+pnpm -C packages/catena bench:browser --pictures=/tmp
+```
+
+For more detail on the internals, read [How Catena works](https://github.com/salplabs/salp/blob/main/packages/catena/docs/how-it-works.md). If you find a bug or a graph that makes it slow, [open an issue on GitHub](https://github.com/salplabs/salp/issues).

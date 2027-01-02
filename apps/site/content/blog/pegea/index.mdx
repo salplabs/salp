@@ -1,0 +1,204 @@
+---
+title: Pegea
+headline: 'Pegea: a faster code editor for the web'
+description: 'Pegea is the code editor inside Salp. It draws with WebGPU or the DOM, stays under 50 KB compressed with no third-party dependencies, and keeps typing under a millisecond even in huge files.'
+publishedAt: 2027-01-02
+author:
+  name: solvedDev
+  role: Creator of Salp
+eyebrow: Under the hood
+tags:
+  - Engineering
+  - Pegea
+  - Performance
+cover: cover.webp
+coverAlt: 'Pegea cover reading "Just a fancy text box, really" beside a glowing chain of salps rising from a sea of highlighted JSON code that reaches to the horizon.'
+---
+
+When we started building Salp, we set one target for the interface: every click, key press and scroll step should land in the next frame at 120 Hz, even in large projects and while Minecraft runs beside it. That leaves 8.3 milliseconds per frame for everything the browser has to do.
+
+A code editor is where people spend hours typing and scrolling, and it is also the hardest part of a web app to keep that fast. Rather than work around an existing editor, we built **Pegea** (named after a genus of salps), a standalone code editor with no third-party dependencies that powers Salp and is published on npm as `@salplabs/pegea`.
+
+Compared with general-purpose web editors such as Monaco and CodeMirror, Pegea makes a few different bets:
+
+- **Fast even in huge files, without turning features off.** Most editors already draw only the visible rows, yet still slow down when a file gets big. Pegea keeps highlighting state, bracket matching, markers and line positions independent of file size too.
+- **Two renderers behind one editor.** WebGPU draws rows directly on the graphics card, and a fast DOM renderer takes over automatically where WebGPU isn't available or isn't the right fit.
+- **No parser in the editor.** Highlighting state and bracket counts are stored right on the text tree, so syntax colors, bracket pairs and folding work at any line without reading from line 1.
+- **Small by default, strict budgets.** The editor is 43 KB compressed (50 KB with WebGPU), and every optional feature lives in its own entry point under an automated size limit.
+- **Language smarts stay outside.** Pegea renders and edits text. Completions, diagnostics and semantic colors come from any language server through [`pegea-lsp`](https://github.com/salplabs/salp/tree/main/packages/pegea-lsp).
+
+<div class="post-actions">
+  <a class="button main" href="https://edit.salp.app">Try it in Salp</a>
+  <a class="button" href="https://github.com/salplabs/salp/tree/main/packages/pegea">Read the code on GitHub</a>
+</div>
+
+## How it compares to Monaco and CodeMirror
+
+We benchmarked Pegea against Monaco and CodeMirror 6 with the same features turned on in every editor: JSON syntax colors, line numbers, undo, active line, folding, bracket matching, auto-closing brackets, indent guides, search and replace, selection highlights, multiple carets, line commands and dragging text.
+
+<figure>
+
+| Lower is better | Pegea WebGPU | Pegea DOM | Monaco | CodeMirror 6 |
+| --- | ---: | ---: | ---: | ---: |
+| Type a key (1 MB) | 0.66 ms | 1.00 ms | 1.91 ms | 2.83 ms |
+| Type a key (10 MB) | 0.74 ms | 1.06 ms | 1.39 ms | 3.45 ms |
+| Scroll 1 line (1 MB) | 0.52 ms | 0.31 ms | 1.27 ms | 0.56 ms |
+| Jump 3 pages (1 MB) | 0.63 ms | 1.60 ms | 3.56 ms | 4.64 ms |
+| Jump 3 pages (10 MB) | 0.70 ms | 1.54 ms | 3.18 ms | 5.59 ms |
+| Open file (1 MB) | 1.8 ms | 2.7 ms | 25.8 ms | 10.4 ms |
+| Open file (10 MB) | 6.8 ms | 7.2 ms | 79.2 ms | 26.3 ms |
+| Initial page load (1 MB) | 116 ms | 58 ms | 230 ms | 100 ms |
+| Memory (1 MB) | 3.1 MB | 2.9 MB | 26.9 MB | 7.1 MB |
+| Memory (10 MB) | 12.9 MB | 12.7 MB | 77.5 MB | 30.9 MB |
+| Bundle size (brotli) | 50 KB | 43 KB | 609 KB | 101 KB |
+
+  <figcaption>
+    Medians of seven runs in headless Edge at 2x on an Apple M1 (Monaco 0.58.0, <code>@codemirror/view</code> 6.44.5, nested JSON, identical features). Typing, scrolling and jumping are normalized for CPU clock changes; memory is JavaScript heap only. See the <a href="https://github.com/salplabs/salp/blob/main/packages/pegea/docs/speed.md">full method and limits</a>.
+  </figcaption>
+</figure>
+
+A few caveats belong next to the table:
+
+- **Variance and scrolling:** most results vary by up to a third between runs (and more for opening files). Presenting a frame dominates single-line scrolling, so CodeMirror 6 and Pegea WebGPU are effectively a tie there. Pegea DOM is faster because it only writes to the DOM every twenty scrolled rows.
+- **Cold startup with WebGPU takes longer:** loading a page with WebGPU (116 ms) includes starting the GPU device. In practice, Pegea draws immediately with the DOM and switches to WebGPU as soon as the device is ready, without losing your place.
+- **Renderers and features:** Monaco uses its default DOM renderer (its WebGPU renderer is experimental) and disables bracket pair colors in the 10 MB file. CodeMirror has no built-in bracket pair colors, and its indent guides come from `@replit/codemirror-indentation-markers`. Monaco's 609 KB download excludes its icon font and JSON worker, and Pegea's benchmark adds a minimal search bar because Pegea leaves UI chrome to the host app.
+
+The same design holds at much larger sizes too.
+
+<BlogFigure
+  src="gigabyte.webp"
+  alt="Pegea with a 1 GB JSON file open at line 9,300,000 of 12,165,667. The status line at the bottom reads: Line 9,300,000 of 12,165,667, column 1, rendering p99 0.3 ms."
+  caption="A 1 GB JSON file open at line 9,300,000 in Pegea's demo. 99% of frames draw in 0.3 ms or less."
+/>
+
+## Keeping every part independent of file size
+
+Every modern web editor already virtualizes its viewport so it only draws the lines on screen, and both Monaco and CodeMirror 6 already use tree data structures for text, markers and line heights. Where large files still cause trouble is the work of figuring out syntax state after a jump, keeping a full syntax or bracket tree in memory, and paying the browser's DOM cost on every keystroke. Monaco works around large files by disabling features such as bracket pair colors; CodeMirror parses incrementally within a time budget and catches up in the background.
+
+Pegea avoids building a syntax tree inside the editor and packs just enough summary data onto the text tree itself that highlighting state, bracket lookups, edits, markers and line positions all stay cheap regardless of file size. Anything that genuinely needs the whole file runs in small background steps.
+
+<BlogFigure
+  src="/blog/pegea-flow.svg"
+  alt="Diagram of Pegea's pipeline: a 12-million-line, 1 GB JSON file on the left feeds only the visible slice into Pegea, where typing updates only the cursor row and scrolling reuses rows that leave the screen. On the right, either WebGPU or the DOM draws those rows."
+  caption="Only visible rows are processed. Typing updates one row, and scrolling reuses the rows that leave the screen."
+/>
+
+### Highlighting any line without rescanning the lines above it
+
+Suppose you jump straight to line 9,300,000. How does the editor know whether that line is inside a `/* ... */` block comment or a multiline string that started thousands of lines earlier? Most editors have to scan from line 1 to be sure.
+
+Pegea splits a file into 32 KB chunks arranged in a tree. When a file loads, each chunk is scanned once to record a small summary: if you enter this chunk in normal code, in a comment or in a string, what state do you leave in? Every parent node combines the summaries of its two halves into one summary for the whole section below it.
+
+When you jump to line 9,300,000, Pegea walks down the tree in about 15 steps, using those summaries to skip entire sections above the line instead of rescanning them. Type `/*` on line 10, and only that chunk and the short path up to the top of the tree update; the millions of lines below are never rescanned.
+
+### Brackets and folding without a parser
+
+CodeMirror uses an incremental parser for brackets and folding, and Monaco maintains a separate bracket tree that it turns off in very large files. Pegea instead caches two numbers on each chunk of the text tree: how many more brackets opened than closed, and how far the nesting dipped along the way.
+
+To find the closing `}` for an opening `{`, Pegea checks those two counts and skips whole subtrees that can't possibly close it. It only calculates those counts when needed, and on files over 2 MB it fills them in across small background slices so a jump never stalls a frame.
+
+### Edits that don't shift the rest of the file
+
+- **Text and undo:** editing a chunk only copies the short path to the top of the tree. Untouched chunks stay shared, so undo history keeps full snapshots without copying the file, and tiny edits next to each other merge so typing doesn't scatter thousands of small pieces.
+- **Squiggles, highlights and search hits:** Pegea groups markers into chunks of 256 in flat arrays and stores one shared offset for everything after the edit, so typing only rewrites the markers right around your cursor.
+- **Line positions:** Pegea only tracks lines that aren't normal height (wrapped lines, folded sections or widgets between lines). Entries after the cursor count from the end of the file instead of the top, so pressing Enter never shifts the positions of millions of lines below. Normal lines aren't stored at all: their position is just line number times line height.
+- **Scrolling past browser limits:** browsers break down on elements taller than roughly 8 million pixels. Pegea caps the scroll container there, keeps wheel and trackpad scrolling moving line for line, and switches to proportional movement when you drag the scrollbar thumb so you can still drag cleanly from line 1 to line 12,000,000.
+
+## WebGPU when you have it, fast DOM when you don't
+
+Web editors usually pick one side of a trade-off. HTML editors get browser text shaping, accessibility and selection for free, but pay the browser's style, layout and paint cost on every edit. Pure canvas or GPU editors avoid HTML, but struggle on Linux WebKit, with touch selection handles, with screen readers and with right-to-left scripts.
+
+Pegea supports both behind one editor view and switches between them on the fly without losing your scroll position or undo history.
+
+### Drawing rows on the graphics card
+
+In WebGPU mode, every visible letter takes just **8 bytes** sent to the graphics card: where it sits on the line, its color, and where to copy its shape from a shared texture of rendered letters.
+
+Pegea draws each letter into that texture using the browser's own text renderer the first time it sees it, so fonts match the rest of your operating system instead of looking out of place. Typing only uploads the single line you edited. Scrolling only sends the new positions of the rows on screen. Selections, carets, line numbers and wavy error underlines are drawn in the same pass, with zero HTML elements for the code itself.
+
+### Making the DOM renderer fast too
+
+Many users still hit the DOM renderer: on phones and tablets, in older browsers, in Screen Reader mode, or in our Linux desktop app (where WebKitGTK doesn't ship WebGPU). So the DOM path isn't a slow fallback.
+
+Most browser editors wrap every colored token in its own `<span>` element, turning one screen of JSON into hundreds of HTML nodes for the browser to lay out. Pegea draws a plain line of code as **one single text node** and colors the words with a horizontal CSS gradient clipped to the text. That gives the browser roughly a tenth as many elements to lay out. (We also tested the browser's Custom Highlight API, but changing one highlight made browsers recheck every highlighted range on the page.)
+
+Lines with tabs, inline hints, bold or italic styles, or wide characters like emoji fall back to reused `<span>` elements updated in place. While you scroll, the DOM renderer prepares rows in batches of twenty ahead of your scroll direction and writes nothing in between.
+
+### Falling back per platform and per row
+
+Because both renderers share the same document, layout and decoration model, fallback happens automatically wherever the DOM is the better choice:
+
+- **At startup and on GPU reset:** the DOM renders immediately while WebGPU starts up, and takes back over if the graphics device is lost.
+- **Without WebGPU:** WebKitGTK on Linux, systems without a graphics card, and non-HTTPS pages other than `localhost` stay on the DOM.
+- **On touch devices:** Pegea uses DOM rows so native touch selection handles and the magnifier work.
+- **In Screen Reader mode:** visible rows stay in the DOM, and error and folding commands announce changes.
+- **On individual lines:** even with WebGPU active, a single line containing right-to-left or joined scripts such as Arabic or Hebrew is drawn by the browser in the DOM while the rest of the file stays on the GPU.
+
+## Keeping the browser out of the way of typing
+
+Making the visible lines `contenteditable` forces the browser to restyle, lay out and paint them on every key press. On desktop, both of Pegea's renderers instead keep keyboard focus in a small hidden `<textarea>` and handle key events directly.
+
+During a burst of typing, Pegea doesn't even rewrite that hidden box on each keystroke. It copies the text around your cursor into it after a 50 ms pause, or right away when an input method (such as for Japanese or Chinese) or a right-click menu asks for it. That keeps typing lightweight while preserving input methods, native menus and screen reader access. On touch devices, Pegea edits the DOM rows directly so touch selection keeps working.
+
+## Small, modular and language-server ready
+
+Salp runs both as a desktop IDE and as a web app at [edit.salp.app](https://edit.salp.app), where every extra kilobyte delays startup. Pegea is built to stay small:
+
+- **No third-party dependencies** and automated size and speed tests that CI enforces on every change. The published package bundles Salp's own small GPU helper and pulls in nothing else. We don't raise those budgets; new features have to fit or load on demand.
+- **Pay for what you use:** the core fits under 40 KB gzipped. Full editing commands live in `@salplabs/pegea/commands`, the WebGPU renderer in `@salplabs/pegea/gpu`, and every optional feature (search, diffs, minimap, overview ruler, sticky lines, indent guides, code lens, peek, git gutter, linked editing and inline suggestions) has its own entry point.
+- **One decoration API for both renderers:** `showMarks` (squiggles, highlights and outlines), `showColors` (semantic colors), `showLabels` (inline hints and color swatches) and `addBlock` (widgets between lines) draw identically in WebGPU and the DOM. That is how Salp draws error squiggles, inline hints, color swatches and inline peeks without writing two implementations.
+- **Languages from compact specs:** `defineLanguage` turns a short description of comments, strings, brackets, numbers and keywords into a fast highlighter and bracket matcher. `manifestLanguage` reads the same description from plain JSON without JavaScript callbacks, which lets [Salp extensions add syntax highlighting](/docs/extensions/language-support) safely.
+
+```ts
+import { defineLanguage, FUNCTION, PROPERTY } from '@salplabs/pegea/lexer'
+
+const shader = defineLanguage({
+  name: 'Shader',
+  comments: { line: '//', block: ['/*', '*/'] },
+  brackets: '{}[]()',
+  types: 'float vec3 vec4',
+  keywords: 'uniform void return',
+  numbers: true,
+  wordRole(text, from, to, before, after) {
+    return after === 40 ? FUNCTION : before === 46 ? PROPERTY : 0
+  }
+})
+```
+
+For real language intelligence, [`pegea-lsp`](https://github.com/salplabs/salp/tree/main/packages/pegea-lsp) connects Pegea to any Language Server Protocol server. It sends only the edits you made instead of resending the file, filters completions locally on one request per word, asks for semantic colors and inline hints only for visible lines, and skips heavy requests in files over four million characters so huge files stay responsive.
+
+## What Pegea leaves out
+
+Pegea is not trying to replace Monaco or CodeMirror for every project, and it is worth being clear about its limits:
+
+- **No bundled language ecosystem.** Monaco ships built-in TypeScript, JSON, CSS and HTML workers; CodeMirror has grammars for dozens of languages. Pegea ships a small set of languages (JSON, JavaScript, Molang, mcfunction and `.lang`) plus `defineLanguage`. Compiled languages support up to nine states; nesting, string interpolation and regex literals need a hand-written `Language`, and deeper features expect a language server.
+- **No built-in chrome.** There is no search panel, tab strip or command palette inside Pegea. Host apps bring their own UI so the editor blends into the surrounding app.
+- **Screen reader mode is a setting.** In Salp, **Screen reader mode** (Settings → Editor) keeps visible rows in the DOM and must be enabled before opening a file.
+- **Pre-1.0 API and license.** Pegea is open source under the [GNU AGPL 3.0](https://github.com/salplabs/salp/blob/main/LICENSE) and ships with the same version number as Salp. Before 1.0, minor versions may change the API.
+
+## Try Pegea
+
+You can try Pegea right now inside Salp, either [in your browser](https://edit.salp.app) or in the [desktop app](/download). If you want to embed it in your own web app, install it from npm:
+
+```sh
+npm install @salplabs/pegea
+```
+
+```ts
+import { EditorDocument, EditorModel, EditorView } from '@salplabs/pegea'
+import { drawWithGpu } from '@salplabs/pegea/gpu'
+import { json } from '@salplabs/pegea/languages'
+
+const model = new EditorModel(new EditorDocument('{ "hello": "world" }', json))
+const view = new EditorView(document.body, model)
+drawWithGpu(view) // Optional. Without it, the DOM renders the text.
+```
+
+To test the 1 GB JSON file and the 100 MB single-line sample yourself, clone the repository and run the standalone demo:
+
+```sh
+pnpm install
+pnpm -C packages/pegea dev
+```
+
+For more technical detail, read [How Pegea works](https://github.com/salplabs/salp/blob/main/packages/pegea/docs/how-it-works.md) and [WebGPU and DOM rendering](https://github.com/salplabs/salp/blob/main/packages/pegea/docs/webgpu.md). If you hit a bug or have a file that makes Pegea slow, [open an issue on GitHub](https://github.com/salplabs/salp/issues).

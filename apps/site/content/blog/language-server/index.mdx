@@ -1,0 +1,121 @@
+---
+title: Language server
+headline: "How Salp's language server answers in microseconds"
+description: "One Rust engine powers Salp's desktop app, web app, CLI and VS Code extension. It applies edits in microseconds, answers autocomplete in ~0.1 ms across 3,000 files, and stays under 25 MB of memory."
+publishedAt: 2027-01-02
+author:
+  name: solvedDev
+  role: Creator of Salp
+eyebrow: Under the hood
+tags:
+  - Engineering
+  - Architecture
+  - Performance
+cover: cover.webp
+coverAlt: 'Salp LSP cover reading "Answers in microseconds" beside a screenshot of Pegea inside Salp editing overbite.json with an active autocomplete menu, branching via glowing wires into Embedded Molang, Commands and VS Code.'
+---
+
+A fast code editor is only half the story. [Pegea](/blog/pegea) can draw a keystroke in less than a millisecond, yet typing still feels sluggish if autocomplete, hover tooltips or error squiggles lag behind your fingers.
+
+In Salp, a single Rust language engine powers every place you touch a project: the desktop app, the web app (compiled to WebAssembly), the VS Code extension and `salp check` on the command line. Every Minecraft Bedrock schema, command definition, Molang signature and cross-file indexing rule is compiled into one 644 KB binary bundle that Rust reads directly, so all four tools give the exact same suggestions and [checks](/docs/checks/overview).
+
+<div class="post-actions">
+  <a class="button main" href="https://edit.salp.app">Try it in Salp</a>
+  <a class="button" href="https://github.com/salplabs/salp/tree/main/crates/lsp">Read the code on GitHub</a>
+</div>
+
+## What one keystroke costs at 3,000 files
+
+We test the language server against a generated project of 3,000 files (1,500 entities and 1,500 `.mcfunction` files) with a large 400-component entity open in the editor.
+
+<figure>
+
+| 3,000-file project (median, lower is better) | Result |
+| --- | ---: |
+| Apply a 1-character edit (burst) | 5.2 µs |
+| Autocomplete menu while typing (burst) | 109 µs |
+| Resolve suggestion docs (burst) | 17 µs |
+| First menu at a new location | 1.3–2.3 ms |
+| Autocomplete while background checks run (paced) | 0.71 ms |
+| Keystroke + menu interrupting a workspace sweep | 1.55 ms |
+| Full diagnostics pass on the 400-component file | 0.45 ms |
+| Peak memory across all 3,000 files | 14.7 MB |
+
+  <figcaption>
+    Measured on an Apple M1 with <code>crates/lsp/examples/typing_latency.rs</code> (1,500 entities, 1,500 functions, 400-component open entity). Burst runs type back to back; paced runs type every 80 ms while closed-file diagnostics run in 4 ms slices. Memory is macOS peak memory footprint (22.8 MB max RSS). See <a href="https://github.com/salplabs/salp/blob/main/docs/backend-performance.md">backend performance</a>.
+  </figcaption>
+</figure>
+
+A couple of honest notes on those numbers:
+
+- **Burst vs. paced typing:** during burst typing the CPU stays at full clock speed, so sustained autocomplete takes ~109 µs (with broken JSON) to ~123 µs (inside a valid string). At a realistic 80 ms per keystroke while closed-file checks sweep the project in the background, the CPU clocks down between keys and autocomplete takes ~0.71 ms, still under a tenth of a single 120 Hz frame (8.3 ms).
+- **First visit to a new spot:** opening the menu at a fresh location takes 1.3–2.3 ms to walk the schema path and build the candidate list; follow-up keystrokes reuse that work.
+
+## Edits never wait for slow checks
+
+The most common cause of language server lag is lock contention: a slow project-wide diagnostic pass holds the state while you type, so your next autocomplete request sits in a queue.
+
+Salp separates the fast path from everything slow. One owner applies edits and answers quick interactive requests (autocomplete, hover, go-to-definition). Longer work (diagnostics, initial indexing and semantic token highlighting) runs on immutable snapshots taken from that state.
+
+<BlogFigure
+  src="/blog/language-server-flow.svg"
+  alt="Diagram of Salp's language server: Pegea or VS Code sends edits and menu requests to the live fast path (chunked text revisions, paged project index, instant queries), which answers immediately while spawning immutable snapshots for cancellable background jobs (diagnostics, project indexing and semantic tokens)."
+  caption="Interactive requests answer immediately on the live state. Background jobs run on immutable snapshots and cancel as soon as a newer edit arrives."
+/>
+
+Three pieces make snapshots cheap enough to take on every keystroke:
+
+- **Chunked text revisions (`salp_revision`):** a file's text is stored as shared chunks rather than one flat string that has to be cloned on every edit. Replacing characters produces a new revision that shares all untouched bytes with older snapshots still held by background jobs. Hot-path readers scan chunk by chunk instead of joining the file back into a single string.
+- **Paged project tables (`Paged`):** per-file index tables are split into 64-file pages behind reference-counted pointers. Cloning the entire 3,000-file project index for a background job copies just one pointer per page, and editing a file copies only the single 64-file page that changed.
+- **Instant cancellation:** every write flips a shared atomic stop flag for jobs that read the whole project. Diagnostics and index scans check that flag between files and stop immediately without blocking the writer. Semantic token jobs only depend on their own document and settings, so editing another file doesn't cancel them.
+
+## Incremental parsing that stays calm on broken JSON
+
+Every time you type a key inside a JSON file, the file is briefly invalid: an unclosed quote, a half-typed component name, a missing comma.
+
+Salp's Rust JSONC parser (`salp_json`) stores the whole syntax tree as flat 16-byte nodes in a single vector, borrowing unescaped strings directly from the source text. When you type plain characters inside a string or key, the parser doesn't reparse the file at all: the new document shares the entire node vector and records a single offset shift for everything behind the cursor. For structural edits inside a closed object or array, it reparses just that container and splices it back in.
+
+When a syntax error does happen, the parser recovers as much structure as it can, and the project index keeps the definitions from the file's **last valid version**. Deleting a comma in `overbite.json` won't suddenly fill twenty other files in your pack with false "unknown entity" errors while you're mid-sentence.
+
+## One index across JSON, NBT, Molang, commands and scripts
+
+A Minecraft Bedrock add-on isn't one language. A single mob can link a behavior JSON, a client entity JSON, a model, a texture, a `.lang` translation key, a `.mcfunction` command, an embedded Molang variable and a TypeScript custom component.
+
+<BlogFigure
+  src="molang-completion.webp"
+  alt="Pegea inside Salp showing overbite.entity.json with a 3 connected files CodeLens, live embedded Molang autocomplete offering query.is_moving and query.is_avoiding_mobs, and inline color swatches on spawn_egg."
+  caption="Embedded Molang completions, inline color swatches and connected-file counts all come from the same Rust index."
+/>
+
+Instead of hard-coding separate crawlers for every file type, Salp uses a data-driven index called the **Lightning Cache**. Declarative rules describe what each file type exports and references across all of Bedrock's formats:
+
+- **JSON and binary NBT:** paths inside entity, block, item and `.mcstructure` files.
+- **Commands (`.mcfunction` and embedded):** function calls, entity tags, scoreboard objectives and structure names.
+- **Molang variables:** tracked with Minecraft's actual scoping rules (shared across an entity's files, between a particle effect and its setup script, or local to worldgen).
+- **Scripts (TypeScript and JavaScript):** lightweight AST queries that pick up names registered through calls like `registerCustomComponent`.
+
+Cross-file results (such as which files reference which, unused files and feature groups) declare the exact inputs they read. When you edit a file, only the derived results whose inputs actually changed are invalidated. In tests, we apply random edits and compare every derived table against one built from scratch so incremental updates can't quietly drift out of sync.
+
+## Skipping JSON on the wire inside Salp
+
+The Language Server Protocol runs over JSON-RPC, which is why Salp works out of the box with VS Code and other external editors. Inside Salp's own app, though, encoding and parsing hundreds of repetitive JSON completion objects on every keystroke adds real overhead and JavaScript garbage collection pressure.
+
+Salp keeps full JSON-RPC for external clients and adds a compact binary format (`editor_wire`) for the three messages that fire continuously while you edit in Pegea: single-range edits, semantic token colors and completion menus.
+
+- **Adaptive color widths:** semantic tokens are sent as flat integer arrays using 1, 2 or 4 bytes per number depending on the largest value in the viewport. Most screens fit in a single byte per integer.
+- **Packed completion menus:** items in a Minecraft menu mostly differ only in their label and detail. Rust writes each shared item template ("shape") once, packs all labels into one buffer and all details into another (deduplicating repeated details), and sends four flat integer columns of UTF-16 offsets. JavaScript decodes the text once and slices out only the rows visible in the popup.
+
+## Catching regressions by counting CPU instructions
+
+Wall-clock timings are useful, but they jump around in CI whenever a runner throttles or shares a core.
+
+Alongside the 3,000-file latency test, Salp runs `key_cost`: a benchmark that opens two realistic Mojang-shaped entities (37 KB, larger than nine in ten vanilla entities, and 124 KB, as big as their largest), types seven kinds of edits (inside a string, a digit, a line break, a quote, a comma, a new key and three simultaneous cursors), and runs edit, autocomplete menu, hover, diagnostics and undo for each one.
+
+On Apple Silicon, `key_cost` reads the thread's hardware instruction counter (`thread_selfcounts`) and fails if any step exceeds its budget. On the 37 KB entity, applying an edit takes ~80,000 instructions (~6–8 µs), and opening a component menu takes ~1.4 million instructions (~92–98 µs). If a change accidentally starts scanning the whole file on a single keystroke, the instruction count exposes it immediately even on a busy machine.
+
+## Trade-offs
+
+- **WebAssembly has no background threads.** In the browser app, diagnostics run on the same worker thread that handles requests. To keep them from delaying autocomplete while you type, Salp waits for a 150 ms pause in typing on WASM instead of 40 ms on desktop, and steps through initial workspace indexing in small budgeted slices between requests.
+- **TypeScript scripts take a separate path.** JSON, Molang, `.mcfunction`, `.lang` and custom [Rust/WASM extension languages](/docs/extensions/language-support) all use the fast incremental core and binary menus. TypeScript completions still delegate to the TypeScript type checker and return JSON.
+- **Cold checks across thousands of closed files still take work.** Schema completions work right away (~35–62 ms to load 3,000 files), while full diagnostics across every closed file run gradually in the background and cache their results for the next session.
+- **Built for Bedrock, not every language.** Salp's speed comes from knowing Minecraft Bedrock's file types, schemas and cross-file links directly instead of being a generic language server framework.

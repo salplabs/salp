@@ -1,0 +1,144 @@
+---
+title: Pyrosome
+headline: 'Pyrosome: a faster 3D renderer for the web'
+description: 'Pyrosome is the WebGPU and WebGL2 renderer behind Salp’s 3D studios, previews and website scenes. It replaces Three.js, has no third-party dependencies, and ships both backends in 37.5 KB compressed.'
+publishedAt: 2027-01-02
+author:
+  name: solvedDev
+  role: Creator of Salp
+eyebrow: Under the hood
+tags:
+  - Engineering
+  - Pyrosome
+  - Performance
+cover: cover.webp
+coverAlt: 'Pyrosome cover reading "Mostly boxes, all the way down" beside the Overbite mob in a lit underground mineshaft.'
+---
+
+Almost every studio in Salp has a 3D view. [Model Studio](/docs/app/studios/model-studio) animates and paints mobs, [Particle Studio](/docs/app/studios/particle-studio) plays live particle effects, [Structure Studio](/docs/app/studios/structure-studio) and [World Studio](/docs/app/studios/world-studio) fly through voxel terrain, and [Texture Studio](/docs/app/studios/texture-studio) previews PBR materials. The before-and-after pages from CI and the interactive scenes on this website use the same renderer too.
+
+General-purpose 3D engines like Three.js are built for much broader scenes and bring a lot of weight for a Minecraft editor. Instead, we built **Pyrosome** (named after a glowing colonial sea creature related to salps), a focused WebGPU and WebGL2 renderer with no third-party dependencies.
+
+Here is why we built our own 3D engine instead of wrapping a general one:
+
+- **Small enough to load everywhere.** Every entry point of Pyrosome, including both the WebGPU and WebGL2 backends, totals 37.5 KB gzipped, and each view only downloads the pipelines and backend it uses.
+- **Built for four Minecraft-shaped workloads.** Boxy rigged mobs, merged voxel faces, thousands of particles and PBR texture sets each get compact data layouts and fast paths.
+- **One shader source, two backends, identical pixels.** Pyrosome uses WebGPU where available and falls back to WebGL2 everywhere else, with automated tests verifying that both render the exact same picture.
+- **One shared GPU device.** Pyrosome shares the same WebGPU connection as [Pegea](/blog/pegea) and [Catena](/blog/catena), compiles shaders once, and recovers automatically if the graphics device resets.
+
+<div class="post-actions">
+  <a class="button main" href="https://edit.salp.app">Try Model Studio</a>
+  <a class="button" href="https://github.com/salplabs/salp/tree/main/packages/pyrosome">Read the code on GitHub</a>
+</div>
+
+<BlogFigure
+  src="model-studio.webp"
+  alt="Model Studio rendering the Lull mob in 3D with a bone transform gizmo, perspective view cube, bone hierarchy on the left and cube properties on the right."
+  caption="The Lull in Model Studio, rendered by Pyrosome."
+/>
+
+## Why replace a general-purpose 3D engine
+
+Engines like Three.js and Babylon.js are built to render anything: arbitrary glTF scenes, multi-cascade shadows, post-processing stacks and custom node materials. If you are building a general 3D app, they are the right choice.
+
+A Minecraft Bedrock add-on editor has a much narrower job. Almost every 3D pixel Salp draws belongs to one of four shapes:
+
+1. **Entities:** boxy mobs, items and custom blocks rigged to bones.
+2. **Voxels:** terrain chunks, structures and block icons made of axis-aligned faces.
+3. **Particles:** thousands of camera-facing sprites and soft glows.
+4. **Materials:** PBR texture sets with height relief (color, normal, height, metallic, emissive and roughness maps).
+
+Because Pyrosome only has to serve those four workloads, it can skip general scene-graph overhead and optimize directly for the data Minecraft packs actually contain.
+
+<BlogFigure
+  src="/blog/pyrosome-flow.svg"
+  alt="Diagram of Pyrosome: four workloads (Entities, Voxels, Particles, Materials) enter Pyrosome, which combines fast paths, partial uploads, a shared GPU device and pixel-tested shaders to draw via WebGPU or fall back automatically to WebGL2."
+  caption="Four narrow workloads, one shared shader source, and automatic WebGL2 fallback when WebGPU isn't available."
+/>
+
+## Fast paths for blocky worlds
+
+Instead of turning everything into bulky general-purpose triangle meshes, each Pyrosome pipeline uses a compact layout tailored to its workload, and drops down to the general path only when an edit requires it.
+
+### Boxy models without full triangle buffers
+
+A normal Minecraft cube doesn't need 24 vertices and 36 indices stored on the graphics card. For standard axis-aligned boxes, Pyrosome uploads just the box bounds and texture coordinates and constructs all six faces on the fly on the graphics card. If an edit produces geometry that no longer fits the box fast path, the model switches cleanly to the general triangle-mesh path.
+
+Edits also avoid resending the whole model. Every mesh, bone pose and texture tracks a revision number, so moving a single bone uploads only that bone's transform, and painting a small brush stroke in 3D uploads only the changed rectangle of pixels.
+
+### Shrinking particle streams on the fly
+
+A full particle carries 17 numbers: position, rotation, size, color and texture coordinates. In real Minecraft particle effects, though, thousands of particles in a batch often share the same rotation, texture or color.
+
+When a batch is large, Pyrosome runs a tiny 280-byte WebAssembly helper over the stream to check which fields are identical across all particles. If everything except position matches, it packs the batch down from 17 numbers per particle (68 bytes) to just 3 numbers (12 bytes) plus a small shared header, cutting GPU uploads by more than five times without losing precision.
+
+### Compact voxel terrain
+
+In [World Studio](/docs/app/studios/world-studio) and [Structure Studio](/docs/app/studios/structure-studio), Pyrosome merges flat runs of matching block faces and packs each face (position, direction, size and corner lighting) into four numbers. The graphics card unpacks those four numbers directly into a lit quad, with biome tinting and crisp block textures at every distance.
+
+<BlogFigure
+  src="world-studio.webp"
+  alt="World Studio showing a custom brick outpost built on a green superflat world, with custom block thumbnails in the left sidebar and hotbar along the bottom."
+  caption="World Studio and its custom block icons, all rendered by Pyrosome."
+/>
+
+## One shader source, two backends
+
+WebGPU is fast and clean, but not every user has it. Our Linux desktop app runs on WebKitGTK, and older browsers still rely on WebGL2. Maintaining two completely separate sets of shaders is an easy way for subtle lighting or sorting bugs to creep into one backend.
+
+Pyrosome writes the shared shader math once and translates it into both WGSL (for WebGPU) and GLSL (for WebGL2). At build time, a small Vite plugin inlines device constants and strips comments and extra whitespace from every shader string.
+
+To keep both backends honest, our browser test suite renders the same scenes on WebGPU, WebGL2 and the fallback path and fails if the resulting pixels differ.
+
+## One shared GPU across the whole app
+
+In Salp, a user can have Pegea open on the left, Model Studio in the middle and Flow Studio in another tab. Rather than each tool spinning up its own graphics context, Pegea, Catena and Pyrosome share one WebGPU device connection.
+
+- **Compile once, reuse everywhere:** shader pipelines compile once per device and are shared across every viewport and thumbnail preview.
+- **Rest when hidden:** when a studio tab is in the background, `rest()` discards its frame attachments to free graphics memory until it becomes visible again.
+- **Survive GPU resets:** if the graphics device is lost (such as after a laptop wakes from sleep), every open view recreates its GPU resources from its own CPU state without losing edits.
+
+## Size and stress checks
+
+Every chunk of Pyrosome is measured and kept under a hard gzip budget that CI enforces. Because each backend and pipeline is split into its own entry point, a page only downloads what it needs:
+
+<figure>
+
+| Measured chunk size (gzip) | Size |
+| --- | ---: |
+| Entities (WebGPU / WebGL2) | 3.0 KB / 2.6 KB |
+| Voxel worlds (WebGPU / WebGL2) | 3.3 KB / 3.2 KB |
+| Particles (billboards) | 1.6 KB |
+| PBR materials | 2.6 KB |
+| All of Pyrosome (every entry, both backends) | 37.5 KB |
+| Pyrosome + `@salplabs/scene` (transforms, picking, guides) | 40.1 KB |
+
+  <figcaption>
+    Measured with <code>pnpm -C packages/pyrosome size</code> (minified and gzipped). The CI ceiling for all Pyrosome entries combined is 37.8 KB gzip.
+  </figcaption>
+</figure>
+
+Our stress suite also tests scenes up to 50,000 boxes, 50,000 particles and 524,288 terrain quads, checking device-loss recovery, pixel matches between backends and upload ceilings (for example, editing one box in a 50,000-box scene must upload under 48.4 KB, and moving a single bone must upload under 1 KB).
+
+## What Pyrosome leaves out
+
+Pyrosome is built specifically for Salp, not as a drop-in replacement for Three.js:
+
+- **No general 3D ecosystem.** There is no glTF or FBX loader, no real-time shadow maps, no post-processing stack and no custom material graph.
+- **Not published to npm.** Pyrosome lives in the Salp repository as `@salplabs/pyrosome` (with its companion `@salplabs/scene` package for CPU math, ray casting and editor guides) under the [GNU AGPL 3.0](https://github.com/salplabs/salp/blob/main/LICENSE) license.
+- **Depends on our shared GPU helper.** Like Pegea and Catena, Pyrosome has no third-party dependencies, only Salp's internal `@salplabs/gpu` connection helper.
+
+## See Pyrosome in action
+
+You are already looking at Pyrosome whenever you open the interactive mobs on the [Salp homepage](/), follow any of the [step-by-step guides](/guides), or open a 3D studio [in your browser](https://edit.salp.app) or the [desktop app](/download).
+
+To inspect the shaders or run the pixel-comparison and stress benchmarks yourself:
+
+```sh
+pnpm install
+pnpm -C packages/pyrosome test
+pnpm -C packages/pyrosome size
+pnpm -C packages/pyrosome bench:browser
+```
+
+If you spot a rendering glitch or a difference between WebGPU and WebGL2, [open an issue on GitHub](https://github.com/salplabs/salp/issues).
