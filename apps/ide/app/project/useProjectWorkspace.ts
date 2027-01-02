@@ -50,8 +50,10 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
   const isNative = runtimeKind === 'tauri'
   const catalog = useProjectCatalog({
     openProject,
-    reopen: ({ id, buildMode }) =>
-      isNative ? openNativeEntry(id, buildMode) : openCatalogProject(id, { mode: buildMode }),
+    reopen: ({ id, buildMode }, signal) =>
+      isNative
+        ? openNativeEntry(id, signal, buildMode)
+        : openCatalogProject(id, { mode: buildMode }),
     isNative,
     initialProjectId: options.initialProjectId
   })
@@ -144,38 +146,45 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
     }
   }
 
-  async function chooseNativeFolder(): Promise<string> {
+  async function chooseNativeFolder(signal: AbortSignal): Promise<string> {
     const desktop = await loadDesktopRuntime()
+    signal.throwIfAborted()
     const path = await desktop.pickNativeProjectDirectory()
-    checkWindow()
+    signal.throwIfAborted()
     if (!(await desktop.createNativeFileSystem(path).exists('config.json'))) {
+      signal.throwIfAborted()
       await setUpFolder({
         name: nativeFolderName(path) ?? path,
         service: desktop.createDesktopServiceClient(),
         rootPath: path,
+        signal,
         confirm: options.confirmFolderSetup
       })
     }
     return path
   }
 
-  async function chooseFolder(dropped?: FileSystemDirectoryHandle) {
+  async function chooseFolder(signal: AbortSignal, dropped?: FileSystemDirectoryHandle) {
     if (isNative) {
-      const path = await chooseNativeFolder()
-      checkWindow()
+      const path = await chooseNativeFolder(signal)
       return () => openNativeFolder(path)
     }
-    const folder = await chooseProjectFolder(dropped, options.confirmFolderSetup)
-    checkWindow()
+    const folder = await chooseProjectFolder(dropped, options.confirmFolderSetup, signal)
     return () => openDirectFolder(folder, { mode: modeNow() })
   }
 
-  async function openNativeEntry(id: string, mode = modeNow()): Promise<OpenedProject> {
+  async function openNativeEntry(
+    id: string,
+    signal: AbortSignal,
+    mode = modeNow()
+  ): Promise<OpenedProject> {
     const entry = findProject(id)
     if (!entry) throw new Error('Project not found')
     const path = entry.locationKey
     // The catalog can be stale: the folder may have been moved or deleted since the last scan.
-    if (!catalog.takeVerifiedFolder(path) && (await nativeFolderExists(path)) === false) {
+    const exists = catalog.takeVerifiedFolder(path) || (await nativeFolderExists(path))
+    signal.throwIfAborted()
+    if (exists === false) {
       catalog.markProjectMissing(id)
       throw new Error(missingFolderMessage(entry))
     }
@@ -228,7 +237,7 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
     function openFolder(dropped?: FileSystemDirectoryHandle): Promise<void> {
       return load(async () => {
         try {
-          await commands.change({ choose: () => chooseFolder(dropped) })
+          await commands.change({ choose: signal => chooseFolder(signal, dropped) })
         } catch (cause) {
           reportUnlessCancelled(cause)
         }
@@ -284,12 +293,14 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
           const opened = await commands.change(
             destination === 'native'
               ? {
-                  async choose() {
-                    const path = await (await loadDesktopRuntime()).pickNativeProjectDirectory()
+                  async choose(signal) {
+                    const desktop = await loadDesktopRuntime()
+                    signal.throwIfAborted()
+                    const path = await desktop.pickNativeProjectDirectory()
                     return () => prepare(path)
                   }
                 }
-              : { prepare }
+              : { prepare: () => prepare() }
           )
           return { kind: opened ? 'created' : 'cancelled' }
         } catch (cause) {
@@ -329,12 +340,15 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
         let imported: OpenedProject | null = null
         try {
           const opened = await commands.change({
-            async choose() {
+            async choose(signal) {
               const bytes = await read()
-              if (!bytes) return null
-              const parent = isNative
-                ? await (await loadDesktopRuntime()).pickNativeImportDirectory()
-                : undefined
+              if (!bytes || signal.aborted) return null
+              let parent: string | undefined
+              if (isNative) {
+                const desktop = await loadDesktopRuntime()
+                signal.throwIfAborted()
+                parent = await desktop.pickNativeImportDirectory()
+              }
               return async () => {
                 checkWindow()
                 task = taskProgress.start({
@@ -373,8 +387,10 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
         try {
           const opened = await commands.change({
             catalogId: id,
-            prepare: () =>
-              isNative ? openNativeEntry(id) : openCatalogProject(id, { mode: modeNow() }, checked)
+            prepare: signal =>
+              isNative
+                ? openNativeEntry(id, signal)
+                : openCatalogProject(id, { mode: modeNow() }, checked)
           })
           if (opened && isNative) void saveOpenTime(id)
         } catch (cause) {

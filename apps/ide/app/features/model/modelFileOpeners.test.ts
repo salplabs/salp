@@ -409,12 +409,13 @@ it.each([undefined, 'animation'])(
     const openers = useFileOpeners({
       workspace: { project, projectNow: project } as never,
       documents,
-      panels: { showPanel: vi.fn() } as never,
-      languageService: { connection: () => null, waitForIndex: async () => {} } as never,
+      showEditor: vi.fn(),
+      waitForIndex: vi.fn(async () => {}),
+      toast: { add: vi.fn() },
       modelPreviewContext: createMemo(() => ({})) as never,
       textureContext: createMemo(() => null),
       requestFeatureGroup: async () => ({}),
-      editor: () => null
+      editor: {}
     })
     // Native panes can acquire the studio as soon as its tab is published, while
     // linked animation/geometry resources arrive in the following async graph.

@@ -1,4 +1,4 @@
-import { createMemo, createSignal, runWithOwner } from '@solidjs/signals'
+import { createMemo, createSignal, onSettled, runWithOwner } from '@solidjs/signals'
 import type { useAppPrefs } from '~/settings/useAppPrefs'
 import { useShellPanels, type ContentPanelId } from '~/shell/useShellPanels'
 import { useSidebarLayout } from '~/shell/sidebar/useSidebarLayout'
@@ -49,6 +49,11 @@ export function createLayout(
       : null
   })
   const [mobileViewport, setMobileViewport] = createSignal(isMobileViewport())
+  onSettled(() => {
+    const resize = () => setMobileViewport(isMobileViewport())
+    window.addEventListener('resize', resize)
+    return () => window.removeEventListener('resize', resize)
+  })
   const gitStatusPanelVisible = createMemo(() =>
     mobileViewport()
       ? panels.activePanel() === 'explorer' || panels.activePanel() === 'sourceControl'
@@ -58,8 +63,7 @@ export function createLayout(
     panels,
     mobileViewport,
     gitStatusPanelVisible,
-    windowChromeStyle,
-    updateMobileViewport: () => setMobileViewport(isMobileViewport())
+    windowChromeStyle
   }
   const panelLayout = createPanelLayout(workspace, panels)
   const requests = useSidebarRequests(panelLayout.openSidebarPane)

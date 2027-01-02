@@ -22,7 +22,13 @@ fn desktop_can_send_the_build_request_future_to_its_runtime() {
 async fn unknown_session_commands_reject_with_closed() {
     let sessions = BuildSessions::default();
     assert_code(
-        sessions.build_session(&"missing".into()).await.unwrap_err(),
+        sessions
+            .run(
+                &demo_host(),
+                BuildSessionId::from("missing".to_owned()).into(),
+            )
+            .await
+            .unwrap_err(),
         ErrorCode::Closed,
     );
     assert_code(
@@ -51,10 +57,10 @@ async fn concurrent_dispose_callers_receive_the_same_stopped_worker_error() {
             actor: Actor::stopped_for_test(),
             cancel: Arc::default(),
             admitted: AdmittedProject::retained("test", Arc::new(salp_fs::MemFs::new()), "test"),
-            saved_source: SavedSessionSource {
+            saved_source: Arc::new(SavedSessionSource {
                 config_path: "config.json".into(),
                 sources: Arc::default(),
-            },
+            }),
             watch: Mutex::default(),
         })
         .unwrap();
@@ -145,7 +151,10 @@ async fn source_changes_during_publication_reject() {
         )
         .await
         .expect("open");
-    sessions.prepare_session(&id).await.unwrap();
+    sessions
+        .prepare_session(&host, id.clone().into())
+        .await
+        .unwrap();
     let error = sessions
         .apply_changes(
             &id,
@@ -502,7 +511,7 @@ async fn saved_only_sessions_ignore_drafts_and_reread_saved_files_and_config_bef
                     path: "BP/texture.png".into(),
                     kind: Some(ChangeKind::BinaryOverlay),
                     source: None,
-                    bytes: Some(vec![7, 8]),
+                    bytes: Some(vec![7, 8].into()),
                 },
                 SessionChange::Entry {
                     path: "config.json".into(),
@@ -676,7 +685,7 @@ async fn only_development_builds_publish_editor_outputs() {
         .set_mode(&host, &id, salp_protocol::BuildMode::Production)
         .await
         .unwrap();
-    sessions.build_session(&id).await.unwrap();
+    sessions.run(&host, id.clone().into()).await.unwrap();
     assert!(Arc::ptr_eq(&outputs, &artifacts.outputs()));
     let release = host
         .admit_project("project")
@@ -693,7 +702,7 @@ async fn only_development_builds_publish_editor_outputs() {
         .set_mode(&host, &id, salp_protocol::BuildMode::Debug)
         .await
         .unwrap();
-    sessions.build_session(&id).await.unwrap();
+    sessions.run(&host, id.clone().into()).await.unwrap();
     let next = artifacts.outputs();
     assert_eq!(next.generation, outputs.generation + 1);
 
@@ -708,7 +717,10 @@ async fn only_development_builds_publish_editor_outputs() {
         .apply_changes(&id, vec![SessionChange::Path(source.into())])
         .await
         .unwrap();
-    assert!(sessions.prepare_session(&id).await.is_err());
+    assert!(sessions
+        .prepare_session(&host, id.clone().into())
+        .await
+        .is_err());
     assert!(Arc::ptr_eq(&next, &artifacts.outputs()));
     sessions.dispose_session(&id).await.unwrap();
 }
@@ -896,12 +908,9 @@ async fn cancelling_while_a_full_build_refreshes_stops_it() {
         .unwrap();
     let mut run = salp_protocol::BuildRunRequest::from(id.clone());
     run.full = Some(true);
-    sessions.refresh_for_run(&host, &run).await.unwrap();
+    let plan = sessions.refresh_for_run(&host, run).await.unwrap();
     sessions.cancel_session(&id);
-    assert_code(
-        sessions.build_session(&id).await.unwrap_err(),
-        ErrorCode::Cancelled,
-    );
+    assert_code(plan.build().await.unwrap_err(), ErrorCode::Cancelled);
     let fs = host.admit_project("/project").unwrap().source_fs;
     let output = camino::Utf8Path::new("out/BP/a.txt");
     assert!(fs.read(output).await.is_err());
@@ -1224,10 +1233,7 @@ async fn saved_only_refresh_observes_same_length_saves_with_unchanged_timestamps
     );
 
     // Rereading byte-identical saved sources keeps the retained source state.
-    sessions
-        .refresh_saved_session(&host, &id, false, false)
-        .await
-        .unwrap();
+    sessions.run(&host, id.clone().into()).await.unwrap();
     let revision = actor
         .call(|entry| Box::pin(async move { entry.session.revision() }))
         .await
@@ -1330,7 +1336,13 @@ async fn dispose_interrupts_preparation_but_drains_an_admitted_commit() {
             .await
             .unwrap();
         let permit = if committing {
-            Some(sessions.prepare_session(&id).await.unwrap().1)
+            Some(
+                sessions
+                    .prepare_session(&host, id.clone().into())
+                    .await
+                    .unwrap()
+                    .1,
+            )
         } else {
             None
         };
@@ -1350,11 +1362,14 @@ async fn dispose_interrupts_preparation_but_drains_an_admitted_commit() {
         let mut run = Box::pin(async {
             match permit {
                 Some(permit) => sessions.commit_session(&id, permit).await,
-                None => sessions.build_session(&id).await,
+                None => sessions.run(&host, id.clone().into()).await,
             }
         });
         assert!(run.as_mut().now_or_never().is_none());
-        entered.await.unwrap();
+        tokio::select! {
+            result = &mut run => panic!("build finished before the read gate: {result:?}"),
+            started = entered => started.unwrap(),
+        }
         let mut close = Box::pin(sessions.dispose_session(&id));
         assert!(close.as_mut().now_or_never().is_none());
         release.send(()).unwrap();
@@ -1412,11 +1427,7 @@ async fn cancelled_saved_refresh_reply_keeps_its_actor_lease_until_close_drains(
         let host = host.clone();
         let sessions = sessions.clone();
         let id = id.clone();
-        tokio::spawn(async move {
-            sessions
-                .refresh_saved_session(host.as_ref(), &id, false, false)
-                .await
-        })
+        tokio::spawn(async move { sessions.run(host.as_ref(), id.into()).await })
     };
     tokio::time::timeout(Duration::from_secs(10), entered)
         .await
@@ -1474,7 +1485,10 @@ async fn abandoning_a_prepare_accepts_edits_again_and_keeps_unpublished_output()
         }]
     };
 
-    let (_, abandoned) = sessions.prepare_session(&id).await.unwrap();
+    let (_, abandoned) = sessions
+        .prepare_session(&host, id.clone().into())
+        .await
+        .unwrap();
     let refused = sessions.apply_changes(&id, edit("math.cos(1)")).await;
     assert_code(refused.unwrap_err(), ErrorCode::InvalidInput);
 
@@ -1500,7 +1514,10 @@ async fn abandoning_a_prepare_accepts_edits_again_and_keeps_unpublished_output()
         .apply_changes(&id, edit("math.cos(2)"))
         .await
         .unwrap();
-    let (_, permit) = sessions.prepare_session(&id).await.unwrap();
+    let (_, permit) = sessions
+        .prepare_session(&host, id.clone().into())
+        .await
+        .unwrap();
     // An old permit leaves the current one valid.
     sessions
         .abandon_prepared(&id, abandoned.clone())
@@ -1594,7 +1611,10 @@ mod dependency_graph_tests {
             .unwrap();
         let cold = sessions.dependency_graph(&id).await.unwrap();
         assert!(!cold.built && !cold.current && cold.nodes.is_empty());
-        let (_, permit) = sessions.prepare_session(&id).await.unwrap();
+        let (_, permit) = sessions
+            .prepare_session(&host, id.clone().into())
+            .await
+            .unwrap();
         assert!(!sessions.dependency_graph(&id).await.unwrap().current);
         sessions.commit_session(&id, permit).await.unwrap();
         let graph = sessions.dependency_graph(&id).await.unwrap();
@@ -1638,7 +1658,7 @@ mod dependency_graph_tests {
             .unwrap();
         let stale = sessions.dependency_graph(&id).await.unwrap();
         assert!(stale.built && !stale.current && stale.nodes.is_empty());
-        assert!(sessions.build_session(&id).await.is_err());
+        assert!(sessions.run(&host, id.clone().into()).await.is_err());
         assert!(!sessions.dependency_graph(&id).await.unwrap().current);
         source
             .write(camino::Utf8Path::new("BP/entities/demo.json"), b"{}")
@@ -1651,7 +1671,7 @@ mod dependency_graph_tests {
             )
             .await
             .unwrap();
-        sessions.build_session(&id).await.unwrap();
+        sessions.run(&host, id.clone().into()).await.unwrap();
         let graph = sessions.dependency_graph(&id).await.unwrap();
         assert!(graph.current);
         assert!(graph
@@ -1664,4 +1684,199 @@ mod dependency_graph_tests {
         sessions.dispose_session(&id).await.unwrap();
         assert!(sessions.dependency_graph(&id).await.is_err());
     }
+}
+
+#[tokio::test]
+async fn superseded_refresh_cannot_publish_or_replace_the_newer_permit() {
+    let host = demo_host();
+    let sessions = BuildSessions::default();
+    let id = sessions
+        .open_session(&host, "/project".into(), None, demo_options())
+        .await
+        .unwrap();
+    let request = BuildRunRequest::from(id.clone());
+    let earlier = sessions
+        .refresh_for_run(&host, request.clone())
+        .await
+        .unwrap();
+    let BuildResponse::Prepared { permit, .. } = sessions
+        .handle(&host, BuildRequest::PrepareSession(request))
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_code(earlier.build().await.unwrap_err(), ErrorCode::StaleRevision);
+    sessions.commit_session(&id, permit).await.unwrap();
+    sessions.dispose_session(&id).await.unwrap();
+}
+
+#[tokio::test]
+async fn superseded_refresh_cannot_publish_after_a_profile_switch() {
+    let host = demo_host();
+    let sessions = BuildSessions::default();
+    let id = sessions
+        .open_session(&host, "/project".into(), None, demo_options())
+        .await
+        .unwrap();
+    let mut request = BuildRunRequest::from(id.clone());
+    request.full = Some(true);
+    let earlier = sessions.refresh_for_run(&host, request).await.unwrap();
+    sessions
+        .set_mode(&host, &id, salp_protocol::BuildMode::Production)
+        .await
+        .unwrap();
+    assert_code(earlier.build().await.unwrap_err(), ErrorCode::StaleRevision);
+    let mode = sessions
+        .lookup(&id)
+        .unwrap()
+        .actor
+        .call(|entry| Box::pin(async move { entry.session.mode() }))
+        .await
+        .unwrap();
+    assert_eq!(mode, salp_project_config::BuildMode::Production);
+    sessions.dispose_session(&id).await.unwrap();
+}
+
+#[tokio::test]
+async fn only_a_saved_config_change_invalidates_the_captured_config() {
+    let host = demo_host();
+    let sessions = BuildSessions::default();
+    let id = sessions
+        .open_session(&host, "/project".into(), None, demo_options())
+        .await
+        .unwrap();
+    let mut request = BuildRunRequest::from(id.clone());
+    request.full = Some(true);
+    let fs = host.admit_project("/project").unwrap().source_fs;
+    let save =
+        |path: &'static str| sessions.apply_changes(&id, vec![SessionChange::Path(path.into())]);
+
+    let plan = sessions
+        .refresh_for_run(&host, request.clone())
+        .await
+        .unwrap();
+    fs.write(camino::Utf8Path::new("BP/a.txt"), b"new")
+        .await
+        .unwrap();
+    save("BP/a.txt").await.unwrap();
+    plan.build().await.unwrap();
+
+    let plan = sessions.refresh_for_run(&host, request).await.unwrap();
+    let updated =
+        r#"{"name":"Demo","namespace":"demo","targetVersion":"1.21.1","packs":{"behavior":"BP"}}"#;
+    fs.write(camino::Utf8Path::new("config.json"), updated.as_bytes())
+        .await
+        .unwrap();
+    save("config.json").await.unwrap();
+    assert_code(plan.build().await.unwrap_err(), ErrorCode::StaleRevision);
+    sessions.run(&host, id.clone().into()).await.unwrap();
+    let installed = sessions
+        .lookup(&id)
+        .unwrap()
+        .actor
+        .call(|entry| Box::pin(async move { entry.config_source.clone() }))
+        .await
+        .unwrap();
+    assert_eq!(installed.as_ref(), updated);
+    sessions.dispose_session(&id).await.unwrap();
+}
+
+#[tokio::test]
+async fn configuration_saved_by_another_session_supersedes_a_captured_plan() {
+    let host = demo_host();
+    let sessions = BuildSessions::default();
+    let id = sessions
+        .open_session(&host, "/project".into(), None, demo_options())
+        .await
+        .unwrap();
+    let mut request = BuildRunRequest::from(id.clone());
+    request.full = Some(true);
+    let plan = sessions.refresh_for_run(&host, request).await.unwrap();
+    let updated = r#"{"name":"Changed","namespace":"demo","targetVersion":"1.21.1","packs":{"behavior":"BP"}}"#;
+    let handles = sessions.lookup(&id).unwrap();
+    handles
+        .admitted
+        .source_fs
+        .write(camino::Utf8Path::new("config.json"), updated.as_bytes())
+        .await
+        .unwrap();
+    // Exactly the LSP save publication, without a build session change.
+    handles.saved_source.sources.publish_documents(
+        "editor",
+        std::iter::once(("config.json".into(), Some(updated.into()))),
+        std::iter::empty(),
+    );
+    drop(handles);
+    assert_code(plan.build().await.unwrap_err(), ErrorCode::StaleRevision);
+    sessions.run(&host, id.clone().into()).await.unwrap();
+    sessions.dispose_session(&id).await.unwrap();
+}
+
+#[tokio::test]
+async fn run_guard_rejects_a_config_save_while_the_browser_decides() {
+    let host = demo_host();
+    let sessions = BuildSessions::default();
+    let id = sessions
+        .open_session(&host, "/project".into(), None, demo_options())
+        .await
+        .unwrap();
+    let (_, permit) = sessions
+        .prepare_session(&host, id.clone().into())
+        .await
+        .unwrap();
+    let handles = sessions.lookup(&id).unwrap();
+    let updated = r#"{"name":"Changed","packs":{"behavior":"BP"}}"#;
+    handles
+        .admitted
+        .source_fs
+        .write("config.json".into(), updated.as_bytes())
+        .await
+        .unwrap();
+    handles.saved_source.sources.publish_documents(
+        "editor",
+        std::iter::once(("config.json".into(), Some(updated.into()))),
+        std::iter::empty(),
+    );
+    assert_code(
+        sessions.commit_session(&id, permit).await.unwrap_err(),
+        ErrorCode::StaleRevision,
+    );
+    assert!(!handles
+        .admitted
+        .source_fs
+        .exists("out/BP/hello.molang".into())
+        .await
+        .unwrap());
+    drop(handles);
+    sessions
+        .apply_changes(&id, vec![SessionChange::Path("config.json".into())])
+        .await
+        .unwrap();
+    sessions.run(&host, id.clone().into()).await.unwrap();
+    sessions.dispose_session(&id).await.unwrap();
+}
+
+#[tokio::test]
+async fn run_guard_keeps_cancellation_while_waiting_for_the_actor() {
+    use futures_util::FutureExt;
+    let host = demo_host();
+    let sessions = BuildSessions::default();
+    let id = sessions
+        .open_session(&host, "/project".into(), None, demo_options())
+        .await
+        .unwrap();
+    let actor = sessions.lookup(&id).unwrap().actor.clone();
+    let (release, held) = tokio::sync::oneshot::channel();
+    let mut blocked =
+        std::pin::pin!(actor.call(move |_| Box::pin(async move { held.await.unwrap() })));
+    assert!(blocked.as_mut().now_or_never().is_none());
+    let mut run = Box::pin(sessions.run(&host, id.clone().into()));
+    assert!(run.as_mut().now_or_never().is_none());
+    sessions.cancel_session(&id);
+    release.send(()).unwrap();
+    blocked.await.unwrap();
+    assert_code(run.await.unwrap_err(), ErrorCode::Cancelled);
+    sessions.run(&host, id.clone().into()).await.unwrap();
+    sessions.dispose_session(&id).await.unwrap();
 }

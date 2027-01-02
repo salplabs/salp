@@ -9,7 +9,8 @@ use salp_bedrock::BedrockProjectIndex;
 use salp_json::JsonNode;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::controller_lints::{entries, owners, picks, written, KINDS};
+use crate::controller_lints::{entries, owners};
+use salp_bedrock_catalog::{RenderResource, RENDER_RESOURCES};
 
 /// `~1` and `~0` in a JSON pointer segment, as written.
 fn unescape(segment: &str) -> String {
@@ -42,7 +43,7 @@ pub(crate) fn complete_render_controller_names(
     if root_key != "render_controllers" {
         return;
     }
-    let Some(kind) = picks(key) else {
+    let Some(kind) = RenderResource::picked_by(key) else {
         return;
     };
     let Some(controller) = root.get("render_controllers").and_then(|all| all.get(id)) else {
@@ -51,9 +52,9 @@ pub(crate) fn complete_render_controller_names(
     // Another kind's names, and arrays (offered below with their kind), draw nothing here.
     items.retain(|item| {
         let label = item.label.to_ascii_lowercase();
-        !KINDS
+        !RENDER_RESOURCES
             .iter()
-            .filter(|other| **other != kind)
+            .filter(|other| *other != kind)
             .any(|other| label.starts_with(other.namespace))
             && !label.starts_with("array.")
     });
@@ -66,7 +67,7 @@ pub(crate) fn complete_render_controller_names(
         if name.to_ascii_lowercase().starts_with("array.") {
             names.insert(
                 name.to_owned(),
-                format!("This controller's {} array", kind.noun),
+                format!("This controller's {} array", kind.noun()),
             );
         }
     }
@@ -75,7 +76,7 @@ pub(crate) fn complete_render_controller_names(
         for owner in owners(index, id) {
             for name in owner.declared.get(kind.namespace).into_iter().flatten() {
                 declared_by
-                    .entry(format!("{}.{name}", written(kind.namespace)))
+                    .entry(format!("{}.{name}", kind.label))
                     .or_default()
                     .insert(owner.label.clone());
             }

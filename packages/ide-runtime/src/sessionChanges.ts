@@ -1,26 +1,24 @@
-import type { BuildChange, DraftSource, TextSplice } from './contracts'
+import type { BuildChange, TextSplice } from './contracts'
 import type { SessionChange } from '@salplabs/protocol'
 
 type Entry = Exclude<SessionChange, string>
-/** A change whose bytes can no longer change, and whose text is only joined when it is sent. */
-export type CapturedChange = string | (Omit<Entry, 'source'> & { source?: DraftSource })
 /** The one place where a draft differs from what the build worker has of it. */
 export type DraftEdit = { path: string; kind: 'overlay'; edit: TextSplice }
 
-/** Capture visible binary views once as the shared JSON-safe request data. */
-export function captureSessionChanges(changes: readonly BuildChange[]): CapturedChange[] {
+/** Copy only the visible view. The worker can replay it after cancellation. */
+export function captureSessionChanges(changes: readonly BuildChange[]): BuildChange[] {
   return changes.map(change =>
     typeof change === 'string'
       ? change
       : {
           ...change,
-          bytes: change.bytes === undefined ? undefined : Array.from(change.bytes)
+          bytes: change.bytes && new Uint8Array(change.bytes)
         }
   )
 }
 
 /** The change as hosts read it, with the whole text. */
-export function wholeChange(change: CapturedChange): SessionChange {
+export function wholeChange(change: BuildChange): SessionChange {
   return typeof change === 'string' || change.source === undefined
     ? (change as SessionChange)
     : { ...change, source: change.source.toString() }
@@ -28,8 +26,8 @@ export function wholeChange(change: CapturedChange): SessionChange {
 
 /** Only what is new since `known`, which the receiver has, or the whole change. */
 export function newInChange(
-  change: CapturedChange,
-  known: CapturedChange | undefined
+  change: BuildChange,
+  known: BuildChange | undefined
 ): SessionChange | DraftEdit {
   if (typeof change === 'string' || change.kind !== 'overlay') return wholeChange(change)
   const { path, source } = change

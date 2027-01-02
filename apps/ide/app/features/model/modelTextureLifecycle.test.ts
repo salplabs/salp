@@ -531,6 +531,22 @@ describe('model texture lifecycle', () => {
     const f = fixture(false, { context: { indexReady: () => false } })
     await vi.waitFor(() => expect(f.api.loading()).toBe(false))
     expect(f.api.error()).toBe('No 3D graphics')
+    expect(viewers[0]!.dispose).toHaveBeenCalledOnce()
+  })
+
+  it('disposes the viewer if setup fails before attachment', async () => {
+    const ready = Promise.withResolvers<void>()
+    viewerReady = ready.promise
+    const f = fixture()
+    await vi.waitFor(() => expect(viewers).toHaveLength(1))
+    const viewer = viewers[0]!
+    viewer.setColorMode.mockImplementationOnce(() => {
+      throw new Error('Invalid color mode')
+    })
+    ready.resolve()
+    await vi.waitFor(() => expect(f.api.error()).toBe('Invalid color mode'))
+    expect(f.preview.snapshot().value).toBeNull()
+    expect(viewer.dispose).toHaveBeenCalledOnce()
   })
 
   it('stops loading when the project cannot be indexed', async () => {
@@ -1573,4 +1589,18 @@ it('knows its entity once the load that runs has read it, not one it replaced', 
   expect(f.api.exposed.entityResolved()).toBe(false)
   reads[1]!('{}')
   await vi.waitFor(() => expect(f.api.exposed.entityResolved()).toBe(true))
+})
+
+it('releases a loading viewer on unmount even before its model settles', async () => {
+  const ready = Promise.withResolvers<void>()
+  viewerReady = ready.promise
+  const f = fixture()
+  await vi.waitFor(() => expect(viewers).toHaveLength(1))
+  const viewer = viewers[0]!
+  f.wrapper.unmount()
+  expect(viewer.dispose).toHaveBeenCalledOnce()
+  ready.resolve()
+  await flushPromises()
+  expect(viewer.dispose).toHaveBeenCalledOnce()
+  expect(f.preview.snapshot().value).toBeNull()
 })

@@ -180,7 +180,10 @@ it('restores the open atlas overlay if publication fails after writing the textu
   test.notify.mockRejectedValueOnce(new Error('Language server stopped'))
   await expect(createTexture(test.target, blockTexture, 'demo')).rejects.toThrow()
   expect(test.session.applyChanges).toHaveBeenLastCalledWith([
-    { path: '', kind: 'rescan' },
+    { path: 'RP/textures/blocks/ore.tga', kind: 'upsert' },
+    { path: 'RP/textures/blocks/ore_normal.tga', kind: 'upsert' },
+    { path: 'RP/textures/blocks/ore_mer.tga', kind: 'upsert' },
+    { path: 'RP/textures/blocks/ore.texture_set.json', kind: 'upsert' },
     { path, kind: 'overlay', source }
   ])
 })

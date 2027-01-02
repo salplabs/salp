@@ -4,9 +4,7 @@
 //! QuickJS pipeline state never needs to be `Send` across the async runtime.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-#[cfg(not(target_arch = "wasm32"))]
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 #[cfg(test)]
 use salp_fs::ProjectFs;
@@ -39,22 +37,73 @@ pub use export::{
     resolve_exports, version_groups, ExportBuild, ExportContents, ExportFiles, ExportPack,
     ExportPlan,
 };
+use session::BuildPlan;
 
 /// Disposal interrupts preparation, but an admitted commit must finish.
 /// Explicit cancellation also applies while the browser decides.
 #[derive(Default)]
 struct Cancellation {
     requested: Arc<AtomicBool>,
-    preparing: AtomicBool,
-    disposing: AtomicBool,
+    state: Mutex<RunState>,
 }
 
 #[derive(Default)]
-struct NextBuild {
-    /// Taken before rereading any sources, for publishing editor outputs.
-    ticket: Option<u64>,
-    /// A full refresh writes every output again, for one build only.
-    uncached: bool,
+struct RunState {
+    cancellations: u64,
+    phase: Phase,
+}
+
+#[derive(Default)]
+enum Phase {
+    #[default]
+    Idle,
+    Preparing,
+    Disposing,
+}
+
+impl Cancellation {
+    fn state(&self) -> std::sync::MutexGuard<'_, RunState> {
+        self.state.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    fn cancel(&self) {
+        let mut state = self.state();
+        state.cancellations += 1;
+        self.requested.store(true, Ordering::Release);
+    }
+
+    fn dispose(&self) {
+        let mut state = self.state();
+        if matches!(state.phase, Phase::Preparing) {
+            self.requested.store(true, Ordering::Release);
+        }
+        state.phase = Phase::Disposing;
+    }
+
+    fn begin_run(&self, queued_at: u64) -> Result<(), HostError> {
+        let state = self.state();
+        if state.cancellations != queued_at || matches!(state.phase, Phase::Disposing) {
+            return Err(error::build(salp_project::BuildError::Cancelled));
+        }
+        self.requested.store(false, Ordering::Release);
+        Ok(())
+    }
+
+    fn begin_prepare(&self) -> Result<(), HostError> {
+        let mut state = self.state();
+        if matches!(state.phase, Phase::Disposing) || self.requested.load(Ordering::Acquire) {
+            return Err(error::build(salp_project::BuildError::Cancelled));
+        }
+        state.phase = Phase::Preparing;
+        Ok(())
+    }
+
+    fn finish_prepare(&self) {
+        let mut state = self.state();
+        if matches!(state.phase, Phase::Preparing) {
+            state.phase = Phase::Idle;
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -78,14 +127,12 @@ struct BuildSession {
     session: ProjectBuildHost,
     pipeline: BuiltinPipeline,
     closed: bool,
-    sources: Arc<salp_workspace::WorkspaceSources>,
+    saved_source: Arc<SavedSessionSource>,
     /// The root's parse store; prepared outputs are published to it.
     artifacts: Arc<salp_source::ArtifactStore>,
     config_source: Arc<str>,
-    editor_config: bool,
     options: Arc<BuildOptionsDto>,
     refresh: Refresh,
-    next_build: NextBuild,
     /// What the session was told about its files, while it is being watched.
     #[cfg(not(target_arch = "wasm32"))]
     reported: Option<watch::Reported>,
@@ -96,7 +143,7 @@ struct BuildSession {
 
 /// Where a session rereads its saved configuration and sources.
 struct SavedSessionSource {
-    config_path: camino::Utf8PathBuf,
+    config_path: salp_fs::PathKey,
     sources: Arc<salp_workspace::WorkspaceSources>,
 }
 
@@ -106,7 +153,7 @@ struct SessionHandles {
     /// Keep the host-admitted filesystem generation even after a browser root's
     /// temporary registration is released or its public token is reused.
     admitted: AdmittedProject,
-    saved_source: SavedSessionSource,
+    saved_source: Arc<SavedSessionSource>,
     #[cfg(not(target_arch = "wasm32"))]
     watch: Mutex<Option<Follower>>,
 }
@@ -249,8 +296,7 @@ impl BuildSessions {
             }
             BuildRequest::BuildSession(req) => self.run(host, req).await.map(BuildResponse::Stats),
             BuildRequest::PrepareSession(req) => {
-                self.refresh_for_run(host, &req).await?;
-                let (stats, permit) = self.prepare_session(&req.session_id).await?;
+                let (stats, permit) = self.prepare_session(host, req).await?;
                 Ok(BuildResponse::Prepared { stats, permit })
             }
             BuildRequest::AbandonPrepared(req) => {
@@ -281,8 +327,7 @@ impl BuildSessions {
     }
 
     async fn run<H: Host>(&self, host: &H, req: BuildRunRequest) -> Result<BuildStats, HostError> {
-        self.refresh_for_run(host, &req).await?;
-        self.build_session(&req.session_id).await
+        self.refresh_for_run(host, req).await?.build().await
     }
 
     fn lookup(
@@ -337,7 +382,7 @@ impl BuildSessions {
 
     pub(crate) fn cancel_session(&self, session_id: &BuildSessionId) {
         if let Ok(Some(handles)) = self.sessions.lease(session_id) {
-            handles.cancel.requested.store(true, Ordering::SeqCst);
+            handles.cancel.cancel();
         }
     }
 
@@ -355,10 +400,7 @@ impl BuildSessions {
         if let Some(handles) = close.value() {
             #[cfg(not(target_arch = "wasm32"))]
             handles.watch().take();
-            handles.cancel.disposing.store(true, Ordering::SeqCst);
-            if handles.cancel.preparing.load(Ordering::SeqCst) {
-                handles.cancel.requested.store(true, Ordering::SeqCst);
-            }
+            handles.cancel.dispose();
         }
         let session_id_owned = session_id.to_owned();
         crate::runtime::owned(async move {

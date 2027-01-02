@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 
-import type { BuildRequest, SessionChange } from '@salplabs/protocol'
+import type { BuildPermitRequest, BuildRequest, SessionChange } from '@salplabs/protocol'
 import { SerialQueue } from '@salplabs/task-queue'
 import { isBedrockDataMessage } from './bedrockDataShare'
 import {
@@ -22,7 +22,10 @@ type Incoming = WorkerRequest & { root?: WorkerRoot }
 
 type Build = {
   requestId: number
-  phase: 'computing' | { authorize: (granted: boolean) => void } | 'committing'
+  phase:
+    | 'computing'
+    | { publication: BuildPermitRequest; authorize: (granted: boolean) => void }
+    | 'committing'
   invalid?: 'cancelled' | 'stale-revision'
 }
 
@@ -129,7 +132,8 @@ async function build(active: Session, request: Extract<WorkerRequest, { type: 'b
   try {
     post({ type: 'progress', requestId, progress: { phase: 'build-prepare' } })
     const prepared = await host.build({ type: 'prepareSession', sessionId, tracked, full })
-    const { permit } = prepared
+    const publication = { sessionId, permit: prepared.permit }
+    const { permit } = publication
     active.revision = prepared.stats.inputRevision
     const checkPermit = () => {
       if (attempt.invalid || permit.revision !== active.revision) {
@@ -142,15 +146,15 @@ async function build(active: Session, request: Extract<WorkerRequest, { type: 'b
     try {
       checkPermit()
       const granted = await new Promise<boolean>(authorize => {
-        attempt.phase = { authorize }
+        attempt.phase = { publication, authorize }
         post({ type: 'prepared', requestId, session: sessionId, revision: active.revision })
       })
-      if (!granted) throw stale('Publication was superseded')
       checkPermit()
+      if (!granted) throw stale('Publication was superseded')
     } catch (error) {
       // Rust retains the prepared outputs until released. The next edit needs the session back.
       try {
-        await host.build({ type: 'abandonPrepared', sessionId, permit })
+        await host.build({ type: 'abandonPrepared', ...publication })
       } catch (cleanup) {
         if (hostErrorFromUnknown(cleanup).code !== 'closed') throw cleanup
       }
@@ -158,7 +162,7 @@ async function build(active: Session, request: Extract<WorkerRequest, { type: 'b
     }
     attempt.phase = 'committing'
     post({ type: 'progress', requestId, progress: { phase: 'output-commit' } })
-    const stats = await host.build({ type: 'commitSession', sessionId, permit })
+    const stats = await host.build({ type: 'commitSession', ...publication })
     active.revision = stats.inputRevision
     post({ type: 'built', requestId, stats })
   } finally {
@@ -167,7 +171,11 @@ async function build(active: Session, request: Extract<WorkerRequest, { type: 'b
 }
 
 async function cancel(active: Session) {
-  if (active.build) active.build.invalid = 'cancelled'
+  if (active.build) {
+    active.build.invalid = 'cancelled'
+    const { phase } = active.build
+    if (typeof phase === 'object') phase.authorize(false)
+  }
   await active.host.build({ type: 'cancelSession', sessionId: active.id })
 }
 
@@ -286,8 +294,8 @@ self.onmessage = (event: MessageEvent<Incoming>) => {
       attempt &&
       typeof attempt.phase === 'object' &&
       attempt.requestId === request.requestId &&
-      session?.id === request.session &&
-      session.revision === request.revision
+      attempt.phase.publication.sessionId === request.session &&
+      attempt.phase.publication.permit.revision === request.revision
     )
       attempt.phase.authorize(request.granted)
     return
@@ -306,7 +314,9 @@ self.onmessage = (event: MessageEvent<Incoming>) => {
     request.session === session?.id &&
     attempt &&
     attempt.phase !== 'committing'
-  )
+  ) {
     attempt.invalid ??= 'stale-revision'
+    if (typeof attempt.phase === 'object') attempt.phase.authorize(false)
+  }
   void queue.enqueue(() => dispatch(request))
 }

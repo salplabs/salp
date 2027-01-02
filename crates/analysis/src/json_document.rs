@@ -21,14 +21,31 @@ pub(crate) fn json_hover(
     catalog: Option<&BedrockCatalog>,
 ) -> Option<lsp_types::Hover> {
     let catalog = catalog?;
-    let source = snapshot.source.as_ref();
-    let offset = snapshot.position_to_offset(source, position);
-    // The recovering parse while the file is malformed.
-    let document = snapshot.json_document_of(source);
-    let json_value = document.and_then(salp_json::JsonDocument::root);
     let definition = snapshot.schema_context()?;
-    let (location, property_name, range) =
-        json_property_at(source, offset, snapshot.json_index()?, document)?;
+    let source = &snapshot.source;
+    let offset = snapshot.line_index.offset(source.len(), position);
+    let document = snapshot.parsed_json_document()?;
+    let (location, name, range) =
+        json_property_at(source, offset, snapshot.json_index()?, Some(document))?;
+    property_hover(
+        definition,
+        catalog,
+        document,
+        location,
+        name,
+        crate::documents::token_range(&snapshot.line_index, range),
+    )
+}
+
+fn property_hover(
+    definition: &str,
+    catalog: &BedrockCatalog,
+    document: &salp_json::JsonDocument,
+    location: Vec<JsonPathSegment>,
+    property_name: String,
+    range: Range,
+) -> Option<lsp_types::Hover> {
+    let json_value = document.root();
     let target = BedrockCompletionTarget::Property {
         name: property_name,
         include_values: true,
@@ -63,8 +80,33 @@ pub(crate) fn json_hover(
             kind: MarkupKind::Markdown,
             value,
         }),
-        range: Some(byte_range_with_index(source, range, &snapshot.line_index)),
+        range: Some(range),
     })
+}
+
+/// Numbers, booleans and null can only have a schema card. Their path
+/// ends in the owning property, possibly followed by one or more indices.
+pub(crate) fn literal_hover(
+    snapshot: &DocumentSnapshot,
+    catalog: &BedrockCatalog,
+    document: &salp_json::JsonDocument,
+    range: std::ops::Range<usize>,
+) -> Option<lsp_types::Hover> {
+    let definition = snapshot.schema_context()?;
+    let mut path = document.value_path_at(range.start)?;
+    while let Some(segment) = path.pop() {
+        if let JsonPathSegment::Property(name) = segment {
+            return property_hover(
+                definition,
+                catalog,
+                document,
+                path,
+                name,
+                crate::documents::token_range(&snapshot.line_index, range),
+            );
+        }
+    }
+    None
 }
 
 /// The property whose name or scalar value is under `offset`: the path of

@@ -5,7 +5,56 @@ use super::*;
 use salp_project_config::{parse_project_config, ProjectConfig};
 use uuid::Uuid;
 
+/// The request owns all work done outside the actor. A later request
+/// cannot inherit an earlier full rewrite or its editor publication order.
+pub(super) struct BuildPlan {
+    pub(super) handles: Lease<BuildSessionId, SessionHandles>,
+    pub(super) work: RunInputs,
+}
+
+pub(super) struct RunInputs {
+    run: salp_project::BuildRun,
+    ticket: u64,
+    inputs: Option<Box<SavedInputs>>,
+}
+
+struct SavedInputs {
+    config_source: Arc<str>,
+    config: ProjectConfig,
+    options: salp_project::BuildOptions,
+    output_fs: Arc<dyn salp_fs::ProjectFs>,
+    reread: bool,
+    full: bool,
+}
+
+/// A preview may reach the language engine even if the browser refuses
+/// the disk write. It carries no destinations or authority to commit.
+struct EditorPreview {
+    ticket: u64,
+    config: Arc<str>,
+    outputs: salp_source::OutputList,
+}
+
+impl EditorPreview {
+    fn publish(self, artifacts: &salp_source::ArtifactStore) {
+        artifacts.publish_outputs(
+            self.ticket,
+            salp_source::OutputProvenance::Development {
+                config: self.config,
+                editor: None,
+            },
+            self.outputs,
+        );
+    }
+}
+
 impl SavedSessionSource {
+    pub(super) fn matches(&self, expected: &str) -> bool {
+        self.sources
+            .saved_revision(&self.config_path)
+            .is_some_and(|text| text.equals(expected))
+    }
+
     async fn read_config(
         &self,
         admitted: &AdmittedProject,
@@ -19,7 +68,7 @@ impl SavedSessionSource {
             .map(Arc::<str>::from)
             .map_err(|source| {
                 error::fs(salp_fs::FsError::InvalidUtf8 {
-                    path: self.config_path.clone(),
+                    path: self.config_path.clone().into(),
                     source,
                 })
             })?;
@@ -57,12 +106,31 @@ impl BuildSession {
         Ok(())
     }
 
-    /// Reconcile watcher reports even when preparation failed.
-    pub(super) async fn prepare(&mut self) -> Result<PreparedBuild, HostError> {
-        let next = std::mem::take(&mut self.next_build);
-        self.cancel.preparing.store(true, Ordering::SeqCst);
-        let prepared = self.prepare_build(next).await;
-        self.cancel.preparing.store(false, Ordering::SeqCst);
+    /// Check the run once on actor reentry. Installation and preparation
+    /// hold the same exclusive session borrow.
+    pub(super) async fn prepare(
+        &mut self,
+        plan: RunInputs,
+        handles: &SessionHandles,
+    ) -> Result<PreparedBuild, HostError> {
+        self.session.check_run(&plan.run).map_err(error::build)?;
+        // A save from the language server can reach the shared workspace
+        // before this actor receives its own file event. A tracked run may
+        // also be reusing the installed config without a separate read.
+        let expected = plan
+            .inputs
+            .as_ref()
+            .map_or(&self.config_source, |inputs| &inputs.config_source);
+        if !self.saved_source.matches(expected) {
+            return Err(HostError::new(
+                salp_protocol::ErrorCode::StaleRevision,
+                "The project configuration changed while preparing the build",
+            )
+            .with_paths([self.saved_source.config_path.to_string()]));
+        }
+        self.cancel.begin_prepare()?;
+        let prepared = self.prepare_build(plan, handles).await;
+        self.cancel.finish_prepare();
         #[cfg(not(target_arch = "wasm32"))]
         {
             if let Some(reported) = &mut self.reported {
@@ -93,7 +161,7 @@ impl BuildSession {
         }
         let planned = self
             .session
-            .plan_changes(changes, Some(&self.sources), false, |path| {
+            .plan_changes(changes, Some(&self.saved_source.sources), false, |path| {
                 self.dash.as_ref().is_some_and(|dash| dash.stages(path))
             })
             .await
@@ -109,7 +177,9 @@ impl BuildSession {
             let mut echoes = Vec::new();
             for (path, file) in &mut files {
                 if let Some(disk) = &mut file.disk {
-                    let is_new = reported.record(path, disk, fs, &self.sources).await;
+                    let is_new = reported
+                        .record(path, disk, fs, &self.saved_source.sources)
+                        .await;
                     // The session may have read the file before its event came.
                     // Of a compiled pack, it holds the compiled files.
                     let is_staged = self.dash.as_ref().is_some_and(|dash| dash.stages(path));
@@ -123,6 +193,14 @@ impl BuildSession {
             for path in echoes {
                 files.remove(&path);
             }
+        }
+        // The run read its configuration outside the actor. Ordinary edits
+        // are picked up during preparation, but that captured input is stale.
+        if files
+            .get(&self.saved_source.config_path)
+            .is_some_and(|file| file.disk.is_some())
+        {
+            self.session.invalidate_refresh();
         }
         let compiled = self
             .dash
@@ -146,13 +224,16 @@ impl BuildSession {
         let mut delta = applied.map_err(error::build)?;
         let owner = self.session.output_session_id();
         if let Some(compiled) = compiled {
-            self.sources.set_overlays(owner, self.overlays());
+            self.saved_source
+                .sources
+                .set_overlays(owner, self.overlays());
             if !compiled.is_empty() {
                 self.session.checking_sources();
             }
             delta.changed.extend(compiled);
         } else {
-            self.session.share_overlays(&self.sources, owner);
+            self.session
+                .share_overlays(&self.saved_source.sources, owner);
         }
         Ok(SourceDelta::from(delta))
     }
@@ -165,42 +246,114 @@ impl BuildSession {
         stats
     }
 
-    /// Bring the sources up to date for a build. Returns the ticket to publish
-    /// its outputs with, if editors read them, taken before anything is read.
-    /// A session that does not reread its files has been told of a change
-    /// before editors are.
-    pub(super) async fn prepare_outputs(
+    async fn install(
         &mut self,
-        reread: Option<u64>,
-    ) -> Result<Option<u64>, HostError> {
-        let ticket = reread.unwrap_or_else(|| self.artifacts.begin_outputs());
+        inputs: SavedInputs,
+        admitted: &AdmittedProject,
+    ) -> Result<(), HostError> {
+        let SavedInputs {
+            config_source,
+            config,
+            options,
+            output_fs,
+            reread,
+            full,
+        } = inputs;
+        let source_fs = self
+            .saved_source
+            .sources
+            .filesystem(Arc::clone(&admitted.source_fs));
+        if reread && self.refresh == Refresh::Unread {
+            self.refresh = Refresh::Reread;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(reported) = self.reported.as_mut().filter(|_| reread) {
+            reported.unchecked = true;
+        }
+        // Loaded first, so extensions that don't load leave the session as it was.
+        let pipeline = if full {
+            // Modules of earlier builds may hold state.
+            salp_std::reset_script_hosts();
+            Some(load_pipeline(source_fs.as_ref(), &self.cancel.requested).await?)
+        } else {
+            None
+        };
+        if full || self.config_source != config_source {
+            let mut overlays = self.overlays();
+            let mut dash = DashBuild::new(&source_fs, &config, &config_source, &options);
+            let source_fs = dash.as_ref().map_or(source_fs, DashBuild::fs);
+            if let Some(dash) = &mut dash {
+                overlays = dash.take_overlays(overlays);
+            }
+            self.session
+                .reopen_saved_sources(source_fs, output_fs, &config, options, overlays)
+                .await
+                .map_err(error::build)?;
+            self.dash = dash;
+            if let Some(pipeline) = pipeline {
+                self.pipeline = pipeline;
+            }
+            self.config_source = config_source;
+        } else if let Some(dash) = self.dash.as_mut().filter(|_| reread) {
+            dash.reread();
+        } else if reread {
+            self.session
+                .refresh_saved_sources()
+                .await
+                .map_err(error::build)?;
+        }
+        // A config-only read can race a new request to rescan the packs.
+        if reread {
+            self.refresh = Refresh::Tracked;
+        }
+        Ok(())
+    }
+
+    async fn prepare_build(
+        &mut self,
+        plan: RunInputs,
+        handles: &SessionHandles,
+    ) -> Result<PreparedBuild, HostError> {
+        let full = plan.inputs.as_ref().is_some_and(|inputs| inputs.full);
+        if let Some(inputs) = plan.inputs {
+            self.install(*inputs, &handles.admitted).await?;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        handles.ignore_outputs(self);
         self.run_dash().await?;
         if self.options.saved_only.unwrap_or(false) {
             self.session.trust_applied_changes();
         }
-        // Root-wide editor outputs come from the saved development view of
-        // config.json.
-        let published = self.editor_config
-            && self.session.mode() == salp_project_config::BuildMode::Debug
-            && !self.sources.has_overlays(self.session.output_session_id());
-        Ok(published.then_some(ticket))
+        let prepared = self
+            .session
+            .prepare_run(plan.run, &self.pipeline, full)
+            .await
+            .map_err(error::build)?;
+        match self.editor_preview(plan.ticket, &prepared) {
+            Ok(Some(preview)) => preview.publish(&self.artifacts),
+            Ok(None) => {}
+            Err(error) => {
+                self.session.abandon_permit(&prepared.into_permit());
+                return Err(error);
+            }
+        }
+        Ok(prepared)
     }
 
-    pub(super) fn publish_effective_outputs(
+    fn editor_preview(
         &mut self,
-        ticket: Option<u64>,
+        ticket: u64,
         prepared: &PreparedBuild,
-    ) -> Result<(), HostError> {
-        let Some(ticket) = ticket else {
-            return Ok(());
-        };
-        if self
-            .sources
-            .saved_text(camino::Utf8Path::new("config.json"))
-            .as_ref()
-            != Some(&self.config_source)
+    ) -> Result<Option<EditorPreview>, HostError> {
+        if self.saved_source.config_path.as_str() != "config.json"
+            || self.session.mode() != salp_project_config::BuildMode::Debug
+            || self
+                .saved_source
+                .sources
+                .has_overlays(self.session.output_session_id())
+            || !self.saved_source.matches(&self.config_source)
         {
-            return Ok(());
+            return Ok(None);
         }
         let outputs = prepared
             .editor_outputs(
@@ -210,25 +363,24 @@ impl BuildSession {
             .map_err(error::build)?;
         let outputs = match &self.dash {
             Some(dash) => dash
-                .effective_outputs(&outputs, |path| self.sources.saved_revision(path))
+                .effective_outputs(&outputs, |path| {
+                    self.saved_source.sources.saved_revision(path)
+                })
                 .into(),
             None => outputs,
         };
-        self.artifacts.publish_outputs(
+        Ok(Some(EditorPreview {
             ticket,
-            salp_source::OutputProvenance::Development {
-                config: Arc::clone(&self.config_source),
-                editor: None,
-            },
+            config: Arc::clone(&self.config_source),
             outputs,
-        );
-        Ok(())
+        }))
     }
 }
 
 impl Drop for BuildSession {
     fn drop(&mut self) {
-        self.sources
+        self.saved_source
+            .sources
             .set_overlays(self.session.output_session_id(), Default::default());
     }
 }
@@ -248,11 +400,11 @@ impl BuildSessions {
         let artifacts = self.artifacts.get(&admitted.source_id)?;
         let config_path = config_path.unwrap_or_else(|| "config.json".into());
         let config_path = crate::paths::project_relative(&path, &config_path)?;
-        let editor_config = config_path == "config.json";
-        let saved_source = SavedSessionSource {
-            config_path,
-            sources: Arc::clone(&sources),
-        };
+        let saved_source = Arc::new(SavedSessionSource {
+            config_path: config_path.into(),
+            sources,
+        });
+        let saved_for_init = Arc::clone(&saved_source);
         let (config_source, config) = saved_source.read_config(&admitted).await?;
         let saved_only = options.saved_only.unwrap_or(false);
         let build_opts = build_options(
@@ -261,7 +413,9 @@ impl BuildSessions {
             host.target_resolver(admitted.root_path()),
         )?;
         let output_fs = admitted.output_fs_for(host, &config, &build_opts.targets)?;
-        let source_fs = sources.filesystem(Arc::clone(&admitted.source_fs));
+        let source_fs = saved_source
+            .sources
+            .filesystem(Arc::clone(&admitted.source_fs));
 
         let cancel = Arc::new(Cancellation::default());
         let cancel_for_init = Arc::clone(&cancel);
@@ -287,10 +441,9 @@ impl BuildSessions {
                         session,
                         pipeline,
                         closed: false,
-                        sources,
+                        saved_source: saved_for_init,
                         artifacts,
                         config_source,
-                        editor_config,
                         // Replacing a foreign pack covers one publication.
                         options: Arc::new(BuildOptionsDto {
                             overwrite: None,
@@ -301,7 +454,6 @@ impl BuildSessions {
                         } else {
                             Refresh::Tracked
                         },
-                        next_build: NextBuild::default(),
                         #[cfg(not(target_arch = "wasm32"))]
                         reported: None,
                         cancel: cancel_for_init,
@@ -324,61 +476,54 @@ impl BuildSessions {
         Ok(session_id)
     }
 
+    /// Read through the root generation admitted at OpenSession. Only host
+    /// calls and configuration I/O need to happen outside the actor.
     pub(super) async fn refresh_for_run<H: Host>(
         &self,
         host: &H,
-        run: &salp_protocol::BuildRunRequest,
-    ) -> Result<(), HostError> {
-        let full = run.full.unwrap_or(false);
-        let tracked = !full && run.tracked.unwrap_or(false);
-        self.refresh_saved_session(host, &run.session_id, tracked, full)
-            .await
-    }
-
-    /// Reread saved inputs through the root generation admitted at OpenSession.
-    /// Incremental sessions refresh after observing a config change. Saved-only
-    /// sessions also read all packs again, unless a `tracked` build trusts the
-    /// changes they were told about. A `full` refresh opens the project anew,
-    /// extensions included, as a changed config does without them.
-    pub(super) async fn refresh_saved_session<H: Host>(
-        &self,
-        host: &H,
-        session_id: &BuildSessionId,
-        tracked: bool,
-        full: bool,
-    ) -> Result<(), HostError> {
-        let handles = self.lookup(session_id)?;
-        let saved = &handles.saved_source;
-        let observed = saved.sources.saved_text(&saved.config_path);
-        let (reread, config_changed, open_options) = handles
-            .actor
+        request: BuildRunRequest,
+    ) -> Result<BuildPlan, HostError> {
+        let full = request.full.unwrap_or(false);
+        let tracked = !full && request.tracked.unwrap_or(false);
+        let session_id = request.session_id;
+        let handles = self.lookup(&session_id)?;
+        let actor = handles.actor.clone();
+        let queued_at = handles.cancel.state().cancellations;
+        let (mut plan, refresh) = actor
             .call(move |entry| {
                 Box::pin(async move {
-                    // Cancellation counts from the end of the previous run.
-                    entry.cancel.requested.store(false, Ordering::Release);
-                    entry.session.checking_sources();
-                    entry.next_build.ticket = Some(entry.artifacts.begin_outputs());
-                    let config_changed = observed.as_ref() != Some(&entry.config_source);
+                    if entry.closed {
+                        return Err(closed_session(&session_id));
+                    }
+                    entry.cancel.begin_run(queued_at)?;
+                    let work = RunInputs {
+                        run: entry.session.begin_run(),
+                        ticket: entry.artifacts.begin_outputs(),
+                        inputs: None,
+                    };
+                    let saved = &handles.saved_source;
+                    let config_changed = !saved.matches(&entry.config_source);
                     if entry.options.saved_only.unwrap_or(false) && (!tracked || config_changed) {
                         entry.refresh.request_reread();
                     }
-                    (
-                        entry.refresh != Refresh::Tracked,
-                        config_changed,
-                        Arc::clone(&entry.options),
-                    )
+                    let reread = full || entry.refresh != Refresh::Tracked;
+                    if reread {
+                        // Observe saves even without a watcher event.
+                        saved.sources.invalidate(camino::Utf8Path::new(""));
+                    } else if config_changed {
+                        saved.sources.invalidate(&saved.config_path);
+                    }
+                    let refresh =
+                        (reread || config_changed).then(|| (reread, Arc::clone(&entry.options)));
+                    Ok((BuildPlan { handles, work }, refresh))
                 })
             })
-            .await?;
-        let reread = reread || full;
-        if reread {
-            // Observe saves even without a watcher event.
-            saved.sources.invalidate(camino::Utf8Path::new(""));
-        } else if config_changed {
-            saved.sources.invalidate(&saved.config_path);
-        } else {
-            return Ok(());
-        }
+            .await??;
+        let Some((reread, open_options)) = refresh else {
+            return Ok(plan);
+        };
+        let handles = &plan.handles;
+        let saved = &handles.saved_source;
         let (config_source, config) = saved.read_config(&handles.admitted).await?;
         let options = build_options(
             &open_options,
@@ -388,79 +533,15 @@ impl BuildSessions {
         let output_fs = handles
             .admitted
             .output_fs_for(host, &config, &options.targets)?;
-        let source_fs = saved
-            .sources
-            .filesystem(Arc::clone(&handles.admitted.source_fs));
-        let session_id = session_id.clone();
-        let actor = handles.actor.clone();
-        actor
-            .call(move |entry| {
-                Box::pin(async move {
-                    let _operation = handles;
-                    if entry.closed {
-                        return Err(closed_session(&session_id));
-                    }
-                    if entry.session.awaits_commit() {
-                        return Err(invalid(
-                            "Cannot refresh saved sources while output commit is in progress",
-                        ));
-                    }
-                    if !Arc::ptr_eq(&entry.options, &open_options) {
-                        return Err(invalid(
-                            "Build options changed while refreshing saved sources",
-                        ));
-                    }
-                    if reread && entry.refresh == Refresh::Unread {
-                        entry.refresh = Refresh::Reread;
-                    }
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if let Some(reported) = entry.reported.as_mut().filter(|_| reread) {
-                        reported.unchecked = true;
-                    }
-                    // Loaded first, so extensions that don't load leave the session as it was.
-                    let pipeline = if full {
-                        // Modules of earlier builds may hold state.
-                        salp_std::reset_script_hosts();
-                        Some(load_pipeline(source_fs.as_ref(), &entry.cancel.requested).await?)
-                    } else {
-                        None
-                    };
-                    if full || entry.config_source != config_source {
-                        let mut overlays = entry.overlays();
-                        let mut dash =
-                            DashBuild::new(&source_fs, &config, &config_source, &options);
-                        let source_fs = dash.as_ref().map_or(source_fs, DashBuild::fs);
-                        if let Some(dash) = &mut dash {
-                            overlays = dash.take_overlays(overlays);
-                        }
-                        entry
-                            .session
-                            .reopen_saved_sources(source_fs, output_fs, &config, options, overlays)
-                            .await
-                            .map_err(error::build)?;
-                        entry.dash = dash;
-                        if let Some(pipeline) = pipeline {
-                            entry.pipeline = pipeline;
-                            entry.next_build.uncached = true;
-                        }
-                        entry.config_source = config_source;
-                    } else if let Some(dash) = entry.dash.as_mut().filter(|_| reread) {
-                        dash.reread();
-                    } else if reread {
-                        entry
-                            .session
-                            .refresh_saved_sources()
-                            .await
-                            .map_err(error::build)?;
-                    }
-                    // A config-only read can race a new request to rescan the packs.
-                    if reread {
-                        entry.refresh = Refresh::Tracked;
-                    }
-                    Ok(())
-                })
-            })
-            .await?
+        plan.work.inputs = Some(Box::new(SavedInputs {
+            config_source,
+            config,
+            options,
+            output_fs,
+            reread,
+            full,
+        }));
+        Ok(plan)
     }
 
     pub(crate) async fn apply_changes(

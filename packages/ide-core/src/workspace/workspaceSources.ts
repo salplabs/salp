@@ -135,16 +135,26 @@ export class WorkspaceSources {
     }
   }
 
-  remap(move: WorkspaceMove): void {
+  /** Return only the drafts whose old path the build session must retire. */
+  remap(move: WorkspaceMove): PathMove[] {
+    const drafts: PathMove[] = []
     for (const [key, entry] of [...this.sources]) {
       const target = move.destination(key)
       if (target === undefined) continue
       const next = pathKey(target)
+      if (entry.dirty) drafts.push([key, next])
       this.sources.delete(key)
       this.sources.set(next, entry)
       this.notify(key)
       this.notify(next)
     }
+    return drafts
+  }
+
+  /** Read the current revision when a pending move reaches the session. */
+  captureDraft(path: string): WorkspaceBinaryOverlay | undefined {
+    const entry = this.sources.get(pathKey(path))
+    if (entry?.dirty) return { path, kind: 'binary-overlay', bytes: entry.source.slice() }
   }
 
   clear(): void {

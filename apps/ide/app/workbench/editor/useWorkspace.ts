@@ -297,12 +297,28 @@ export function createEditorWorkspace(tabHost: TabHost, releaseFiles?: (opening:
     adoptReadonly = false
   ) {
     const move = new WorkspaceMove(from, to, companions, adoptReadonly)
-    resources.moveFiles(move)
-    groups.remapPath(move)
-    tabHost.refreshSessionIdentities(adoptReadonly)
-    tabState.movePlaces(move)
-    activeProject.controller.sources.remap(move)
-    for (const listener of moveListeners) listener(move)
+    const { controller } = activeProject
+    const errors: unknown[] = []
+    function update(run: () => void) {
+      if (activeProject.controller !== controller) return
+      try {
+        run()
+      } catch (error) {
+        errors.push(error)
+      }
+    }
+    let drafts: PathMove[] = []
+    // Adoption can still fail its destination check. Disk moves already reserved the target.
+    if (adoptReadonly) resources.moveFiles(move)
+    else update(() => resources.moveFiles(move))
+    update(() => groups.remapPath(move))
+    update(() => tabHost.refreshSessionIdentities(adoptReadonly))
+    update(() => tabState.movePlaces(move))
+    update(() => {
+      drafts = controller.sources.remap(move)
+    })
+    for (const listener of moveListeners) update(() => listener(move))
+    return { drafts, errors }
   }
 
   /**
@@ -311,7 +327,8 @@ export function createEditorWorkspace(tabHost: TabHost, releaseFiles?: (opening:
    */
   function adoptExternalPath(from: string, to: string): boolean {
     const isShown = groups.listTabs().some(tab => sameDocumentPath(tab.path, from))
-    remapPath(from, to, undefined, true)
+    const { errors } = remapPath(from, to, undefined, true)
+    if (errors.length) throw errors[0]
     return isShown
   }
 

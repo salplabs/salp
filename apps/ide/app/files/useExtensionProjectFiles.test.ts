@@ -13,7 +13,7 @@ const { useExtensionProjectFiles } = await import('./useExtensionProjectFiles')
 const operation = {
   run: (work: () => unknown) => work(),
   assertCurrent() {},
-  project: { fs: {} },
+  project: { fs: {}, session: {} },
   sources: { getBytes: () => null },
   fs: {
     exists: async () => {

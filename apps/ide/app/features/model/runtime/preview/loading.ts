@@ -95,6 +95,7 @@ export function createPreviewLoading(
     effects.detachViewer()
     layers.releaseLayerAssets()
     scene.releaseTextureAssets()
+    stage.discardPending()
     viewerSession.reset()
     if (options?.replaceCanvas) stage.replaceCanvas()
   }

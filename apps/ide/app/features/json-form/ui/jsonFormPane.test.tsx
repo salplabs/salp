@@ -637,3 +637,12 @@ it('opens the text at the comment that is active', async () => {
   pane.openSource()
   expect(openSource).toHaveBeenCalledWith({ line: 2, character: 2 })
 })
+
+it('counts reserved row buffers even when only a few rows are visible', async () => {
+  const pane = (await open()).model()
+  const { rows } = pane.json.form
+  const before = pane.handle.park!()
+  const capacity = rows.kind.length
+  rows.reserve(capacity * 2)
+  expect(pane.handle.park!() - before).toBe((rows.kind.length - capacity) * 15)
+})

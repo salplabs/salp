@@ -7,7 +7,7 @@ import { servicePayload } from './serviceClient'
  */
 
 import { Channel } from '@tauri-apps/api/core'
-import { captureSessionChanges, isDraftChange, wholeChange } from './sessionChanges'
+import { isDraftChange, wholeChange } from './sessionChanges'
 import { assertSalpCapabilities, HostFailure } from './protocol'
 import type {
   TerminalWriteRequest,
@@ -238,7 +238,7 @@ export async function openNativeProjectSession(
           if (!changes.length) return { revision: 0, changed: [] }
         }
         const id = await ensureSession()
-        const captured = captureSessionChanges(changes).map(wholeChange)
+        const captured = changes.map(wholeChange)
         progress?.('changes-start')
         const result = await tauriServiceRequest({
           domain: 'build',

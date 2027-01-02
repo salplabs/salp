@@ -1,3 +1,4 @@
+import { projectChanges } from './projectChanges'
 import { editorServices } from '../../test/editorServices'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { createProbedServices, documentProbe } from '../../test/documentServices'
@@ -259,7 +260,7 @@ it('publishes copied binary overlays to the build session and clears them on dis
   bytes[0] = 0
   await vi.waitFor(() =>
     expect(applyChanges).toHaveBeenCalledWith([
-      { path: 'RP/a.png', kind: 'binary-overlay', bytes: [255, 1] }
+      { path: 'RP/a.png', kind: 'binary-overlay', bytes: new Uint8Array([255, 1]) }
     ])
   )
   services.overlays.publish({ path: 'RP/a.png', bytes, dirty: false })
@@ -371,3 +372,97 @@ it('does not send an older queued draft to the index after a save', async () => 
   await services.overlays.flush()
   expect(sent.at(-1)).toBe('saved')
 })
+
+it('reports a language failure during flush while a later session update is busy', async () => {
+  const language = Promise.withResolvers<void>()
+  const session = Promise.withResolvers<void>()
+  const applyChanges = vi
+    .fn(async () => {})
+    .mockResolvedValueOnce(undefined)
+    .mockReturnValueOnce(session.promise)
+  const services = createProbedServices({
+    workspace: createTestProjectWorkspace({ id: 'files', session: { applyChanges } }) as never,
+    documents: useWorkspace() as never,
+    captureFileChangeNotifications: () => path =>
+      path === 'a' ? language.promise : Promise.resolve()
+  })
+  await services.overlays.publish({ path: 'a', source: 'one', dirty: true })
+  const later = services.overlays.publish({ path: 'b', source: 'two', dirty: true })
+  const flushed = expect(services.overlays.flush()).rejects.toThrow('offline')
+  language.reject(new Error('offline'))
+  await new Promise(resolve => setTimeout(resolve))
+  session.resolve()
+  await later
+  await flushed
+})
+
+it('drains queued child drafts before removing their folder from the index', async () => {
+  const first = Promise.withResolvers<void>()
+  const sent: string[] = []
+  const workspace = createTestProjectWorkspace({
+    id: 'files',
+    session: { applyChanges: async () => ({ revision: 1 }) }
+  })
+  const services = createProbedServices({
+    workspace: workspace as never,
+    documents: useWorkspace() as never,
+    captureFileChangeNotifications: () => async (_path, source) => {
+      sent.push(String(source))
+      if (source === 'first') await first.promise
+    }
+  })
+  const path = 'folder/child.json'
+  await services.overlays.publish({ path, source: 'first', dirty: true })
+  await services.overlays.publish({ path, source: 'second', dirty: true })
+  const deletion = projectChanges(workspace.projectNow().session as never).publish(
+    {
+      fs: {} as never,
+      notifyLsp: async () => {
+        sent.push('removed')
+      }
+    },
+    [{ kind: 'unlink', path: './folder' }]
+  )
+  await new Promise(resolve => setTimeout(resolve))
+  first.resolve()
+  await deletion
+  await services.overlays.flush()
+  expect(sent).toEqual(['first', 'second', 'removed'])
+})
+
+it.each(['text', 'bytes'])(
+  'delivers an accepted %s draft even when an older move cannot be indexed',
+  async kind => {
+    const applyChanges = vi
+      .fn(async () => ({ revision: 22 }))
+      .mockRejectedValueOnce(new Error('busy'))
+    const session = { applyChanges }
+    const owner = projectChanges(session as never)
+    const notify = vi.fn(async () => {})
+    const emitAssetChange = vi.fn()
+    const services = createProbedServices({
+      workspace: createTestProjectWorkspace({ id: 'p', session }) as never,
+      documents: useWorkspace() as never,
+      captureFileChangeNotifications: () => notify,
+      emitAssetChange
+    })
+    await expect(
+      owner.publish(
+        { fs: {} as never, notifyLsp: vi.fn().mockRejectedValue(new Error('index unavailable')) },
+        [{ kind: 'rename', path: 'old.json', to: 'new.json', content: '{}' }]
+      )
+    ).rejects.toThrow('busy')
+    const pending = services.overlays.publish(
+      kind === 'text'
+        ? { path: 'current.json', source: 'hello', dirty: true }
+        : { path: 'current.png', bytes: new Uint8Array([1]), dirty: true }
+    )
+    await expect(pending).rejects.toThrow('index unavailable')
+    if (kind === 'text')
+      expect(notify).toHaveBeenCalledWith('current.json', 'hello', { overlay: true })
+    else
+      expect(emitAssetChange).toHaveBeenCalledWith(
+        expect.objectContaining({ path: 'current.png', isOverlay: true })
+      )
+  }
+)

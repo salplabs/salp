@@ -945,7 +945,8 @@ fn embedded_position_at_offset(
     )
 }
 
-fn completion_documentation(schema: &MolangSchema, label: &str) -> Option<Documentation> {
+/// Documentation for one menu label at the schema’s target version.
+pub fn completion_documentation(schema: &MolangSchema, label: &str) -> Option<Documentation> {
     let signature = definitions::signature_for(label, schema.target_version.as_deref());
     signature.map(|signature| {
         Documentation::MarkupContent(MarkupContent {

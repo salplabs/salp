@@ -1,4 +1,5 @@
-import { projectChanges } from './projectChanges'
+import type { BuildChange, OpenedProject } from '@salplabs/ide-runtime/protocol'
+import { projectChanges, trackProjectWrites } from './projectChanges'
 import { editorServices } from '../../test/editorServices'
 import { describe, expect, it, vi } from 'vitest'
 import { encode, decode, featureProject } from '../../test/featureFixtures'
@@ -327,6 +328,11 @@ describe('authored feature plan publication', () => {
       [ATLAS, null]
     ])
     expect(test.documents.getResource(ATLAS)).toBeUndefined()
+    expect(test.workspace.projectNow().session.applyChanges).toHaveBeenLastCalledWith([
+      { path: TEXTURE, kind: 'upsert' },
+      { path: ATLAS, kind: 'overlay-remove' },
+      { path: FLIPBOOK, kind: 'overlay-remove' }
+    ])
   })
 })
 
@@ -479,4 +485,101 @@ it('keeps the file list when a plan only replaces existing files', async () => {
   const plan = await planned(test)
   await plan.apply()
   expect(test.fileListChanged).not.toHaveBeenCalled()
+})
+
+it('keeps the language publication of a plan ahead of a subsequent save', async () => {
+  const test = harness()
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const seen: string[] = []
+  test.captureFileChangeNotifications = () =>
+    vi.fn(async () => {
+      entered.resolve()
+      await release.promise
+      seen.push('plan')
+      return undefined
+    })
+  const plan = await planned(test)
+  const applying = plan.apply()
+  await entered.promise
+  const owner = projectChanges(test.workspace.projectNow().session as never)
+  const saving = owner.publish(
+    {
+      fs: test.fs,
+      notifyLsp: async () => {
+        seen.push('save')
+      }
+    },
+    [{ kind: 'save', path: ENTITY, content: 'newer' }]
+  )
+  await new Promise(resolve => setTimeout(resolve))
+  release.resolve()
+  await Promise.all([applying, saving])
+  expect(seen).toEqual(['plan', 'plan', 'save'])
+})
+
+it('keeps an accepted dirty merge input when a sibling write rolls back', async () => {
+  const test = harness({ [LANG]: 'original' })
+  const project = test.workspace.projectNow() as unknown as OpenedProject
+  const apply = project.session.applyChanges
+  const build = vi.fn(async () => ({}) as never)
+  project.session.build = build
+  trackProjectWrites(project)
+  test.documents.open({ path: LANG, content: 'original', preview: false })
+  await test.documents.getResource(LANG)!.restoreDraft('dirty', 'original', 'original')
+  await project.session.applyChanges([{ kind: 'overlay', path: LANG, source: 'dirty' }])
+  const { writes } = await planned(test)
+  const operation = captureProjectOperation(test.workspace.projectNow as never, test.documents)!
+  const plan = createFilePlan(operation, test.documents, test)
+  for (const write of writes) await plan.capture(write.path)
+  await expect(
+    plan.apply(writes, {
+      onProgress(count) {
+        if (count === writes.length) throw new Error('interrupted')
+      }
+    })
+  ).rejects.toThrow('interrupted')
+  expect(decode(test.files.get(LANG))).toBe('original')
+  await project.session.build(undefined, { tracked: true })
+  expect(apply).toHaveBeenCalledTimes(1)
+  expect(build).toHaveBeenCalledWith(undefined, { tracked: false })
+})
+
+it('retires unclaimed overlays before a waiting build even if the command is cancelled during publication', async () => {
+  const test = harness()
+  const project = test.workspace.projectNow() as unknown as OpenedProject
+  const calls: string[] = []
+  project.session.build = vi.fn(async () => {
+    calls.push('build')
+    return {} as never
+  })
+  project.session.applyChanges = vi.fn(async (changes: BuildChange[]) => {
+    calls.push(
+      changes.some(c => typeof c !== 'string' && c.kind === 'overlay-remove') ? 'recover' : 'send'
+    )
+    return { revision: 1, changed: [] }
+  })
+  trackProjectWrites(project)
+  const operation = captureProjectOperation(test.workspace.projectNow as never, test.documents)!
+  let active = true
+  let build: Promise<unknown> | undefined
+  test.captureFileChangeNotifications = () =>
+    vi.fn(async () => {
+      if (active) {
+        active = false
+        build = project.session.build()
+      }
+      return undefined
+    })
+  const plan = createFilePlan(operation, test.documents, test)
+  await plan.capture(TEXTURE)
+  const draft = await prepareDraft(operation, test.documents, ATLAS, async () => '{}')
+  await expect(
+    plan.apply([{ path: TEXTURE, bytes: new Uint8Array([1]) }], {
+      drafts: [draft],
+      isCurrent: () => active
+    })
+  ).rejects.toThrow('workspace refresh')
+  await build
+  expect(calls).toEqual(['send', 'recover', 'build'])
 })

@@ -14,6 +14,7 @@ import type {
 import { PROTOCOL_VERSION } from '@salplabs/ide-runtime/protocol'
 import { decodeFrame, encodeFrame } from '@salplabs/protocol'
 import { prebootNativeWorkspace } from '@salplabs/ide-runtime/desktop/startup'
+import { useFolderSetupPrompt } from './useFolderSetupPrompt'
 import { useProjectWorkspace } from './useProjectWorkspace'
 import { createWorkspaceDocuments } from '../../test/workspace'
 import type { ProjectCommands, ProjectClosing } from './activeProject'
@@ -40,6 +41,7 @@ const ports = vi.hoisted(() => ({
   createOpfs: vi.fn(),
   importMcaddon: vi.fn(),
   scaffold: vi.fn(),
+  findPacks: vi.fn(),
   adoptPacks: vi.fn(),
   importParent: '/imports',
   pickImport: vi.fn(),
@@ -446,6 +448,7 @@ function nativeCatalog() {
           }
         }
       case 'findPacks':
+        await ports.findPacks()
         return { domain, response: { type: 'paths', paths: ['Ruby BP'] } }
       case 'adoptPacks':
         await ports.adoptPacks(payload)
@@ -1278,6 +1281,45 @@ it('does not restore a saved grant that now requires a user gesture', async () =
   expect(ports.openSession).not.toHaveBeenCalled()
 })
 
+function nativeFolderChoices() {
+  nativeCatalog()
+  ports.pickImport.mockResolvedValueOnce('/packs/Ruby').mockResolvedValueOnce('/packs/Other')
+  ports.exists.mockImplementation(async (_path, root) => root !== '/packs/Ruby')
+  ports.openSession.mockResolvedValue({ dispose: vi.fn(async () => {}) })
+}
+
+it('ignores packs found after another folder was chosen', async () => {
+  nativeFolderChoices()
+  const scan = Promise.withResolvers<void>()
+  ports.findPacks.mockReturnValueOnce(scan.promise)
+  const confirmFolderSetup = vi.fn(async () => true)
+  const workspace = setup({ confirmFolderSetup })
+  await flushPromises()
+  const first = workspace.openFolder()
+  await vi.waitFor(() => expect(ports.findPacks).toHaveBeenCalledOnce())
+  await workspace.openFolder()
+  scan.resolve()
+  await first
+  expect(confirmFolderSetup).not.toHaveBeenCalled()
+  expect(ports.adoptPacks).not.toHaveBeenCalled()
+  expect(ports.openSession).toHaveBeenCalledOnce()
+  expect(shown(workspace).error).toBeNull()
+})
+
+it('dismisses the setup question when another folder opens', async () => {
+  nativeFolderChoices()
+  const prompt = mountOwner(useFolderSetupPrompt)
+  mounted.push(prompt)
+  const workspace = setup({ confirmFolderSetup: prompt.value.ask })
+  await flushPromises()
+  const first = workspace.openFolder()
+  await vi.waitFor(() => expect(prompt.value.requestNow()?.name).toBe('Ruby'))
+  await workspace.openFolder()
+  expect(prompt.value.requestNow()).toBeNull()
+  await first
+  expect(ports.adoptPacks).not.toHaveBeenCalled()
+})
+
 it('asks before making a picked folder of packs a project', async () => {
   nativeCatalog()
   ports.pickImport.mockResolvedValue('/packs/Ruby')
@@ -1287,7 +1329,10 @@ it('asks before making a picked folder of packs a project', async () => {
   const workspace = setup({ confirmFolderSetup })
   await flushPromises()
   await workspace.openFolder()
-  expect(confirmFolderSetup).toHaveBeenCalledExactlyOnceWith({ name: 'Ruby', packs: ['Ruby BP'] })
+  expect(confirmFolderSetup).toHaveBeenCalledExactlyOnceWith(
+    { name: 'Ruby', packs: ['Ruby BP'] },
+    expect.any(AbortSignal)
+  )
   expect(ports.adoptPacks).not.toHaveBeenCalled()
   expect(ports.openSession).not.toHaveBeenCalled()
   expect(shown(workspace).error).toBeNull()
@@ -1532,4 +1577,61 @@ it('keeps a newer selection when deletion of the previous project fails', async 
   await removal
   expect(ports.openCatalog).not.toHaveBeenCalled()
   expect(workspace.projectNow()).toBe(next)
+})
+
+it('ignores a late catalog failure after a different project opens', async () => {
+  const workspace = setup()
+  const pending = Promise.withResolvers<OpenedProject>()
+  ports.openCatalog.mockReturnValueOnce(pending.promise)
+  const opening = workspace.openProject('old')
+  const next = preparedProject('next')
+  await activate(workspace, next)
+  pending.reject(new Error('Old project unavailable'))
+  await opening
+  expect(workspace.projectNow()).toBe(next)
+  expect(shown(workspace).error).toBeNull()
+})
+
+it('does not retry the removed project after a newer selection already failed', async () => {
+  const workspace = setup()
+  const removed = Promise.withResolvers<void>()
+  ports.removeCatalog.mockReturnValue(removed.promise)
+  await activate(workspace, preparedProject('saved'))
+  const removal = workspace.removeFromCatalog('saved', true)
+  await vi.waitFor(() => expect(ports.removeCatalog).toHaveBeenCalledOnce())
+  ports.openCatalog.mockRejectedValueOnce(new Error('Cannot open other project'))
+  await workspace.openProject('other')
+  removed.reject(new Error('File is open'))
+  await removal
+  expect(ports.openCatalog).toHaveBeenCalledOnce()
+  expect(workspace.projectNow()).toBeNull()
+})
+
+it('skips the native destination picker when a newer selection supersedes an archive read', async () => {
+  nativeCatalog()
+  const workspace = setup()
+  await flushPromises()
+  const bytes = Promise.withResolvers<Uint8Array>()
+  ports.pickImport.mockRejectedValueOnce(new DOMException('Cancelled', 'AbortError'))
+  const importing = workspace.importArchive('old.mcaddon', () => bytes.promise)
+  await activate(workspace, preparedProject('next'))
+  bytes.resolve(new Uint8Array())
+  expect(await importing).toBeNull()
+  expect(ports.pickImport).not.toHaveBeenCalled()
+})
+
+it('stops a superseded native open after its folder check', async () => {
+  nativeCatalog()
+  ports.libraries.mockResolvedValue([])
+  const workspace = setup()
+  await flushPromises()
+  const exists = Promise.withResolvers<boolean>()
+  ports.exists.mockClear().mockReturnValueOnce(exists.promise)
+  ports.openSession.mockResolvedValue({ dispose: vi.fn(async () => {}) })
+  const opening = workspace.openProject('native')
+  await vi.waitFor(() => expect(ports.exists).toHaveBeenCalledOnce())
+  await activate(workspace, preparedProject('next'))
+  exists.resolve(true)
+  await opening
+  expect(ports.openSession).not.toHaveBeenCalled()
 })

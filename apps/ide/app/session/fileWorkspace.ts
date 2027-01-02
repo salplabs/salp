@@ -1,77 +1,44 @@
-import type { PersistentStorage } from '~/shared/persistentStorage'
-import { useFileIntake } from './useFileIntake'
-import { useFileOpeners } from './useFileOpeners'
+import { useFileIntake } from '~/files/useFileIntake'
+import { useFileOpeners, type FileOpenersOptions } from '~/files/useFileOpeners'
 import { preferenceSnapshot } from '~/settings/preferences'
-import { useProjectFiles } from './useProjectFiles'
-import { usePreviewServices } from './usePreviewServices'
-import { useFileMutations } from './useFileMutations'
-import { useProjectSearch } from '~/workbench/search/useProjectSearch'
-import { useCommandBarSearch } from '~/shell/commandBar/useCommandBarSearch'
-import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
-import { createSignal, onCleanup } from '@solidjs/signals'
+import { useProjectFiles } from '~/files/useProjectFiles'
+import { usePreviewServices } from '~/files/usePreviewServices'
+import { useFileMutations } from '~/files/useFileMutations'
+import { onCleanup } from '@solidjs/signals'
 import type { Build } from '~/builds/projectBuild'
-import { useGitStatus } from '~/workbench/sourceControl/useGitStatus'
-import type { Layout } from '~/session/layout'
-import {
-  createProjectDocuments,
-  watchProject,
-  type EditorProject,
-  type ProjectServices
-} from '~/session/project'
-import { createSavedGroups } from '~/session/documents'
-import { createFileCommands, trackFiles, watchGit } from '~/session/files'
+import { createProjectDocuments, type EditorProject, type ProjectServices } from './project'
+import { createSavedGroups } from './documents'
+import { createFileCommands } from './files'
 import { useProjectActivation } from '~/project/useProjectActivation'
 import { connectLanguageService } from '~/language/projectDiagnostics'
 
-export type FileWorkspace = ReturnType<typeof createFileWorkspace>
+type FileConnections = Pick<
+  Parameters<typeof createProjectDocuments>[0],
+  'languageService' | 'toast'
+> & {
+  refreshGitStatus(): Promise<unknown>
+}
 
-/** What editors and the sidebar share when they open or change files. */
-export type EditingFiles = Pick<
-  FileWorkspace,
-  | 'projectFiles'
-  | 'projectDocuments'
-  | 'previewServices'
-  | 'mutations'
-  | 'fileOpeners'
-  | 'files'
-  | 'fileIntake'
->
+export type FileWorkspace = ReturnType<typeof createFileWorkspace>
 
 export function createFileWorkspace(
   project: EditorProject & Pick<ProjectServices, 'config'>,
-  {
-    panels,
-    dialogs,
-    gitStatusPanelVisible
-  }: Pick<Layout, 'panels' | 'dialogs' | 'gitStatusPanelVisible'>,
   build: Pick<Build['build'], 'state' | 'snapshot' | 'scheduleWatchBuild'>,
-  options: Pick<
-    Parameters<typeof createProjectDocuments>[0],
-    'languageService' | 'editorPrefs' | 'appPrefs' | 'toast'
-  > & {
-    startupSettled(): boolean
-    persistentStorage: PersistentStorage | null
-  }
+  options: FileConnections &
+    Pick<Parameters<typeof createProjectDocuments>[0], 'editorPrefs' | 'appPrefs'> & {
+      showEditor(): void
+      editor: FileOpenersOptions['editor']
+    }
 ) {
-  const { languageService, editorPrefs, appPrefs, toast, persistentStorage, startupSettled } =
+  const { languageService, editorPrefs, appPrefs, toast, refreshGitStatus, showEditor, editor } =
     options
   const { documents, lifetime, openedFiles, config, workspace } = project
-  const status = trackFiles(project)
-  const { activeFilePath } = status
-  const git = useGitStatus({
-    project: workspace.project,
-    projectNow: workspace.projectNow,
-    panelVisible: gitStatusPanelVisible
-  })
-  watchGit(workspace, panels, startupSettled, git.refreshGitStatusQuietly)
-  const { refreshGitStatusQuietly } = git
-  const [editor, setEditor] = createSignal<EditorCommands | null>(null)
   // Changes to project files, saving and recovery
   const projectFiles = useProjectFiles({
     project,
     languageService,
     scheduleWatchBuild: build.scheduleWatchBuild,
-    refreshGitStatus: refreshGitStatusQuietly
+    refreshGitStatus
   })
   const { publisher } = projectFiles
   const mutations = useFileMutations({
@@ -84,7 +51,7 @@ export function createFileWorkspace(
   const savedTabGroups = createSavedGroups({
     project,
     syncMode: appPrefs.savedTabGroupSync,
-    refreshGitStatus: refreshGitStatusQuietly
+    refreshGitStatus
   })
   const { projectDocuments, editorFiles } = createProjectDocuments({
     project,
@@ -104,7 +71,7 @@ export function createFileWorkspace(
     openedFiles,
     languageService,
     files: projectFiles,
-    refreshGitStatus: refreshGitStatusQuietly,
+    refreshGitStatus,
     packRoots: config.packRoots,
     settleEdits: projectDocuments.flushOverlays,
     projectNamespace: config.projectNamespace
@@ -113,8 +80,9 @@ export function createFileWorkspace(
   const contextsNow = () =>
     workspace.hasProject() || openedFiles.count() ? documents.resources.services.contexts : null
   const fileOpeners = useFileOpeners({
-    panels,
-    languageService,
+    showEditor,
+    waitForIndex: languageService.waitForIndex,
+    toast,
     editor,
     requestFeatureGroup: previewServices.requestFeatureGroup,
     workspace,
@@ -128,21 +96,49 @@ export function createFileWorkspace(
       openForFile: savedTabGroups.openForFile
     }
   })
+  onCleanup(fileOpeners.navigation.dispose)
   onCleanup(documents.subscribeMoves(fileOpeners.navigation.move))
 
   const files = createFileCommands({
     project,
     fileOpeners,
-    panels,
+    showEditor,
     toast,
     fileListChanged: publisher.fileListChanged,
     scheduleWatchBuild: build.scheduleWatchBuild
   })
+  return {
+    projectFiles,
+    mutations,
+    projectDocuments,
+    editorFiles,
+    previewServices,
+    fileOpeners,
+    files,
+    savedTabGroups
+  }
+}
+
+export type ActiveWorkspace = ReturnType<typeof activateWorkspace>
+
+/** Connect file events before restoring tabs. OS file launches wait for the restored layout. */
+export function activateWorkspace(
+  project: EditorProject & Pick<ProjectServices, 'config'>,
+  {
+    projectFiles: { publisher },
+    projectDocuments,
+    fileOpeners,
+    mutations
+  }: Pick<FileWorkspace, 'projectFiles' | 'projectDocuments' | 'fileOpeners' | 'mutations'>,
+  { languageService, toast, refreshGitStatus }: FileConnections
+) {
+  const { workspace, lifetime, documents, openedFiles, config } = project
+  const { captureFileChangeNotifications, fileListChanged } = publisher
   const { restart: restartLanguageServer } = connectLanguageService(project, languageService, {
     openFileLocation: fileOpeners.openFileLocation,
-    captureFileChangeNotifications: publisher.captureFileChangeNotifications,
+    captureFileChangeNotifications,
     toast,
-    fileListChanged: publisher.fileListChanged,
+    fileListChanged,
     rename: mutations.applyExplorerMutation
   })
 
@@ -152,22 +148,7 @@ export function createFileWorkspace(
     recovery: projectDocuments.recovery,
     report: cause => console.error('[salp] Initial workspace restore failed', cause)
   })
-  const commandBar = useCommandBarSearch({
-    lifetime,
-    queries: previewServices.queries,
-    editor,
-    commandBarOpen: dialogs.commandBarOpen,
-    activeFilePath,
-    openExplorerFile: fileOpeners.openExplorerFile,
-    listProjectFiles: projectFiles.list
-  })
-  const projectSearch = useProjectSearch({
-    lifetime,
-    documents,
-    toast
-  })
   const { packRoots, refreshProjectContext } = config
-  const { captureFileChangeNotifications, fileListChanged } = publisher
   const fileIntake = useFileIntake({
     workspace: selected,
     lifetime,
@@ -189,28 +170,8 @@ export function createFileWorkspace(
     async refresh() {
       fileListChanged()
       await refreshProjectContext()
-      void refreshGitStatusQuietly()
+      void refreshGitStatus()
     }
   })
-  watchProject({ workspace, panels, persistentStorage, toast, git, status })
-  return {
-    status,
-    git,
-    projectFiles,
-    mutations,
-    projectDocuments,
-    workspace: selected,
-    activation,
-    restartLanguageServer,
-    editorFiles,
-    previewServices,
-    fileOpeners,
-    files,
-    savedTabGroups,
-    fileIntake,
-    commandBar,
-    projectSearch,
-    editor,
-    setEditor
-  }
+  return { workspace: selected, activation, fileIntake, restartLanguageServer }
 }

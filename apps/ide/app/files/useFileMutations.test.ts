@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vite-plus/test'
 import { configuredWorldDirectories } from '@salplabs/ide-runtime/browser/shell'
 import { trashProjectPath } from '@salplabs/ide-runtime/browser/trash'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import { WorkspaceController } from '@salplabs/ide-core/workspace'
+import { WorkspaceController, WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { documentPathSuffix } from '~/workbench/editor/documentIdentity'
 import { useFileMutations } from './useFileMutations'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
@@ -57,6 +57,10 @@ function fixture() {
   const remapPath = vi.fn((from: string, to: string, _moves: unknown) => {
     const suffix = documentPathSuffix(live.path, from)
     if (suffix !== null) live.path = `${to}${suffix}`
+    return {
+      drafts: controller.sources.remap(new WorkspaceMove(from, to)),
+      errors: [] as unknown[]
+    }
   })
   const close = vi.fn()
   const controller = new WorkspaceController({
@@ -254,6 +258,36 @@ describe('shared file mutations', () => {
     ])
   })
 
+  it.each([true, false])(
+    'keeps moved folder contents indexed after a rejected publication (open=%s)',
+    async open => {
+      const f = fixture()
+      const { session, fs } = f.project.projectNow()!
+      Object.assign(session, { build: vi.fn(async () => ({})) })
+      if (!open) f.live.path = 'unrelated.json'
+      const files = ['live.json', 'sub/closed.json', 'sub/image.png']
+      const all = ['BP/folder', 'BP/moved'].flatMap(folder =>
+        files.map(file => `${folder}/${file}`)
+      )
+      Object.assign(fs, { list: async (folder: string) => listFiles(all, folder) })
+      f.live.dirty = true
+      f.applyChanges.mockRejectedValueOnce(new Error('offline'))
+      await expect(
+        f.applyExplorerMutation({ kind: 'rename', path: 'BP/folder', to: 'BP/moved' })
+      ).rejects.toThrow(/offline/)
+      const changes = projectChanges(session)
+      await changes.session.build(undefined, { tracked: true })
+      await changes.session.build(undefined, { tracked: true })
+      const calls = f.notifyWorkspaceFileChange.mock.calls
+      expect(calls).toContainEqual(['BP/folder', null])
+      expect(calls).toContainEqual(['BP/moved/live.json', open ? 'unsaved source' : 'saved source'])
+      expect(calls).toContainEqual(['BP/moved/sub/closed.json', 'saved source'])
+      expect(calls).toContainEqual(['BP/moved/sub/image.png', ''])
+      expect(calls).toHaveLength(open ? 5 : 4)
+      if (!open) expect(session.build).toHaveBeenNthCalledWith(1, undefined, { tracked: false })
+    }
+  )
+
   it('does not read a world into the language index when it moves', async () => {
     const f = fixture()
     const readText = vi.fn(async () => '')
@@ -294,6 +328,100 @@ describe('shared file mutations', () => {
       '[]'
     )
   })
+
+  it.each([
+    ['RP/old.png', 'RP/new.png', ''],
+    ['BP/folder', 'BP/moved', '/sub/image.png']
+  ])('moves a dirty binary overlay with %s in the same revision', async (path, to, suffix) => {
+    const f = fixture()
+    const sources = f.documents.controller.sources
+    sources.set(path + suffix, new Uint8Array([1, 2]))
+    sources.set('unrelated.png', new Uint8Array([3]))
+    await f.applyExplorerMutation({ kind: 'rename', path, to })
+    expect(f.applyChanges).toHaveBeenCalledTimes(1)
+    expect(f.applyChanges).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        { kind: 'remove', path: path + suffix },
+        { kind: 'binary-overlay', path: to + suffix, bytes: new Uint8Array([1, 2]) }
+      ])
+    )
+    expect(f.applyChanges).not.toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ path: 'unrelated.png' })])
+    )
+  })
+
+  it.each([true, false])('retries a rejected move before a build (tracked=%s)', async tracked => {
+    const f = fixture()
+    const { session } = f.project.projectNow()!
+    const build = vi.fn(async () => ({}))
+    Object.assign(session, { build })
+    const changes = projectChanges(session)
+    const sources = f.documents.controller.sources
+    const path = 'RP/old.png'
+    const to = 'RP/new.png'
+    sources.set(path, new Uint8Array([1]))
+    f.applyChanges.mockRejectedValueOnce(new Error('offline'))
+    await expect(f.applyExplorerMutation({ kind: 'rename', path, to })).rejects.toThrow(/offline/)
+    sources.set(to, new Uint8Array([2]))
+    f.applyChanges.mockRejectedValueOnce(new Error('still offline'))
+    await expect(changes.session.build(undefined, { tracked })).rejects.toThrow('still offline')
+    expect(build).not.toHaveBeenCalled()
+    await changes.session.build(undefined, { tracked })
+    expect(f.applyChanges).toHaveBeenLastCalledWith([
+      { kind: 'remove', path },
+      { kind: 'binary-overlay', path: to, bytes: new Uint8Array([2]) }
+    ])
+    await changes.session.build(undefined, { tracked })
+    expect(f.applyChanges).toHaveBeenCalledTimes(3)
+    expect(f.notifyWorkspaceFileChange.mock.calls).toEqual([
+      [path, null],
+      [to, '']
+    ])
+  })
+
+  it('indexes the moved draft once when a build retries the move', async () => {
+    const f = fixture()
+    const { session } = f.project.projectNow()!
+    Object.assign(session, { build: vi.fn(async () => ({})) })
+    f.live.dirty = true
+    const path = f.live.path
+    const to = 'BP/moved.json'
+    f.applyChanges.mockRejectedValueOnce(new Error('offline'))
+    await expect(f.applyExplorerMutation({ kind: 'rename', path, to })).rejects.toThrow(/offline/)
+    const changes = projectChanges(session)
+    await changes.session.build()
+    await changes.session.build()
+    expect(f.notifyWorkspaceFileChange.mock.calls).toEqual([
+      [path, null],
+      [to, f.live.source]
+    ])
+  })
+
+  it.each([true, false])(
+    'keeps the later edit when retrying a move (edit rejected=%s)',
+    async rejected => {
+      const f = fixture()
+      const { session } = f.project.projectNow()!
+      Object.assign(session, { build: vi.fn(async () => ({})) })
+      const changes = projectChanges(session)
+      f.live.dirty = true
+      const path = f.live.path
+      const to = 'BP/moved.json'
+      f.applyChanges.mockRejectedValueOnce(new Error('offline'))
+      await expect(f.applyExplorerMutation({ kind: 'rename', path, to })).rejects.toThrow(/offline/)
+      const newer = { kind: 'overlay' as const, path: to, source: 'latest' }
+      if (rejected) {
+        f.applyChanges.mockRejectedValueOnce(new Error('still offline'))
+        await expect(changes.session.applyChanges([newer])).rejects.toThrow('still offline')
+      } else await changes.session.applyChanges([newer])
+      await changes.session.build()
+      expect(f.applyChanges).toHaveBeenLastCalledWith([{ kind: 'remove', path }, newer])
+      expect(f.notifyWorkspaceFileChange.mock.calls).toEqual([
+        [path, null],
+        [to, newer.source]
+      ])
+    }
+  )
 
   it('finds the files naming a renamed file before it moves, and updates them after', async () => {
     const f = fixture()
@@ -650,16 +778,56 @@ it('retries a locked folder even if a sibling text file stays unreadable', async
 
 it('finishes the explorer and references if a remap observer throws after commit', async () => {
   const f = fixture()
-  f.remapPath.mockImplementationOnce(() => {
+  f.live.dirty = true
+  Object.assign(f.project.projectNow()!.fs, {
+    list: async (folder: string) =>
+      listFiles(['BP/folder/live.json', 'BP/moved/closed.json'], folder)
+  })
+  const remap = f.remapPath.getMockImplementation()!
+  f.remapPath.mockImplementationOnce((...args) => {
+    remap(...args)
     throw new Error('Observer failed')
   })
   await f.applyUserMutation({ kind: 'rename', path: 'BP/folder', to: 'BP/moved' })
+  expect(f.applyChanges).toHaveBeenCalledWith(
+    expect.arrayContaining([
+      { kind: 'remove', path: 'BP/folder/live.json' },
+      { kind: 'overlay', path: 'BP/moved/live.json', source: f.live.source }
+    ])
+  )
+  expect(f.notifyWorkspaceFileChange).toHaveBeenCalledWith('BP/moved/closed.json', 'saved source')
   expect(f.rename).toHaveBeenCalledOnce()
   expect(f.fileListChanged).toHaveBeenCalledOnce()
   expect(f.updateReferences).toHaveBeenCalledOnce()
   expect(f.toast.add).toHaveBeenCalledWith(
     expect.objectContaining({ description: expect.stringContaining('Observer failed') })
   )
+})
+
+it('keeps the first move error if publication also fails', async () => {
+  const f = fixture()
+  const failure = new Error('Listener failed')
+  f.remapPath.mockReturnValueOnce({ drafts: [], errors: [failure] })
+  f.applyChanges.mockRejectedValueOnce(new Error('offline'))
+  await expect(
+    f.applyExplorerMutation({ kind: 'rename', path: 'old.ts', to: 'new.ts' })
+  ).rejects.toMatchObject({ cause: failure })
+  expect(f.applyChanges).toHaveBeenCalledOnce()
+})
+
+it('stops publication when a move listener switches projects', async () => {
+  const f = fixture()
+  f.remapPath.mockImplementationOnce(() => {
+    f.project.select(() => ({ ...f.project.projectNow()! }))
+    return { drafts: [], errors: [] }
+  })
+  await expect(
+    f.applyUserMutation({ kind: 'rename', path: 'BP/folder', to: 'BP/moved' })
+  ).rejects.toThrow(/stale/)
+  expect(f.applyChanges).not.toHaveBeenCalled()
+  expect(f.notifyWorkspaceFileChange).not.toHaveBeenCalled()
+  expect(f.updateReferences).not.toHaveBeenCalled()
+  expect(f.fileListChanged).not.toHaveBeenCalled()
 })
 
 it('indexes the latest editor text after a slower sibling finishes reading', async () => {
@@ -679,4 +847,71 @@ it('indexes the latest editor text after a slower sibling finishes reading', asy
   gate.resolve('sibling')
   await scan
   expect(f.notifyWorkspaceFileChange).toHaveBeenCalledWith(f.live.path, 'latest')
+})
+
+it('releases destinations for remap and saves for reference edits after indexing fails', async () => {
+  const f = fixture()
+  const order: string[] = []
+  Object.assign(f.documents.resources, {
+    reserveMove: async () => () => order.push('destinations')
+  })
+  f.remapPath.mockImplementationOnce(() => {
+    order.push('remap')
+    return { drafts: [], errors: [] }
+  })
+  f.notifyWorkspaceFileChange.mockImplementationOnce(async () => {
+    order.push('index')
+    throw new Error('offline')
+  })
+  f.updateReferences.mockImplementationOnce(async () => {
+    await f.documents.controller.waitForWrites()
+    order.push('references')
+    return true
+  })
+  await f.applyUserMutation({ kind: 'rename', path: 'old.ts', to: 'new.ts' })
+  expect(order).toEqual(['destinations', 'remap', 'index', 'references'])
+  expect(f.fileListChanged).toHaveBeenCalledOnce()
+})
+
+it('refreshes and edits references if reading open documents fails after the disk move', async () => {
+  const f = fixture()
+  Object.assign(f.documents.resources, {
+    documentsWithin: (folder: string) => {
+      if (folder === 'old.ts') throw new Error('Editor unavailable')
+      return []
+    }
+  })
+  await f.applyUserMutation({ kind: 'rename', path: 'old.ts', to: 'new.ts' })
+  expect(f.remapPath).toHaveBeenCalledOnce()
+  expect(f.rename).toHaveBeenCalledOnce()
+  expect(f.fileListChanged).toHaveBeenCalledOnce()
+  expect(f.updateReferences).toHaveBeenCalledOnce()
+  expect(f.toast.add).toHaveBeenCalledWith(
+    expect.objectContaining({
+      description: expect.stringContaining('Editor unavailable')
+    })
+  )
+})
+
+it('retires old paths and publishes live siblings even when an edit flush rejects after the move', async () => {
+  const f = fixture()
+  f.live.dirty = true
+  f.live.flushEdits = async () => {
+    throw new Error('Pending edit failed')
+  }
+  Object.assign(f.project.projectNow()!.fs, {
+    list: async (folder: string) =>
+      listFiles(['BP/folder/live.json', 'BP/moved/closed.json'], folder)
+  })
+  await f.applyUserMutation({ kind: 'rename', path: 'BP/folder', to: 'BP/moved' })
+  expect(f.toast.add).toHaveBeenCalledWith(
+    expect.objectContaining({ description: expect.stringContaining('Pending edit failed') })
+  )
+  expect(f.applyChanges).toHaveBeenCalledWith(
+    expect.arrayContaining([
+      { kind: 'remove', path: 'BP/folder/live.json' },
+      { kind: 'overlay', path: 'BP/moved/live.json', source: f.live.source }
+    ])
+  )
+  expect(f.notifyWorkspaceFileChange).toHaveBeenCalledWith('BP/moved/closed.json', 'saved source')
 })

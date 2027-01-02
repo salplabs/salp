@@ -793,11 +793,14 @@ use metadata_values::{EnumValues, MetadataValue, ValueIndex};
 mod model_projection;
 mod reference_places;
 mod reference_values;
-use reference_values::collect_enum_values;
-pub use reference_values::{MissingName, SchemaReferenceValues};
+use reference_values::{collect_enum_values, ANIMATION_CONTROLLERS};
+pub use reference_values::{
+    ControllerReference, MissingName, RenderResource, SchemaReferenceValues, RENDER_CONTROLLER,
+    RENDER_RESOURCES,
+};
 mod schema_shape;
 mod value_menu;
-pub use value_menu::{ValuePage, MENU_PAGE};
+pub use value_menu::{NameRequest, ValuePage, MENU_PAGE};
 
 /// Whether the caller no longer wants the answer. Once true it stays true: a
 /// walk that sees it ends early, and its caller discards what it found.

@@ -1,5 +1,11 @@
-import { FlowDocument, FlowLayoutFile, type FlowNames, type Point } from '@salplabs/editor-flow'
-import { EditorDocument, type Changes } from '@salplabs/pegea/document'
+import {
+  FlowDocument,
+  FlowLayoutFile,
+  type FlowNames,
+  type FlowPositions,
+  type Point
+} from '@salplabs/editor-flow'
+import { EditorDocument, type Changes, type Text } from '@salplabs/pegea/document'
 import type { ResourceTransaction } from '@salplabs/ide-core/workspace'
 import { Cell } from '~/shared/cell'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
@@ -8,6 +14,36 @@ import type { DocumentResource } from '~/workbench/resources/editorResources'
 /** Undo must not take back what was moved in another file, whose cards share the layout file. */
 const layoutOwners = new WeakMap<ResourceTransaction, string>()
 let actionCount = 0
+
+/** Only the key stays in history. Either pane can close before the step is undone. */
+function retainPlaces(key: string) {
+  return {
+    key,
+    independent(transaction: ResourceTransaction, current: Text, other: () => Text) {
+      const owner = layoutOwners.get(transaction)
+      if (owner !== undefined) return owner !== key
+      // An edit in the text editor has no Flow owner. It can change several entries.
+      const from = new FlowLayoutFile(new EditorDocument(current))
+      const to = new FlowLayoutFile(new EditorDocument(other()))
+      try {
+        return !from.error && !to.error && from.sourceOf(key) === to.sourceOf(key)
+      } finally {
+        from.dispose()
+        to.dispose()
+      }
+    },
+    restore(current: EditorDocument, target: EditorDocument): Changes {
+      const from = new FlowLayoutFile(current)
+      const to = new FlowLayoutFile(target)
+      try {
+        return from.error ? [] : to.write(key, from.read(key))
+      } finally {
+        from.dispose()
+        to.dispose()
+      }
+    }
+  }
+}
 
 /** Edits with the same group are one step for undo. */
 export const nextGroup = (): string => `flow-${++actionCount}`
@@ -31,8 +67,19 @@ export class FlowFiles {
   /** Steps with the arrow keys are one step for undo, until something else happens. */
   private nudged = ''
   private nudgeGroup = ''
+  // A checkpoint can ask several times. Names follow the entity text, coordinates follow the graph,
+  // and the offsets of the resulting edits follow the shared layout document.
+  private pending?: {
+    source: number
+    graph: number
+    layout: number
+    original?: string
+    positions?: FlowPositions
+    changes?: Changes
+  }
   private isSavingLayout = false
   private isDisposed = false
+  private latestFlush = 0
   private readonly stop: () => void
 
   constructor(
@@ -67,9 +114,22 @@ export class FlowFiles {
   private readonly onLayout = (): void => {
     if (this.isSavingLayout) return
     // All entities share the file, and one that is broken for now says nothing about any of them.
+    const wasBroken = !!this.layoutError.now
     const { error } = this.layoutFile
     this.layoutError.set(error)
-    if (error || this.layoutFile.sourceOf(this.key) === this.layoutSource) return
+    if (error) return
+    if (this.layoutFile.sourceOf(this.key) === this.layoutSource) {
+      // Only pending edits have offsets that move when another entity changes.
+      const { pending } = this
+      if (
+        !wasBroken &&
+        pending &&
+        !pending.changes &&
+        pending.layout === this.layout.document.version - 1
+      )
+        pending.layout = this.layout.document.version
+      return
+    }
     this.readLayout()
   }
 
@@ -79,6 +139,7 @@ export class FlowFiles {
     const saved = layoutFile.read(key)
     if (saved) flow.layout.restore(saved)
     else if (hasPlaces) flow.layout.arrange()
+    if (!saved) this.pending = undefined
     this.hasPlaces = !!saved
     this.layoutSource = layoutFile.sourceOf(key)
     this.onPlaces?.(!!saved && !hasPlaces)
@@ -96,10 +157,11 @@ export class FlowFiles {
     if (!changes.length) return
     this.isSavingLayout = true
     try {
-      layout.document.edit({ changes, group })
+      if (!layout.document.edit({ changes, group })) return
+      this.pending = undefined
+      this.layoutSource = layoutFile.sourceOf(key)
     } finally {
       this.isSavingLayout = false
-      this.layoutSource = layoutFile.sourceOf(key)
     }
     const transaction = layout.transactionEntries('undo').at(-1)
     if (transaction) layoutOwners.set(transaction, key)
@@ -113,44 +175,71 @@ export class FlowFiles {
     this.nudged = nudged
   }
 
+  private collect() {
+    const source = this.source.document.version
+    const graph = this.flow.graph.revision
+    const layout = this.layout.document.version
+    const { pending } = this
+    const same = pending && pending.source === source && pending.graph === graph
+    if (same && pending.layout === layout) return pending
+    const positions = (same && pending.positions) || this.flow.layout.positions()
+    const changes = this.layoutFile.write(this.key, positions)
+    this.pending = changes.length
+      ? { source, graph, layout, original: this.layoutSource, positions, changes }
+      : { source, graph, layout }
+    return this.pending
+  }
+
   get hasPendingPlaces(): boolean {
-    return (
-      this.canEdit &&
-      this.hasPlaces &&
-      this.layoutFile.write(this.key, this.flow.layout.positions()).length > 0
-    )
+    return this.canEdit && this.hasPlaces && !!this.collect().changes
   }
 
   /** Brings the layout file up to date with cards that were added, renamed or removed. */
   async flush(): Promise<void> {
-    const { flow, layout, layoutFile, key } = this
+    const { layout, layoutFile, key } = this
     if (!this.canEdit || !this.hasPlaces) return
-    let places = flow.layout.positions()
+    let snapshot = this.collect()
+    const request = ++this.latestFlush
     let error: string | null = null
     // Other panes write their entries too, so this one looks at the file when it is its turn.
     const write = (): Changes => {
-      if (!this.isDisposed) places = flow.layout.positions()
-      const file = this.isDisposed ? new FlowLayoutFile(layout.document) : layoutFile
+      if (!this.isDisposed) {
+        if (!this.canEdit || !this.hasPlaces) return []
+        error = layoutFile.error
+        snapshot = this.collect()
+        return snapshot.changes ?? []
+      }
+      // An older checkpoint would change the entry the final flush expects to find.
+      if (request !== this.latestFlush || !snapshot.positions) return []
+      const file = new FlowLayoutFile(layout.document)
       try {
-        ;({ error } = file)
-        return file.write(key, places)
+        error = file.error
+        // A closed pane can no longer follow moves or deletions of its entry.
+        return file.sourceOf(key) === snapshot.original ? file.write(key, snapshot.positions) : []
       } finally {
-        if (this.isDisposed) file.dispose()
+        file.dispose()
       }
     }
     await layout.flushEdits()
-    try {
-      // Somebody who moves a card at this moment writes all places too, and goes first.
-      for (let attempt = 0; attempt < 3; attempt++)
-        // Undo goes back to what somebody did, and nobody did this.
-        if (await layout.edit(write, { addHistory: false })) {
-          if (error) throw new Error(error)
-          return
-        }
-      throw new Error(layout.snapshot().editError ?? 'Could not save the places of the cards.')
-    } finally {
-      if (!this.isDisposed) this.layoutSource = layoutFile.sourceOf(key)
-    }
+    // Somebody who moves a card at this moment writes all places too, and goes first.
+    for (let attempt = 0; attempt < 3; attempt++)
+      // Undo goes back to what somebody did, and nobody did this.
+      if (await layout.edit(write, { addHistory: false, retain: retainPlaces(key) })) {
+        if (error) throw new Error(error)
+        // Later changes to either document or the graph still need a separate check.
+        if (
+          snapshot.changes &&
+          this.pending === snapshot &&
+          layout.document.version === snapshot.layout + 1
+        )
+          this.pending = {
+            source: snapshot.source,
+            graph: snapshot.graph,
+            layout: snapshot.layout + 1
+          }
+        return
+      }
+    throw new Error(layout.snapshot().editError ?? 'Could not save the places of the cards.')
   }
 
   repairLayout(): void {
@@ -199,6 +288,7 @@ export class FlowFiles {
 
   dispose(): void {
     this.isClosing = this.isDisposed = true
+    this.pending = undefined
     this.stop()
     this.layoutFile.dispose()
     this.flow.dispose()

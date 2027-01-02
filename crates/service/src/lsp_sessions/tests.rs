@@ -5452,3 +5452,391 @@ async fn seed_completion_during_reload_retires_only_earlier_writes() {
         Some("edit")
     );
 }
+
+#[test]
+fn save_then_edit_and_close_in_one_batch_keeps_the_saved_revision() {
+    use serde_json::json;
+    let uri = "file:///Work/Pack/BP/scripts/Main.ts";
+    let (mut state, sources) = folded_session(uri);
+    let path = camino::Utf8Path::new("BP/scripts/main.ts");
+    let before = sources.snapshot(Some("editor"));
+    state.send_batch(vec![
+        json!({"method":"textDocument/didSave","params":{"textDocument":{"uri":uri},"text":"saved"}}),
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":"later"}]}}),
+        json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}),
+    ]).unwrap();
+    assert_eq!(before.source(path), Some("const edited = true;"));
+    assert!(!sources.has_overlays("editor"));
+    assert_eq!(sources.saved_text(path).as_deref(), Some("saved"));
+    assert_eq!(
+        state
+            .server
+            .analysis()
+            .saved_project_source(path.as_str())
+            .as_deref(),
+        Some("saved")
+    );
+}
+
+mod save_then_edit_and_close_after_case_rename {
+    use super::*;
+
+    #[test]
+    fn seed_replay_moves_the_open_draft_to_the_new_spelling() {
+        let root = "file:///Work/Pack";
+        let old = "BP/scripts/main.ts";
+        let new = "BP/scripts/Main.ts";
+        let mut state = LspSessionState::new(Dispatcher::try_new().unwrap(), root.into());
+        state.server.set_case_insensitive_paths(true);
+        let sources = Arc::new(salp_workspace::WorkspaceSources::default());
+        state.files.bind_sources(sources.clone(), "editor".into());
+        let uri = format!("{root}/{new}");
+        state.send_batch(vec![serde_json::json!({"method":"textDocument/didOpen",
+        "params":{"textDocument":{"uri":uri,"languageId":"typescript","version":1,"text":"draft"}}})]).unwrap();
+        for (path, source) in [(old, None), (new, Some("disk"))] {
+            state
+                .apply_file_change(WorkspaceFileChangeDto {
+                    path: path.into(),
+                    source: source.map(Into::into),
+                    revision: None,
+                })
+                .unwrap();
+        }
+        state
+            .install_seed(
+                test_snapshot(root, &[(old, "original")]),
+                salp_lsp::Languages::bundled(),
+                Default::default(),
+                1,
+            )
+            .unwrap();
+        let snapshot = sources.snapshot(Some("editor"));
+        assert_eq!(snapshot.source(camino::Utf8Path::new(old)), None);
+        assert_eq!(snapshot.source(camino::Utf8Path::new(new)), Some("draft"));
+        assert_eq!(
+            state.server.analysis().document_path(root, &uri).as_deref(),
+            Some(new)
+        );
+        save_edit_close(&mut state, &sources, &uri);
+    }
+
+    fn save_edit_close(
+        state: &mut LspSessionState,
+        sources: &salp_workspace::WorkspaceSources,
+        uri: &str,
+    ) {
+        use serde_json::json;
+        state.send_batch(vec![
+        json!({"method":"textDocument/didSave","params":{"textDocument":{"uri":uri},"text":"saved"}}),
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":"later"}]}}),
+        json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}),
+    ]).unwrap();
+        let new = "BP/scripts/Main.ts";
+        assert!(!sources.has_overlays("editor"));
+        assert_eq!(
+            sources.saved_text(camino::Utf8Path::new(new)).as_deref(),
+            Some("saved")
+        );
+        assert_eq!(
+            state.server.analysis().saved_project_source(new).as_deref(),
+            Some("saved")
+        );
+    }
+
+    #[test]
+    fn the_project_input_keeps_the_open_draft() {
+        let uri = "file:///Work/Pack/BP/scripts/Main.ts";
+        let (mut state, sources) = folded_session(uri);
+        let new = "BP/scripts/Main.ts";
+        for (path, source) in [("BP/scripts/main.ts", None), (new, Some("disk"))] {
+            state
+                .apply_file_change(WorkspaceFileChangeDto {
+                    path: path.into(),
+                    source: source.map(Into::into),
+                    revision: None,
+                })
+                .unwrap();
+        }
+        let (path, text) = state
+            .server
+            .analysis()
+            .project_document_revision(uri)
+            .unwrap();
+        assert_eq!(path, new);
+        assert_eq!(text.as_ref(), "const edited = true;");
+        assert_eq!(
+            sources
+                .snapshot(Some("editor"))
+                .source(camino::Utf8Path::new(new)),
+            Some(text.as_ref())
+        );
+        save_edit_close(&mut state, &sources, uri);
+    }
+}
+
+fn save_before_seed(state: &mut LspSessionState, path: &str, text: &str) {
+    use serde_json::json;
+    let uri = format!("file:///Work/Pack/{path}");
+    state
+        .send_batch(vec![
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{
+            "uri":uri,"languageId":"typescript","version":1,"text":text}}}),
+            json!({"method":"textDocument/didSave","params":{"textDocument":{"uri":uri}}}),
+            json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}),
+        ])
+        .unwrap();
+}
+
+#[test]
+fn deleting_the_old_directory_spelling_preserves_a_pending_save() {
+    let root = "file:///Work/Pack";
+    let old = "BP/scripts/main.ts";
+    let new = "BP/Scripts/main.ts";
+    let mut state = LspSessionState::new(Dispatcher::try_new().unwrap(), root.into());
+    state.server.set_case_insensitive_paths(true);
+    save_before_seed(&mut state, new, "saved");
+    state
+        .apply_file_change(WorkspaceFileChangeDto {
+            path: "BP/scripts".into(),
+            source: None,
+            revision: None,
+        })
+        .unwrap();
+    state
+        .install_seed(
+            test_snapshot(root, &[(old, "original")]),
+            salp_lsp::Languages::bundled(),
+            Default::default(),
+            1,
+        )
+        .unwrap();
+    let analysis = state.server.analysis();
+    assert!(analysis.saved_project_source(old).is_none());
+    assert_eq!(analysis.saved_project_source(new).as_deref(), Some("saved"));
+}
+
+#[test]
+fn latest_folded_save_retires_the_first_published_path_before_replay() {
+    let root = "file:///Work/Pack";
+    let old = "BP/scripts/Main.ts";
+    let new = "BP/scripts/main.ts";
+    let mut state = LspSessionState::new(Dispatcher::try_new().unwrap(), root.into());
+    state.server.set_case_insensitive_paths(true);
+    let sources = Arc::new(salp_workspace::WorkspaceSources::default());
+    state.files.bind_sources(sources.clone(), "editor".into());
+    save_before_seed(&mut state, old, "A");
+    let before = sources.snapshot(Some("editor"));
+    save_before_seed(&mut state, new, "B");
+    let check = || {
+        let view = sources.snapshot(Some("editor"));
+        assert_eq!(view.source(camino::Utf8Path::new(old)), None);
+        assert_eq!(view.source(camino::Utf8Path::new(new)), Some("B"));
+    };
+    check();
+    state
+        .install_seed(
+            test_snapshot(root, &[(new, "original")]),
+            salp_lsp::Languages::bundled(),
+            Default::default(),
+            1,
+        )
+        .unwrap();
+    check();
+    assert_eq!(before.source(camino::Utf8Path::new(old)), Some("A"));
+    assert_eq!(
+        state.server.analysis().saved_project_source(new).as_deref(),
+        Some("B")
+    );
+}
+
+#[test]
+fn revision_ownership_across_a_directory_case_rename() {
+    let uri = "file:///Work/Pack/BP/Scripts/main.ts";
+    let (mut state, sources) = folded_session(uri);
+    let new = "BP/Scripts/main.ts";
+    state
+        .apply_file_changes(vec![
+            WorkspaceFileChangeDto {
+                path: "BP/scripts".into(),
+                source: None,
+                revision: None,
+            },
+            WorkspaceFileChangeDto {
+                path: new.into(),
+                source: Some("disk".into()),
+                revision: None,
+            },
+        ])
+        .unwrap();
+    let view = sources.snapshot(Some("editor"));
+    assert_eq!(view.source(new.into()), Some("const edited = true;"));
+    assert_eq!(view.source("BP/scripts/main.ts".into()), None);
+    assert_eq!(
+        state
+            .server
+            .analysis()
+            .project_document_revision(uri)
+            .unwrap()
+            .0,
+        new
+    );
+}
+
+#[test]
+fn revision_ownership_across_sessions_seeding_out_of_order() {
+    let old = "BP/scripts/Main.ts";
+    let new = "BP/scripts/main.ts";
+    for (first_path, second_path) in [(old, old), (old, new)] {
+        check_pending_saves(first_path, second_path, true);
+    }
+}
+
+#[test]
+fn revision_ownership_across_sessions_newer_alias() {
+    check_pending_saves("BP/scripts/main.ts", "BP/scripts/Main.ts", true);
+}
+
+#[test]
+fn revision_ownership_across_sessions_unchanged_spelling() {
+    check_pending_saves("BP/scripts/main.ts", "BP/scripts/main.ts", true);
+}
+
+#[test]
+fn revision_ownership_across_sessions_case_sensitive() {
+    check_pending_saves("BP/scripts/main.ts", "BP/scripts/main.ts", false);
+}
+
+fn pending_sessions(
+    folded: bool,
+) -> (
+    LspSessionState,
+    LspSessionState,
+    Arc<salp_workspace::WorkspaceSources>,
+) {
+    let sources = Arc::new(salp_workspace::WorkspaceSources::default());
+    let session = |owner: &str| {
+        let mut state =
+            LspSessionState::new(Dispatcher::try_new().unwrap(), "file:///Work/Pack".into());
+        state.server.set_case_insensitive_paths(folded);
+        state.files.bind_sources(sources.clone(), owner.into());
+        state
+    };
+    (session("first"), session("second"), sources)
+}
+
+fn check_pending_saves(first_path: &str, second_path: &str, folded: bool) {
+    let root = "file:///Work/Pack";
+    let old = "BP/scripts/Main.ts";
+    let new = "BP/scripts/main.ts";
+    for newest_first in [true, false] {
+        let (mut first, mut second, sources) = pending_sessions(folded);
+        save_before_seed(&mut first, first_path, "A");
+        save_before_seed(&mut second, second_path, "B");
+        let order = if newest_first {
+            [&mut second, &mut first]
+        } else {
+            [&mut first, &mut second]
+        };
+        for state in order {
+            state
+                .install_seed(
+                    test_snapshot(root, &[(new, "original")]),
+                    salp_lsp::Languages::bundled(),
+                    Default::default(),
+                    1,
+                )
+                .unwrap();
+            assert_eq!(
+                state.server.analysis().saved_project_source(new).as_deref(),
+                Some("B")
+            );
+        }
+        assert_eq!(sources.saved_text(new.into()).as_deref(), Some("B"));
+        assert!(sources.saved_text(old.into()).is_none());
+    }
+}
+
+#[test]
+fn revision_ownership_across_sessions_deleting_the_earlier_spelling() {
+    let (mut first, mut second, sources) = pending_sessions(true);
+    let old = "BP/scripts/main.ts";
+    let new = "BP/scripts/Main.ts";
+    save_before_seed(&mut first, old, "A");
+    save_before_seed(&mut second, new, "B");
+    first
+        .apply_file_change(WorkspaceFileChangeDto {
+            path: old.into(),
+            source: None,
+            revision: None,
+        })
+        .unwrap();
+    assert_eq!(sources.saved_text(new.into()).as_deref(), Some("B"));
+}
+
+#[test]
+fn revision_ownership_across_sessions_deleting_the_latest_save() {
+    let root = "file:///Work/Pack";
+    let path = "BP/scripts/main.ts";
+    for (folded, latest) in [(false, path), (true, path), (true, "BP/scripts/Main.ts")] {
+        let (mut first, mut second, sources) = pending_sessions(folded);
+        save_before_seed(&mut first, path, "A");
+        save_before_seed(&mut second, latest, "B");
+        second
+            .apply_file_change(WorkspaceFileChangeDto {
+                path: latest.into(),
+                source: None,
+                revision: None,
+            })
+            .unwrap();
+        for state in [&mut first, &mut second] {
+            state
+                .install_seed(
+                    test_snapshot(root, &[(path, "original")]),
+                    salp_lsp::Languages::bundled(),
+                    Default::default(),
+                    1,
+                )
+                .unwrap();
+            assert!(
+                state.server.analysis().saved_project_source(path).is_none(),
+                "{folded} {latest}"
+            );
+        }
+        assert!(sources.saved_text(path.into()).is_none());
+        assert!(sources.saved_text(latest.into()).is_none());
+    }
+}
+
+#[test]
+fn revision_ownership_across_sessions_after_watcher_update() {
+    let path = "BP/scripts/main.ts";
+    for folded in [true, false] {
+        let (mut first, mut second, sources) = pending_sessions(folded);
+        save_before_seed(&mut first, path, "A");
+        first
+            .apply_file_change(WorkspaceFileChangeDto {
+                path: path.into(),
+                source: Some("watcher".into()),
+                revision: None,
+            })
+            .unwrap();
+        save_before_seed(&mut second, path, "B");
+        first
+            .install_seed(
+                test_snapshot("file:///Work/Pack", &[(path, "original")]),
+                salp_lsp::Languages::bundled(),
+                Default::default(),
+                1,
+            )
+            .unwrap();
+        assert_eq!(sources.saved_text(path.into()).as_deref(), Some("B"));
+        assert_eq!(
+            first
+                .server
+                .analysis()
+                .saved_project_source(path)
+                .as_deref(),
+            Some("B")
+        );
+    }
+}

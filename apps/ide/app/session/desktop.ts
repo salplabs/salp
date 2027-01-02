@@ -1,7 +1,6 @@
-import { onCleanup, onSettled } from '@solidjs/signals'
+import { onSettled } from '@solidjs/signals'
 import { isPageUnloading } from '@salplabs/ide-runtime/lifecycle'
 import type { Closing } from '~/files/closing'
-import type { useGitStatus } from '~/workbench/sourceControl/useGitStatus'
 import {
   createNativeUpdater,
   provideNativeUpdater,
@@ -11,16 +10,16 @@ import { taskProgress } from '~/shell/taskProgress'
 import { preferenceSnapshot, subscribePreferences } from '~/settings/preferences'
 import { createNativeCloseHandler } from '~/shell/nativeClose'
 import type { NotificationSink } from '~/shell/notifications/notifications'
-import type { ProjectServices } from './project'
-import type { createShortcuts } from './shortcuts'
+
+type DesktopClose = {
+  closing: Pick<Closing, 'confirmLeave' | 'flushEdits'>
+  clear(): Promise<void>
+  disconnect(): Promise<void>
+  toast: NotificationSink
+}
 
 export function createDesktopClose(
-  options: {
-    closing: Pick<Closing, 'confirmLeave' | 'flushEdits'>
-    clear(): Promise<void>
-    disconnect(): Promise<void>
-    toast: NotificationSink
-  },
+  options: DesktopClose,
   host: Pick<
     typeof import('@salplabs/ide-runtime/desktop'),
     'setNativeWindowVisible' | 'resolveNativeClose'
@@ -50,142 +49,81 @@ export function createDesktopClose(
   return { requestClose, prepareRestart }
 }
 
-export function connectDesktop(options: {
-  workspace: Pick<ProjectServices['workspace'], 'runtimeKind' | 'clear'>
-  closing: Closing
-  git: ReturnType<typeof useGitStatus>
-  disconnect(): Promise<void>
+type DesktopOptions = DesktopClose & {
   toast: NativeUpdaterOptions['toast']
-  shortcuts: ReturnType<typeof createShortcuts>
-  refreshWorlds(): void
-  updateMobileViewport(): void
-}) {
-  const {
-    workspace,
-    closing,
-    git: {
-      refreshGitStatusOnWindowFocus,
-      refreshGitStatusOnVisibilityChange,
-      stopGitStatusPolling
-    },
-    disconnect,
-    toast,
-    shortcuts,
-    refreshWorlds,
-    updateMobileViewport
-  } = options
-  const isNative = () => workspace.runtimeKind() === 'tauri'
-  let stopNativeMenu: (() => void) | null = null
-  let stopNativeClose: (() => void) | null = null
-  let stopUpdateChannel: (() => void) | null = null
-  let nativeListenersDisposed = false
-  /**
-   * Saves when the whole app loses focus. Moving focus inside the app doesn't save, because
-   * formatting would interrupt typing.
-   */
-  const autoSaveOnBlur = () => {
-    if (preferenceSnapshot().autoSave === 'focusChange') void closing.saveAllDirty()
-  }
+  runMenuAction(id: string): void
+}
+
+export function connectDesktop(options: DesktopOptions) {
   onSettled(() => {
-    shortcuts.listen()
-    window.addEventListener('focus', refreshWorlds)
-    window.addEventListener('blur', autoSaveOnBlur)
-    window.addEventListener('focus', refreshGitStatusOnWindowFocus)
-    window.addEventListener('resize', updateMobileViewport)
-    document.addEventListener('visibilitychange', refreshGitStatusOnVisibilityChange)
-    if (isNative()) {
-      void import('@tauri-apps/api/event')
-        .then(async ({ listen }) => {
-          const {
-            ensureNativeProtocol,
-            setNativeCloseReady,
-            setNativeWindowVisible,
-            resolveNativeClose,
-            checkNativeUpdate,
-            checkNativeVersion,
-            downloadNativeUpdate,
-            installNativeUpdate,
-            NATIVE_MENU_ACTION_EVENT,
-            NATIVE_CLOSE_REQUESTED_EVENT
-          } = await import('@salplabs/ide-runtime/desktop')
-          await ensureNativeProtocol([])
-          const { requestClose, prepareRestart } = createDesktopClose(
-            { closing, clear: workspace.clear, disconnect, toast },
-            { setNativeWindowVisible, resolveNativeClose }
-          )
-          const stopMenu = await listen<string>(NATIVE_MENU_ACTION_EVENT, ({ payload }) => {
-            shortcuts.runMenuAction(payload)
-          })
-          const stopClose = await listen(NATIVE_CLOSE_REQUESTED_EVENT, () => {
-            void requestClose()
-          }).catch(cause => {
-            stopMenu()
-            throw cause
-          })
-          if (nativeListenersDisposed) {
-            stopMenu()
-            stopClose()
-            return
-          }
-          stopNativeMenu = stopMenu
-          stopNativeClose = stopClose
-          await setNativeCloseReady(true)
-          if (nativeListenersDisposed) await setNativeCloseReady(false)
-          else {
-            const updater = createNativeUpdater({
-              check: checkNativeUpdate,
-              checkVersion: checkNativeVersion,
-              download: downloadNativeUpdate,
-              install: installNativeUpdate,
-              prepareRestart,
-              toast,
-              tasks: taskProgress
-            })
-            const unprovide = provideNativeUpdater(updater)
-            const unsubscribe = subscribePreferences((values, changed) => {
-              if (changed === 'updateChannel') void updater.check(values.updateChannel)
-            })
-            let updateCheckTimer: ReturnType<typeof setTimeout> | undefined = setTimeout(() => {
-              updateCheckTimer = undefined
-              if (!nativeListenersDisposed) void updater.check(preferenceSnapshot().updateChannel)
-            }, 5000)
-            stopUpdateChannel = () => {
-              if (updateCheckTimer !== undefined) {
-                clearTimeout(updateCheckTimer)
-                updateCheckTimer = undefined
-              }
-              unsubscribe()
-              unprovide()
-            }
-          }
-        })
-        .catch(cause => {
-          console.error('[salp] Failed to subscribe to native menu actions.', cause)
-        })
-    }
+    const connection = new AbortController()
+    void subscribeDesktop(options, connection.signal).catch(cause => {
+      connection.abort()
+      console.error('[salp] Failed to connect desktop events.', cause)
+    })
+    return () => connection.abort()
   })
-  onCleanup(() => {
-    nativeListenersDisposed = true
-    shortcuts.dispose()
-    window.removeEventListener('focus', refreshWorlds)
-    window.removeEventListener('blur', autoSaveOnBlur)
-    window.removeEventListener('focus', refreshGitStatusOnWindowFocus)
-    window.removeEventListener('resize', updateMobileViewport)
-    document.removeEventListener('visibilitychange', refreshGitStatusOnVisibilityChange)
-    stopGitStatusPolling()
-    stopUpdateChannel?.()
-    // Native calls are cancelled while the page unloads, so these would only log errors.
-    const unloading = isPageUnloading()
-    if (!unloading) {
-      stopNativeMenu?.()
-      stopNativeClose?.()
+}
+
+async function subscribeDesktop(options: DesktopOptions, signal: AbortSignal) {
+  const { toast, runMenuAction } = options
+  const [{ listen }, host] = await Promise.all([
+    import('@tauri-apps/api/event'),
+    import('@salplabs/ide-runtime/desktop')
+  ])
+  if (signal.aborted) return
+  await host.ensureNativeProtocol([])
+  if (signal.aborted) return
+  const { requestClose, prepareRestart } = createDesktopClose(options, host)
+
+  // Each listener can finish registering after disposal or after its sibling fails.
+  async function register(pending: Promise<() => void>) {
+    const stop = await pending
+    const release = () => {
+      if (!isPageUnloading()) stop()
     }
-    if (isNative() && !unloading) {
-      void import('@salplabs/ide-runtime/desktop')
-        .then(({ setNativeCloseReady }) => setNativeCloseReady(false))
-        .catch(() => undefined)
-    }
-    if (!unloading)
-      void disconnect().catch(cause => console.error('[salp-lsp] disposal failed', cause))
+    if (signal.aborted) release()
+    else signal.addEventListener('abort', release, { once: true })
+  }
+  void register(
+    listen<string>(host.NATIVE_MENU_ACTION_EVENT, ({ payload }) => {
+      if (!signal.aborted) runMenuAction(payload)
+    })
+  ).catch(cause => console.error('[salp] Failed to connect desktop menu.', cause))
+  await register(
+    listen(host.NATIVE_CLOSE_REQUESTED_EVENT, () => {
+      if (!signal.aborted) void requestClose()
+    })
+  )
+  if (signal.aborted) return
+  await host.setNativeCloseReady(true)
+  const reset = () => {
+    if (!isPageUnloading()) void host.setNativeCloseReady(false).catch(() => undefined)
+  }
+  if (signal.aborted) return reset()
+  signal.addEventListener('abort', reset, { once: true })
+
+  const updater = createNativeUpdater({
+    check: host.checkNativeUpdate,
+    checkVersion: host.checkNativeVersion,
+    download: host.downloadNativeUpdate,
+    install: host.installNativeUpdate,
+    prepareRestart,
+    toast,
+    tasks: taskProgress
   })
+  const unprovide = provideNativeUpdater(updater)
+  const unsubscribe = subscribePreferences((values, changed) => {
+    if (changed === 'updateChannel') void updater.check(values.updateChannel)
+  })
+  const timer = setTimeout(() => void updater.check(preferenceSnapshot().updateChannel), 5000)
+  signal.addEventListener(
+    'abort',
+    () => {
+      clearTimeout(timer)
+      unsubscribe()
+      unprovide()
+    },
+    { once: true }
+  )
 }

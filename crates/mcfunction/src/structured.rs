@@ -2,6 +2,7 @@
 
 use crate::complete::{
     complete, completion_specs_to_items, names_of, selector_value_completions, type_completions,
+    Documentation,
 };
 use crate::position::{byte_to_lsp_character, lsp_character_to_byte_offset};
 use crate::regions::ArgumentRegions;
@@ -22,7 +23,7 @@ pub(crate) fn structured_completions(
     token_origin: usize,
     catalog: &CommandCatalog,
     schema: &dyn SchemaValueProvider,
-    include_documentation: bool,
+    docs: Documentation<'_>,
 ) -> Option<CompletionList> {
     // Avoid catalog/schema resolution for ordinary command tokens.
     let raw = prefix.get(tokens.last()?.start..)?;
@@ -52,7 +53,7 @@ pub(crate) fn structured_completions(
                 catalog.selector_completions(),
                 Some(raw),
                 None,
-                include_documentation,
+                docs,
             )));
         };
         let body = OpenFields::new(
@@ -67,7 +68,7 @@ pub(crate) fn structured_completions(
             None,
             catalog,
             schema,
-            include_documentation,
+            docs,
         )?;
         (list, open + 1 + start)
     } else {
@@ -76,6 +77,11 @@ pub(crate) fn structured_completions(
             .any(|arg| arg.argument_type() == ArgumentType::BlockState)
         {
             return None;
+        }
+        // State names and values have no deferred documentation. The client
+        // already has their complete edits, so resolution needs no state map.
+        if schema.completion_label().is_some() {
+            return Some(complete(Vec::new()));
         }
         let body_view = OpenFields::new(value_node, source, absolute_cursor)?;
         let body = body_view.body();
@@ -92,14 +98,18 @@ pub(crate) fn structured_completions(
                 .get(name)
                 .into_iter()
                 .flatten()
-                .filter(|value| {
-                    fuzzy_completion_score(value.as_str().unwrap_or(&value.to_string()), query)
-                        .is_some()
+                .filter_map(|value| {
+                    if let Some(text) = value.as_str() {
+                        fuzzy_completion_score(text, query)?;
+                        return Some(value.to_string());
+                    }
+                    let label = value.to_string();
+                    fuzzy_completion_score(&label, query).map(|_| label)
                 })
-                .map(|value| CompletionItem {
-                    label: value.to_string(),
+                .map(|label| CompletionItem {
+                    insert_text: Some(label.clone()),
+                    label,
                     kind: Some(CompletionItemKind::VALUE),
-                    insert_text: Some(value.to_string()),
                     ..Default::default()
                 })
                 .collect();
@@ -271,7 +281,7 @@ fn selector_fields(
     value_type: Option<ArgumentType<'_>>,
     catalog: &CommandCatalog,
     schema: &dyn SchemaValueProvider,
-    include_documentation: bool,
+    docs: Documentation<'_>,
 ) -> Option<(CompletionList, usize)> {
     let body = body_view.body();
     let (segment_start, active) = body_view.active_segment();
@@ -317,7 +327,7 @@ fn selector_fields(
                 field.and_then(CommandArgument::value_type),
                 catalog,
                 schema,
-                include_documentation,
+                docs,
             )?;
             return Some((list, object_view.start() - body_view.start() + inner_start));
         }
@@ -329,16 +339,8 @@ fn selector_fields(
         }
         let query = body[start..].trim_matches('"');
         let list = match field {
-            Some(field) => {
-                selector_value_completions(field, query, catalog, schema, include_documentation)
-            }
-            None => complete(type_completions(
-                value_type?,
-                None,
-                query,
-                catalog,
-                include_documentation,
-            )),
+            Some(field) => selector_value_completions(field, query, catalog, schema, docs),
+            None => complete(type_completions(value_type?, None, query, catalog, docs)),
         };
         return Some((list, start));
     }
@@ -348,7 +350,7 @@ fn selector_fields(
         .iter()
         .flat_map(|fields| fields.iter())
         .filter(|field| {
-            if fuzzy_completion_score(field.name(), query).is_none() {
+            if !docs.wants(field.name()) || fuzzy_completion_score(field.name(), query).is_none() {
                 return false;
             }
             let used = body_view
@@ -365,7 +367,7 @@ fn selector_fields(
             label: field.name().to_owned(),
             kind: Some(CompletionItemKind::PROPERTY),
             detail: (!field.description().is_empty()).then(|| field.description().to_owned()),
-            documentation: (include_documentation && !field.description().is_empty())
+            documentation: (docs.include && !field.description().is_empty())
                 .then(|| lsp_types::Documentation::String(field.description().to_owned())),
             insert_text: Some(format!(
                 "{}={}",

@@ -51,7 +51,8 @@ type DocumentStorage = {
   /** Null if the file doesn't exist. */
   read(path: string): Promise<string | null>
   write(path: string, text: string): Promise<void>
-  publish(path: string, text: string): Promise<void>
+  publish(path: string, text: string, created: boolean): Promise<void>
+  failed?(error: unknown): never
 }
 
 /** Writes the text of a document. The document changes its own state with the result. */
@@ -62,15 +63,27 @@ export function saveDocument(
 ): SaveResult {
   const { path } = document
   const diskResult = Promise.withResolvers<DiskResult<string>>()
-  const published = storage.controller.write<DiskResult<string>>(path, async () => {
-    const conflict = await checkDisk(() => storage.read(path), document.authorizeWrite, text)
+  async function save(): Promise<DiskResult<string>> {
+    let created = false
+    const conflict = await checkDisk(
+      () => storage.read(path),
+      disk => {
+        created = disk === null
+        return document.authorizeWrite(disk)
+      },
+      text
+    )
     if (conflict) return conflict
     await storage.write(path, text)
     const result = { kind: 'written' } as const
     diskResult.resolve(result)
-    await storage.publish(path, text)
+    await storage.publish(path, text, created)
     return result
-  })
+  }
+  const published = storage.controller.write(
+    path,
+    storage.failed ? () => save().catch(storage.failed) : save
+  )
   // Admission, read failures and conflicts end both stages together.
   void published.then(diskResult.resolve, diskResult.reject)
   void diskResult.promise.catch(() => {})

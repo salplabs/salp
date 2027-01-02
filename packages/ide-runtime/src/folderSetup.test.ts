@@ -18,12 +18,16 @@ it('writes a config only after the user agrees', async () => {
     expect(written()).toBe(false)
     return true
   })
-  await setUpFolder({ ...options, confirm })
-  expect(confirm).toHaveBeenCalledExactlyOnceWith({ name: 'Ruby', packs: ['Ruby BP'] })
-  expect(request).toHaveBeenLastCalledWith({
-    domain: 'fs',
-    request: { type: 'adoptPacks', rootPath: '/ruby', name: 'Ruby' }
-  })
+  const { signal } = new AbortController()
+  await setUpFolder({ ...options, confirm, signal })
+  expect(confirm).toHaveBeenCalledExactlyOnceWith({ name: 'Ruby', packs: ['Ruby BP'] }, signal)
+  expect(request).toHaveBeenLastCalledWith(
+    {
+      domain: 'fs',
+      request: { type: 'adoptPacks', rootPath: '/ruby', name: 'Ruby' }
+    },
+    signal
+  )
 })
 
 it('writes nothing when declined, and cancels quietly', async () => {

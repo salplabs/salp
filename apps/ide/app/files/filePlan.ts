@@ -218,6 +218,7 @@ export function createFilePlan(
     assertCurrent()
     const notify = publisher.captureFileChangeNotifications(operation)
     const { session, fs: disk } = operation.project
+    const owner = projectChanges(session)
     const directories: string[] = []
     // Files are written concurrently. Files in the same directory share one promise, so that it is
     // created once.
@@ -237,7 +238,7 @@ export function createFilePlan(
       reserve: (paths, work) =>
         operation.controller.writeMany(
           drafts.length ? [...paths, ...drafts.map(draft => draft.path)] : paths,
-          work
+          () => owner.runPlan(work)
         ),
       validate: capture.validate,
       assertCurrent,
@@ -262,6 +263,8 @@ export function createFilePlan(
         else await disk.writeBytes(path, before)
       },
       async cleanup() {
+        // Restoring saved bytes must not acknowledge the draft we tried to merge.
+        for (const { path } of writes) owner.protectDraft(path)
         const failures = []
         for (const path of [...directories].reverse()) {
           try {
@@ -275,40 +278,42 @@ export function createFilePlan(
       },
       onProgress: options.onProgress,
       async publish(changes) {
-        await run(() =>
-          projectChanges(session).apply(() => {
+        await owner.publishPlan(
+          drafts.length ? [...changes, ...drafts] : changes,
+          () => {
             assertCurrent()
             assertLive()
-            const updates: BuildChange[] = changes.map(change => ({
-              path: change.path,
-              kind: 'upsert'
-            }))
+            const updates: BuildChange[] = changes.map(({ path }) => ({ path, kind: 'upsert' }))
             for (const { path, source } of drafts) updates.push({ path, kind: 'overlay', source })
             return updates
-          })
+          },
+          async () => {
+            assertCurrent()
+            options.onPublishProgress?.(0, changes.length)
+            let published = 0
+            if (notify.batch) {
+              while (published < changes.length) {
+                const chunk: { path: string; source: string }[] = []
+                let bytes = 0
+                while (published + chunk.length < changes.length && chunk.length < 64) {
+                  const change = changes[published + chunk.length]!
+                  if (chunk.length && bytes + change.bytes.byteLength > 16 * 1024 * 1024) break
+                  chunk.push({ path: change.path, source: change.text ?? '' })
+                  bytes += change.bytes.byteLength
+                }
+                await run(() => notify.batch!(chunk, { emitAssetChange: false }))
+                published += chunk.length
+                options.onPublishProgress?.(published, changes.length)
+              }
+            } else
+              for (const change of changes) {
+                await run(() => notify(change.path, change.text ?? '', { emitAssetChange: false }))
+                options.onPublishProgress?.(++published, changes.length)
+              }
+            for (const { path, source } of drafts) await run(() => notify(path, source))
+          }
         )
-        options.onPublishProgress?.(0, changes.length)
-        let published = 0
-        if (notify.batch) {
-          while (published < changes.length) {
-            const chunk: { path: string; source: string }[] = []
-            let bytes = 0
-            while (published + chunk.length < changes.length && chunk.length < 64) {
-              const change = changes[published + chunk.length]!
-              if (chunk.length && bytes + change.bytes.byteLength > 16 * 1024 * 1024) break
-              chunk.push({ path: change.path, source: change.text ?? '' })
-              bytes += change.bytes.byteLength
-            }
-            await run(() => notify.batch!(chunk, { emitAssetChange: false }))
-            published += chunk.length
-            options.onPublishProgress?.(published, changes.length)
-          }
-        } else
-          for (const change of changes) {
-            await run(() => notify(change.path, change.text ?? '', { emitAssetChange: false }))
-            options.onPublishProgress?.(++published, changes.length)
-          }
-        for (const { path, source } of drafts) await run(() => notify(path, source))
+        assertCurrent()
         assertLive()
         const documentsToStage = changes.flatMap(change => {
           const resource = documents.getResource(change.path)
@@ -348,37 +353,51 @@ export function createFilePlan(
         void publisher.refreshGitStatus?.()
       },
       async recoverPublication(changes) {
-        if (!operation.isCurrent() || options.isCurrent?.() === false) return
+        // A cancelled command can leave accepted drafts behind in a live project.
+        if (!operation.isCurrent()) return
         for (const change of changes) operation.sources.invalidate(change.path)
-        const affected = drafts.length ? [...changes, ...drafts] : changes
-        await run(() =>
-          projectChanges(session).apply(() => {
-            assertCurrent()
-            const textOverlays = affected.flatMap(({ path }) => {
-              const now = documents.getResource(path)?.snapshot()
-              return now?.dirty ? [{ path, kind: 'overlay' as const, source: now.source }] : []
-            })
-            return [{ path: '', kind: 'rescan' }, ...operation.sources.capture(), ...textOverlays]
-          })
+        // A rescan preserves drafts, including any the editor failed to stage.
+        // Reconcile just the paths of this plan with what their owners now hold.
+        await owner.publishPlan(
+          drafts.length ? [...changes, ...drafts] : changes,
+          () => {
+            operation.assertCurrent()
+            const updates: BuildChange[] = []
+            function restore(path: string, written: boolean) {
+              if (written) updates.push({ path, kind: 'upsert' })
+              const text = documents.getResource(path)?.snapshot()
+              const bytes = !text?.dirty && operation.sources.captureDraft(path)
+              if (text?.dirty) updates.push({ path, kind: 'overlay', source: text.source })
+              else if (bytes) updates.push(bytes)
+              else if (!written) updates.push({ path, kind: 'overlay-remove' })
+            }
+            for (const { path } of changes) restore(path, true)
+            for (const { path } of drafts) restore(path, false)
+            return updates
+          },
+          async () => {
+            /** The current text in the editor or on disk. Null if the file doesn't exist. */
+            const sourceOf = async (path: string) => {
+              const open = documents.getResource(path)?.snapshot()
+              if (open) return open.source
+              if (!(await operation.run(() => operation.fs.exists(path)))) return null
+              return new TextDecoder().decode(
+                await operation.run(() => operation.fs.readBytes(path))
+              )
+            }
+            for (const { path, text } of changes) {
+              const source = text === undefined ? '' : await sourceOf(path)
+              await operation.run(() => notify(path, source, { emitAssetChange: false }))
+            }
+            // The language server may already have received the drafts, even if they were never opened.
+            // Send it the current text.
+            for (const { path } of drafts) {
+              const source = await sourceOf(path)
+              await operation.run(() => notify(path, source))
+            }
+          }
         )
-        /** The current text in the editor or on disk. Null if the file doesn't exist. */
-        const sourceOf = async (path: string) => {
-          const open = documents.getResource(path)?.snapshot()
-          if (open) return open.source
-          if (!(await run(() => operation.fs.exists(path)))) return null
-          return new TextDecoder().decode(await run(() => operation.fs.readBytes(path)))
-        }
-        for (const { path, text } of changes) {
-          const source = text === undefined ? '' : await sourceOf(path)
-          await run(() => notify(path, source, { emitAssetChange: false }))
-        }
-        // The language server may already have received the drafts, even if they were never opened.
-        // Send it the current text.
-        for (const { path } of drafts) {
-          const source = await sourceOf(path)
-          await run(() => notify(path, source))
-        }
-        assertCurrent()
+        operation.assertCurrent()
         if (changes.some(({ path, before }) => changesFileList(path, before === null)))
           publisher.fileListChanged()
         publisher.scheduleWatchBuild()

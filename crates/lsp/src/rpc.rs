@@ -26,6 +26,19 @@ struct TypedResponse<'a, T> {
     result: &'a T,
 }
 
+/// The same result can serve several views. Reserve the envelope as well so
+/// its closing brace cannot force another copy of a large payload.
+pub(crate) fn shared_response(id: &Value, result: &serde_json::value::RawValue) -> crate::Outbound {
+    use std::fmt::Write;
+    let mut body = String::with_capacity(result.get().len() + 64);
+    write!(
+        body,
+        r#"{{"jsonrpc":"{JSONRPC}","id":{id},"result":{result}}}"#
+    )
+    .expect("writing to a string");
+    crate::Outbound::json(body)
+}
+
 /// [`typed_response`] serialized straight from `result` under `encoding`,
 /// without a `Value` tree for encoded transports. A result that does not
 /// serialize answers with an internal error instead of failing the server.
@@ -87,6 +100,16 @@ mod tests {
     impl serde::Serialize for Unserializable {
         fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
             Err(serde::ser::Error::custom("not representable"))
+        }
+    }
+
+    #[test]
+    fn shared_replies_match_typed_envelopes_with_escaped_ids_and_data() {
+        let data = json!({"resultId":"file:///a\0boundary","data":[0,1,2,3,4]});
+        let raw = serde_json::value::to_raw_value(&data).unwrap();
+        for id in [json!(17), json!("tab\n\"\\λ"), json!("中".repeat(256))] {
+            let expected = encoded_response(Some(id.clone()), &data, Encoding::Json);
+            assert_eq!(super::shared_response(&id, &raw), expected[0]);
         }
     }
 

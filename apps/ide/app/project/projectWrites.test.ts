@@ -2,7 +2,9 @@ import { expect, it, vi } from 'vitest'
 
 import type { BuildChange, OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { configuredWorldDirectories } from '@salplabs/ide-runtime/browser/shell'
-import { trackProjectWrites } from './projectWrites'
+import { WorkspaceSources } from '@salplabs/ide-core/workspace'
+import { writeProjectAsset } from '~/files/projectAssetWriter'
+import { trackProjectWrites } from '~/files/projectChanges'
 
 vi.mock('@salplabs/ide-runtime/browser/shell', () => ({
   configuredWorldDirectories: vi.fn(async () => ['maps', 'custom/worlds'])
@@ -20,6 +22,7 @@ function setup() {
   })
   const opened = {
     fs: {
+      exists: async () => true,
       writeFiles: write,
       writeText: write,
       writeBytes: write,
@@ -27,7 +30,14 @@ function setup() {
       rename: write,
       copy: write
     },
-    session: { applyChanges, build, cancel: vi.fn() }
+    session: {
+      applyChanges,
+      build,
+      cancel: vi.fn(),
+      async exportSession() {
+        calls.push('export')
+      }
+    }
   } as unknown as OpenedProject
   trackProjectWrites(opened)
   return { opened, calls, write, applyChanges, build }
@@ -68,14 +78,13 @@ it('repeats neither saves the session was told about nor those a full build read
   expect(calls).toEqual([[{ path: 'BP/a.json', kind: 'upsert' }], 'tracked', 'full', 'tracked'])
 })
 
-it('keeps failed writes and changes the session did not take', async () => {
-  const { opened, calls, write, applyChanges } = setup()
-  write.mockRejectedValueOnce(new Error('disk full'))
-  await expect(opened.fs.writeText('BP/a.json', '{}')).rejects.toThrow('disk full')
+it('retries a saved change the session did not take', async () => {
+  const { opened, calls, applyChanges } = setup()
+  await opened.fs.writeText('BP/a.json', '{}')
   applyChanges.mockRejectedValueOnce(new Error('busy'))
   await expect(opened.session.build(undefined, { tracked: true })).rejects.toThrow('busy')
   await opened.session.build(undefined, { tracked: true })
-  expect(calls).toEqual(['tracked', [{ path: 'BP/a.json', kind: 'upsert' }], 'tracked'])
+  expect(calls).toEqual([[{ path: 'BP/a.json', kind: 'upsert' }], 'tracked'])
 })
 
 it('checks world metadata once per batch before starting the tracked build', async () => {
@@ -94,6 +103,7 @@ it('checks world metadata once per batch before starting the tracked build', asy
   )
   expect(configuredWorldDirectories).toHaveBeenCalledOnce()
   const pending = opened.session.build(undefined, { tracked: true })
+  await pending
   expect(calls).toEqual([
     [
       { path: 'BP/a.json', kind: 'upsert' },
@@ -101,7 +111,6 @@ it('checks world metadata once per batch before starting the tracked build', asy
     ],
     'tracked'
   ])
-  await pending
 })
 
 it('scans for ambiguous pack writes after a configuration error, even after cancellation', async () => {
@@ -164,4 +173,122 @@ it('cancels a build still waiting for a change', async () => {
   await applying
   await expect(building).rejects.toMatchObject({ name: 'AbortError' })
   expect(build).not.toHaveBeenCalled()
+})
+
+it('does not retry a rejected build upsert over a later draft', async () => {
+  const { opened, calls, applyChanges } = setup()
+  const gate = Promise.withResolvers<{ revision: number; changed: string[] }>()
+  await opened.fs.writeText('a.json', 'saved')
+  applyChanges.mockReturnValueOnce(gate.promise)
+  const building = opened.session.build(undefined, { tracked: true })
+  const draft = { kind: 'overlay', path: 'a.json', source: 'newer' } as const
+  await opened.session.applyChanges([draft])
+  gate.reject(new Error('busy'))
+  await expect(building).rejects.toThrow('busy')
+  await opened.session.build(undefined, { tracked: true })
+  expect(calls).toEqual([[draft], 'full'])
+})
+
+it('refreshes partial writes behind a draft published during disk I/O', async () => {
+  const { opened, calls, write } = setup()
+  const gate = Promise.withResolvers<void>()
+  write.mockReturnValueOnce(gate.promise)
+  const saving = opened.fs.writeText('./a.json', 'saved')
+  const draft = { kind: 'overlay', path: 'a.json', source: 'newer' } as const
+  await opened.session.applyChanges([draft])
+  gate.reject(new Error('disk full'))
+  await expect(saving).rejects.toThrow('disk full')
+  await opened.session.build(undefined, { tracked: true })
+  expect(calls).toEqual([[draft], 'full'])
+})
+
+it.each(['before', 'during'])('keeps a binary draft published %s the byte write', async when => {
+  const { opened, calls, write } = setup()
+  const started = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  write.mockImplementationOnce(() => {
+    started.resolve()
+    return gate.promise
+  })
+  let newer = false
+  const path = 'a.png'
+  const draft = { kind: 'binary-overlay' as const, path, bytes: new Uint8Array([2]) }
+  const edit = async () => {
+    newer = true
+    await opened.session.applyChanges([draft])
+  }
+  if (when === 'before') await edit()
+  const saving = writeProjectAsset({
+    ...opened,
+    sources: new WorkspaceSources(),
+    file: { path, hasNewerEdits: () => newer },
+    content: new Uint8Array([1]),
+    notifyWorkspaceFileChange: vi.fn(async () => {})
+  })
+  await started.promise
+  if (when === 'during') await edit()
+  gate.resolve()
+  await saving
+  await opened.session.build(undefined, { tracked: true })
+  expect(calls).toEqual([[draft], 'full'])
+})
+
+it('preserves accepted drafts after a partial write and another save', async () => {
+  const { opened, calls, write } = setup()
+  const drafts = [
+    { kind: 'overlay', path: 'a.json', source: 'unsaved' },
+    { kind: 'binary-overlay', path: 'a.png', bytes: new Uint8Array([2]) }
+  ] as const
+  await opened.session.applyChanges([...drafts])
+  write.mockRejectedValueOnce(new Error('disk full'))
+  await expect(
+    opened.fs.writeFiles!(drafts.map(({ path }) => ({ path, bytes: new Uint8Array([1]) })))
+  ).rejects.toThrow('disk full')
+  await opened.fs.writeText('b.json', 'saved')
+  await opened.session.build(undefined, { tracked: true })
+  expect(calls).toEqual([drafts, 'full'])
+})
+
+it('reconciles an unreported binary rename before exporting the same profile', async () => {
+  const { opened, calls, applyChanges } = setup()
+  await opened.session.build()
+  await opened.fs.rename('RP/a.png', 'RP/b.png')
+  applyChanges.mockRejectedValueOnce(new Error('busy'))
+  await expect(opened.session.exportSession!({})).rejects.toThrow('busy')
+  await opened.session.exportSession!({})
+  expect(calls).toEqual([
+    'full',
+    [
+      { path: 'RP/a.png', kind: 'rescan' },
+      { path: 'RP/b.png', kind: 'rescan' }
+    ],
+    'export'
+  ])
+})
+
+it('shares a pending change across builds and exports and cancels both before publication', async () => {
+  const { opened, calls, applyChanges } = setup()
+  const gate = Promise.withResolvers<{ revision: number; changed: string[] }>()
+  await opened.fs.writeText('a.json', 'saved')
+  applyChanges.mockReturnValueOnce(gate.promise)
+  const build = opened.session.build(undefined, { tracked: true })
+  const exporting = opened.session.exportSession!({})
+  opened.session.cancel()
+  gate.resolve({ revision: 1, changed: [] })
+  await expect(build).rejects.toMatchObject({ name: 'AbortError' })
+  await expect(exporting).rejects.toMatchObject({ name: 'AbortError' })
+  expect(calls).toEqual([])
+})
+
+it('captures only the supplied view of binary changes at admission', async () => {
+  const { opened, calls } = setup()
+  const bytes = new Uint8Array([0, 3, 5, 6])
+  const applying = opened.session.applyChanges([
+    { kind: 'binary-overlay', path: 'a.png', bytes: bytes.subarray(1, 3) }
+  ])
+  bytes.fill(0)
+  await applying
+  expect(calls).toEqual([
+    [{ kind: 'binary-overlay', path: 'a.png', bytes: new Uint8Array([3, 5]) }]
+  ])
 })

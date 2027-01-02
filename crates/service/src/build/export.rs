@@ -231,7 +231,7 @@ impl BuildSessions {
             .call(move |entry| {
                 Box::pin(async move {
                     let profile = super::options::profile_name(&entry.options).to_owned();
-                    let config_path = handles.saved_source.config_path.clone();
+                    let config_path = handles.saved_source.config_path.clone().into_path_buf();
                     let _operation = handles;
                     if entry.closed {
                         return Err(closed_session(&session_id));
@@ -2461,7 +2461,7 @@ mod tests {
                         path: "BP/texture.png".into(),
                         kind: Some(ChangeKind::BinaryOverlay),
                         source: None,
-                        bytes: Some(vec![8, 9]),
+                        bytes: Some(vec![8, 9].into()),
                     },
                     SessionChange::Entry {
                         path: "config.json".into(),

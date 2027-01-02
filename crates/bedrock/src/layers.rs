@@ -994,7 +994,7 @@ impl Layers<'_> {
         pointer: &str,
         instance: Option<&serde_json::Value>,
     ) -> Vec<crate::DefinitionTargetPath> {
-        crate::project_index::definitions_through(self, instance, path, pointer)
+        crate::project_index::definitions_through(self, instance, path, pointer).targets
     }
 }
 

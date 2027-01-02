@@ -1,3 +1,4 @@
+import type { SavedBinary } from './documentWriter'
 import { projectChanges } from './projectChanges'
 import type { AssetKind } from '@salplabs/asset-source'
 import type { ProjectFileSystem, ProjectSession } from '@salplabs/ide-runtime/protocol'
@@ -14,11 +15,7 @@ type ProjectAssetWriterOptions = {
   fs: ProjectFileSystem
   /** Nothing is written or published any more once this is false. */
   isCurrent?: () => boolean
-  /** The file is written, but newer contents are published already and stay. */
-  hasNewerEdits?: () => boolean
   session: ProjectSession
-  path: string
-  content: string | Uint8Array
   kind?: AssetKind
   beforeWrite?(): void
   written?(source: string | Uint8Array): void
@@ -27,7 +24,7 @@ type ProjectAssetWriterOptions = {
   scheduleWatchBuild?: (path?: string) => void
   fileListChanged?: () => void
   refreshGitStatus?: () => Promise<unknown>
-}
+} & ({ file: SavedBinary; content: Uint8Array } | { path: string; content: string | Uint8Array })
 
 export function changesFileList(path: string, created: boolean) {
   return created || path === '.gitignore' || path.endsWith('/.gitignore')
@@ -56,9 +53,11 @@ export async function ensureProjectParentDirectories(
  * files have no text in the build session.
  */
 export async function writeProjectAsset(options: ProjectAssetWriterOptions): Promise<void> {
-  const { fs, sources, path, kind } = options
+  const { fs, sources, kind } = options
+  const file = 'file' in options ? options.file : undefined
+  const path = 'file' in options ? options.file.path : options.path
   const active = () => sources.active && options.isCurrent?.() !== false
-  const current = () => active() && !options.hasNewerEdits?.()
+  const current = () => active() && !file?.hasNewerEdits?.()
   let content =
     typeof options.content === 'string' ? options.content : new Uint8Array(options.content)
   if (!active()) return
@@ -68,10 +67,16 @@ export async function writeProjectAsset(options: ProjectAssetWriterOptions): Pro
   if (!active()) return
   if (typeof content === 'string' && (created || path.startsWith('salp/')))
     content = await projectFormatter(fs)(path, content)
+  if (file?.checkDisk) await file.checkDisk()
   if (!active()) return
   options.beforeWrite?.()
   if (typeof content === 'string') await fs.writeText(path, content)
-  else await fs.writeBytes(path, content)
+  else {
+    const writing = fs.writeBytes(path, content)
+    // The draft may already have arrived while checking the file or creating its parents.
+    if (file?.hasNewerEdits?.()) projectChanges(options.session).protectDraft(path)
+    await writing
+  }
   if (!current()) return
   options.written?.(content)
   const text = typeof content === 'string' ? content : null
@@ -90,7 +95,11 @@ export async function writeProjectAsset(options: ProjectAssetWriterOptions): Pro
         scheduleWatch: () => options.scheduleWatchBuild?.(path)
       },
       // A new text file is published as `save`, so that the build session reads it from disk.
-      [{ kind: created && text === null ? 'add' : 'save', path, content: text ?? '' }]
+      [
+        file
+          ? { kind: 'saveBytes', path, created }
+          : { kind: created && text === null ? 'add' : 'save', path, content: text ?? '' }
+      ]
     )
   } catch (error) {
     if (current()) throw error

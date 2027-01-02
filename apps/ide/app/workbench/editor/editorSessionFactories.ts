@@ -61,7 +61,11 @@ export function createAudioSession(context: EditorSessionFactoryContext<MediaTab
   function createSound() {
     const sound = createReadonlyResource<Sound>({
       identity,
-      loader: async () => soundOf(new Uint8Array(await services.readBytes(path))),
+      loader: async signal => {
+        const bytes = await services.readBytes(path)
+        signal.throwIfAborted()
+        return soundOf(new Uint8Array(bytes))
+      },
       disposeValue(sound) {
         if ('url' in sound) URL.revokeObjectURL(sound.url)
       }

@@ -500,3 +500,17 @@ it('offers to read a sound again, and gives its URL back when the last tab close
   }
   expect(io.revoke).toHaveBeenCalledExactlyOnceWith('blob:decoded-1')
 })
+
+it('skips creating an audio URL when the last tab closes during the read', async () => {
+  const io = playback()
+  const read = Promise.withResolvers<Uint8Array>()
+  const readBytes = vi.fn(() => read.promise)
+  const resources = new EditorResourceRegistry(editorServices({ readBytes }))
+  const tab = createMediaTab({ path: 'sound.ogg' })
+  const { release } = createAudioSession({ tab, resources }).resources[0]!
+  await waitFor(() => expect(readBytes).toHaveBeenCalledOnce())
+  release()
+  read.resolve(new Uint8Array([1]))
+  await settledTick()
+  expect(io.create).not.toHaveBeenCalled()
+})

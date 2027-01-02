@@ -107,6 +107,13 @@ export function createPreviewViewer(
     }
   }
 
+  let pending: ViewerHandle | undefined
+  function discardPending() {
+    const instance = pending
+    pending = undefined
+    instance?.dispose()
+  }
+
   /** Create the WebGL viewer once; later switches reuse the same context. */
   async function ensureViewer(
     geo: GeometryEntry,
@@ -129,6 +136,7 @@ export function createPreviewViewer(
       return null
     }
     const { width, height } = canvasSize()
+    discardPending()
     const instance = new ModelEditorViewport(canvas, geo, textureUrl, {
       // Outlines and wireframes alias badly on 1x displays; high-DPI screens
       // are already supersampled by the pixel ratio.
@@ -142,19 +150,27 @@ export function createPreviewViewer(
       isShown: runtime.isShown,
       onLost: () => {
         // Geometry switches advance the generation but keep the same viewer.
-        if (viewerSession.snapshot() === instance || viewerSession.isCurrent(generation))
+        if (
+          viewerSession.snapshot() === instance ||
+          (pending === instance && viewerSession.isCurrent(generation))
+        )
           setError('The graphics card stopped responding. Close and reopen this file to see it.')
       }
     })
-    await instance.loadedModel
-    if (!viewerSession.isCurrent(generation)) {
-      instance.dispose()
-      return null
+    pending = instance
+    try {
+      await instance.loadedModel
+      if (pending !== instance || !viewerSession.isCurrent(generation)) return null
+      instance.setColorMode?.(previewColorMode())
+      applyViewerBiomeTint(instance)
+      instance.setCoordinateOverlays?.(props.coordinateOverlays ?? [])
+      instance.positionCamera()
+      // attach takes ownership even when it rejects a stale generation.
+      pending = undefined
+      if (!viewerSession.attach(instance, generation)) return null
+    } finally {
+      if (pending === instance) discardPending()
     }
-    instance.setColorMode?.(previewColorMode())
-    applyViewerBiomeTint(instance)
-    instance.setCoordinateOverlays?.(props.coordinateOverlays ?? [])
-    instance.positionCamera()
     // Layout may not be final on first paint — resize once the host has dimensions.
     requestAnimationFrame(() => {
       if (!viewerSession.isCurrent(generation) || viewerSession.snapshot() !== instance) {
@@ -164,7 +180,6 @@ export function createPreviewViewer(
       instance.setSize(size.width, size.height)
       instance.requestRendering(true)
     })
-    if (!viewerSession.attach(instance, generation)) return null
     configureEditorControls()
     // After the settings, whose projection can be the one of an item that was shown.
     const saved = savedCamera()
@@ -223,6 +238,7 @@ export function createPreviewViewer(
     replaceCanvas,
     attachCanvasHost,
     ensureViewer,
+    discardPending,
     cameraToKeep,
     followRuntime,
     mountedNow: () => mounted,

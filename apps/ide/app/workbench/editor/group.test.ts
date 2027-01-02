@@ -77,7 +77,7 @@ async function openGroup() {
   return {
     ...workspace,
     element: strip.pane,
-    commands: { ...workspace.files, ...workspace.editor()! },
+    commands: { ...workspace.files, ...workspace.editor },
     show(tab: EditorTab) {
       documents.setActiveTab(documents.focusedGroupId(), tab.id)
       return whenSettled()

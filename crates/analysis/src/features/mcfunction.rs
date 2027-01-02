@@ -34,28 +34,9 @@ impl LanguageFeatures for Mcfunction {
             snapshot.position_to_offset(text, request.position),
         ) {
             // Inside an embedded JSON argument only JSON completion applies.
-            return embedded_json_completion(analysis, request, &embedded, inner);
+            return embedded_json_completion(analysis, request, embedded, inner);
         }
-        // standalone_command also supplies a current index while background
-        // analysis is pending; the lightweight snapshot has no retained index.
-        let index = standalone.index.as_ref();
-        let provider = LspSchemaValueProvider::new(
-            analysis.bedrock.as_ref(),
-            analysis.project_index_handle(request.uri),
-        )
-        .with_document_index(index)
-        .with_only_name(request.only_label);
-        let list = if request.include_documentation {
-            service.completions_with_index_with_documentation(
-                text,
-                index,
-                request.position,
-                &provider,
-            )
-        } else {
-            service.completions_with_index(text, index, request.position, &provider)
-        };
-        CompletionResult::new(list.items, list.is_incomplete)
+        super::command_completion(analysis, request)
     }
 
     fn hover(&self, analysis: &Analysis, document: &Document, position: Position) -> Option<Hover> {

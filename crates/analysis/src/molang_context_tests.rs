@@ -429,7 +429,18 @@ fn molang_context_argument_navigation_and_rename_keep_subject_identity() {
     else {
         panic!("argument symbol missing");
     };
-    assert!(analysis.molang_argument_hover(document, offset).is_some());
+    let hover = analysis
+        .hover(
+            serde_json::from_value(json!({
+                "textDocument": {"uri": uri},
+                "position": salp_text::LineIndex::new(&source).position(&source, offset),
+            }))
+            .unwrap(),
+        )
+        .expect("argument hover");
+    assert!(
+        matches!(hover.contents, lsp_types::HoverContents::Markup(content) if content.value.contains("BP/entities/demo.json"))
+    );
     let definitions = analysis.molang_argument_definitions(&symbol);
     assert_eq!(definitions.len(), 1, "{definitions:?}");
     assert!(definitions[0]

@@ -32,7 +32,7 @@ mod molang_arguments;
 mod molang_variables;
 mod navigation;
 mod open_documents;
-pub use open_documents::{DocumentChanges, DocumentEvent, DocumentSave, OpenDocuments};
+pub use open_documents::{DocumentChanges, DocumentEvent, DocumentSave, WatchedFile};
 mod project;
 pub mod queries;
 mod render_controller_names;
@@ -64,7 +64,8 @@ pub use analysis::{
 };
 pub use batch::{LintJobs, ProjectDiagnostics};
 pub use completion::{
-    CompletionItems, CompletionOrigin, PropertyMenu, PropertySuggestion, TRIGGER_SUGGEST,
+    CompletionItems, CompletionMenu, CompletionOrigin, PropertyMenu, PropertySuggestion,
+    TRIGGER_SUGGEST,
 };
 pub use documents::{file_uri, file_uri_path, DocumentSnapshot, Language};
 pub use editor_models::{JsonEditorModelError, JsonEditorModelJob, JsonEditorModels};

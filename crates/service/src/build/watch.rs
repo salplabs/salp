@@ -178,7 +178,7 @@ impl BuildSession {
             reported.forget_outdated(path, |path| match self.dash {
                 None => self.session.saved_source(path),
                 // The session holds the compiled packs of a bridge. project.
-                Some(_) => self.sources.saved_source(path),
+                Some(_) => self.saved_source.sources.saved_source(path),
             });
         }
     }
@@ -672,12 +672,12 @@ mod tests {
         let taken = handles.actor.call(move |entry| {
             Box::pin(async move {
                 let path = Utf8Path::new("BP/a.txt");
-                entry.sources.invalidate(path);
+                entry.saved_source.sources.invalidate(path);
                 let reported = entry.reported.as_mut().unwrap();
                 let mut save = DiskChange::Save;
                 assert!(
                     reported
-                        .record(path, &mut save, fs.as_ref(), &entry.sources)
+                        .record(path, &mut save, fs.as_ref(), &entry.saved_source.sources)
                         .await
                 );
                 // Another program writes before the session applies the save.
@@ -840,7 +840,13 @@ mod tests {
         let handles = builds.lookup(&project.id).unwrap();
         handles.watch().take();
         let permit = if prepare {
-            Some(builds.prepare_session(&project.id).await.unwrap().1)
+            Some(
+                builds
+                    .prepare_session(project.service.host(), project.id.clone().into())
+                    .await
+                    .unwrap()
+                    .1,
+            )
         } else {
             None
         };
@@ -865,19 +871,19 @@ mod tests {
             full: None,
         };
         let host = NativeHost::new();
-        builds.refresh_for_run(&host, &run).await.unwrap();
+        let plan = builds.refresh_for_run(&host, run.clone()).await.unwrap();
         project.write("BP/a.txt", "changed");
         project.rescan(&["BP/a.txt"]).await;
-        builds.build_session(&project.id).await.unwrap();
+        plan.build().await.unwrap();
         assert_eq!(project.output("BP/a.txt").unwrap(), "a");
         assert!(!builds.dependency_graph(&project.id).await.unwrap().current);
         project.build(true).await;
         assert_eq!(project.output("BP/a.txt").unwrap(), "changed");
         assert!(builds.dependency_graph(&project.id).await.unwrap().current);
         // Large builds cause rescans that name no file.
-        builds.refresh_for_run(&host, &run).await.unwrap();
+        let plan = builds.refresh_for_run(&host, run).await.unwrap();
         project.rescan(&[]).await;
-        builds.build_session(&project.id).await.unwrap();
+        plan.build().await.unwrap();
         assert!(builds.dependency_graph(&project.id).await.unwrap().current);
     }
 

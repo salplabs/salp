@@ -54,6 +54,73 @@ fn sample(name: &str, n: usize, mut f: impl FnMut(usize)) -> usize {
     allocated
 }
 
+/// Alternate a keystroke and its inverse while another editor stays open.
+/// Wait for real publication of each revision, without a synthetic empty edit.
+fn changing_revisions(server: &mut Dispatcher, uri: &str, source: &str) {
+    let peer = "file:///workspace/peer.json";
+    server.handle(json!({"method":"textDocument/didOpen","params":{
+        "textDocument":{"uri":peer,"languageId":"json","version":1,"text":"{}"}
+    }}));
+    let full = server.handle(json!({"id":1,"method":"textDocument/semanticTokens/full",
+        "params":{"textDocument":{"uri":uri}}}));
+    let mut previous = full[0]["result"]["resultId"].as_str().unwrap().to_owned();
+    drop(full);
+    let at = source[..source.find("123").unwrap() + 3]
+        .encode_utf16()
+        .count();
+    sample("edit_to_publication", 20, |i| {
+        let version = i + 2;
+        server.handle_deferred_encoded(json!({"method":"textDocument/didChange","params":{
+            "textDocument":{"uri":uri,"version":version},
+            "contentChanges":[{"range":{"start":{"line":0,"character":at},
+                "end":{"line":0,"character":at+i%2}},"text":if i%2==0 {"4"} else {""}}]
+        }}));
+        let hover = server.handle_deferred_encoded(json!({"id":2,"method":"textDocument/hover",
+            "params":{"textDocument":{"uri":uri},"position":{"line":0,"character":at-1}}}));
+        assert_eq!(hover.len(), 1);
+        let mut replies = server.handle_deferred_encoded(
+            json!({"id":3,"method":"textDocument/semanticTokens/full/delta",
+            "params":{"textDocument":{"uri":uri},"previousResultId":previous}}),
+        );
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut published = false;
+        let mut updated = false;
+        loop {
+            for reply in replies.drain(..) {
+                let message = reply.into_value();
+                if message["id"] == 3 {
+                    let result = &message["result"];
+                    assert!(result["edits"].is_array());
+                    previous = result["resultId"].as_str().unwrap().to_owned();
+                    updated = true;
+                } else if message["method"] == "textDocument/publishDiagnostics"
+                    && message["params"]["uri"] == uri
+                    && message["params"]["version"] == version
+                {
+                    published = true;
+                }
+            }
+            if !server.has_deferred_work() {
+                break;
+            }
+            assert!(Instant::now() < until);
+            std::thread::yield_now();
+            replies = server.poll_encoded_diagnostics_with_budget(true, None);
+        }
+        assert!(updated && published);
+    });
+    assert_eq!(
+        server.analysis().document_info(uri).unwrap().text.as_ref(),
+        source
+    );
+    for file in [uri, peer] {
+        server.handle_deferred(
+            json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":file}}}),
+        );
+    }
+    println!("closed live={}", LIVE.load(Relaxed));
+}
+
 fn main() {
     let uri = "file:///workspace/bench.txt";
     let mut s = None;
@@ -147,6 +214,8 @@ fn main() {
         sample("idle", 1000, |_| assert!(s.until_next_wake().is_none())),
         0
     );
+    changing_revisions(&mut s, uri, &source);
+    drop(source);
     let t = Instant::now();
     drop(s);
     println!("drop {:?} live={}", t.elapsed(), LIVE.load(Relaxed));
@@ -205,7 +274,7 @@ fn main() {
     assert!(opened < 8_000_000, "open allocated {opened} bytes");
     assert!(bytes < 64_000, "one splice allocated {bytes} bytes");
     assert!(
-        tokens < 4_000_000,
+        tokens < 2_800_000,
         "four token replies allocated {tokens} bytes"
     );
 }

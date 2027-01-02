@@ -6,6 +6,7 @@ import {
   reconcile,
   untrack
 } from '@solidjs/signals'
+import { heldWhileHidden } from '@salplabs/ui/view-shown'
 import type { EditorPanelMemory } from './editorPanelLayoutCache'
 import {
   clampEditorPanelSize,
@@ -32,7 +33,7 @@ export function createEditorPanelLayout<D extends EditorPanelDescriptor>(
   source: readonly D[] | (() => readonly D[]),
   options: PanelLayoutOptions = {}
 ) {
-  const descriptors = typeof source === 'function' ? source : () => source
+  const descriptors = typeof source === 'function' ? heldWhileHidden(source) : () => source
   let active = true
   if (getOwner())
     onCleanup(() => {
@@ -147,7 +148,7 @@ export function createEditorPanelLayout<D extends EditorPanelDescriptor>(
     }
   }
   if (typeof source === 'function' && getOwner())
-    createEffect(source, list => untrack(() => refreshDescriptors(list)), { defer: true })
+    createEffect(descriptors, list => untrack(() => refreshDescriptors(list)), { defer: true })
   return {
     descriptors,
     state,

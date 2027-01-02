@@ -5,7 +5,7 @@ import { vi } from 'vitest'
 import { createLifetime } from '~/shared/owner'
 import { whenSettled } from '~/shared/settled'
 import { useWorkspace } from '../../../test/workspace'
-import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
+import { createEditorCommands } from '~/workbench/editor/editorCommands'
 import { editorServices } from '../../../test/editorServices'
 import { installFeatureTabProject } from '../../../test/featureTabProject'
 import { savesText } from '../../../test/savedFiles'
@@ -53,7 +53,8 @@ export async function openWorkspace() {
     const close = vi.fn(),
       saveText = vi.fn(async () => true)
     documents.provideServices(() => editorServices({ saveText: savesText(saveText) }))
-    const [editor, setEditor] = createSignal<EditorCommands | null>(null)
+    const editorGroups = createEditorCommands(documents)
+    const editor = editorGroups.commands
     const owner = {}
     const [revision, setRevision] = createSignal(1)
     installFeatureTabProject(
@@ -62,7 +63,7 @@ export async function openWorkspace() {
       () => String(revision())
     )
     const session = {
-      setEditor,
+      editorGroups,
       shell: {},
       editor: {
         documents,

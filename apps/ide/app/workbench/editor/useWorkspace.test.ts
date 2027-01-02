@@ -652,6 +652,22 @@ describe('useWorkspace', () => {
     expect(workspace.dirtyCount()).toBe(2)
   })
 
+  it('returns binary drafts and notifies remaining listeners when a move listener fails', () => {
+    const workspace = useWorkspace()
+    const failure = new Error('Listener failed')
+    workspace.controller.sources.set('src/a.png', new Uint8Array([1]))
+    workspace.subscribeMoves(() => {
+      throw failure
+    })
+    const next = vi.fn()
+    workspace.subscribeMoves(next)
+    expect(workspace.remapPath('src', 'lib')).toEqual({
+      drafts: [['src/a.png', 'lib/a.png']],
+      errors: [failure]
+    })
+    expect(next).toHaveBeenCalledOnce()
+  })
+
   it('keeps the document of a file that moves, with its unsaved changes', async () => {
     const workspace = useWorkspace()
     const document = workspace.openInBackground({ path: 'src/a.ts', content: 'a' })

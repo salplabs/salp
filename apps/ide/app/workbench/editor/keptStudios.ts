@@ -39,83 +39,82 @@ export type KeptStudios = ReturnType<typeof createKeptStudios>
 
 /** The studios of a window that stay built while another tab shows. */
 export function createKeptStudios(limit = LIMIT) {
-  /** How to close each hidden studio, and its bytes. The one that showed last is at the end. */
-  const hidden = new Map<() => void, number>()
+  // Only clean panes compete for space. A slow flush keeps the original hide order.
+  type Entry = { order: number; bytes: number; evict(): void }
+  const cache: Entry[] = []
+  const waiting = new Set<() => void>()
+  let order = 0
+
+  function cachePane(entry: Entry) {
+    if (entry.bytes > limit) return entry.evict()
+    const index = cache.findIndex(other => other.order < entry.order)
+    cache.splice(index < 0 ? cache.length : index, 0, entry)
+    let bytes = 0
+    for (let i = 0; i < cache.length; i++) {
+      bytes += cache[i]!.bytes
+      if (i === MOST || bytes > limit) {
+        for (const other of cache.splice(i)) other.evict()
+        break
+      }
+    }
+  }
+
   function track({ isShown, isConnected, handleNow, keep, close }: StudioPane) {
     let view: HTMLElement | undefined
-    // A studio can finish loading while it is hidden, and is only then as large as it gets.
+    // Recount renderer allocations if a pane finishes loading while hidden.
     const state = () => (isShown() ? 'shown' : isConnected() ? 'hidden' : 'loading')
     createEffect(state, state => {
-      // Save while the tab still exists, before focus leaves its fields.
       if (state === 'shown') return () => void untrack(() => handleNow()?.persistTransientState?.())
       const focused = document.activeElement
       if (focused instanceof HTMLElement && view?.contains(focused)) focused.blur()
+      for (const retry of [...waiting]) retry()
+
       const handle = handleNow()
-      let active = true
-      let evict = !!handle && !untrack(keep)
-      let flushing = false
-      let retry: ReturnType<typeof setTimeout> | undefined
       const pending = () => untrack(() => handle?.hasPendingEdits?.())
+      let active = true
+      let retry: ReturnType<typeof setTimeout> | undefined
+      let closing = !!handle && !untrack(keep)
+      const entry = {
+        order: ++order,
+        bytes: closing ? 0 : (view ? viewBytes(view) : 0) + untrack(() => handle?.park?.() ?? 0),
+        evict() {
+          closing = true
+          if (pending()) void transfer()
+          else if (active && !untrack(isShown)) close()
+        }
+      }
+
       async function transfer(again = true) {
-        if (flushing || !active || retry !== undefined) return
+        waiting.delete(transfer)
+        if (!active || untrack(isShown)) return
         if (pending()) {
-          flushing = true
           try {
             await handle?.flush?.()
           } catch (error) {
             console.error(error)
-            if (active && again)
-              retry = setTimeout(() => {
-                retry = undefined
-                void transfer(false)
-              }, 250)
+            if (!active) return
+            if (again) retry = setTimeout(() => void transfer(false), 250)
+            else waiting.add(transfer)
             return
-          } finally {
-            flushing = false
           }
         }
-        if (!active || !evict || untrack(isShown) || pending()) return
-        active = false
-        close()
+        if (!active || untrack(isShown)) return
+        if (pending()) waiting.add(transfer)
+        else if (closing) close()
+        else cachePane(entry)
       }
-      // A loading pane can connect while hidden. Eviction shares the handoff started here.
-      if (evict || pending()) void transfer()
-      // A studio that isn't kept is over every limit, so it is asked again while it can't save.
-      const bytes = evict
-        ? Infinity
-        : (view ? viewBytes(view) : 0) + untrack(() => handle?.park?.() ?? 0)
-      const remove = hide(bytes, () => {
-        evict = true
-        void transfer()
-      })
+      if (pending()) void transfer()
+      else if (closing) close()
+      else cachePane(entry)
       return () => {
         active = false
         clearTimeout(retry)
-        remove()
+        waiting.delete(transfer)
+        const index = cache.indexOf(entry)
+        if (index >= 0) cache.splice(index, 1)
       }
     })
     return (element: HTMLElement) => void (view = element)
   }
-
-  /**
-   * Keeps a studio that holds `bytes` and was just hidden. Closes those that showed longest ago
-   * while there are too many or all of them hold too much, and any that is too large on its own,
-   * unless it is the only one. Returns what to call when the studio shows again or is gone.
-   */
-  function hide(bytes: number, close: () => void) {
-    hidden.set(close, bytes)
-    if (hidden.size > 1) {
-      let sum = 0
-      let count = 0
-      for (const [close, bytes] of [...hidden].reverse()) {
-        if (bytes <= limit) {
-          sum += bytes
-          count++
-        }
-        if (bytes > limit || sum > limit || count > MOST) close()
-      }
-    }
-    return () => void hidden.delete(close)
-  }
-  return { track, hide }
+  return { track }
 }

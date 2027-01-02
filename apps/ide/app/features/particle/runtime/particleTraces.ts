@@ -134,13 +134,13 @@ export function createParticleTraces(options: {
     try {
       const duration = Math.min(TRACE_LIMIT_SECONDS, inferParticleDuration(config) + 1)
       const follows = (id: number) => (picked === null ? id < TYPICAL_AMONG : id === picked)
-      const { paths, ...traced } = await traceParticleEffect(input(duration, follows))
+      const { path: readPath, ...traced } = await traceParticleEffect(input(duration, follows))
       if (token !== generation) return
       const id = picked ?? typicalLife(traced)?.id
-      let path = id === undefined ? null : (paths[id] ?? null)
-      // The trace can end before the particle does, or before a picked one of a later loop is born.
-      if (id !== undefined && (path?.diedAt ?? null) === null) {
-        const life = traced.lives[id]
+      const life = id === undefined ? undefined : traced.lives[id]
+      // Only expand a complete path. A later loop may not even have spawned this particle yet.
+      let path = life && life.diedAt !== null ? readPath(life.id) : null
+      if (id !== undefined && !path) {
         const until = life ? life.bornAt + life.lifetime + 1 : TRACE_LIMIT_SECONDS * 3
         path = await traceParticlePath(input(until), id)
       }

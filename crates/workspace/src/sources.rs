@@ -14,7 +14,15 @@ use salp_project_config::ProjectConfig;
 use salp_revision::Revision;
 
 #[derive(Default)]
+struct PendingSave {
+    journals: usize,
+    published: Option<Utf8PathBuf>,
+}
+
+#[derive(Default)]
 pub(crate) struct Sources {
+    // Only folded paths with saves awaiting a seed or reload need an alias.
+    pending_saves: BTreeMap<String, PendingSave>,
     pub(crate) saved: SavedSources,
     overlays: BTreeMap<String, Arc<SourcePages>>,
     pub(crate) revision: u64,
@@ -165,13 +173,88 @@ impl WorkspaceSources {
     }
 
     pub fn set_saved(&self, path: Utf8PathBuf, source: Option<SourceContent>) {
+        Self::write_saved(&mut self.lock(), path, source);
+    }
+
+    pub fn track_pending_save(&self, key: &str) {
+        self.lock()
+            .pending_saves
+            .entry(key.to_owned())
+            .or_default()
+            .journals += 1;
+    }
+
+    pub fn release_pending_save(&self, key: &str) {
         let mut state = self.lock();
+        let pending = state
+            .pending_saves
+            .get_mut(key)
+            .expect("tracked editor save");
+        pending.journals -= 1;
+        if pending.journals == 0 {
+            state.pending_saves.remove(key);
+        }
+    }
+
+    /// Publication and alias retirement share the saved-view lock. A replay
+    /// moves the latest publication, even if a different session wrote it.
+    fn publish_spelling(state: &mut Sources, key: &str, path: &Utf8Path) {
+        let Some(pending) = state.pending_saves.get_mut(key) else {
+            return;
+        };
+        if pending.published.as_deref() == Some(path) {
+            return;
+        }
+        if let Some(old) = pending.published.replace(path.to_owned()) {
+            Self::write_saved(state, old, None);
+        }
+    }
+
+    /// The watcher read has already stored the source with its timestamp.
+    pub fn observe_saved_path(&self, path: &Utf8Path) {
+        let mut state = self.lock();
+        if !state.pending_saves.is_empty() {
+            Self::publish_spelling(&mut state, &path.as_str().to_ascii_lowercase(), path);
+        }
+    }
+
+    /// The saved view owns both later writes and deletions. Only excluded
+    /// files rely on journal text because they never enter the saved view.
+    pub fn reconcile_save(
+        &self,
+        folded: Option<&str>,
+        path: &Utf8Path,
+        journaled: &SourceContent,
+    ) -> Option<SourceContent> {
+        let mut state = self.lock();
+        let published = folded
+            .and_then(|key| state.pending_saves.get(key))
+            .and_then(|save| save.published.as_deref())
+            .unwrap_or(path);
+        let Some(source) = state.saved.view.get_path(published).cloned() else {
+            return SourceExclusions::excludes_save(
+                state.exclusions.as_deref(),
+                state.config.as_ref(),
+                published,
+            )
+            .then(|| journaled.clone());
+        };
+        if published != path {
+            Self::write_saved(&mut state, path.to_owned(), Some(source.clone()));
+        }
+        Some(source)
+    }
+
+    fn write_saved(state: &mut Sources, path: Utf8PathBuf, source: Option<SourceContent>) {
         let refresh = state.config_path.as_deref() == Some(&path);
         let excluded = SourceExclusions::excludes_save(
             state.exclusions.as_deref(),
             state.config.as_ref(),
             &path,
         );
+        if !excluded && source.is_some() && !state.pending_saves.is_empty() {
+            Self::publish_spelling(state, &path.as_str().to_ascii_lowercase(), &path);
+        }
         let key = PathKey::from(path);
         state.reads.remove(&key);
         if excluded {
@@ -187,7 +270,7 @@ impl WorkspaceSources {
         };
         state.revision += u64::from(changed);
         if refresh {
-            Self::refresh_config(&mut state);
+            Self::refresh_config(state);
         }
     }
 
@@ -198,7 +281,33 @@ impl WorkspaceSources {
         owner: &str,
         edits: impl IntoIterator<Item = (PathKey, Option<SourceContent>)>,
     ) {
+        Self::write_overlays(&mut self.lock(), owner, edits);
+    }
+
+    /// A build snapshot sees a whole editor batch, including any saves made
+    /// before the last edit or close of a document.
+    pub fn publish_documents(
+        &self,
+        owner: &str,
+        saves: impl Iterator<Item = (Utf8PathBuf, Option<Revision>)>,
+        edits: impl Iterator<Item = (PathKey, Option<Revision>)>,
+    ) {
         let mut state = self.lock();
+        for (path, text) in saves {
+            Self::write_saved(&mut state, path, text.map(SourceContent::Text));
+        }
+        Self::write_overlays(
+            &mut state,
+            owner,
+            edits.map(|(path, text)| (path, text.map(SourceContent::Text))),
+        );
+    }
+
+    fn write_overlays(
+        state: &mut Sources,
+        owner: &str,
+        edits: impl IntoIterator<Item = (PathKey, Option<SourceContent>)>,
+    ) {
         let lane = state.overlays.entry(owner.to_owned()).or_default();
         let mut changed = false;
         for (path, content) in edits {

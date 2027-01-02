@@ -346,11 +346,32 @@ describe('particle traces', () => {
 
   it('keeps the paths of the particles it is asked to follow', async () => {
     const input = { document: document(STEADY), runtime: options, duration: 3 }
-    const { paths } = await traceParticleEffect({ ...input, follows: id => id % 2 === 1 })
-    expect(paths[2]).toBeUndefined()
-    for (const id of [1, 5, 31]) expect(paths[id]).toEqual(await traceParticlePath(input, id))
-    expect(paths[5]!.points.length).toBeGreaterThan(20)
-    expect(paths[5]!.diedAt).not.toBeNull()
+    const { path } = await traceParticleEffect({ ...input, follows: id => id % 2 === 1 })
+    expect(path(2)).toBeNull()
+    for (const id of [1, 5, 31]) expect(path(id)).toEqual(await traceParticlePath(input, id))
+    expect(path(5)!.points.length).toBeGreaterThan(20)
+    expect(path(5)!.diedAt).not.toBeNull()
+  })
+
+  it('keeps every channel across a long trace and reads independent points', async () => {
+    const trace = await traceParticleEffect({
+      document: document({
+        'minecraft:emitter_rate_instant': { num_particles: 1 },
+        'minecraft:particle_appearance_billboard': { size: [1, 2] },
+        'minecraft:particle_appearance_tinting': { color: [0.125, 0.25, 0.5, 1] },
+        'minecraft:particle_lifetime_expression': { max_lifetime: 4 }
+      }),
+      runtime: options,
+      duration: 3,
+      follows: () => true
+    })
+    const points = trace.path(0)!.points
+    expect(points.length).toBeGreaterThan(120)
+    expect(points.at(-1)!.age).toBeGreaterThan(points[0]!.age)
+    expect(points.at(-1)!.size).toEqual([1, 2])
+    expect(points.at(-1)!.color).toEqual([0.125, 0.25, 0.5, 1])
+    points[0]!.position[1] = -999
+    expect(trace.path(0)!.points[0]!.position[1]).not.toBe(-999)
   })
 
   it('say when and how the effect starts others, as the stage does', async () => {

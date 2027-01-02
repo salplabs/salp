@@ -36,7 +36,7 @@ export function schemaValueTypes(schema: FormSchema): FormJsonType[] {
 }
 
 function clone<T>(value: T): T {
-  return value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T)
+  return value && typeof value === 'object' ? (JSON.parse(JSON.stringify(value)) as T) : value
 }
 
 function emptyValueForType(
@@ -44,8 +44,9 @@ function emptyValueForType(
   schema?: FormSchema
 ): unknown {
   if (type === 'object') {
+    if (!schema) return {}
     return Object.fromEntries(
-      (schema?.properties ?? [])
+      schema.properties
         .filter(property => property.required)
         .map(property => [property.name, starterValue(property.schema)])
     )
@@ -78,26 +79,25 @@ function clampNumber(value: number, schema?: FormSchema): number {
 
 const VERSION = /^\d+(?:\.\d+)+$/
 
-function compareVersions(left: string, right: string): number {
-  const a = left.split('.').map(Number)
-  const b = right.split('.').map(Number)
-  for (let index = 0; index < Math.max(a.length, b.length); index++) {
-    const difference = (a[index] ?? 0) - (b[index] ?? 0)
-    if (difference) return difference
+// Version pickers start at the newest version. Mixed options keep their schema order.
+function firstOption(options: FormSchema['options']): unknown {
+  const first = options[0]!.value
+  let newest = first
+  let parts: string[] = []
+  for (const { value } of options) {
+    if (typeof value !== 'string' || !VERSION.test(value)) return first
+    const next = value.split('.')
+    for (let index = 0; index < Math.max(next.length, parts.length); index++) {
+      const difference = Number(next[index] ?? 0) - Number(parts[index] ?? 0)
+      if (!difference) continue
+      if (difference > 0) {
+        newest = value
+        parts = next
+      }
+      break
+    }
   }
-  return 0
-}
-
-/**
- * For version pickers (`format_version`, `min_engine_version`, …) a new value
- * should be the newest version, not the first (usually oldest) one listed.
- */
-function newestVersion(values: readonly unknown[]): string | undefined {
-  if (values.length < 2 || !values.every(value => typeof value === 'string' && VERSION.test(value)))
-    return undefined
-  return (values as string[]).reduce((newest, value) =>
-    compareVersions(value, newest) > 0 ? value : newest
-  )
+  return newest
 }
 
 /**
@@ -123,17 +123,12 @@ export function starterValue(
 ): unknown {
   if (!schema) return emptyValueForType(preferredType)
   if (preferredType) {
-    const typed = [
-      schema.default,
-      ...schema.snippets,
-      ...schema.options.map(option => option.value)
-    ].find(
-      candidate =>
-        candidate !== undefined &&
-        !listsChoices(candidate) &&
-        typeAccepts(preferredType, jsonValueType(candidate))
-    )
-    return typed !== undefined ? clone(typed) : emptyValueForType(preferredType, schema)
+    const matches = (value: unknown) =>
+      typeAccepts(preferredType, jsonValueType(value)) && !listsChoices(value)
+    if (matches(schema.default)) return clone(schema.default)
+    for (const value of schema.snippets) if (matches(value)) return clone(value)
+    for (const { value } of schema.options) if (matches(value)) return clone(value)
+    return emptyValueForType(preferredType, schema)
   }
   const types = schemaValueTypes(schema)
   const hasNonNullType = types.some(type => type !== 'null')
@@ -144,15 +139,8 @@ export function starterValue(
   )
     return clone(schema.default)
   if (schema.snippets.length && !listsChoices(schema.snippets[0])) return clone(schema.snippets[0])
-  if (schema.options.length)
-    return clone(
-      newestVersion(schema.options.map(option => option.value)) ?? schema.options[0]!.value
-    )
-  const type =
-    schema.types.find(entry => entry !== 'null') ??
-    schema.types[0] ??
-    (schema.properties.length || schema.dynamic ? 'object' : schema.items ? 'array' : null)
-  return emptyValueForType(type, schema)
+  if (schema.options.length) return clone(firstOption(schema.options))
+  return emptyValueForType(types.find(type => type !== 'null') ?? types[0], schema)
 }
 
 /** Label for a property key: `minecraft:collision_box` → `Collision box`. */

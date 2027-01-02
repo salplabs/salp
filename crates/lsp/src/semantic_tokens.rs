@@ -1,7 +1,7 @@
 //! Analysis already returns the flat u32 stream required by LSP. Both full
 //! replies and delta inserts borrow it until serialization finishes.
 use crate::outbound::Encoding;
-use crate::rpc::encoded_response;
+use crate::rpc::{encoded_response, shared_response};
 use crate::schedulers::{CompletedTokens, TokenReply};
 use crate::{Dispatcher, Outbound};
 use serde::Serialize;
@@ -103,7 +103,7 @@ impl Dispatcher {
                 let body = encoded.get_or_insert_with(|| {
                     serde_json::value::to_raw_value(&full).expect("serializable token data")
                 });
-                responses.extend(encoded_response(Some(id), body, encoding));
+                responses.push(shared_response(&id, body));
             } else {
                 responses.extend(encoded_response(Some(id), &full, encoding));
             }

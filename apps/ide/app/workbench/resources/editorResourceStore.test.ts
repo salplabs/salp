@@ -344,3 +344,29 @@ it('refuses to save a file that changed on disk, until the user has chosen', asy
   expect(await registry.save()).toBe(true)
   expect(save).toHaveBeenCalledOnce()
 })
+
+it('releases external subscriptions when a move reservation rejects a new resource', async () => {
+  const store = new EditorResourceRegistry()
+  const release = await store.reserveMove([['from', 'to']], async () => false)
+  const unsubscribe = vi.fn()
+  try {
+    expect(() =>
+      store.acquireAt('sound', 'to', (identity, file) => {
+        const sound = createReadonlyResource({ identity, loader: async () => 'audio' })
+        return {
+          ...sound,
+          sourcePaths: [file.path],
+          dispose() {
+            unsubscribe()
+            sound.dispose()
+          }
+        }
+      })
+    ).toThrow('is being moved')
+    expect(store.list()).toEqual([])
+    expect(unsubscribe).toHaveBeenCalledOnce()
+  } finally {
+    release()
+    store.clear()
+  }
+})

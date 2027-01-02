@@ -1117,6 +1117,186 @@ describe('edits from somewhere else', () => {
 })
 
 describe('saving places', () => {
+  it.each(['cow', 'pig'])(
+    'respects a direct layout edit of %s through undo and redo',
+    async name => {
+      const { layout, places } = await openFlowPane()
+      const { pane: pig } = await openFlowPane(ENTITY, '', {
+        filePath: 'entities/pig.json',
+        layout
+      })
+      const direct = JSON.stringify({
+        version: 3,
+        layouts: { [`entities/${name}.json`]: { cards: {} } }
+      })
+      layout.document.edit({
+        changes: [{ from: 0, to: 0, insert: layout.document.text.create(direct) }]
+      })
+      pig.adding.addNamed('events', 'demo:one', here)
+      await pig.files.flush()
+      const both = places()
+      const saved = () => JSON.parse(places() || '{}').layouts?.['entities/pig.json']
+      const before = saved()
+      expect(before.cards['/minecraft:entity/events/demo:one']).toEqual([here.x, here.y])
+      expect(await layout.undo()).toBe(true)
+      if (name === 'cow') expect(saved()).toEqual(before)
+      else expect(places()).toBe('')
+      expect(await layout.redo()).toBe(true)
+      expect(places()).toBe(both)
+    }
+  )
+
+  it.each(['undo', 'redo'] as const)(
+    'keeps another entity’s automatic places through %s',
+    async direction => {
+      const { pane, layout, card, places } = await openFlowPane()
+      const { pane: pig } = await openFlowPane(ENTITY, '', {
+        filePath: 'entities/pig.json',
+        layout
+      })
+      pane.selection.select([card('demo:grown')])
+      pane.arranging.nudge(10, 0)
+      if (direction === 'redo') expect(await pane.handle.undo!()).toBe(true)
+      pig.adding.addNamed('events', 'demo:one', here)
+      await pig.files.flush()
+      const saved = () => JSON.parse(places() || '{}').layouts?.['entities/pig.json']
+      const before = saved()
+      expect(before.cards['/minecraft:entity/events/demo:one']).toEqual([here.x, here.y])
+      expect(await pane.handle[direction]!()).toBe(true)
+      expect(saved()).toEqual(before)
+      expect(await pane.handle[direction === 'undo' ? 'redo' : 'undo']!()).toBe(true)
+      expect(saved()).toEqual(before)
+    }
+  )
+
+  it('keeps updates to an existing entry across consecutive steps after its pane closes', async () => {
+    const { pane, layout, card, places } = await openFlowPane()
+    const { pane: pig } = await openFlowPane(ENTITY, '', { filePath: 'entities/pig.json', layout })
+    pig.adding.addNamed('events', 'demo:one', here)
+    await pig.files.flush()
+    pane.selection.select([card('demo:grown')])
+    pane.arranging.nudge(10, 0)
+    pane.selection.select([card('demo:born')])
+    pane.arranging.nudge(20, 0)
+    pig.adding.addNamed('events', 'demo:two', { x: 7000, y: 8000 })
+    await pig.files.flush()
+    pig.dispose()
+    const saved = () => JSON.parse(places()).layouts['entities/pig.json']
+    const before = saved()
+    const both = places()
+    expect(before.cards['/minecraft:entity/events/demo:two']).toEqual([7000, 8000])
+    for (const direction of ['undo', 'undo', 'redo', 'redo'] as const) {
+      expect(await pane.handle[direction]!()).toBe(true)
+      expect(saved()).toEqual(before)
+    }
+    expect(places()).toBe(both)
+  })
+
+  it('keeps the previous move with its owner when the layout is reserved', async () => {
+    const { pane, layout, card } = await openFlowPane()
+    const { pane: pig, card: pigCard } = await openFlowPane(ENTITY, '', {
+      filePath: 'entities/pig.json',
+      layout
+    })
+    pane.selection.select([card('demo:grown')])
+    pane.arranging.nudge(10, 0)
+    const reservation = layout.reserveTransaction()
+    try {
+      await reservation.ready
+      pig.selection.select([pigCard('demo:grown')])
+      pig.arranging.nudge(10, 0)
+      expect(pig.files.hasPendingPlaces).toBe(true)
+      expect(pig.handle.canUndo!()).toBe(false)
+      expect(pane.handle.canUndo!()).toBe(true)
+    } finally {
+      reservation.release()
+    }
+    await pig.files.flush()
+    expect(pig.files.hasPendingPlaces).toBe(false)
+  })
+
+  it('rechecks pending places when a broken layout becomes readable again', async () => {
+    const { pane, card, layout, places } = await openFlowPane()
+    pane.selection.select([card('demo:grown')])
+    pane.arranging.nudge(10, 0)
+    const saved = places()
+    const { document } = layout
+    document.edit({ changes: [{ from: 0, to: 0, insert: document.text.create('!') }] })
+    pane.adding.addNamed('events', 'demo:one', here)
+    expect(pane.files.hasPendingPlaces).toBe(false)
+    document.edit({ changes: [{ from: 0, to: 1, insert: document.text.create('') }] })
+    expect(places()).toBe(saved)
+    expect(pane.files.hasPendingPlaces).toBe(true)
+  })
+
+  it('keeps a clean graph clean when another entity moves', async () => {
+    const { pane, layout } = await openFlowPane()
+    const { pane: pig, card } = await openFlowPane(ENTITY, '', {
+      filePath: 'entities/pig.json',
+      layout
+    })
+    pane.adding.addNamed('events', 'demo:one', here)
+    await pane.files.flush()
+    expect(pane.files.hasPendingPlaces).toBe(false)
+    const positions = vi.spyOn(pane.flow.layout, 'positions')
+    pig.selection.select([card('demo:grown')])
+    pig.arranging.nudge(10, 0)
+    expect(pane.files.hasPendingPlaces).toBe(false)
+    expect(positions).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])(
+    'does not recreate a removed layout during flush (closed %s)',
+    async closed => {
+      const { pane, card, layout, places } = await openFlowPane()
+      pane.selection.select([card('demo:grown')])
+      pane.arranging.nudge(10, 0)
+      pane.adding.addNamed('events', 'demo:one', here)
+      const saving = pane.files.flush()
+      if (closed) pane.dispose()
+      const { document } = layout
+      document.edit({
+        changes: [{ from: 0, to: document.text.length, insert: document.text.create('') }]
+      })
+      await saving
+      expect(places()).toBe('')
+    }
+  )
+
+  it('collects unchanged positions only once across pending checks and saves', async () => {
+    const { pane } = await openFlowPane()
+    pane.adding.addNamed('events', 'demo:one', here)
+    const positions = vi.spyOn(pane.flow.layout, 'positions')
+    expect(pane.files.hasPendingPlaces).toBe(true)
+    expect(pane.files.hasPendingPlaces).toBe(true)
+    await pane.files.flush()
+    expect(pane.files.hasPendingPlaces).toBe(false)
+    await pane.files.flush()
+    expect(positions).toHaveBeenCalledTimes(1)
+  })
+
+  it('checks collapsed cards again after undo and redo', async () => {
+    const { pane, card, places } = await openFlowPane()
+    const { layout } = pane.flow
+    const frame = card('demo:baby')
+    pane.selection.select([frame])
+    pane.arranging.nudge(10, 0)
+    expect(pane.files.hasPendingPlaces).toBe(false)
+    layout.setCollapsed(frame, true)
+    expect(pane.files.hasPendingPlaces).toBe(true)
+    layout.setCollapsed(frame, false)
+    expect(pane.files.hasPendingPlaces).toBe(false)
+    pane.arranging.toggleCollapsed([frame])
+    expect(pane.files.hasPendingPlaces).toBe(false)
+    const collapsed = places()
+    expect(await pane.handle.undo!()).toBe(true)
+    expect(places()).not.toBe(collapsed)
+    expect(pane.files.hasPendingPlaces).toBe(false)
+    expect(await pane.handle.redo!()).toBe(true)
+    expect(places()).toBe(collapsed)
+    expect(pane.files.hasPendingPlaces).toBe(false)
+  })
+
   it('reports new card positions until a recovery checkpoint has collected them', async () => {
     const { pane, places } = await openFlowPane()
     expect(!!pane.handle.hasPendingEdits?.()).toBe(false)
@@ -1127,6 +1307,19 @@ describe('saving places', () => {
     expect(pane.handle.hasPendingEdits?.()).toBe(false)
     const cards = JSON.parse(places()).layouts['entities/cow.json'].cards
     expect(cards['/minecraft:entity/events/demo:one']).toEqual([3000, 2000])
+  })
+
+  it('keeps cards added between a checkpoint and the final flush on close', async () => {
+    const { pane, places } = await openFlowPane()
+    pane.adding.addNamed('events', 'demo:one', { x: 3000, y: 2000 })
+    const checkpoint = pane.files.flush()
+    pane.adding.addNamed('events', 'demo:two', { x: 5000, y: 4000 })
+    const closing = pane.files.flush()
+    pane.dispose()
+    await Promise.all([checkpoint, closing])
+    const cards = JSON.parse(places()).layouts['entities/cow.json'].cards
+    expect(cards['/minecraft:entity/events/demo:one']).toEqual([3000, 2000])
+    expect(cards['/minecraft:entity/events/demo:two']).toEqual([5000, 4000])
   })
 
   it('keeps the cards of all files that are saved at the same time', async () => {

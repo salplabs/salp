@@ -4,7 +4,8 @@ use std::sync::{Arc, OnceLock};
 
 use salp_bedrock::BedrockProjectIndex;
 use salp_bedrock_catalog::{
-    BedrockCatalog, BedrockSchemaContext, MissingName, Names, SchemaReferenceValues, ValuePage,
+    BedrockCatalog, BedrockSchemaContext, MissingName, NameRequest, Names, SchemaReferenceValues,
+    ValuePage,
 };
 use salp_mcfunction::{
     normalize_function_name, CommandCatalog, CommandDocument, MatchResult, SchemaValueProvider,
@@ -82,19 +83,22 @@ impl<'a> LspSchemaValueProvider<'a> {
         self
     }
 
+    fn custom_entities(&self) -> Names {
+        self.context
+            .shared_reference_values(&salp_bedrock_catalog::IndexQuery {
+                kind: "entity".into(),
+                key: "identifier".into(),
+                ..Default::default()
+            })
+    }
+
     /// The spawn eggs Minecraft adds for the project's entities. The item list
     /// has only those of vanilla.
     fn spawn_eggs(&self, reference: &str) -> Vec<String> {
         if !lists_items(reference) || self.catalog.is_none() {
             return Vec::new();
         }
-        let entities = salp_bedrock_catalog::IndexQuery {
-            kind: "entity".into(),
-            key: "identifier".into(),
-            ..Default::default()
-        };
-        self.context
-            .shared_reference_values(&entities)
+        self.custom_entities()
             .iter()
             .filter(|entity| !entity.starts_with("minecraft:"))
             .map(|entity| format!("{entity}{SPAWN_EGG}"))
@@ -221,6 +225,10 @@ fn name_key(reference: &str) -> &'static str {
 }
 
 impl SchemaValueProvider for LspSchemaValueProvider<'_> {
+    fn completion_label(&self) -> Option<&str> {
+        self.only_name
+    }
+
     fn block_states(
         &self,
         block: &str,
@@ -330,22 +338,47 @@ impl SchemaValueProvider for LspSchemaValueProvider<'_> {
         typed: &str,
         limit: usize,
     ) -> Option<ValuePage> {
-        // Nothing fits a name better than the name itself.
-        let (typed, limit) = self.only_name.map_or((typed, limit), |name| (name, 1));
-        let mut others: Vec<String> = queries
+        let catalog = self.catalog?;
+        let mut local = queries
             .iter()
             .map(|query| query.key.as_str())
             .chain(reference.map(name_key))
-            .flat_map(|key| self.document_names(key))
-            .map(str::to_owned)
-            .collect();
-        others.extend(
-            reference
-                .into_iter()
-                .flat_map(|reference| self.spawn_eggs(reference)),
-        );
-        self.catalog?
-            .name_page(reference, queries, others, &self.context, typed, limit)
+            .flat_map(|key| self.document_names(key));
+        if let Some(name) = self.only_name {
+            let page =
+                catalog.name_page(reference, queries, &self.context, NameRequest::Exact(name));
+            if page.as_ref().is_some_and(|page| !page.options.is_empty()) {
+                return page;
+            }
+            let egg = reference.is_some_and(lists_items)
+                && name.strip_suffix(SPAWN_EGG).is_some_and(|id| {
+                    !id.starts_with("minecraft:") && self.custom_entities().contains(id)
+                });
+            if egg || local.any(|candidate| candidate == name) {
+                return Some(ValuePage {
+                    options: vec![salp_bedrock_catalog::BedrockSchemaValue {
+                        value: serde_json::Value::String(name.to_owned()),
+                        description: None,
+                    }],
+                    has_more: false,
+                });
+            }
+            return page;
+        }
+        let mut others: Vec<String> = local.map(str::to_owned).collect();
+        if let Some(reference) = reference {
+            others.extend(self.spawn_eggs(reference));
+        }
+        catalog.name_page(
+            reference,
+            queries,
+            &self.context,
+            NameRequest::Page {
+                typed,
+                limit,
+                others,
+            },
+        )
     }
 
     fn reference_values_are_complete(&self, queries: &[salp_bedrock_catalog::IndexQuery]) -> bool {

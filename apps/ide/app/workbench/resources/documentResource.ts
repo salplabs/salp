@@ -124,7 +124,7 @@ function createOwnedDocumentResource(
     for (const listener of [...editListeners]) listener()
   }
   const typing = createTypingPause({
-    publishOverlay: () => publishOverlay(text.source, file.isChanged()),
+    publishOverlay: () => publishOverlay(text.source, file.needsOverlay()),
     parse: parseText
   })
   const lifecycle = createResourceLifecycle({

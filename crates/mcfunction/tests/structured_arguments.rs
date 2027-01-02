@@ -152,6 +152,31 @@ fn block_state_names_and_typed_values_use_the_preceding_block() {
 }
 
 #[test]
+fn resolving_block_states_does_not_read_the_domain_again() {
+    struct Resolve;
+    impl SchemaValueProvider for Resolve {
+        fn completion_label(&self) -> Option<&str> {
+            Some("true")
+        }
+        fn schema_values(&self, _: &str) -> Vec<String> {
+            Vec::new()
+        }
+        fn block_states(&self, _: &str) -> BTreeMap<String, Vec<Value>> {
+            panic!("the state menu already supplied the whole item")
+        }
+    }
+    let source = r#"setblock ~ ~ ~ demo:lamp ["demo:on"=t"#;
+    let position = Position::new(0, source.len() as u32);
+    let list = completions_at(
+        source,
+        position,
+        &CommandCatalog::bundled().unwrap(),
+        &Resolve,
+    );
+    assert!(list.items.is_empty());
+}
+
+#[test]
 fn attached_block_states_complete_names_and_typed_values() {
     for (marked, label, expected) in [
         (

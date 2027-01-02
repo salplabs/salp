@@ -1,7 +1,6 @@
-import type { FileWorkspace } from '~/files/fileWorkspace'
+import type { FileWorkspace } from './fileWorkspace'
 import type { Layout } from './layout'
 import { createCreation } from './creation'
-import { createFeatureTabs } from './documents'
 import { createWorldFolders } from '~/minecraft/worlds/worldDiscovery'
 import { onCleanup } from '@solidjs/signals'
 import { featureThumbnailDrawers, featureGenerators } from '~/features/featureComposition'
@@ -23,7 +22,7 @@ export type Features = ReturnType<typeof createFeatures>
 
 export function createFeatures(
   project: ProjectScope & Pick<ProjectServices, 'config' | 'configEditor'>,
-  access: Pick<FileWorkspace, 'previewServices' | 'projectFiles' | 'fileOpeners' | 'commandBar'>,
+  access: Pick<FileWorkspace, 'previewServices' | 'projectFiles' | 'fileOpeners'>,
   layout: Pick<Layout, 'panels' | 'requests'>,
   options: {
     languageService: Pick<ReturnType<typeof useLanguageService>, 'onOutsideChanges'>
@@ -32,18 +31,9 @@ export function createFeatures(
   }
 ) {
   const { workspace, documents, lifetime, config, configEditor } = project
-  const { previewServices, projectFiles, fileOpeners, commandBar } = access
+  const { previewServices, projectFiles, fileOpeners } = access
   const { languageService, toast } = options
   const showEditor = () => layout.panels.showPanel('editor')
-  const featureTabs = createFeatureTabs({
-    project,
-    previewServices,
-    commandBar,
-    config,
-    fileOpeners,
-    showEditor,
-    toast
-  })
   const { requestFeatureGroup } = previewServices
   const context = () => (workspace.project() ? documents.resources.services.contexts.model : null)
   const { publisher } = projectFiles
@@ -147,13 +137,11 @@ export function createFeatures(
   return {
     featureStudio,
     vanillaResources,
-    featureTabs,
     creation,
     sidebar: {
       vanillaImport,
       creation,
       worldRoots: worldFolders.roots,
-      featureGroups: featureTabs.explorerFeatureGroups,
       duplicateFeature: featureStudio.duplicate
     }
   }

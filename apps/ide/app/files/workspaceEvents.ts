@@ -1,6 +1,6 @@
+import type { WorkspaceSources } from '@salplabs/ide-core/workspace'
 import { configuredWorldDirectories } from '@salplabs/ide-runtime/browser/shell'
-import type { BuildChange, ProjectFileSystem, ProjectSession } from '@salplabs/ide-runtime/protocol'
-import { StaleProjectOperation } from '~/project/projectOperation'
+import type { BuildChange, ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
 import { documentPathSuffix, normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 
 type LiveText = { snapshot(): { readonly source: string } }
@@ -8,20 +8,11 @@ type OpenText = { snapshot(): { readonly source: string; readonly dirty: boolean
 export type WorkspaceMutation = { path: string } & (
   | { kind: 'rename'; to: string; content?: string | null; document?: OpenText }
   | { kind: 'save'; content?: string | null; document?: LiveText }
+  | { kind: 'saveBytes'; created: boolean }
+  | { kind: 'moveBytes'; to: string; sources: WorkspaceSources }
   | { kind: 'add'; content?: string | null }
   | { kind: 'unlink' | 'mkdir' | 'rescan' }
 )
-
-type WorkspaceMutationSinks = {
-  session: Pick<ProjectSession, 'applyChanges'>
-  fs: ProjectFileSystem
-  isCurrent?: () => boolean
-  notifyLsp: (path: string, source: string | null, revision?: number) => Promise<void>
-  notifyLspBatch?: (
-    changes: readonly { path: string; source: string | null; revision?: number }[]
-  ) => Promise<void>
-  scheduleWatch?: () => void
-}
 
 export function isBinaryProjectAsset(path: string): boolean {
   return /\.(?:mcstructure|png|tga|jpe?g|webp|ogg|fsb|wav|bin|dat)$/i.test(path)
@@ -60,20 +51,16 @@ export async function configuredWorldFilter(
     (ambiguous(path) && (!roots || roots.some(root => documentPathSuffix(path, root) !== null)))
 }
 
-/** Apply mutations to the build session, LSP index, and optional watch build. */
-export async function dispatchWorkspaceMutations(
-  sinks: WorkspaceMutationSinks,
-  mutations: WorkspaceMutation[]
-): Promise<void> {
-  const assertCurrent = () => {
-    if (sinks.isCurrent?.() === false) throw new StaleProjectOperation()
-  }
-  assertCurrent()
-  if (!mutations.length) return
+/** Read live text once for the session and the language index in the same turn. */
+export async function workspaceBatch(
+  fs: ProjectFileSystem,
+  mutations: WorkspaceMutation[],
+  assertCurrent: () => void
+) {
   let unavailable = false
   const isWorld = await configuredWorldFilter(
-    sinks.fs,
-    mutations.flatMap(m => (m.kind === 'rename' ? [m.path, m.to] : [m.path])),
+    fs,
+    mutations.flatMap(m => ('to' in m ? [m.path, m.to] : [m.path])),
     () => {
       unavailable = true
     }
@@ -86,7 +73,7 @@ export async function dispatchWorkspaceMutations(
 
   // Classify each side of a rename independently. A pack file can enter or leave a world.
   function record(
-    kind: Exclude<WorkspaceMutation['kind'], 'rename'>,
+    kind: Exclude<WorkspaceMutation['kind'], 'rename' | 'saveBytes' | 'moveBytes'>,
     path: string,
     content?: string | null,
     unsaved = false
@@ -122,7 +109,17 @@ export async function dispatchWorkspaceMutations(
   for (const mutation of mutations) {
     const { kind, path } = mutation
     const content = 'content' in mutation ? mutation.content : undefined
-    if (kind === 'rename') {
+    if (kind === 'moveBytes') {
+      if (!isWorld(path)) changes.push({ path, kind: 'remove' })
+      if (!isWorld(mutation.to)) {
+        const draft = mutation.sources.captureDraft(mutation.to)
+        if (draft) changes.push(draft)
+      }
+    } else if (kind === 'saveBytes') {
+      // Clear the editor overlay in the same revision that the index receives.
+      if (isBinaryProjectAsset(path) && !isWorld(path)) changes.push({ path, kind: 'upsert' })
+      record(mutation.created ? 'add' : 'save', path, '')
+    } else if (kind === 'rename') {
       record('unlink', path)
       const live = mutation.document?.snapshot()
       record('add', mutation.to, live?.source ?? content ?? null, live?.dirty)
@@ -132,19 +129,5 @@ export async function dispatchWorkspaceMutations(
     } else record(kind, path, content)
   }
 
-  const revision = changes.length
-    ? (await sinks.session.applyChanges(changes))?.revision
-    : undefined
-  assertCurrent()
-  const notifications = text.concat(assets)
-  if (notifications.length && sinks.notifyLspBatch) {
-    for (const entry of notifications) entry.revision = revision
-    await sinks.notifyLspBatch(notifications)
-    assertCurrent()
-  } else
-    for (const { path, source } of notifications) {
-      await sinks.notifyLsp(path, source, revision)
-      assertCurrent()
-    }
-  sinks.scheduleWatch?.()
+  return { changes, notifications: text.concat(assets) }
 }

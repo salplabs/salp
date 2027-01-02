@@ -997,6 +997,14 @@ mod pending_tests {
             .await
             .unwrap();
         session
+            .record
+            .issue(
+                crate::session::BuildRun::new(),
+                &session.output_session_id,
+                false,
+            )
+            .unwrap();
+        session
     }
 
     #[tokio::test]

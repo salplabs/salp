@@ -3,7 +3,6 @@ import { savesText } from '../../../test/savedFiles'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
 import { whenSettled } from '~/shared/settled'
 import { createLifetime } from '~/shared/owner'
-import { createSignal } from '@solidjs/signals'
 import '../../../test/installEditors'
 import { fireEvent, render, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -17,7 +16,7 @@ import { installFeatureTabProject } from '../../../test/featureTabProject'
 import { rangeGeometry } from '../../../test/rangeGeometry'
 import { createWorkbenchWorkspace } from './workspace'
 import type { EditorWorkspaceDependencies } from './workspace'
-import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
+import { createEditorCommands } from '~/workbench/editor/editorCommands'
 import { EditorWorkspaceView } from '~/workbench/editor/ui/EditorWorkspaceView'
 
 // Keep the worker transport deterministic; all document/session/action owners are real.
@@ -49,7 +48,8 @@ it.each([false, true])(
       const appPrefs = useAppPrefs()
       const prefs = { ...useEditorPrefs(), indentSpaces: () => null }
       const path = 'BP/entities/cow.json'
-      const [editor, setEditor] = createSignal<EditorCommands | null>(null)
+      const editorGroups = createEditorCommands(documents)
+      const editor = editorGroups.commands
       const project = createTestProjectWorkspace({
         id: 'source-toolbar',
         fs: { readText: vi.fn(async () => '{}'), readBytes: vi.fn(async () => new Uint8Array()) }
@@ -62,15 +62,16 @@ it.each([false, true])(
       const openers = useFileOpeners({
         workspace: project as never,
         documents,
-        panels: { showPanel: vi.fn() } as never,
-        languageService: { connection: () => null } as never,
+        showEditor: vi.fn(),
+        waitForIndex: vi.fn(async () => {}),
+        toast: { add: vi.fn() },
         modelPreviewContext: () => null,
         textureContext: () => null,
         requestFeatureGroup: async () => ({}),
         editor
       })
       const session = {
-        setEditor,
+        editorGroups,
         editor: {
           documents,
           colorMode: 'dark',
@@ -156,7 +157,7 @@ it.each([false, true])(
         fireEvent.keyDown(tree, { key: 'ArrowRight' })
         await vi.waitFor(() => expect(names()).toContain('Components'))
         expect(resource.history.undoSize).toBe(history)
-        const historyActions = f.editor()!.getHistoryController()!
+        const historyActions = f.editor.getHistoryController()!
         expect(historyActions.canUndo).toBe(true)
         expect(historyActions.canRedo).toBe(false)
         await historyActions.undo()

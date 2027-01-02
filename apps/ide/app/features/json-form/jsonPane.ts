@@ -458,8 +458,21 @@ export class JsonPane {
 
   readonly handle: EditorPaneHandle = {
     focusEditor: () => this.json.view.focus(),
-    // About 29 bytes for an entry of the file, and as much for a row.
-    park: () => (this.json.form.tape.count + this.json.form.rows.count) * 29,
+    park: () => {
+      const { rows, tape, values } = this.json.form
+      // Rows retain their capacity after a collapse. Estimate the shared tape with its
+      // reader tags (25 + 4 bytes per entry) and the shape and model references.
+      return (
+        rows.kind.byteLength +
+        rows.entry.byteLength +
+        rows.depth.byteLength +
+        rows.parent.byteLength +
+        rows.detail.byteLength +
+        values.entries.byteLength +
+        tape.count * 29 +
+        (rows.shape.length + values.models.length) * 8
+      )
+    },
     persistTransientState: () => {
       this.json.view.field.finish(true)
       this.save()

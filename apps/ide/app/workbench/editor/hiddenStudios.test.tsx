@@ -315,8 +315,10 @@ it.each(
 )(
   'what somebody typed in a %s studio is there when it %s and comes back',
   async (_, how, studio) => {
-    // With so small a limit, only the studio that hid last is kept.
-    const { group, tab } = await openStudio(studio, createKeptStudios(1))
+    const { group, tab } = await openStudio(
+      studio,
+      how === 'hides' ? createKeptStudios() : createKeptStudios(1)
+    )
     const view = group.view()!
     const field = studio.field!(view)
     field.focus()

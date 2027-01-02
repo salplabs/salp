@@ -2,7 +2,9 @@
 
 use salp_bedrock_catalog::{BedrockProjectSettings, Names, PackRoots};
 
+use crate::index_queries::DefinitionTargets;
 use crate::pack_spider::symbols::group_tables;
+use salp_json::JsonPathSegment;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
@@ -786,11 +788,15 @@ impl BedrockProjectIndex {
 
     /// Full controller IDs used by this controller's states. A file can
     /// contain multiple unrelated controllers, so restrict rows to this ID.
-    pub fn animation_controller_children(&self, id: &str) -> BTreeSet<String> {
+    pub fn animation_controller_children(
+        &self,
+        reference: &salp_bedrock_catalog::ControllerReference,
+        id: &str,
+    ) -> BTreeSet<String> {
         let mut children = BTreeSet::new();
-        for (_, entry) in
-            self.lightning
-                .entries_with_value("clientAnimationController", "identifier", id)
+        for (_, entry) in self
+            .lightning
+            .entries_with_value(reference.definition, "identifier", id)
         {
             // A file of ordinary clip references needs no row walk at all.
             if !entry
@@ -809,11 +815,15 @@ impl BedrockProjectIndex {
     }
 
     /// Controllers whose states start this controller by its full ID.
-    pub fn animation_controller_parents(&self, id: &str) -> BTreeSet<String> {
+    pub fn animation_controller_parents(
+        &self,
+        reference: &salp_bedrock_catalog::ControllerReference,
+        id: &str,
+    ) -> BTreeSet<String> {
         let mut parents = BTreeSet::new();
         for (_, entry) in
             self.lightning
-                .entries_with_value("clientAnimationController", "animationReference", id)
+                .entries_with_value(reference.definition, "animationReference", id)
         {
             for &row in entry.rows_with_value("animationReference", id) {
                 if let Some(parent) = entry
@@ -1287,18 +1297,42 @@ impl DefinitionReader for IndexDefinitions<'_> {
 
 type DefinitionLookup<'a> = dyn Fn(&str, &str, &[String], bool) -> Vec<String> + 'a;
 
+fn reference_location<'v, I: salp_json::JsonRead<'v>>(
+    mut node: I,
+    pointer: &str,
+) -> Option<(I, Vec<JsonPathSegment>)> {
+    let mut location = Vec::new();
+    if !pointer.is_empty() {
+        for part in pointer.strip_prefix('/')?.split('/') {
+            if node.is_array() {
+                if part.starts_with('+') || (part.len() > 1 && part.starts_with('0')) {
+                    return None;
+                }
+                let index = part.parse().ok()?;
+                node = node.at(index)?;
+                location.push(JsonPathSegment::ArrayIndex(index));
+            } else {
+                let name = salp_json::decode_pointer_segment(part);
+                node = node.get(&name)?;
+                location.push(JsonPathSegment::Property(name));
+            }
+        }
+    }
+    Some((node, location))
+}
+
 /// Resolve over one project index; see [`definitions_through`].
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn definition_paths(
+pub(crate) fn definition_paths<'v, I: salp_json::JsonRead<'v>>(
     lightning: &LightningStore,
-    instance: Option<&Value>,
+    instance: Option<I>,
     source_path: &str,
     source_pointer: &str,
     find: &DefinitionLookup<'_>,
     cache_values: &dyn Fn(&str, &str) -> Vec<String>,
     roots: &PackRoots,
     known_files: &BTreeSet<String>,
-) -> Vec<DefinitionTargetPath> {
+) -> DefinitionTargets {
     // Lightning keys stay project-relative; open documents may still arrive as
     // absolute paths. Prefer an exact hit, then the normalized pack-relative form.
     let relative_source =
@@ -1308,7 +1342,7 @@ pub(crate) fn definition_paths(
     } else if lightning.get(&relative_source).is_some() {
         relative_source.as_str()
     } else {
-        return Vec::new();
+        return DefinitionTargets::default();
     };
     let reader = IndexDefinitions {
         lightning,
@@ -1323,65 +1357,48 @@ pub(crate) fn definition_paths(
 /// Targets of the reference at `source_pointer` in `source_path`, read
 /// through `reader`: schema references resolve use-site links, PackSpider
 /// `connect` resolves sibling files for the lightning value there.
-pub(crate) fn definitions_through(
+pub(crate) fn definitions_through<'v, I: salp_json::JsonRead<'v>>(
     reader: &dyn DefinitionReader,
-    instance: Option<&Value>,
+    instance: Option<I>,
     source_path: &str,
     source_pointer: &str,
-) -> Vec<DefinitionTargetPath> {
+) -> DefinitionTargets {
     let Some(source_entry) = reader.entry(source_path) else {
-        return Vec::new();
+        return DefinitionTargets::default();
     };
     let Some(catalog) = BedrockCatalog::bundled().ok() else {
-        return Vec::new();
+        return DefinitionTargets::default();
     };
     let mut targets = BTreeSet::new();
     // Schema references resolve use-site links. PackSpider `connect` resolves
     // sibling files for the lightning value under the cursor.
-    if let Some(instance) = instance {
-        let mut current = instance;
-        let mut location = Vec::new();
-        for part in source_pointer.trim_start_matches('/').split('/') {
-            let name = part.replace("~1", "/").replace("~0", "~");
-            let segment = if current.is_array() {
-                let Ok(index) = name.parse::<usize>() else {
-                    break;
-                };
-                salp_json::JsonPathSegment::ArrayIndex(index)
-            } else {
-                salp_json::JsonPathSegment::Property(name.clone())
-            };
-            let next = match &segment {
-                salp_json::JsonPathSegment::ArrayIndex(index) => current.get(*index),
-                salp_json::JsonPathSegment::Property(name) => current.get(name),
-            };
-            let Some(next) = next else {
-                break;
-            };
-            location.push(segment);
-            current = next;
-        }
-        let pointed = instance.pointer(source_pointer);
-        let name = source_pointer
-            .rsplit('/')
-            .next()
-            .map(salp_json::decode_pointer_segment);
+    let mut query_key = String::new();
+    if let Some((instance, pointed, location)) = instance.and_then(|root| {
+        let (pointed, location) = reference_location(root, source_pointer)?;
+        Some((root, pointed, location))
+    }) {
         // A string value at this pointer may still be an object key (aliases).
         // Collect value references and property-name references separately.
-        let mut lookups: Vec<(String, Vec<_>)> = Vec::new();
-        if let Some(value) = pointed.and_then(Value::as_str) {
-            lookups.push((
-                value.to_owned(),
-                catalog.reference_queries_at_location(&source_entry.file_type, &location, instance),
-            ));
+        let mut lookups = Vec::new();
+        if let Some(value) = pointed.as_str() {
+            let queries =
+                catalog.reference_queries_at_location(&source_entry.file_type, &location, instance);
+            if let Some(query) = queries.first() {
+                query_key = query.key.clone();
+            }
+            lookups.push((value, queries));
         }
-        if let Some(name) = name.filter(|_| pointed.is_some()) {
+        if let Some(segment) = location.last() {
             let queries = catalog.reference_queries_for_property_name(
                 &source_entry.file_type,
                 &location,
                 instance,
             );
             if !queries.is_empty() {
+                let name = match segment {
+                    JsonPathSegment::Property(name) => name.as_str(),
+                    JsonPathSegment::ArrayIndex(_) => source_pointer.rsplit('/').next().unwrap(),
+                };
                 lookups.push((name, queries));
             }
         }
@@ -1391,7 +1408,7 @@ pub(crate) fn definitions_through(
                     continue;
                 }
                 if let Some(path) = &query.path {
-                    if let Some(resolved) = reader.reference_path(source_path, path, &value) {
+                    if let Some(resolved) = reader.reference_path(source_path, path, value) {
                         targets.insert(DefinitionTargetPath {
                             path: resolved,
                             direct: true,
@@ -1408,7 +1425,7 @@ pub(crate) fn definitions_through(
                     .prefix
                     .as_deref()
                     .and_then(|prefix| value.strip_prefix(prefix))
-                    .unwrap_or(value.as_str());
+                    .unwrap_or(value);
                 // A modern geometry file can declare several models. Bone
                 // parents belong to the model that contains the reference.
                 if query.kind == "geometry"
@@ -1544,10 +1561,11 @@ pub(crate) fn definitions_through(
         .filter(|target| target.pointer.is_some())
         .map(|target| target.path.clone())
         .collect();
-    targets
+    let targets = targets
         .into_iter()
         .filter(|target| target.pointer.is_some() || !pointed.contains(&target.path))
-        .collect()
+        .collect();
+    DefinitionTargets { targets, query_key }
 }
 
 pub(crate) fn resolve_reference_path(

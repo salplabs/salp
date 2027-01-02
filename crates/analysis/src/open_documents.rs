@@ -1,97 +1,6 @@
-use std::cmp::Ordering;
-
 use crate::Analysis;
 use salp_fs::PathKey;
 use salp_revision::Revision;
-
-/// The URIs of the open documents with the file each one shows, to find all
-/// documents of a changed file. Two URIs can name one file, for example in
-/// another case or with other escapes. The list is sorted by path, and paths
-/// that only differ in case are next to each other.
-#[derive(Default)]
-pub struct OpenDocuments {
-    bindings: Vec<(PathKey, String)>,
-}
-
-fn folded(path: &str) -> impl Iterator<Item = u8> + '_ {
-    path.bytes().map(|byte| byte.to_ascii_lowercase())
-}
-
-fn order(held: &PathKey, path: &PathKey) -> Ordering {
-    folded(held.as_str())
-        .cmp(folded(path.as_str()))
-        .then_with(|| held.cmp(path))
-}
-
-impl OpenDocuments {
-    /// Record that `uri` shows the file `path`, or `None` once it is closed.
-    /// Returns the previous file if it was a different one.
-    fn bind(&mut self, uri: &str, path: Option<&PathKey>) -> Option<PathKey> {
-        let find = |documents: &[(PathKey, String)], path| {
-            documents.binary_search_by(|(held, other)| {
-                order(held, path).then_with(|| (**other).cmp(uri))
-            })
-        };
-        if path.is_some_and(|path| find(&self.bindings, path).is_ok()) {
-            return None;
-        }
-        let held = self.bindings.iter().position(|(_, other)| other == uri);
-        let left = held.map(|at| self.bindings.remove(at).0);
-        if let Some(path) = path {
-            let at = find(&self.bindings, path).unwrap_or_else(|at| at);
-            self.bindings.insert(at, (path.clone(), uri.to_owned()));
-        }
-        left
-    }
-
-    /// The URIs of the documents at `path` or in that folder, ignoring case.
-    fn spelled_like<'a>(
-        &'a self,
-        path: &'a str,
-    ) -> impl Iterator<Item = (&'a PathKey, &'a str)> + 'a {
-        let from = self
-            .bindings
-            .partition_point(|(held, _)| folded(held.as_str()).lt(folded(path)));
-        let rest = |held: &'a PathKey| {
-            let (start, rest) = held.as_str().as_bytes().split_at_checked(path.len())?;
-            start.eq_ignore_ascii_case(path.as_bytes()).then_some(rest)
-        };
-        self.bindings[from..]
-            .iter()
-            .map_while(move |(held, uri)| Some((rest(held)?, held, uri)))
-            .filter(|(rest, ..)| matches!(rest, [] | [b'/', ..]))
-            .map(|(_, held, uri)| (held, uri.as_str()))
-    }
-
-    /// The unsaved text of the file at `path`. If several documents show it,
-    /// this is the text that the project uses for the file, which is the one
-    /// typed last.
-    fn text(&self, analysis: &Analysis, path: &PathKey) -> Option<Revision> {
-        let from = self
-            .bindings
-            .partition_point(|(held, _)| order(held, path).is_lt());
-        let documents = &self.bindings[from..];
-        let documents = &documents[..documents.partition_point(|(held, _)| held == path)];
-        let ((_, uri), others) = documents.split_last()?;
-        if others.is_empty() {
-            return analysis.document_revision(uri).cloned();
-        }
-        if analysis.project.is_some() {
-            // A case-only rename can retire an input. An editor left at its
-            // old spelling can only supply its own text.
-            return analysis
-                .project_document_revision(uri)
-                .map(|(_, text)| text.clone())
-                .or_else(|| analysis.document_revision(uri).cloned());
-        }
-        // Until the first snapshot, aliases have separate detached inputs.
-        documents
-            .iter()
-            .filter_map(|(_, uri)| analysis.documents.get(uri))
-            .max_by_key(|document| document.edited)
-            .map(|document| document.text.clone())
-    }
-}
 
 /// Capture a save before another message can replace or close the document.
 /// An editor can open and close within one batch. Keep the path it left
@@ -111,7 +20,8 @@ pub enum DocumentEvent {
 /// supplies the overlay. Replay uses the spelling the editor sent.
 pub struct DocumentSave {
     pub path: String,
-    pub spelling: String,
+    /// Only case-insensitive hosts can discover another spelling during replay.
+    pub editor_spelling: Option<String>,
     pub text: Revision,
 }
 
@@ -136,129 +46,167 @@ impl Analysis {
     }
 }
 
-/// Saves retain message order. The overlay list includes the paths left by
-/// closes and moves, with the surviving text or None to restore the disk.
+/// Saves retain message order. Each affected path has one final binding.
 #[derive(Default)]
 #[must_use]
 pub struct DocumentChanges {
     pub saves: Vec<DocumentSave>,
+    /// Only editor overlays. Closing the last alias removes the overlay.
     pub files: Vec<(PathKey, Option<Revision>)>,
 }
 
-impl DocumentChanges {
-    pub fn has_overlay(&self, path: &str) -> bool {
-        if self.files.is_empty() {
-            return false;
-        }
-        let path = salp_fs::canonical_path_str(path);
-        let key = salp_fs::PathStr::new(&path);
-        self.files
-            .binary_search_by(|(held, _)| held.as_path_str().cmp(key))
-            .is_ok_and(|at| self.files[at].1.is_some())
-    }
-}
-
-impl OpenDocuments {
-    pub fn apply(
-        &mut self,
-        analysis: &Analysis,
-        root: &str,
-        events: Vec<DocumentEvent>,
-    ) -> DocumentChanges {
+impl Analysis {
+    pub fn document_changes(&self, root: &str, events: Vec<DocumentEvent>) -> DocumentChanges {
         let mut changes = DocumentChanges::default();
+        // A single edit is already the winner, even before a project exists.
+        if let [DocumentEvent::Edited(uri)] = events.as_slice() {
+            if let Some((path, text)) = self.project_document_revision(uri.as_str()) {
+                changes.files.push((PathKey::new(path), Some(text.clone())));
+            } else if let Some(path) = self.document_path(root, uri.as_str()) {
+                let text = self.document_revision(uri.as_str()).expect("open editor");
+                changes.files.push((path.into(), Some(text.clone())));
+            }
+            return changes;
+        }
         for event in events {
-            let uri = match event {
-                DocumentEvent::Edited(uri) => uri,
+            let path = match event {
+                DocumentEvent::Edited(uri) => self.document_path(root, uri.as_str()),
                 DocumentEvent::Closed(uri, path) => {
-                    if let Some(path) = path {
-                        changes.files.push((PathKey::from(path), None));
-                    }
-                    uri
+                    path.or_else(|| self.workspace_relative_path(root, uri.as_str()))
                 }
                 DocumentEvent::Saved { uri, path, text } => {
-                    if let Some(spelling) = analysis.workspace_relative_path(root, uri.as_str()) {
-                        let path = path.unwrap_or_else(|| spelling.clone());
-                        changes.files.push((PathKey::new(&path), None));
-                        changes.saves.push(DocumentSave {
-                            path,
-                            spelling,
-                            text,
-                        });
-                    }
-                    uri
+                    let Some(spelling) = self.workspace_relative_path(root, uri.as_str()) else {
+                        continue;
+                    };
+                    let path = path.unwrap_or_else(|| spelling.clone());
+                    changes.saves.push(DocumentSave {
+                        path: path.clone(),
+                        editor_spelling: self.case_insensitive_paths().then_some(spelling),
+                        text,
+                    });
+                    Some(path)
                 }
             };
-            self.refresh(analysis, root, uri.as_str(), &mut changes);
-        }
-        self.resolve(analysis, changes)
-    }
-
-    fn refresh(
-        &mut self,
-        analysis: &Analysis,
-        root: &str,
-        uri: &str,
-        changes: &mut DocumentChanges,
-    ) {
-        let path = analysis.document_path(root, uri).map(PathKey::from);
-        if let Some(old) = self.bind(uri, path.as_ref()) {
-            changes.files.push((old, None));
-        }
-        if let Some(path) = path {
-            changes.files.push((path, None));
-        }
-    }
-
-    fn resolve(&mut self, analysis: &Analysis, mut changes: DocumentChanges) -> DocumentChanges {
-        let files = &mut changes.files;
-        if analysis.case_insensitive_paths() {
-            let mut rebound = Vec::new();
-            for (path, _) in files.iter() {
-                for (held, uri) in self.spelled_like(path.as_str()) {
-                    if let Some((live, _)) = analysis.project_document_revision(uri) {
-                        if live != held.as_str() {
-                            rebound.push((uri.to_owned(), PathKey::new(live)));
-                        }
-                    }
-                }
-            }
-            for (uri, path) in rebound {
-                if let Some(old) = self.bind(&uri, Some(&path)) {
-                    files.push((old, None));
-                    files.push((path, None));
-                }
+            if let Some(path) = path {
+                changes.files.push((path.into(), None));
             }
         }
-        files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-        files.dedup_by(|a, b| a.0 == b.0);
-        for (path, text) in files {
-            *text = self.text(analysis, path);
-        }
+        self.resolve(root, &mut changes);
         changes
     }
 
-    /// A snapshot can change every binding. A watcher can only change
-    /// bindings at its path or below it.
-    pub fn rebind(
-        &mut self,
-        analysis: &Analysis,
-        root: &str,
-        path: Option<&str>,
-    ) -> DocumentChanges {
-        let uris: Vec<_> = match path {
-            Some(path) => self
-                .spelled_like(path)
-                .map(|(_, uri)| uri.to_owned())
-                .collect(),
-            None => analysis
-                .open_documents()
-                .map(|(uri, _)| uri.to_owned())
-                .collect(),
-        };
+    /// Retain the paths a new snapshot may retire, without retaining their text.
+    pub fn document_paths<'a>(&'a self, root: &'a str) -> impl Iterator<Item = PathKey> + 'a {
+        self.documents
+            .keys()
+            .filter_map(|uri| self.document_path(root, uri).map(Into::into))
+    }
+
+    pub fn replaced_documents(&self, root: &str, previous: Vec<PathKey>) -> DocumentChanges {
         let mut changes = DocumentChanges::default();
-        for uri in uris {
-            self.refresh(analysis, root, &uri, &mut changes);
+        changes.files.extend(
+            previous
+                .into_iter()
+                .chain(self.document_paths(root))
+                .map(|path| (path, None)),
+        );
+        self.resolve(root, &mut changes);
+        changes
+    }
+
+    fn resolve(&self, root: &str, changes: &mut DocumentChanges) {
+        let files = &mut changes.files;
+        files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        files.dedup_by(|a, b| a.0 == b.0);
+        for (path, binding) in files {
+            if let Some(project) = &self.project {
+                if !path.as_str().is_empty() {
+                    *binding = project.overlay(path.as_str()).cloned();
+                    continue;
+                }
+            }
+            if let Some(doc) = self
+                .documents
+                .values()
+                .filter(|doc| {
+                    self.workspace_relative_path(root, &doc.uri).as_deref() == Some(path.as_str())
+                })
+                .max_by_key(|doc| doc.edited)
+            {
+                *binding = Some(doc.text.clone());
+            }
         }
-        self.resolve(analysis, changes)
+    }
+}
+
+/// A watcher write and any editors it moved. Folder deletions borrow the
+/// already collected paths from the index batch.
+#[must_use]
+pub struct WatchedFile<'a> {
+    pub path: String,
+    pub saved: Option<Revision>,
+    pub documents: DocumentChanges,
+    affected: &'a [String],
+}
+
+impl WatchedFile<'_> {
+    /// Disk changes visible to readers. Configuration is also read directly
+    /// from disk when an editor still has it open.
+    pub fn visible(&self) -> impl Iterator<Item = (&str, Option<&Revision>)> {
+        let files = &self.documents.files;
+        let open = move |path: &str| {
+            if files.is_empty() {
+                return false;
+            }
+            let path = salp_fs::canonical_path_str(path);
+            files
+                .binary_search_by(|(key, _)| key.as_path_str().cmp(salp_fs::PathStr::new(&path)))
+                .is_ok_and(|at| files[at].1.is_some())
+        };
+        let path = self.path.as_str();
+        let saved = self.saved.as_ref();
+        self.affected
+            .iter()
+            .map(String::as_str)
+            .filter(move |other| saved.is_none() && *other != path && !open(other))
+            .map(|other| (other, None))
+            .chain((path == "config.json" || !open(path)).then_some((path, saved)))
+    }
+}
+
+impl Analysis {
+    pub fn write_watched_file<'a>(
+        &mut self,
+        batch: &'a mut crate::WorkspaceChanges,
+        path: String,
+        saved: Option<Revision>,
+        revision: Option<u64>,
+    ) -> WatchedFile<'a> {
+        let first = batch.files().len();
+        let mut documents = DocumentChanges::default();
+        self.write_file(batch, &path, saved.clone(), revision, |old| {
+            documents.files.push((PathKey::new(old), None));
+        });
+        let affected = &batch.files()[first..];
+        if let Some(project) = &self.project {
+            for other in affected
+                .iter()
+                .filter(|other| **other != path)
+                .chain(std::iter::once(&path))
+            {
+                if let Some(text) = project.overlay(other) {
+                    documents
+                        .files
+                        .push((PathKey::new(other), Some(text.clone())));
+                }
+            }
+        }
+        documents.files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        WatchedFile {
+            path,
+            saved,
+            documents,
+            affected,
+        }
     }
 }

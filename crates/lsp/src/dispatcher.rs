@@ -274,6 +274,24 @@ impl Dispatcher {
         self.commit_workspace_changes(changes);
     }
 
+    /// Reuse saved text across the index, replay journal and build snapshots.
+    pub fn write_watched_file<'a>(
+        &mut self,
+        batch: &'a mut WorkspaceChanges,
+        path: String,
+        text: Option<salp_revision::Revision>,
+        revision: Option<u64>,
+    ) -> salp_analysis::WatchedFile<'a> {
+        let saved = text.map(|text| {
+            self.analysis
+                .saved_project_source(&path)
+                .filter(|held| held.equals(&text))
+                .unwrap_or(text)
+        });
+        self.analysis
+            .write_watched_file(batch, path, saved, revision)
+    }
+
     /// See [`Analysis::write_workspace_file`].
     pub fn write_workspace_file(
         &mut self,
@@ -400,13 +418,17 @@ impl Dispatcher {
         let _ = self.analysis.project_index();
     }
 
-    /// Project inputs changed: drop protocol state derived from the old
-    /// project and re-run diagnostics for every open document. Completion
-    /// handles stay: they name a document version, and every edit commits to
-    /// the project while the menu it opened is still showing.
+    /// Completion handles name a document version. Token deltas compare
+    /// against the exact data sent to the client, even across project changes.
     pub(crate) fn project_changed(&mut self) {
-        self.semantic_token_results.clear();
-        self.reschedule_open_diagnostics();
+        self.schedule_project_diagnostics(Instant::now() + crate::schedulers::DIAGNOSTIC_DEBOUNCE);
+    }
+
+    fn schedule_project_diagnostics(&mut self, due: Instant) {
+        let resume = self.typing_pause();
+        for (uri, version) in self.analysis.open_documents() {
+            self.diagnostics.reschedule(uri, version, due, resume);
+        }
         self.workspace_diagnostics.request_sweep();
     }
 
@@ -526,14 +548,6 @@ impl Dispatcher {
         // After a failed check, a file without a result would look free of problems.
         self.workspace_diagnostics.swept_inputs()?;
         self.workspace_diagnostics.take_startup_snapshot(open)
-    }
-
-    pub(crate) fn reschedule_open_diagnostics(&mut self) {
-        let now = Instant::now();
-        let resume = self.typing_pause();
-        for (uri, version) in self.analysis.open_documents() {
-            self.diagnostics.reschedule(uri, version, now, resume);
-        }
     }
 
     /// When typing counts as paused, or now when nobody typed.
@@ -659,15 +673,11 @@ impl Dispatcher {
         let started = Instant::now();
         self.last_poll = Some(started);
         let deadline = budget.and_then(|budget| started.checked_add(budget));
-        let project_update_pending = self.analysis.has_pending_project_changes();
-        let project_changed = self.analysis.commit_project();
-        if project_changed {
-            self.project_changed();
+        if self.analysis.commit_project() {
+            // The overlay already waited for debounce. Keep interrupted checks
+            // waiting for a typing pause unless the host explicitly flushes.
+            self.schedule_project_diagnostics(Instant::now());
         }
-        // Do not let a forced diagnostic poll publish against the previous
-        // project view just before its debounced commit. Once the overlay is
-        // committed, force the newly scheduled diagnostic job immediately.
-        let diagnostic_force = project_changed || (force && !project_update_pending);
         // Pending overlays prevent new diagnostics against the previous index.
         // Completed results (including semantic requests) are always collected,
         // even when project work consumed this poll's entire dispatch budget.
@@ -692,7 +702,7 @@ impl Dispatcher {
         let (errors, completed) = self.semantic_tokens.poll(&self.analysis, force, deadline);
         responses.extend(self.diagnostics.poll(
             &self.analysis,
-            diagnostic_force,
+            force,
             dispatch_diagnostics,
             deadline,
             resume,

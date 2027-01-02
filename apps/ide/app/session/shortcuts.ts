@@ -1,3 +1,4 @@
+import { onSettled } from '@solidjs/signals'
 import type { useAppActions } from '~/shell/actions/useAppActions'
 import type { useFileOpeners } from '~/files/useFileOpeners'
 import type { KeybindTarget } from '~/shell/actions/actions'
@@ -55,9 +56,6 @@ export function createShortcuts({
   }
   // Cached until a shortcut changes, because a focused editor reads this on every key press.
   let editorTargets: readonly KeybindTarget[] | undefined
-  const stopEditorTargets = onKeybindChange(() => {
-    editorTargets = undefined
-  })
   const chords = createKeybindChords((event, pressed) => {
     const target = event.target instanceof Element ? event.target : null
     // Editor commands come before app commands. They only run in the text, not in the editor's
@@ -72,7 +70,6 @@ export function createShortcuts({
     })
     return inApp.length ? [...inEditor, ...inApp] : inEditor
   })
-  let stopChords: (() => void) | undefined
   async function onKeydown(event: KeyboardEvent) {
     // The code editor handles its own shortcuts first and calls `preventDefault`.
     if (event.defaultPrevented || !acceptsAppShortcut(event)) return
@@ -88,25 +85,24 @@ export function createShortcuts({
       !isUiInputTarget(target)
   )
 
-  function listen() {
+  onSettled(() => {
+    const stopEditorTargets = onKeybindChange(() => {
+      editorTargets = undefined
+    })
     window.addEventListener('mousedown', onLocationMouse, true)
     window.addEventListener('auxclick', onLocationMouse, true)
-    stopChords = chords.listen()
+    const stopChords = chords.listen()
     window.addEventListener('keydown', onKeydown)
-  }
-
-  function dispose() {
-    navigation.dispose()
-    window.removeEventListener('mousedown', onLocationMouse, true)
-    window.removeEventListener('auxclick', onLocationMouse, true)
-    stopChords?.()
-    stopEditorTargets()
-    window.removeEventListener('keydown', onKeydown)
-  }
+    return () => {
+      window.removeEventListener('mousedown', onLocationMouse, true)
+      window.removeEventListener('auxclick', onLocationMouse, true)
+      stopChords()
+      stopEditorTargets()
+      window.removeEventListener('keydown', onKeydown)
+    }
+  })
 
   return {
-    listen,
-    dispose,
     pending: chords.pending,
     runMenuAction(id: string) {
       chords.cancel()

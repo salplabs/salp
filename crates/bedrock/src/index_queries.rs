@@ -912,8 +912,10 @@ pub fn built_output(
         .filter(|output| *output != file)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DefinitionTargets {
+    /// First value reference key, used to label the reference hover.
+    pub query_key: String,
     pub targets: Vec<crate::DefinitionTargetPath>,
 }
 pub fn definition_targets(
@@ -923,9 +925,7 @@ pub fn definition_targets(
     pointer: &str,
 ) -> DefinitionTargets {
     let state = workspace.state(db);
-    DefinitionTargets {
-        targets: state.facts.definition_paths(&state.pack(db), path, pointer),
-    }
+    state.facts.definition_paths(&state.pack(db), path, pointer)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

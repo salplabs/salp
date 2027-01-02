@@ -4,7 +4,7 @@ import {
   singleSelection,
   type Changes,
   type DocumentEdit,
-  type EditorDocument,
+  EditorDocument,
   type History,
   type LineEnding,
   type Selection,
@@ -18,7 +18,33 @@ import { SourceText } from './sourceText'
 /** Typing pauses longer than this start a new undo step. */
 const GROUP_MS = 500
 
+/** An automatic edit that must survive undo and redo of independent transactions. */
+export interface RetainedEdit {
+  readonly key: string
+  independent(transaction: ResourceTransaction, current: Text, other: () => Text): boolean
+  restore(current: EditorDocument, target: EditorDocument): Changes
+}
+
+function applySteps(entry: Entry, text: Text): Text {
+  for (let i = entry.steps.length - 1; i >= 0; i--) text = text.edit(entry.steps[i]!)
+  return text
+}
+
+/** Compare the two sides before appending the automatic edit's inverse. */
+function retain(entry: Entry | undefined, edit: RetainedEdit, text: Text): void {
+  if (!entry?.transaction || entry.retained?.has(edit.key)) return
+  if (edit.independent(entry.transaction, text, () => applySteps(entry, text)))
+    (entry.retained ??= new Map()).set(edit.key, edit)
+}
+
+/** The one changed range. Text shares unchanged subtrees even after several edits. */
+function difference(before: Text, after: Text): Changes {
+  const { from, to, end } = new SourceText(after, '\n').changeSince(new SourceText(before, '\n'))!
+  return from === to && from === end ? [] : [{ from, to, insert: after.cut(from, end) }]
+}
+
 type Entry = HistorySelections & {
+  retained?: Map<string, RetainedEdit>
   /**
    * Changes that lead to the other side of this entry, the last one first. Undoing or redoing
    * replaces them with those that lead back.
@@ -118,11 +144,16 @@ export class DocumentHistory
    * Takes in changes without an entry of their own: the entries around them first go back to the
    * text that they know. Runs before the text changes.
    */
-  absorb(text: Text, changes: Changes): void {
+  absorb(text: Text, changes: Changes, edit?: RetainedEdit): void {
     const inverse = invertChanges(text, changes)
     const last = this.entries[this.cursor - 1]
+    const next = this.entries[this.cursor]
+    if (edit) {
+      retain(last, edit, text)
+      retain(next, edit, text)
+    }
     if (last) addInverse(last.steps, inverse)
-    this.entries[this.cursor]?.steps.push(inverse)
+    next?.steps.push(inverse)
     this.close()
     this.changed()
   }
@@ -155,12 +186,32 @@ export class DocumentHistory
     return (saved as Selection | undefined) ?? singleSelection(landing)
   }
 
+  /** Resolve the destination before publishing it so readers never see the intermediate text. */
+  private destination(entry: Entry, adjacent?: Entry): Text {
+    const { document } = this.host
+    const text = applySteps(entry, document.text)
+    if (!entry.retained) return text
+    const target = new EditorDocument(text, document.language)
+    for (const edit of entry.retained.values()) {
+      target.edit({ changes: edit.restore(document, target), history: false })
+      retain(adjacent, edit, text)
+    }
+    // The following step still expects the original destination.
+    if (adjacent && target.text !== text) adjacent.steps.push(difference(target.text, text))
+    return target.text
+  }
+
   /** Changes the text to the other side of the next entry, if there is one. */
   move(direction: 'undo' | 'redo'): HistoryMove | null {
     const isUndo = direction === 'undo'
     const entry = this.entries[isUndo ? this.cursor - 1 : this.cursor]
     if (!entry) return null
     const { document } = this.host
+    if (entry.retained) {
+      const adjacent = this.entries[isUndo ? this.cursor - 2 : this.cursor + 1]
+      entry.steps = [difference(document.text, this.destination(entry, adjacent))]
+      entry.retained = undefined
+    }
     const { steps, ending } = entry
     let landing = 0
     entry.steps = []
@@ -192,12 +243,7 @@ export class DocumentHistory
     const entry = this.entries[direction === 'undo' ? this.cursor - 1 : this.cursor]
     if (!entry) return undefined
     const source = this.host.source()
-    const other = () => {
-      let { text } = source
-      for (let step = entry.steps.length - 1; step >= 0; step--)
-        text = text.edit(entry.steps[step]!)
-      return new SourceText(text, entry.ending).toString()
-    }
+    const other = () => new SourceText(this.destination(entry), entry.ending).toString()
     const { transaction, selectionBefore, selectionAfter } = entry
     // Most callers only ask for the transaction, so the text waits until it is needed.
     return {

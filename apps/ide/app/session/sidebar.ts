@@ -1,4 +1,7 @@
-import type { FileWorkspace, EditingFiles } from '~/files/fileWorkspace'
+import type { useProjectSearch } from '~/workbench/search/useProjectSearch'
+import type { EditorCommands } from '~/workbench/editor/editorCommands'
+import type { useGitStatus } from '~/workbench/sourceControl/useGitStatus'
+import type { FileWorkspace, ActiveWorkspace } from './fileWorkspace'
 import type { useProjectExport } from '~/builds/useProjectExport'
 import { createMemo } from '@solidjs/signals'
 import type {
@@ -23,9 +26,13 @@ import type { ProjectScope, ProjectServices } from './project'
 export function createSidebar(
   project: ProjectScope & Pick<ProjectServices, 'config'>,
   layout: Pick<Layout, 'panels' | 'requests' | 'panelLayout' | 'sidebarLayout'>,
-  access: EditingFiles &
-    Pick<FileWorkspace, 'projectSearch' | 'editor' | 'savedTabGroups' | 'git' | 'status'>,
+  access: Omit<FileWorkspace, 'editorFiles'>,
   options: Pick<ExplorerHost, 'featureGroups' | 'duplicateFeature' | 'vanillaImport'> & {
+    git: Pick<ReturnType<typeof useGitStatus>, 'gitStatus' | 'refreshGitStatus'>
+    activeFilePath(): string | null
+    projectSearch: ReturnType<typeof useProjectSearch>
+    revealPath: EditorCommands['revealPath']
+    fileIntake: ActiveWorkspace['fileIntake']
     worldRoots(): readonly string[]
     problems(): ExplorerHost['problems']
     extensionHost: ExtensionsHost['extensionHost']
@@ -46,15 +53,12 @@ export function createSidebar(
   const {
     files,
     fileOpeners,
-    fileIntake,
     projectFiles,
-    projectSearch,
     previewServices,
-    editor,
     mutations,
     projectDocuments: { closing }
   } = access
-  const { status, git } = access
+  const { activeFilePath, git, fileIntake, projectSearch, revealPath } = options
   const { projectExport, creation } = options
   const unusedFiles = useUnusedFiles({
     enabled: () => preferenceSnapshot().explorerUnusedHints,
@@ -158,7 +162,7 @@ export function createSidebar(
     }
     resolveFileIcon = config.resolveProjectFileIcon
     get activePath() {
-      return status.activeFilePath()
+      return activeFilePath()
     }
     get unsavedPaths() {
       return documents.resources.unsavedPaths
@@ -271,7 +275,7 @@ export function createSidebar(
             beside: beside(opening)
           })
         )
-        await operation.run(() => editor()?.revealPath(match.path, match.line, match.column))
+        await operation.run(() => revealPath(match.path, match.line, match.column))
       } catch (error) {
         if (operation.isCurrent()) throw error
       }
@@ -319,7 +323,7 @@ export function createSidebar(
       return explorer.projectPath
     }
     get activePath() {
-      return status.activeFilePath()
+      return activeFilePath()
     }
     get openEditors() {
       return openEditors()

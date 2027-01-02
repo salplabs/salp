@@ -47,7 +47,7 @@ afterEach(async () => {
 /** Opens files the way the explorer does. */
 function openersFor(
   documents: ReturnType<typeof useWorkspace>,
-  editor: Parameters<typeof useFileOpeners>[0]['editor'] = () => null
+  editor: Parameters<typeof useFileOpeners>[0]['editor'] = {}
 ) {
   return useFileOpeners({
     workspace: createTestProjectWorkspace({
@@ -55,8 +55,9 @@ function openersFor(
       fs: { readText: async (path: string) => `text of ${path}` }
     }) as never,
     documents: documents as never,
-    panels: { showPanel: vi.fn() } as never,
-    languageService: { connection: () => null } as never,
+    showEditor: vi.fn(),
+    waitForIndex: vi.fn(async () => {}),
+    toast: { add: vi.fn() },
     modelPreviewContext: () => null,
     textureContext: () => null,
     requestFeatureGroup: async () => ({}),
@@ -180,7 +181,7 @@ describe('the editor workspace', () => {
     )
     cleanups.push(view.unmount)
     await openersFor(documents, editor).openExplorerFile('three.txt')
-    await editor()!.revealPath('three.txt', 1, 6)
+    await editor.revealPath('three.txt', 1, 6)
     await flushPromises()
     expect(beside.pane()).toMatchObject({ type: 'text' })
     expect(target.querySelector('.pegea')).toBeNull()
@@ -625,12 +626,12 @@ describe('the editor workspace', () => {
     await flushPromises()
     expect(text()).toBe('{ "two":2}')
     expect(host!.editor!.model.selection.ranges[0]!.head).toBe(3)
-    fixture.editor()!.getHistoryController()!.undo()
+    fixture.editor.getHistoryController()!.undo()
     await vi.waitFor(() => expect(text()).toBe('{"two":2}'))
     await vi.waitFor(() =>
       expect(documents.getResource(second.path)!.source.value).toBe('{"two":2}')
     )
-    fixture.editor()!.getHistoryController()!.redo()
+    fixture.editor.getHistoryController()!.redo()
     await vi.waitFor(() => expect(text()).toBe('{ "two":2}'))
     await documents.unsavedWork.saveTabs([second.id])
     expect(fixture.saveText).toHaveBeenCalledWith(second.path, '{ "two":2}')

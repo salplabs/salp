@@ -29,7 +29,7 @@ export function createDocumentEdits(options: {
   text: DocumentText
   history: DocumentHistory
   lifecycle: ResourceLifecycle
-  file: Pick<FileSync<string>, 'cancelReloads' | 'isChanged'>
+  file: Pick<FileSync<string>, 'cancelReloads' | 'needsOverlay'>
   typing: TypingPause
   /** The resource that takes part in shared undo steps. */
   resource(): DocumentResource
@@ -71,7 +71,7 @@ export function createDocumentEdits(options: {
     const record = (changes: Changes) => {
       const { text: before } = text.document
       if (!addHistory || (amend && history.dirty && history.position > 0))
-        history.absorb(before, changes)
+        history.absorb(before, changes, commitOptions.retain)
       else
         history.add(before, changes, {
           ...selections,
@@ -105,7 +105,7 @@ export function createDocumentEdits(options: {
     }
     if (lifecycle.isDisposed() || options.isReadonly() || isCurrent?.() === false) return false
     write(next, commitOptions)
-    await options.publishOverlay(text.source, file.isChanged())
+    await options.publishOverlay(text.source, file.needsOverlay())
     return true
   }
 
@@ -219,10 +219,10 @@ export function createDocumentEdits(options: {
       /** Tells the project about a staged edit. */
       publishSource(): Promise<void> {
         const { revision, source } = text
-        const isChanged = file.isChanged()
         return enqueue(
           async () => {
-            if (revision === text.revision) await options.publishOverlay(source, isChanged)
+            if (revision === text.revision)
+              await options.publishOverlay(source, file.needsOverlay())
           },
           undefined,
           false,

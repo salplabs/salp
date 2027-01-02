@@ -17,7 +17,7 @@ use super::{
 use crate::analysis::Analysis;
 use crate::completion::{
     json_completions, json_string_value_range, json_string_value_ranges, CompletionItems,
-    CompletionResult, JsonCompletionOptions,
+    CompletionResult,
 };
 use crate::diagnostics::json_code_actions;
 use crate::documents::{byte_range_with_index, translation_key_at, Document, DocumentSnapshot};
@@ -57,7 +57,7 @@ fn embedded_function_at(document: &Document, offset: usize) -> Option<Symbol> {
 fn typed_symbol_at(analysis: &Analysis, document: &Document, offset: usize) -> Option<Symbol> {
     let snapshot = document.effective_snapshot();
     let source = snapshot.source.as_ref();
-    let value_range = json_string_value_range(source, offset, snapshot.json_index()?)?;
+    let value_range = json_string_value_range(&snapshot.source, offset, snapshot.json_index()?)?;
     let pointer = snapshot.string_value_pointer_at(offset)?;
     let relative = analysis.relative_path(&document.uri)?;
     let symbol = analysis
@@ -72,6 +72,27 @@ fn typed_symbol_at(analysis: &Analysis, document: &Document, offset: usize) -> O
         symbol,
         range: value_range,
     })
+}
+
+/// A JSON literal cannot contain an embedded language, translation or
+/// transformer comment. Skip those readers before any of them joins a split
+/// revision. Malformed input still goes through the tolerant token lookup.
+fn split_literal_at(
+    snapshot: &DocumentSnapshot,
+    offset: usize,
+) -> Option<(&salp_json::JsonDocument, std::ops::Range<usize>)> {
+    use salp_json::JsonSourceTokenKind::{Keyword, Number};
+    if snapshot.source.contiguous().is_some() {
+        return None;
+    }
+    let tokens = snapshot.json_index()?.tokens();
+    let at = tokens.partition_point(|token| token.range.end <= offset);
+    let token = tokens.get(at)?;
+    if !matches!(token.kind, Number | Keyword) || !token.range.contains(&offset) {
+        return None;
+    }
+    let parsed = snapshot.parsed_json_document()?;
+    parsed.issues().is_empty().then_some((parsed, token.range))
 }
 
 impl LanguageFeatures for Json {
@@ -89,7 +110,15 @@ impl LanguageFeatures for Json {
     fn hover(&self, analysis: &Analysis, document: &Document, position: Position) -> Option<Hover> {
         let snapshot = document.effective_snapshot();
         let text = &document.text;
-        let offset = snapshot.position_to_offset(text, position);
+        let offset = snapshot.line_index.offset(text.len(), position);
+        if let Some((parsed, range)) = split_literal_at(snapshot, offset) {
+            return crate::json_document::literal_hover(
+                snapshot,
+                analysis.bedrock.as_ref()?,
+                parsed,
+                range,
+            );
+        }
         if let Some(hover) = crate::material_hover::material_key_hover(analysis, document, offset) {
             return Some(hover);
         }
@@ -105,7 +134,12 @@ impl LanguageFeatures for Json {
             }
         }
         let services = analysis.services(&document.uri);
-        let commands = snapshot.embedded_mcfunction_at(offset);
+        let may_embed = snapshot.may_embed_at(offset);
+        let commands = if may_embed {
+            snapshot.embedded_mcfunction()
+        } else {
+            &[]
+        };
         if let Some((embedded, inner)) = embedded_json_at(
             &services.mcfunction,
             text,
@@ -120,7 +154,16 @@ impl LanguageFeatures for Json {
                 return Some(hover);
             }
         }
-        if let Some(hover) = analysis.molang_argument_hover(document, offset) {
+        let molang = may_embed
+            .then(|| snapshot.embedded_molang())
+            .and_then(|entries| {
+                entries
+                    .iter()
+                    .find(|entry| entry.embedded.contains_host_offset(offset))
+            });
+        if let Some(hover) =
+            molang.and_then(|entry| analysis.molang_argument_hover(document, entry, offset))
+        {
             return Some(hover);
         }
         let reference = reference_value_hover(analysis, document, offset);
@@ -142,7 +185,7 @@ impl LanguageFeatures for Json {
                     analysis.project_index_handle(&document.uri),
                 )
                 .with_file_uris(|path| analysis.project_file_uri(path));
-                analysis.services(&document.uri).mcfunction.document_hover(
+                services.mcfunction.document_hover(
                     McfunctionSource::JsoncParsed {
                         source: text,
                         lines: &snapshot.line_index,
@@ -153,14 +196,9 @@ impl LanguageFeatures for Json {
                 )
             })
             .or_else(|| {
-                let entry = snapshot
-                    .embedded_molang()
-                    .iter()
-                    .find(|entry| entry.embedded.contains_host_offset(offset))?;
-                analysis
-                    .services(&document.uri)
+                services
                     .molang
-                    .embedded_hover_parsed_at_offset(entry, offset)
+                    .embedded_hover_parsed_at_offset(molang?, offset)
             })
             .or_else(|| json_hover(snapshot, position, analysis.bedrock.as_ref()))
     }
@@ -253,7 +291,10 @@ impl LanguageFeatures for Json {
         // One scan per target file: character spans and pointer highlights share
         // the same token stream instead of re-tokenizing for every match.
         let mut by_path: Vec<(String, Vec<salp_bedrock::DefinitionTargetPath>)> = Vec::new();
-        for target in analysis.definition_targets(&document.uri, &relative, &pointer) {
+        for target in analysis
+            .definition_targets(&document.uri, &relative, &pointer)
+            .targets
+        {
             match by_path.iter_mut().find(|(path, _)| path == &target.path) {
                 Some((_, targets)) => targets.push(target),
                 None => by_path.push((target.path.clone(), vec![target])),
@@ -357,13 +398,15 @@ fn json_completion(analysis: &Analysis, request: &CompletionRequest<'_>) -> Comp
     let offset = snapshot.line_index.offset(text.len(), position);
     // Embedded commands and Molang live in string values. Elsewhere (keys,
     // between tokens) completion never needs the document's commands found.
-    if !snapshot.may_embed_at(offset) {
-        return json_schema_completion(analysis, request, snapshot);
+    if snapshot.may_embed_at(offset) {
+        if let Some(result) = embedded_completion(analysis, request, snapshot, offset) {
+            return close_unclosed_string(snapshot, text, offset, result);
+        }
     }
-    if let Some(result) = embedded_completion(analysis, request, snapshot, offset) {
-        return close_unclosed_string(snapshot, text, offset, result);
-    }
-    json_schema_completion(analysis, request, snapshot)
+    let context =
+        analysis.completion_validation_context(request.uri, text, document.version, snapshot);
+    document.share_json_parse(&analysis.db);
+    json_completions(analysis, request, snapshot, offset, context.as_ref())
 }
 
 /// Completion inside an embedded command, its JSON, or embedded Molang;
@@ -384,21 +427,14 @@ fn embedded_completion(
         snapshot.embedded_mcfunction(),
         offset,
     ) {
-        return Some(embedded_json_completion(
-            analysis, request, &embedded, inner,
-        ));
+        return Some(embedded_json_completion(analysis, request, embedded, inner));
     }
     // Being inside a configured command string owns completion, even when
     // mcfunction intentionally returns no candidates (for example because a
     // required slash is missing). Falling through would leak unrelated
     // JSON/schema suggestions.
     if snapshot.is_in_embedded_command(offset) {
-        return Some(super::embedded_command_completion(
-            &services.mcfunction,
-            analysis,
-            request,
-            snapshot,
-        ));
+        return Some(super::command_completion(analysis, request));
     }
     if !snapshot.embedded_molang().is_empty() {
         if let Some(entry) = snapshot
@@ -474,7 +510,10 @@ fn embedded_completion(
                     );
                 }
             }
-            return Some(CompletionResult::complete(items));
+            return Some(CompletionResult {
+                resolve: crate::completion::Resolve::Molang,
+                ..CompletionResult::complete(items)
+            });
         }
     }
     None
@@ -544,34 +583,6 @@ pub(crate) fn escape_snippet(text: &str) -> String {
         escaped.push(character);
     }
     escaped
-}
-
-/// Schema-driven JSON completion, outside embedded languages.
-fn json_schema_completion(
-    analysis: &Analysis,
-    request: &CompletionRequest<'_>,
-    snapshot: &DocumentSnapshot,
-) -> CompletionResult {
-    let document = request.document;
-    let position = request.position;
-    let validation_context = analysis.completion_validation_context(
-        request.uri,
-        &document.text,
-        document.version,
-        snapshot,
-    );
-    document.share_json_parse(&analysis.db);
-    json_completions(
-        snapshot,
-        position,
-        JsonCompletionOptions {
-            analysis,
-            page_results: request.pages_results(),
-            include_documentation: request.include_documentation,
-            catalog: analysis.bedrock.as_ref(),
-            validation_context: validation_context.as_ref(),
-        },
-    )
 }
 
 /// Byte ranges a definition target highlights in its file. Direct file
@@ -792,7 +803,8 @@ fn reference_value_hover(analysis: &Analysis, document: &Document, offset: usize
     const HOVER_LIST_LIMIT: usize = 8;
     let mut seen = BTreeSet::new();
     let mut found = Vec::new();
-    for target in analysis.definition_targets(&document.uri, &relative, &pointer) {
+    let definitions = analysis.definition_targets(&document.uri, &relative, &pointer);
+    for target in definitions.targets {
         if seen.insert(target.path.clone()) {
             found.push(target);
         }
@@ -850,33 +862,11 @@ fn reference_value_hover(analysis: &Analysis, document: &Document, offset: usize
         });
     }
     let kind = primary_kind.as_deref().unwrap_or("file");
-    let query_key = snapshot
-        .json_root()
-        .and_then(|instance| {
-            let file_type = snapshot.schema_context()?;
-            let mut location = Vec::new();
-            let mut current = instance;
-            for part in pointer.trim_start_matches('/').split('/') {
-                let name = part.replace("~1", "/").replace("~0", "~");
-                let segment = if current.is_array() {
-                    let index = name.parse::<usize>().ok()?;
-                    salp_json::JsonPathSegment::ArrayIndex(index)
-                } else {
-                    salp_json::JsonPathSegment::Property(name)
-                };
-                current = match &segment {
-                    salp_json::JsonPathSegment::ArrayIndex(index) => current.at(*index)?,
-                    salp_json::JsonPathSegment::Property(name) => current.get(name)?,
-                };
-                location.push(segment);
-            }
-            catalog
-                .reference_queries_at_location(file_type, &location, instance)
-                .into_iter()
-                .next()
-                .map(|query| query.key)
-        })
-        .unwrap_or_default();
+    let query_key = if snapshot.json_root().is_some() && snapshot.schema_context().is_some() {
+        definitions.query_key
+    } else {
+        String::new()
+    };
     // Identifiers read as their feature ("Item"); other keys name what the
     // value is ("Event"), not the kind of file that happens to define it.
     let identity_label = if query_key.is_empty() || query_key == "identifier" {
@@ -899,7 +889,7 @@ fn reference_value_hover(analysis: &Analysis, document: &Document, offset: usize
         catalog.feature_docs_url(kind),
     )?;
     let source = snapshot.source.as_ref();
-    let value_range = json_string_value_range(source, offset, snapshot.json_index()?)?;
+    let value_range = json_string_value_range(&snapshot.source, offset, snapshot.json_index()?)?;
     let quoted = value_range.start.saturating_sub(1)..(value_range.end + 1).min(source.len());
     Some(Hover {
         contents: lsp_types::HoverContents::Markup(lsp_types::MarkupContent {
@@ -918,7 +908,7 @@ pub(crate) fn referenced_text(
         return Some(reference);
     }
     let source = snapshot.source.as_ref();
-    let value_range = json_string_value_range(source, offset, snapshot.json_index()?)?;
+    let value_range = json_string_value_range(&snapshot.source, offset, snapshot.json_index()?)?;
     let quoted = value_range.start.saturating_sub(1)..(value_range.end + 1).min(source.len());
     let value = source
         .get(quoted)

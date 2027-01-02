@@ -51,7 +51,10 @@ export async function runTests(tests, { atOnce, log = text => process.stdout.wri
       const name = `${test.name} (${relative(ROOT, test.directory)})`
       const text = Buffer.concat(output).toString()
       if (code === 0) {
-        const passed = text.match(/^test result: ok\. (\d+) passed/m)?.[1] ?? 0
+        // A test may launch its own copy of the binary. The parent reports last.
+        let passed = 0
+        for (const match of text.matchAll(/^test result: ok\. (\d+) passed/gm))
+          passed = Number(match[1])
         log(`ok ${name}: ${passed} passed in ${seconds} s\n`)
       } else {
         failed.push(name)

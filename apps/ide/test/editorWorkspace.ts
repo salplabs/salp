@@ -23,6 +23,7 @@ export function workspaceActions() {
     requestClose: vi.fn(),
     updateCursor: vi.fn(),
     openPath: vi.fn(),
+    getFooterHints: () => [],
     setHints: vi.fn()
   }
 }

@@ -31,7 +31,7 @@ type Disk = {
   write(text: string): Promise<void>
   published(): Promise<void>
   /** The project hears about a draft that isn't saved. */
-  overlay(dirty: boolean): Promise<void>
+  overlay(dirty: boolean, source: string): Promise<void>
 }
 
 function openText(disk: Disk): OpenFile {
@@ -41,7 +41,7 @@ function openText(disk: Disk): OpenFile {
     initialSource: disk.text,
     services: editorServices({
       readExternalText: async () => disk.text,
-      publishOverlay: (_path, _text, dirty) => disk.overlay(dirty),
+      publishOverlay: (_path, text, dirty) => disk.overlay(dirty, text.toString()),
       saveText: (document, text) =>
         saveDocument(document, text, {
           controller: { write: (_path, operation) => operation() },
@@ -79,7 +79,7 @@ function openBinary(disk: Disk): OpenFile {
     clone: text => text,
     services: {
       readExternalBytes: async () => toBytes(await disk.read()),
-      publishBinaryOverlay: (_path, _bytes, dirty) => disk.overlay(dirty),
+      publishBinaryOverlay: (_path, bytes, dirty) => disk.overlay(dirty, toText(bytes)!),
       subscribeBytes: (_path, listener) => {
         changed = listener
         return () => undefined
@@ -287,10 +287,13 @@ describe.each([
   it('keeps an undo if its running save is reported before it ends', async () => {
     const { disk, file } = await opened()
     const write = slowSave(disk)
+    const overlay = vi.fn(async () => {})
+    disk.overlay = overlay
     await file.edit('mine')
     const save = file.save()
     await write.started
     await file.undo()
+    expect(overlay).toHaveBeenLastCalledWith(true, 'first')
     expect(await file.changedOutside('mine')).toBe('ignored')
     expect(file.state()).toEqual({ draft: 'first', ...unsaved })
     write.finish()
@@ -309,8 +312,61 @@ describe.each([
     const overlay = vi.fn(async () => {})
     disk.overlay = overlay
     await file.undo()
-    expect(overlay).toHaveBeenLastCalledWith(false)
+    expect(overlay).toHaveBeenLastCalledWith(false, 'first')
     expect(file.state()).toEqual({ draft: 'first', ...saved })
+    file.dispose()
+  })
+
+  it('does not overwrite an external change matching a failed write ruled out by a retry', async () => {
+    const { disk, file } = await opened()
+    const { write } = disk
+    disk.write = async () => {
+      throw new Error('Disk full')
+    }
+    for (const draft of ['older', 'later', 'latest']) {
+      await file.edit(draft)
+      await expect(file.save()).rejects.toThrow('Disk full')
+    }
+    disk.write = write
+    disk.text = 'older'
+    await file.edit('mine')
+    await file.save().catch(() => false)
+    expect(disk.text).toBe('older')
+    expect(file.state()).toEqual({ draft: 'mine', dirty: true, conflict: true, external: 'older' })
+    file.dispose()
+  })
+
+  it('keeps an undo when a failed write is reported late', async () => {
+    const { disk, file } = await opened()
+    const overlay = vi.fn(async () => {})
+    disk.overlay = overlay
+    disk.write = async text => {
+      disk.text = text
+      throw new Error('Connection lost')
+    }
+    await file.edit('mine')
+    await expect(file.save()).rejects.toThrow('Connection lost')
+    await file.undo()
+    expect(await file.changedOutside(disk.text)).toBe('ignored')
+    expect(file.known()).toBe('mine')
+    expect(overlay).toHaveBeenLastCalledWith(true, 'first')
+    expect(file.state()).toEqual({ draft: 'first', ...unsaved })
+    file.dispose()
+  })
+
+  it('recognizes a late report of the previous write confirmed by a failed retry', async () => {
+    const { disk, file } = await opened()
+    disk.write = async text => {
+      if (text === 'older') disk.text = text
+      throw new Error('Connection lost')
+    }
+    for (const draft of ['older', 'newer']) {
+      await file.edit(draft)
+      await expect(file.save()).rejects.toThrow('Connection lost')
+    }
+    expect(file.known()).toBe('older')
+    expect(await file.changedOutside(disk.text)).toBe('ignored')
+    expect(file.state()).toEqual({ draft: 'newer', ...unsaved })
     file.dispose()
   })
 

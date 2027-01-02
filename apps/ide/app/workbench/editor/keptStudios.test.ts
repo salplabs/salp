@@ -31,7 +31,18 @@ it('asks a studio that could not save again when another one is hidden', async (
   await vi.advanceTimersByTimeAsync(1_000)
   expect(close).not.toHaveBeenCalled()
   canSave = true
-  studios.hide(1, () => {})
+  const stop = createRoot(dispose => {
+    studios.track({
+      isShown: () => false,
+      isConnected: () => true,
+      handleNow: () => ({}),
+      keep: () => true,
+      close() {}
+    })
+    return dispose
+  })
+  flush()
+  stop()
   await vi.advanceTimersByTimeAsync(0)
   expect(close).toHaveBeenCalledOnce()
   dispose()
@@ -42,7 +53,6 @@ it.each([
   { title: 'a studio that is not kept', keep: false }
 ])('closes $title once it has loaded while hidden', async ({ keep }) => {
   const studios = createKeptStudios(100)
-  studios.hide(1, () => {})
   const [isConnected, setConnected] = createSignal(false)
   const close = vi.fn()
   const dispose = createRoot(dispose => {

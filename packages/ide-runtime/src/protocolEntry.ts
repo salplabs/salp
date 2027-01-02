@@ -10,6 +10,7 @@ export {
   isCancellation
 } from './protocol'
 
+export { captureSessionChanges } from './sessionChanges'
 export { base64ToBytes } from './binary'
 export {
   PROJECT_CACHE_DIR,

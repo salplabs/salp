@@ -55,6 +55,17 @@ struct Literal<'s> {
 /// How many values a menu shows at once. Editors ask again while more fit.
 pub const MENU_PAGE: usize = 512;
 
+/// A menu includes names local to the command. Resolve looks up one
+/// catalog entry before the provider checks those local names.
+pub enum NameRequest<'a> {
+    Page {
+        typed: &'a str,
+        limit: usize,
+        others: Vec<String>,
+    },
+    Exact(&'a str),
+}
+
 /// A page of values, best first, and whether more fit.
 #[derive(Debug, Default)]
 pub struct ValuePage {
@@ -202,6 +213,45 @@ impl<'s> ValueMenu<'s> {
     /// The types the schemas name, sorted.
     pub(super) fn types(&self) -> Vec<String> {
         self.types.iter().map(|&kind| kind.to_owned()).collect()
+    }
+
+    /// Resolve a string in source order, preserving the first description
+    /// among duplicates just as a ranked page does.
+    pub(super) fn exact(&self, name: &str) -> ValuePage {
+        let mut matched = false;
+        let mut description = None;
+        for (index, source) in self.sources.iter().enumerate() {
+            let position = match source {
+                Source::Text { text, .. } if *text == name => 0,
+                Source::Names { values, .. } if values.contains(name) => 0,
+                Source::Enum(values) => {
+                    let position = values.values.sorted_start(name);
+                    if values.sorted_text(position) != Some(name) {
+                        continue;
+                    }
+                    position
+                }
+                _ => continue,
+            };
+            matched = true;
+            description = self.describe(&Found {
+                source: index as u32,
+                position: position as u32,
+                display: name,
+                score: 0,
+            });
+            if description.is_some() {
+                break;
+            }
+        }
+        let mut page = ValuePage::default();
+        if matched {
+            page.options.push(BedrockSchemaValue {
+                value: Value::String(name.to_owned()),
+                description,
+            });
+        }
+        page
     }
 
     /// The best `limit` values that fit `prefix`: by score, then by text. With

@@ -2,8 +2,7 @@ import { createMemo, setContext } from '@solidjs/signals'
 import { requestFeatureView } from '@salplabs/ide-runtime/browser/shell'
 import type { useFileOpeners } from '~/files/useFileOpeners'
 import type { PreviewServices } from '~/files/usePreviewServices'
-import type { useCommandBarSearch } from '~/shell/commandBar/useCommandBarSearch'
-import type { ProjectConfig } from '~/project/useProjectConfig'
+import { useCommandBarSearch } from '~/shell/commandBar/useCommandBarSearch'
 import { preferenceSnapshot } from '~/settings/preferences'
 import type { NotificationSink } from '~/shell/notifications/notifications'
 import type { ProjectOperation } from '~/project/projectOperation'
@@ -14,20 +13,34 @@ import { projectSavedTabGroupIo } from '~/workbench/editor/projectSavedTabGroups
 import { featureFileOpener } from '~/workbench/tabs/openFeatureFile'
 import { prepareSavedTabView } from '~/workbench/tabs/savedTabViews'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
-import type { ProjectScope } from './project'
+import type { ProjectScope, ProjectServices } from './project'
+import type { Layout } from './layout'
+import type { EditorCommands } from '~/workbench/editor/editorCommands'
+import type { ProjectFiles } from '~/files/useProjectFiles'
 
-export function createFeatureTabs(options: {
-  project: Pick<ProjectScope, 'documents' | 'lifetime'>
+export function createQuickOpen(options: {
+  project: Pick<ProjectServices, 'documents' | 'lifetime' | 'config'>
   previewServices: PreviewServices
-  commandBar: ReturnType<typeof useCommandBarSearch>
-  config: ProjectConfig
+  dialogs: Layout['dialogs']
+  activeFilePath(): string | null
+  revealPath: EditorCommands['revealPath']
+  listProjectFiles: ProjectFiles['list']
   fileOpeners: ReturnType<typeof useFileOpeners>
   showEditor(): void
   toast: NotificationSink
 }) {
-  const { documents, lifetime } = options.project
-  const { previewServices, commandBar, config, fileOpeners, toast } = options
+  const { documents, lifetime, config } = options.project
+  const { previewServices, dialogs, fileOpeners, toast } = options
   const { queries } = previewServices
+  const search = useCommandBarSearch({
+    lifetime,
+    queries,
+    revealPath: options.revealPath,
+    commandBarOpen: dialogs.commandBarOpen,
+    activeFilePath: options.activeFilePath,
+    openExplorerFile: fileOpeners.openExplorerFile,
+    listProjectFiles: options.listProjectFiles
+  })
   const featureTabProject = useFeatureTabProject({
     owner: queries.owner,
     revision: queries.groups.revision,
@@ -38,10 +51,10 @@ export function createFeatureTabs(options: {
     packRoots: config.packRoots,
     listGroups: previewServices.requestFeatureGroups,
     loadFeatureView: requestFeatureView,
-    files: commandBar.commandFiles,
-    filesLoading: commandBar.commandFilesLoading,
-    filesError: commandBar.commandFilesError,
-    refreshFiles: commandBar.collectCommandFiles,
+    files: search.commandFiles,
+    filesLoading: search.commandFilesLoading,
+    filesError: search.commandFilesError,
+    refreshFiles: search.collectCommandFiles,
     isDirty: path => !!documents.resources.unsavedPaths[normalizeDocumentPath(path)],
     tabs: () => documents.tabs(),
     representedPaths: tab => documents.tabHost.representedPaths(tab),
@@ -76,7 +89,18 @@ export function createFeatureTabs(options: {
       })
     }
   })
-  return { featureTabProject, explorerFeatureGroups }
+  const command = {
+    open: dialogs.commandBarOpen,
+    mode: dialogs.commandBarMode,
+    setOpen: dialogs.setCommandBarOpen,
+    setMode: dialogs.setCommandBarMode,
+    features: featureTabProject,
+    search,
+    openFeatureGroup: (key: string, path: string) => explorerFeatureGroups.open(path, key),
+    resolveProjectFileIcon: config.resolveProjectFileIcon,
+    openFile: fileOpeners.openExplorerFile
+  }
+  return { command, featureGroups: explorerFeatureGroups }
 }
 
 export function createSavedGroups(options: {

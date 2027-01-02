@@ -69,7 +69,7 @@ export function useProjectCatalog({
   initialProjectId
 }: {
   openProject: Pick<ActiveProject, 'projectNow' | 'subscribeProjectChange' | 'rename'>
-  reopen: (previous: OpenedProject) => Promise<OpenedProject>
+  reopen: (previous: OpenedProject, signal: AbortSignal) => Promise<OpenedProject>
   isNative: boolean
   initialProjectId?: string | null
 }) {

@@ -6,7 +6,6 @@ import { createWorkspaceDocuments } from '../../test/workspace'
 import { useFileOpeners } from './useFileOpeners'
 import { resetPreference, updatePreference } from '~/settings/preferences'
 
-vi.mock('~/shell/notifications/useToast', () => ({ useToast: () => ({ add: vi.fn() }) }))
 vi.mock('./bedrockFileTypes', () => ({
   bedrockFileType: () => 'particle',
   knownBedrockFileType: () => 'particle',
@@ -38,12 +37,13 @@ it('routes plain opens through the chosen workflow while Open With still runs th
   const openers = useFileOpeners({
     workspace: project as never,
     documents,
-    panels: { showPanel: vi.fn() } as never,
-    languageService: { connection: () => null } as never,
+    showEditor: vi.fn(),
+    waitForIndex: vi.fn(async () => {}),
+    toast: { add: vi.fn() },
     modelPreviewContext: createMemo(() => null),
     textureContext: createMemo(() => null),
     requestFeatureGroup: async () => ({}),
-    editor: () => null
+    editor: {}
   })
   try {
     await openers.openExplorerFile('RP/particles/a.json')

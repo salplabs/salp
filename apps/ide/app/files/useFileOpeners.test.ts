@@ -23,8 +23,7 @@ vi.mock('~/workbench/editor/openingFocus', () => ({
   }
 }))
 
-const toastAdd = vi.hoisted(() => vi.fn())
-vi.mock('~/shell/notifications/useToast', () => ({ useToast: () => ({ add: toastAdd }) }))
+const toastAdd = vi.fn()
 
 const fileTypes = vi.hoisted(() => ({
   known: (_path: string): string | null | undefined => 'probe',
@@ -46,12 +45,13 @@ function fileOpeners<T>(
   return useFileOpeners({
     workspace: project as never,
     documents,
-    panels: { showPanel: vi.fn() } as never,
-    languageService: { connection: () => null } as never,
+    showEditor: vi.fn(),
+    waitForIndex: vi.fn(async () => {}),
+    toast: { add: toastAdd },
     modelPreviewContext: createMemo(() => null),
     textureContext: createMemo(() => null),
     requestFeatureGroup: async () => ({}),
-    editor: options.editor ?? (() => null),
+    editor: {},
     ...options
   })
 }
@@ -122,7 +122,7 @@ it.each([
   const project = createTestProjectWorkspace({ id: 'original', fs: { readText, readBytes } })
   const opened = vi.spyOn(documents, kind === 'text' ? 'open' : 'openMedia')
   const focusEditor = vi.fn()
-  const openers = fileOpeners(project, documents, { editor: () => ({ focusEditor }) })
+  const openers = fileOpeners(project, documents, { editor: { focusEditor } })
   try {
     const pending = openers.openExplorerFile(kind === 'text' ? 'old.txt' : 'old.ogg', {
       forceText: kind === 'text'
@@ -258,7 +258,7 @@ function routingFixture(options: Pick<FileOpenersOptions, 'savedGroups'> = {}) {
   const focusEditor = vi.fn()
   const revealPath = vi.fn()
   const openers = fileOpeners(project, documents, {
-    editor: () => ({ focusEditor, revealPath }),
+    editor: { focusEditor, revealPath },
     ...options
   })
   return { documents, openers, readText, readBytes, focusEditor, revealPath, project }
@@ -540,7 +540,7 @@ it.each(['text', 'contributed'] as const)(
             )
           ]
     )
-    const openers = fileOpeners(project, documents, { editor: () => ({ focusEditor }) })
+    const openers = fileOpeners(project, documents, { editor: { focusEditor } })
     try {
       const id = await openers.openExplorerFileInGroup(path, groupId, () => true, undefined, {
         activate: false

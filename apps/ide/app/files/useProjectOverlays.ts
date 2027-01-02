@@ -81,14 +81,14 @@ export function useProjectOverlays(options: ProjectOverlaysOptions) {
       if (!edit.ownership) edit.bytes = edit.bytes.slice()
       operation.sources.setRevision(edit.path, edit.bytes, edit.dirty)
     }
-    return projectChanges(operation.project.session).edit(edit, showBytes, report)
+    return projectChanges(operation.project.session).publishDraft(edit, showBytes, report)
   }
 
   /** Waits until everybody has all edits. */
   async function flush(): Promise<void> {
     const operation = capture()
     if (!operation?.isCurrent()) return
-    await projectChanges(operation.project.session).flush()
+    await projectChanges(operation.project.session).waitFor.index()
     operation.assertCurrent()
   }
 

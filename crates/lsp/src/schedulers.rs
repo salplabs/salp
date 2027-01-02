@@ -322,11 +322,10 @@ impl DiagnosticScheduler {
 
     /// The project changed around `uri`, whose text may be as it was. `resume`
     /// is when typing counts as paused.
-    pub(crate) fn reschedule(&mut self, uri: &str, version: i32, now: Instant, resume: Instant) {
+    pub(crate) fn reschedule(&mut self, uri: &str, version: i32, due: Instant, resume: Instant) {
         let id = self.documents.intern(uri);
         let document = self.documents.get_mut(id);
         document.interrupted |= document.cancel() == Some(version);
-        let due = now + DIAGNOSTIC_DEBOUNCE;
         let due = if document.interrupted {
             due.max(resume)
         } else {
@@ -2427,8 +2426,9 @@ mod tests {
             now += DIAGNOSTIC_DEBOUNCE;
             let pause = now + WORKSPACE_DIAGNOSTICS_IDLE;
             scheduler.schedule(typed.into(), version);
-            scheduler.reschedule(typed, version, now, pause);
-            scheduler.reschedule(other, 1, now, pause);
+            let due = now + DIAGNOSTIC_DEBOUNCE;
+            scheduler.reschedule(typed, version, due, pause);
+            scheduler.reschedule(other, 1, due, pause);
             assert_eq!(scheduler.pending_due(other), Some(pause));
             assert_eq!(
                 scheduler.pending_due(typed),
