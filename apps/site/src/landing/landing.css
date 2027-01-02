@@ -138,7 +138,6 @@ html:not(.is-live) [data-mobs] {
   height: 140svh;
   min-height: 44rem;
   padding-inline: var(--gutter);
-  perspective: 1800px;
 }
 .dive :is(h2, p) {
   position: relative;
@@ -153,14 +152,15 @@ html:not(.is-live) [data-mobs] {
 }
 .dive-window {
   position: absolute;
-  top: 36%;
+  top: 40%;
   left: 42%;
   width: max(66vw, 46rem);
   border-radius: 14px;
   overflow: hidden;
   box-shadow: 0 0 0 1px var(--line);
   opacity: var(--settled, 1);
-  transform: rotateY(-24deg) rotateX(9deg) rotateZ(4deg);
+  /* `perspective` on the section would put its text behind the mob, too. */
+  transform: perspective(1800px) rotateY(-24deg) rotateX(9deg) rotateZ(4deg);
 }
 .dive-window img {
   width: 100%;
@@ -262,35 +262,75 @@ html:not(.is-live) [data-mobs] {
 }
 .is-live .panel {
   position: absolute;
-  height: min(62svh, 34rem);
+  top: 12svh;
+  right: 6vw;
+  width: min(45vw, 82svh);
+  max-height: none;
+  rotate: 3deg;
   translate: 0 5rem;
   transition: translate 700ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.is-live .step:nth-of-type(even) .panel {
+  rotate: -3deg;
 }
 .is-live [data-active] .panel {
   translate: 0 0;
 }
-.is-live .left .panel {
-  top: 13svh;
-  right: 9vw;
-  rotate: 5deg;
+
+/* ---- Make: one generator and the files it writes. ---- */
+.make h2 {
+  font-size: clamp(3.2rem, 9.4vw, 10rem);
 }
-.is-live .right .panel {
-  top: 10svh;
-  right: 11vw;
-  height: min(72svh, 42rem);
-  max-height: none;
-  rotate: -4deg;
+.made {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 2.5rem 5vw;
+  margin-block: clamp(2.5rem, 5vw, 5rem) 3rem;
 }
-.is-live .bottom .panel {
-  top: 11svh;
-  right: auto;
-  left: 57vw;
-  width: min(62vw, 66rem);
-  height: auto;
-  rotate: -3deg;
+.made figure {
+  overflow: hidden;
+  border-radius: 14px;
+  background: #16181c;
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 60px 120px -30px #000;
+}
+.made figcaption {
+  padding: 0.9rem 1.4rem;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.95rem;
+}
+.made pre {
+  overflow-x: auto;
+  padding: 1.4rem;
+  font-size: clamp(0.8rem, 1.15vw, 1.05rem);
+  line-height: 1.65;
+  background: none !important;
+}
+.made ul {
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  justify-content: start;
+  gap: 0.55rem 2rem;
+  font-family: var(--site-mono);
+  font-size: clamp(0.75rem, 1.05vw, 1rem);
+}
+.made li {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.made i {
+  flex: none;
+  width: 0.8em;
+  aspect-ratio: 1;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.2);
 }
 
-/* ---- Behaviour ---- */
+/* ---- Visual editors ---- */
+.make,
 .mind,
 .play,
 .begin {
@@ -299,9 +339,6 @@ html:not(.is-live) [data-mobs] {
 }
 .mind h2 {
   font-size: clamp(3.2rem, 9.4vw, 10rem);
-}
-.mind h2 > span {
-  display: block !important;
 }
 .windows {
   position: relative;
@@ -329,14 +366,14 @@ html:not(.is-live) [data-mobs] {
     rotateZ(calc(-7deg + 4deg * var(--settled, 1)))
     translateX(calc(-14vw + 14vw * var(--settled, 1)));
 }
-.code {
+.model {
   top: 21vw;
   right: -14vw;
   width: 62vw;
   transform: rotateY(calc(-26deg + 14deg * var(--settled, 1)))
     rotateZ(calc(8deg - 4deg * var(--settled, 1))) translateX(calc(16vw - 16vw * var(--settled, 1)));
 }
-/* Sits in the gap the code window leaves under the graph. */
+/* Sits in the gap the model window leaves under the graph. */
 @media (min-width: 70rem) {
   .mind > p {
     position: relative;
@@ -395,6 +432,7 @@ html:not(.is-live) [data-mobs] {
   border-radius: 30px;
   rotate: calc(-16deg + 10deg * var(--settled, 1));
 }
+.make > a,
 .play > a,
 .review-text a,
 .begin li a {
@@ -402,6 +440,7 @@ html:not(.is-live) [data-mobs] {
   text-decoration-color: #54565e;
   text-underline-offset: 0.25em;
 }
+.make > a,
 .play > a,
 .review-text > a {
   display: inline-block;
@@ -448,6 +487,7 @@ html:not(.is-live) [data-mobs] {
 }
 .shot {
   position: relative;
+  isolation: isolate;
   max-width: 70rem;
   margin-top: 1.5rem;
 }
@@ -500,13 +540,49 @@ html:not(.is-live) [data-mobs] {
   color: #c9cbd1;
   background: #15171a;
 }
-/* Without scrolling to change them, the editor's pictures stand below each other. */
+/* The CLI's output is about 62 characters wide. */
+.cli .shot {
+  container-type: inline-size;
+}
+.cli pre {
+  overflow: hidden;
+  padding: 4cqw;
+  font-family: var(--site-mono);
+  font-size: min(2.35cqw, 1.05rem);
+  line-height: 1.45;
+  color: #c9cbd1;
+  background: #111316;
+}
+.cli pre :is(i, s, u) {
+  font-style: normal;
+  text-decoration: none;
+}
+.cli pre b {
+  font-weight: 500;
+  color: #fff;
+}
+.cli pre s {
+  color: #80828a;
+}
+.cli pre u {
+  color: #6cc7d9;
+}
+.cli .good {
+  color: #5fce7a;
+}
+.cli .warn {
+  color: #febc2e;
+}
+.cli .bad {
+  color: #ff6b62;
+}
+/* Without scrolling to change it, the terminal's output stands below each other. */
 html:not(.is-live) .cli .views {
   gap: 1.5rem;
   border-radius: 0;
   box-shadow: none;
 }
-html:not(.is-live) .cli .views img {
+html:not(.is-live) .cli pre {
   border-radius: 12px;
 }
 .bar + .views {
@@ -567,9 +643,14 @@ html:not(.is-live) .cli .views img {
   .is-live .web .views {
     position: relative;
   }
-  /* The browser's bar slides away behind the project, and the desktop app remains. */
+  /* The browser's bar comes out from behind the project, and goes back for the terminal. */
   .is-live .web:not([data-active]) .bar {
     translate: 0 100%;
+  }
+  .is-live .cli pre {
+    height: calc(var(--shot) / 1.6);
+    padding: 3cqw;
+    font-size: min(1.9cqw, 1.05rem);
   }
   /* The desktop app draws the window buttons into its own header. */
   .native .shot {
@@ -836,29 +917,6 @@ html:not(.is-live) .cli .views img {
     border-radius: 14px;
     box-shadow: 0 0 0 1px var(--line);
   }
-  /* The timeline is wide instead of tall: it stops for a while and pans sideways. */
-  .reel .bottom {
-    view-timeline: --timeline;
-    height: 97svh;
-  }
-  .reel .bottom > div {
-    position: sticky;
-    top: 62svh;
-    height: 27svh;
-    overflow: clip;
-    border-radius: 14px;
-    box-shadow: 0 0 0 1px var(--line);
-  }
-  .reel .bottom img {
-    width: auto;
-    height: 100%;
-    border-radius: 0;
-    animation-name: pan;
-    animation-timing-function: linear;
-    animation-fill-mode: both;
-    animation-timeline: --timeline;
-    animation-range: cover 26% cover 52%;
-  }
   .is-live .step-text {
     top: max(11svh, 4.75rem);
     right: var(--gutter);
@@ -867,6 +925,12 @@ html:not(.is-live) .cli .views img {
   .step-text p {
     margin-top: 0.6rem;
     font-size: 1.1rem;
+  }
+  .made {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .made pre {
+    font-size: 0.75rem;
   }
   /* The app's own phone layout, whole. */
   .windows {
@@ -879,7 +943,7 @@ html:not(.is-live) .cli .views img {
     left: var(--gutter);
     transform: rotate(calc(-5deg + 3deg * var(--settled, 1)));
   }
-  .code {
+  .model {
     top: 98vw;
     right: var(--gutter);
     transform: rotate(calc(6deg - 4deg * var(--settled, 1)));

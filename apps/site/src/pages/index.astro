@@ -1,35 +1,30 @@
 ---
 import type { ImageMetadata } from 'astro'
 import { getImage, Image } from 'astro:assets'
+import { Code } from 'astro:components'
 import BaseLayout from '../layouts/BaseLayout.astro'
 import DetectSystem from '../components/DetectSystem.astro'
 import Footer from '../components/Footer.astro'
 import GetSalp from '../components/GetSalp.astro'
 import Header from '../components/Header.astro'
 import { websiteData } from '../lib/seo'
+import { shikiColors } from '../lib/shiki.mjs'
 import { SITE_LINKS } from '../lib/siteLinks'
 import '../landing/landing.css'
-import appModel from '../landing/images/app-model.webp'
+import appScript from '../landing/images/app-script.webp'
 import appFlow from '../landing/images/app-flow.webp'
-import appCode from '../landing/images/app-code.webp'
-import parts from '../landing/images/panel-parts.webp'
-import palette from '../landing/images/panel-palette.webp'
-import timeline from '../landing/images/panel-timeline.webp'
-import sparks from '../landing/images/panel-sparks.webp'
+import appModel from '../landing/images/app-model.webp'
+import write from '../landing/images/panel-write.webp'
+import fix from '../landing/images/panel-fix.webp'
+import molang from '../landing/images/panel-molang.webp'
+import script from '../landing/images/panel-script.webp'
 import lull from '../landing/images/lull.webp'
 import overbite from '../landing/images/overbite.webp'
 import flowPhone from '../landing/images/phone-flow.webp'
-import codePhone from '../landing/images/phone-code.webp'
+import modelPhone from '../landing/images/phone-model.webp'
 import webWide from '../landing/images/engine-web.webp'
-import webPhone from '../landing/images/engine-web-phone.webp'
 import nativeWide from '../landing/images/engine-native.webp'
-import nativePhone from '../landing/images/engine-native-phone.webp'
-import explainWide from '../landing/images/editor-explain.webp'
-import explainPhone from '../landing/images/editor-explain-phone.webp'
-import checkWide from '../landing/images/editor-check.webp'
-import checkPhone from '../landing/images/editor-check-phone.webp'
-import buildWide from '../landing/images/editor-build.webp'
-import buildPhone from '../landing/images/editor-build-phone.webp'
+import enginePhone from '../landing/images/engine-phone.webp'
 import ready from '../../../../packages/actions/assets/ready.svg?url'
 import addon from '../../../../packages/actions/assets/addon.svg?url'
 import phoneCard from '../../../../packages/actions/assets/phone.svg?url'
@@ -40,48 +35,88 @@ import worldLow from '../landing/images/world-low.webp'
 
 const packUrl = '/downloads/overbite-gold-tooth.mcaddon'
 const steps = [
-  { title: 'Shape it.', text: 'Move, turn and scale every part in Model Studio.', image: parts, side: 'left', alt: 'The list of model parts in Model Studio' },
-  { title: 'Paint it.', text: 'Every pixel, with layers, palettes and symmetry.', image: palette, side: 'right', alt: 'The color picker, palette and layers in Texture Studio' },
-  { title: 'Wake it up.', text: 'Set keyframes on a timeline and play them back.', image: timeline, side: 'bottom', alt: 'The animation timeline with keyframes' },
-  { title: 'Light it up.', text: 'Tune particles while they fly.', image: sparks, side: 'left', alt: 'The particle stack in Particle Studio' }
+  { title: 'Write it.', text: 'Salp suggests the components and values your Minecraft version has.', image: write, alt: 'Salp completes minecraft:health in an entity file and explains it' },
+  { title: 'Fix it.', text: 'It finds the wrong texture path before you start Minecraft.', image: fix, alt: 'Salp marks a wrong texture path and suggests the right one' },
+  { title: 'Wake it up.', text: 'Molang gets completions and checks too, right inside your JSON.', image: molang, alt: 'Salp completes query.is_moving in a client entity' },
+  { title: 'Script it.', text: 'JavaScript or TypeScript, with types for the Script API you use.', image: script, alt: 'Salp completes isSleeping in a script' }
 ]
 /** A wide screenshot with a phone-sized version of the same moment. */
 const forPhone = async <View extends { phone: ImageMetadata }>(view: View) => ({
   ...view,
   phone: await getImage({ src: view.phone, width: 1000 })
 })
-const minds = await Promise.all(
+const studios = await Promise.all(
   [
     { name: 'flow', wide: appFlow, phone: flowPhone, alt: 'The Overbite’s behavior as a graph in Flow Studio' },
-    { name: 'code', wide: appCode, phone: codePhone, alt: 'The same behavior as JSON in the code editor' }
+    { name: 'model', wide: appModel, phone: modelPhone, alt: 'A mob in Model Studio, with its parts and its animation timeline' }
   ].map(forPhone)
 )
-const places = [
-  {
-    name: 'web',
-    label: 'Web app',
-    line: 'Open a tab.',
-    views: await Promise.all([{ wide: webWide, phone: webPhone, alt: 'The Overbite open in Salp in a browser' }].map(forPhone))
-  },
-  {
-    name: 'native',
-    label: 'Native app',
-    line: 'Or install it.',
-    views: await Promise.all([{ wide: nativeWide, phone: nativePhone, alt: 'The same project in the desktop app' }].map(forPhone))
-  },
-  {
-    name: 'cli',
-    label: 'CLI',
-    line: 'Or bring your own editor.',
-    views: await Promise.all(
-      [
-        { wide: explainWide, phone: explainPhone, alt: 'VS Code explains a mistake in the same project, found by Salp’s language server' },
-        { wide: checkWide, phone: checkPhone, alt: 'salp check reports the same mistake in the terminal' },
-        { wide: buildWide, phone: buildPhone, alt: 'With the mistake fixed, salp check passes and salp build finishes' }
-      ].map(forPhone)
-    )
-  }
+/** A generator and the files it makes, one for each of Minecraft's dyes. */
+const generator = `import { Collection } from '@salp/generator-scripts'
+import { colors } from './colors.js'
+
+const files = new Collection()
+
+for (const color of colors) {
+  files.add(\`./\${color}_lamp.json\`, {
+    format_version: '1.21.90',
+    'minecraft:item': {
+      description: { identifier: \`depths:\${color}_lamp\` },
+      components: { 'minecraft:icon': \`\${color}_lamp\` }
+    }
+  })
+}
+
+export default files`
+const dyes = Object.entries({
+  white: '#f9fffe', light_gray: '#9d9d97', gray: '#474f52', black: '#1d1d21',
+  brown: '#835432', red: '#b02e26', orange: '#f9801d', yellow: '#fed83d',
+  lime: '#80c71f', green: '#5e7c16', cyan: '#169c9c', light_blue: '#3ab3da',
+  blue: '#3c44aa', purple: '#8932b8', magenta: '#c74ebd', pink: '#f38baa'
+})
+/** What the CLI prints, without the findings that don't matter here. */
+const terminal = [
+  `<b>$ salp check</b>
+
+<i class="warn">⚠</i> std/schema/unknown-reference
+  × Expected one of "textures/entity/overbite",
+  │ "textures/blocks/acacia_shelf" or 8951 other
+  │ candidates; found "textures/entity/overbit". Did you
+  │ mean \`textures/entity/overbite\`?
+   ╭─[RP/entity/overbite.entity.json:7:21]
+ 6 │       "materials": { "default": "entity_alphatest" },
+ 7 │       "textures": { "default": "textures/entity/overbit" },
+   ·                     ─────────
+ 8 │       "geometry": { "default": "geometry.overbite" },
+   ╰────
+  help: Check the spelling, or add what this name refers
+        to.
+
+<i class="bad">✗</i> Check failed  59ms
+  <s>Project </s> overbite
+  <s>Checked </s> 10 file(s)
+  <s>Findings</s> 1 error(s), 0 warning(s)`,
+  `<b>$ salp check</b>
+
+<i class="good">✓</i> Check clean  14ms
+  <s>Project </s> overbite
+  <s>Checked </s> 10 file(s)
+
+<b>$ salp export</b>
+
+<i class="good">✓</i> Build complete  12ms
+  <s>Output </s> <u>target/overbite-v1_0_0.mcaddon</u>
+<i class="good">✓</i> Exported <u>target/overbite-v1_0_0.mcaddon</u>
+  Version 1.0.0 with the UUIDs of your manifests
+  <s>behaviorPack</s> 2 files, 2.6 KiB
+  <s>resourcePack</s> 7 files, 9.2 KiB`
 ]
+const places = await Promise.all(
+  [
+    { name: 'native', label: 'Desktop app', line: 'Install it.', wide: nativeWide, phone: enginePhone, alt: 'A function open in the desktop app, with a suggestion for an effect and the project’s problems below' },
+    { name: 'web', label: 'Web app', line: 'Or open a tab.', wide: webWide, phone: enginePhone, alt: 'The same project in a browser' }
+  ].map(forPhone)
+)
 const devices = [
   { name: 'computer', view: worldNear },
   { name: 'tablet', view: worldFar },
@@ -89,8 +124,8 @@ const devices = [
 ]
 ---
 <BaseLayout
-  title="Salp: free add-on maker for Minecraft Bedrock"
-  description="Make custom mobs, items, blocks and textures for Minecraft Bedrock. Free, open source and in alpha. Works online in your browser or as a desktop app."
+  title="Salp: free IDE for Minecraft Bedrock add-ons"
+  description="Write Minecraft Bedrock add-ons with completions, error checks, TypeScript and fast builds. Free, open source and in alpha. Desktop app, web app and CLI."
   data={websiteData(Astro.site!)}
 >
   <DetectSystem />
@@ -104,43 +139,27 @@ const devices = [
         <Image class="stand-in" src={lull} alt="" width={900} />
         <section class="hero">
           <h1>Turn ideas<br />into add&#8209;ons, anywhere.</h1>
-          <p>Salp is the free <strong>studio for Minecraft Bedrock</strong>. Use it on your desktop, in your browser, in VS&nbsp;Code or in your terminal.</p>
+          <p>Salp is the free <strong>IDE for Minecraft Bedrock add&#8209;ons</strong>. Use it on your desktop, in your browser or in your terminal.</p>
           <GetSalp />
         </section>
         <section class="dive">
           <div class="dive-window" data-settle>
-            <Image src={appModel} alt="Salp with a swamp mob open in Model Studio, its parts on the left and its animation timeline below" width={2000} />
+            <Image src={appScript} alt="A script open in Salp, with suggestions at the cursor and the problems of the project below" width={2000} />
           </div>
-          <h2>One app.<br /><span>All of it.</span></h2>
+          <h2>An IDE that<br /><span>knows Bedrock.</span></h2>
           <p>
-            <strong>Models, textures, animations, particles, behavior and code</strong> live side by side in Salp, so your
-            whole add&#8209;on stays in one place from first sketch to finished pack.
+            Salp understands <strong>JSON, Molang, commands and scripts</strong>, and how the files of your add&#8209;on
+            belong together. It completes what you type and finds mistakes across the whole project.
           </p>
         </section>
       </div>
-
-      <section class="begin">
-        <h2>You never start<br /><span>from nothing.</span></h2>
-        <p class="big">
-          Start with <strong>a zombie, a bee or any vanilla mob</strong> and make it yours. Bring{' '}
-          <strong>the add&#8209;on you already have</strong>, even from bridge. Or tell <strong>Salp Agent</strong> what
-          you want and keep only the parts you like. It’s all <strong>ordinary pack files</strong>, so your work is
-          never locked in.
-        </p>
-        <ul>
-          <li><a href="/docs/app/create-feature">Start from a vanilla mob</a></li>
-          <li><a href={SITE_LINKS.guides}>Follow a guide</a></li>
-          <li><a href="/docs/getting-started/project-structure">Bring your add&#8209;on</a></li>
-          <li><a href="/docs/app/agent">Meet Salp Agent</a></li>
-        </ul>
-      </section>
 
       <section class="story" data-story style={`--steps: ${steps.length}`}>
         <div class="screen" data-screen></div>
         <div class="story-pin" data-pin>
           <canvas data-mobs aria-hidden="true"></canvas>
           {steps.map((step, index) => (
-            <article class={`step ${step.side}`} data-step data-active={index === 0 ? '' : undefined}>
+            <article class="step" data-step data-active={index === 0 ? '' : undefined}>
               <div class="step-text">
                 <h2>{step.title}</h2>
                 <p>{step.text}</p>
@@ -151,27 +170,27 @@ const devices = [
         </div>
         <div class="reel" data-reel>
           {steps.map(step => (
-            <div class={step.side}><div><Image src={step.image} alt={step.alt} loading="eager" decoding="async" /></div></div>
+            <Image src={step.image} alt={step.alt} loading="eager" decoding="async" />
           ))}
         </div>
       </section>
 
-      <section class="mind">
-        <h2><span>Wire it up.</span> <span>Or write it down.</span></h2>
-        <div class="windows">
-          {minds.map(({ name, wide, phone, alt }) => (
-            <div class={`window ${name}`} data-settle>
-              <picture>
-                <source media="(max-width: 51rem)" srcset={phone.src} width={phone.attributes.width} height={phone.attributes.height} />
-                <Image src={wide} alt={alt} width={2000} />
-              </picture>
-            </div>
-          ))}
+      <section class="make">
+        <h2>Write one file.<br /><span>Ship sixteen.</span></h2>
+        <div class="made">
+          <figure>
+            <figcaption>BP/items/lamps.gen.ts</figcaption>
+            <Code code={generator} lang="ts" themes={shikiColors.themes} defaultColor={false} />
+          </figure>
+          <ul>
+            {dyes.map(([name, color]) => <li><i style={`background: ${color}`} />{name}_lamp.json</li>)}
+          </ul>
         </div>
         <p>
-          Give your mob a mind as <strong>a graph in Flow Studio</strong> or as <strong>code in an editor that knows Bedrock</strong>.
-          It’s the same file, so change your mind whenever you like.
+          <strong>Generators</strong> write the repetitive files for you. Salp runs them during the build, bundles your
+          scripts and gives Minecraft ordinary packs.
         </p>
+        <a href="/docs/scripting/generators">How generators work</a>
       </section>
 
       <section class="play">
@@ -192,39 +211,42 @@ const devices = [
         <div class="engine-pin">
           <h2>One engine.<br /><span>Wherever you work.</span></h2>
           <p>
-            The same <strong>Rust engine</strong> runs in your browser, on your desktop and in your terminal. Same files,
+            The same <strong>Rust engine</strong> runs on your desktop, in your browser and in your terminal. Same files,
             same checks, same add&#8209;on.
           </p>
-          {places.map(({ name, label, line, views }, index) => (
+          {places.map(({ name, label, line, wide, phone, alt }, index) => (
             <figure class={`place ${name}`} data-place data-active={index === 0 ? '' : undefined}>
               <figcaption>
                 <span>{label}</span>
                 <h3>{line}</h3>
-                {name === 'cli' && (
-                  <p>
-                    Completions and checks in any editor with LSP support. Builds from any terminal.{' '}
-                    <a href="/docs/cli/overview">Set up the CLI</a>
-                  </p>
-                )}
               </figcaption>
               <div class="shot">
-                {name !== 'cli' && (
-                  <div class="bar" aria-hidden="true">
-                    <i /><i /><i />
-                    {name === 'web' && <span>edit.salp.app</span>}
-                  </div>
-                )}
+                <div class="bar" aria-hidden="true">
+                  <i /><i /><i />
+                  {name === 'web' && <span>edit.salp.app</span>}
+                </div>
                 <div class="views">
-                  {views.map(({ wide, phone, alt }) => (
-                    <picture data-view>
-                      <source media="(max-width: 51rem)" srcset={phone.src} width={phone.attributes.width} height={phone.attributes.height} />
-                      <Image src={wide} alt={alt} width={2200} />
-                    </picture>
-                  ))}
+                  <picture data-view>
+                    <source media="(max-width: 51rem)" srcset={phone.src} width={phone.attributes.width} height={phone.attributes.height} />
+                    <Image src={wide} alt={alt} width={2200} />
+                  </picture>
                 </div>
               </div>
             </figure>
           ))}
+          <figure class="place cli" data-place>
+            <figcaption>
+              <span>CLI</span>
+              <h3>Or stay in your terminal.</h3>
+              <p>
+                Check and export from any terminal or CI. The engine also runs in VS&nbsp;Code and other editors.{' '}
+                <a href="/docs/cli/overview">Set up the CLI</a>
+              </p>
+            </figcaption>
+            <div class="shot">
+              <div class="views">{terminal.map(output => <pre data-view set:html={output} />)}</div>
+            </div>
+          </figure>
         </div>
       </section>
 
@@ -251,6 +273,40 @@ const devices = [
           <a href={packUrl} download>Download the add-on</a>
           <p>Open the file with Minecraft.</p>
         </div>
+      </section>
+
+      <section class="mind">
+        <h2>Not everything<br /><span>is code.</span></h2>
+        <div class="windows">
+          {studios.map(({ name, wide, phone, alt }) => (
+            <div class={`window ${name}`} data-settle>
+              <picture>
+                <source media="(max-width: 51rem)" srcset={phone.src} width={phone.attributes.width} height={phone.attributes.height} />
+                <Image src={wide} alt={alt} width={2000} />
+              </picture>
+            </div>
+          ))}
+        </div>
+        <p>
+          Models, textures, animations, particles and behavior also have <strong>visual editors</strong>. They work on the
+          same files, so you can switch back to the code at any time.
+        </p>
+      </section>
+
+      <section class="begin">
+        <h2>You never start<br /><span>from nothing.</span></h2>
+        <p class="big">
+          Bring <strong>the add&#8209;on you already have</strong>, even from bridge. Start with{' '}
+          <strong>a zombie, a bee or any vanilla mob</strong> and make it yours. Or tell <strong>Salp Agent</strong> what
+          you want and keep only the parts you like. It’s all <strong>ordinary pack files</strong>, so your work is
+          never locked in.
+        </p>
+        <ul>
+          <li><a href="/docs/getting-started/project-structure">Bring your add&#8209;on</a></li>
+          <li><a href="/docs/app/create-feature">Start from a vanilla mob</a></li>
+          <li><a href={SITE_LINKS.guides}>Follow a guide</a></li>
+          <li><a href="/docs/app/agent">Meet Salp Agent</a></li>
+        </ul>
       </section>
 
       <section class="end" data-end>

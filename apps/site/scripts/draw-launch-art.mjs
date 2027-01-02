@@ -213,8 +213,8 @@ async function drawTechnical() {
     ${light('teal', 1180, 330, 860, 620)}${light('orange', 1200, 860, 760, 330)}
     <path d="${floor.join('')}" stroke="${TEAL}" stroke-width="1.5" opacity=".5" mask="url(#floor)"/>
     ${engine}
-    ${await screen('editor-check', levels.terminal, '#3a5f63')}
-    ${await screen('app-code', levels.editor, '#4a7a7c')}
+    ${await screen('app-flow', levels.terminal, '#3a5f63')}
+    ${await screen('app-script', levels.editor, '#4a7a7c')}
     ${await screen('engine-native', levels.studio, '#7fc4ba')}
     ${corners.join('')}
     <ellipse cx="${mobX}" cy="${mobY + 14}" rx="150" ry="50" fill="#0a0b0d" opacity=".9" filter="url(#soft)"/>

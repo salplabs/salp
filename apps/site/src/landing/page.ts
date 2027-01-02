@@ -23,7 +23,7 @@ const settle = () => {
       element.style.setProperty('--settled', settled[index]!)
 }
 
-/** Scrolling moves the same project from the browser to the desktop to your own editor. */
+/** Scrolling moves the same project from the desktop to the browser to the terminal. */
 function watchEngine() {
   const engine = find('places')
   const pinned = matchMedia('(min-width: 51.01rem)')
@@ -39,7 +39,7 @@ function watchEngine() {
       const passed = clamp(-track.top / (track.height - innerHeight))
       now = moments[Math.min(moments.length - 1, Math.floor(passed * moments.length))]!
     } else {
-      // On a phone the pictures pass by, and the editor's moments follow each other as it rises.
+      // On a phone the pictures pass by, and the terminal's moments follow each other as it rises.
       const { top, height } = places.at(-1)!.querySelector('.views')!.getBoundingClientRect()
       const passed = clamp((innerHeight * 0.42 - top) / (height * 0.9))
       const last = views.at(-1)!.length
@@ -159,7 +159,7 @@ function directStory(showStory: () => number): Direct {
     const floor = pin.clientHeight
     const ceiling = narrow ? Math.max(...texts.map(text => text.offsetTop + text.offsetHeight)) : 0
     const sway = Math.sin(clock * 0.5) * 0.1
-    const x = narrow ? 0.5 : 0.45
+    const x = narrow ? 0.5 : 0.28
     const y = (bounds.top + (narrow ? (ceiling + floor) / 2 : bounds.height * 0.44)) / height
     // A phone on its side may leave no room at all; a negative size would flip the mob.
     const fitted = Math.min(0.0105, Math.max(0, floor - ceiling) / STANDING / height)
