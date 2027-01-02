@@ -107,7 +107,7 @@ async fn typescript_generator_bundles_relative_project_imports() {
         (
             "BP/blocks/generate.ts",
             br#"
-                import { Collection } from "@salp/generator-scripts";
+                import { Collection } from "@salplabs/build";
                 import type { BlockPermutation } from "@minecraft/server";
                 import * as blockModule from "../../scripts/blocks/generate.ts";
                 class RootBlock extends blockModule.GeneratedBase {}
@@ -179,7 +179,7 @@ async fn typescript_generator_preserves_imported_class_bindings() {
             "BP/scripts/generate.gen.ts",
             br#"
                 import { Component } from "./components.ts";
-                import { Collection } from "@salp/generator-scripts";
+                import { Collection } from "@salplabs/build";
                 const collection = new Collection();
                 collection.add("BP/entities/component.json", { value: new Component(7).value });
                 export default collection;

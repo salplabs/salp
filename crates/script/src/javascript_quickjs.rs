@@ -257,7 +257,7 @@ impl JavaScriptHost {
                     .map_err(|error| crate::ScriptInteropError::from(error.to_string()))?;
                 let mut js_args = Args::new(ctx.clone(), args.len() + 2);
                 // `__salp_run_build_hook(services, hook, ...args)` scopes the
-                // `@salp/build` imports to this call.
+                // `@salplabs/build` imports to this call.
                 js_args
                     .push_arg(ctx_value)
                     .map_err(|error| format!("failed to pass JavaScript context: {error}"))?;
@@ -962,7 +962,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let worker = std::thread::spawn(move || {
             let mut host = JavaScriptHost::new();
-            let source = "import { omitFile } from '@salp/build'; export function load() { omitFile(); while (true) {} } export function check() { omitFile(); }";
+            let source = "import { omitFile } from '@salplabs/build'; export function load() { omitFile(); while (true) {} } export function check() { omitFile(); }";
             let hook = host.prepare("hook.js", source).unwrap();
             host.set_cancellation_flag(Some(worker_flag));
             tx.send(()).unwrap();
@@ -1011,7 +1011,7 @@ mod tests {
     fn runtime_helpers_keep_their_source_name_in_stack_traces() {
         let mut host = JavaScriptHost::new();
         let source = r#"
-            import { read } from "@salp/build";
+            import { read } from "@salplabs/build";
             export function check() {
                 try { read("x"); } catch (error) { return error.stack; }
             }
@@ -1170,7 +1170,7 @@ mod tests {
         let (value, result_ctx) = host
             .call_value(
                 "dep.js",
-                "import { dependency, omitFile } from '@salp/build'; export function load() { omitFile(); return dependency('dep.json').v; }",
+                "import { dependency, omitFile } from '@salplabs/build'; export function load() { omitFile(); return dependency('dep.json').v; }",
                 "load",
                 &[],
                 &ctx,

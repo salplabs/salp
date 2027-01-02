@@ -660,6 +660,8 @@ routes!(enum LanguageRequest => LanguageResponse {
     FeatureView => FeatureView,
     /// Assemble a jigsaw preview from the session index, off its actor.
     AssembleJigsaw(JigsawPreviewRequest) => Jigsaw,
+    /// The Minecraft modules of the project's scripts, updated on request.
+    ScriptModules(ScriptModulesRequest) => ScriptModules,
 });
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -674,6 +676,12 @@ pub enum LanguageResponse {
     Empty,
     Messages(LspMessageBatch),
     OutsideChanges(LspOutsideChanges),
+    ScriptModules {
+        modules: Vec<ScriptModule>,
+        /// What an update could not download.
+        problems: Vec<String>,
+        batch: LspMessageBatch,
+    },
     Diagnostics(LspMessageBatch),
     QueryResult {
         result: LanguageQueryResult,

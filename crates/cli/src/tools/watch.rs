@@ -108,6 +108,56 @@ pub(crate) fn invalidates_pipeline<'a>(
     })
 }
 
+/// Keeps the types of the scripts on disk current for other editors while
+/// builds run.
+struct TypeFiles {
+    config: Utf8PathBuf,
+    outdated: Arc<tokio::sync::Notify>,
+    worker: tokio::task::JoinHandle<()>,
+}
+
+impl TypeFiles {
+    fn follow(project: &ProjectRoot) -> Self {
+        let outdated = Arc::new(tokio::sync::Notify::new());
+        let (fs, config) = (Arc::clone(&project.fs), project.config_file.clone());
+        let wake = Arc::clone(&outdated);
+        let worker = tokio::spawn(async move {
+            loop {
+                wake.notified().await;
+                if let Ok(config) = fs.read_to_string(&config).await {
+                    // `salp check` reports what can't be read or downloaded.
+                    let _ = salp_typescript::sync_type_files(fs.as_ref(), &config).await;
+                }
+            }
+        });
+        outdated.notify_one();
+        Self {
+            config: project.config_file.clone(),
+            outdated,
+            worker,
+        }
+    }
+
+    fn changed(&self, paths: &[WatchedPath]) {
+        let affects = |changed: &WatchedPath| {
+            // A folder can hold anything, and any file name can be the config.
+            changed.rescan
+                || changed.path.as_str().is_empty()
+                || changed.path == self.config
+                || salp_typescript::acquisition_input(changed.path.as_str(), "").is_some()
+        };
+        if paths.iter().any(affects) {
+            self.outdated.notify_one();
+        }
+    }
+}
+
+impl Drop for TypeFiles {
+    fn drop(&mut self) {
+        self.worker.abort();
+    }
+}
+
 /// Build the project, then rebuild on every relevant change until interrupted.
 ///
 /// The watcher subscribes before the first build, so edits made during it are
@@ -139,6 +189,7 @@ pub(crate) async fn watch_builds(
     let mut session: Option<BuildSession<'_>> = None;
     let mut reopen_pending = true;
     let mut changed: Vec<WatchedPath> = Vec::new();
+    let types = TypeFiles::follow(project);
     loop {
         let started = Instant::now();
         let reuse = !reopen_pending
@@ -198,6 +249,7 @@ pub(crate) async fn watch_builds(
                     changed.dedup();
                     drafted = now;
                 }
+                types.changed(&changed);
                 changed
             }
             Err(error) => {

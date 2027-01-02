@@ -1373,7 +1373,7 @@ mod startup_tests {
             ("BP/a.json", "{}"),
             (
                 "BP/b.gen.js",
-                "import { value } from '../shared/value.js'; const files = new Collection(); files.add('BP/b.json', { value }); export default files;",
+                "import { Collection } from '@salplabs/build'; import { value } from '../shared/value.js'; const files = new Collection(); files.add('BP/b.json', { value }); export default files;",
             ),
             ("shared/value.js", "export const value = 1;"),
         ]);
@@ -1492,7 +1492,7 @@ mod startup_tests {
         let project = tempfile::tempdir().unwrap();
         let source = Arc::new(salp_fs::NativeFs::new(project.path()));
         let helper = Utf8Path::new("shared/value.js");
-        let generator = "import { value } from '../shared/value.js'; const files = new Collection(); files.add('BP/b.json', { value }); export default files;";
+        let generator = "import { Collection } from '@salplabs/build'; import { value } from '../shared/value.js'; const files = new Collection(); files.add('BP/b.json', { value }); export default files;";
         for (path, text) in [
             (Utf8Path::new("BP/b.gen.js"), generator),
             (helper, "export const value = 1;"),
@@ -2703,11 +2703,11 @@ mod mutation_order_tests {
             ("BP/item.json", r#"{"value":0}"#),
             (
                 "BP/a.gen.js",
-                r#"const c = new Collection(); c.add("BP/item.json", {value:1}); export default c;"#,
+                r#"import { Collection } from '@salplabs/build'; const c = new Collection(); c.add("BP/item.json", {value:1}); export default c;"#,
             ),
             (
                 "BP/b.gen.js",
-                r#"const c = new Collection(); c.add("BP/item.json", {value:2}); export default c;"#,
+                r#"import { Collection } from '@salplabs/build'; const c = new Collection(); c.add("BP/item.json", {value:2}); export default c;"#,
             ),
         ]));
         let output = Arc::new(MemFs::new());

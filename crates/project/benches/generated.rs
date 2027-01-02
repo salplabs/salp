@@ -17,7 +17,8 @@ const GENERATOR: &str = "BP/scripts/entities.gen.js";
 /// base; `changed` differs in entity 0 only.
 fn generator(changed: u64) -> String {
     format!(
-        r#"const files = new Collection();
+        r#"import {{ Collection }} from '@salplabs/build';
+const files = new Collection();
 for (let index = 0; index < {GENERATED}; index++) {{
   const components = {{}};
   for (let component = 0; component < 12; component++) {{

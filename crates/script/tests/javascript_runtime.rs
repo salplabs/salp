@@ -52,7 +52,7 @@ fn calls_named_export_with_json_values_and_context_state() {
     let (value, context) = host
         .call(
             "plugin.js",
-            "import { omitDependency, passthrough, setTransformers } from '@salp/build'; export function load(path, source) { passthrough(); omitDependency('dep.json'); setTransformers(['@omit']); return { path, source }; }",
+            "import { omitDependency, passthrough, setTransformers } from '@salplabs/build'; export function load(path, source) { passthrough(); omitDependency('dep.json'); setTransformers(['@omit']); return { path, source }; }",
             "load",
             &[text("file.txt"), text("hello")],
             &InvocationContext::default(),
@@ -68,7 +68,7 @@ fn calls_named_export_with_json_values_and_context_state() {
 #[test]
 fn dependencies_parse_on_first_use_once_per_call() {
     let mut host = JavaScriptHost::new();
-    let source = r#"import { dependency } from '@salp/build'; export function load(_) {
+    let source = r#"import { dependency } from '@salplabs/build'; export function load(_) {
         const first = dependency('base.json');
         const same = first === dependency('base.json');
         const seen = first.count;
@@ -118,7 +118,7 @@ fn reruns_of_a_changing_generator_release_earlier_versions() {
     let mut host = JavaScriptHost::new();
     for run in 0..300 {
         let source = format!(
-            "const files = new Collection(); for (let i = 0; i < 500; i++) files.add('BP/' + i + '.json', {{ run: {run}, text: 'x'.repeat(1000) + i }}); export default files;"
+            "import {{ Collection }} from '@salplabs/build'; const files = new Collection(); for (let i = 0; i < 500; i++) files.add('BP/' + i + '.json', {{ run: {run}, text: 'x'.repeat(1000) + i }}); export default files;"
         );
         host.call_generator("big.gen.js", &source)
             .unwrap_or_else(|error| panic!("run {run}: {error}"));
@@ -131,7 +131,7 @@ fn extracts_generator_collections_without_json_envelopes() {
     let output = host
         .call_generator(
             "collection.gen.js",
-            "const files = new Collection(); files.add('BP/items/a.json', { value: 1 }, ['@omit']); export default files;",
+            "import { Collection } from '@salplabs/build'; const files = new Collection(); files.add('BP/items/a.json', { value: 1 }, ['@omit']); export default files;",
         )
         .unwrap();
     assert_eq!(
@@ -150,7 +150,7 @@ fn extracts_generator_binary_contents_as_bytes() {
     let output = host
         .call_generator(
             "binary.gen.js",
-            "const files = new Collection(); files.add('BP/items/data.bin', new Uint8Array([1, 2, 3])); export default files;",
+            "import { Collection } from '@salplabs/build'; const files = new Collection(); files.add('BP/items/data.bin', new Uint8Array([1, 2, 3])); export default files;",
         )
         .unwrap();
     assert_eq!(
@@ -426,7 +426,7 @@ fn prepare_fast_path_reuses_module_for_same_source_buffer() {
 fn generator_reloads_changed_source_when_buffer_is_reused() {
     let mut host = JavaScriptHost::new();
     let mut source = String::from(
-        "const files = new Collection(); files.add('BP/entities/old.json', {}); export default files;",
+        "import { Collection } from '@salplabs/build'; const files = new Collection(); files.add('BP/entities/old.json', {}); export default files;",
     );
     let pointer = source.as_ptr();
     let length = source.len();
@@ -653,7 +653,7 @@ fn reads_of_a_failed_call_are_not_charged_to_the_next() {
 
 #[test]
 fn build_imports_are_scoped_to_hook_calls() {
-    let source = r#"import { omitFile } from '@salp/build';
+    let source = r#"import { omitFile } from '@salplabs/build';
         export function load() { omitFile(); throw new Error('failed after omitting'); }
         export function check() { omitFile(); }
         export function apply() { return arguments.length; }"#;
@@ -987,4 +987,82 @@ fn materializing_views_ignores_proxies_above_the_array_prototype() {
         )
         .unwrap();
     assert_eq!(output, json!([{"y":2}]));
+}
+
+#[test]
+fn build_module_runtime_exports_match_rust_list() {
+    let mut host = JavaScriptHost::new();
+    let (value, _) = host
+        .call(
+            "exports.js",
+            "import * as build from '@salplabs/build'; export function load() { return Object.keys(build); }",
+            "load",
+            &[],
+            &InvocationContext::default(),
+        )
+        .unwrap();
+    let mut runtime: Vec<String> = serde_json::from_value(value).unwrap();
+    runtime.sort();
+    let mut expected: Vec<String> = salp_script::BUILD_EXPORTS
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect();
+    expected.sort();
+    assert_eq!(runtime, expected);
+}
+
+#[test]
+fn collection_and_resolve_relative_work_outside_hooks_and_collection_is_not_global() {
+    let mut host = JavaScriptHost::new();
+    let global_error = host
+        .call_generator(
+            "global.gen.js",
+            "const files = new Collection(); export default files;",
+        )
+        .unwrap_err();
+    assert!(
+        global_error.to_string().contains("Collection"),
+        "{global_error}"
+    );
+
+    let output = host
+        .call_generator(
+            "paths.gen.js",
+            "import { Collection, resolveRelative } from '@salplabs/build'; const files = new Collection(); files.add(resolveRelative('BP/items/gen.js', '../entities/pig.json'), { ok: true }); export default files;",
+        )
+        .unwrap();
+    assert_eq!(
+        output,
+        GeneratorOutput::Collection(vec![salp_script::GeneratedFile {
+            path: "BP/entities/pig.json".into(),
+            content: json_arg(json!({"ok": true})),
+            transformers: vec![],
+        }])
+    );
+
+    let hook_outside = host
+        .call_generator(
+            "hook-outside.gen.js",
+            "import { omitFile } from '@salplabs/build'; omitFile(); export default 1;",
+        )
+        .unwrap_err();
+    assert!(
+        hook_outside
+            .to_string()
+            .contains("omitFile is only available during a build hook"),
+        "{hook_outside}"
+    );
+
+    let unknown = host
+        .call_generator(
+            "unknown.gen.js",
+            "import { nope } from '@salplabs/build'; export default nope;",
+        )
+        .unwrap_err();
+    assert!(
+        unknown
+            .to_string()
+            .contains("`@salplabs/build` has no export `nope`"),
+        "{unknown}"
+    );
 }

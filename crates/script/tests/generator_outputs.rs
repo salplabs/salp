@@ -17,6 +17,7 @@ fn generator_requires_an_actual_default_export() {
 #[test]
 fn collection_getter_errors_abort_generation() {
     let source = r#"
+        import { Collection } from '@salplabs/build';
         const files = new Collection();
         files.add('a.json', 1);
         Object.defineProperty(files.files.get('a.json'), 'content', {
@@ -46,6 +47,7 @@ fn generation_does_not_inherit_a_default_from_a_named_export() {
 #[test]
 fn generation_snapshots_the_collection_before_serializing() {
     let source = r#"
+        import { Collection } from '@salplabs/build';
         class C extends Collection {
             get __files() { return this.list = super.__files; }
         }
@@ -71,6 +73,7 @@ fn generation_propagates_throwing_entry_fields() {
     for key in ["content", "transformers"] {
         let source = format!(
             r#"
+            import {{ Collection }} from '@salplabs/build';
             class C extends Collection {{
                 get __files() {{
                     return [{{path:"a.json",get {key}() {{ throw Error("cannot read field"); }} }}];
@@ -90,6 +93,7 @@ fn generation_propagates_throwing_entry_fields() {
 #[test]
 fn generation_keeps_entries_from_the_wasm_collection_iterator() {
     let source = r#"
+        import { Collection } from '@salplabs/build';
         class Entries extends Array {
             *[Symbol.iterator]() {
                 yield* super[Symbol.iterator]();
@@ -116,6 +120,7 @@ fn generation_keeps_entries_from_the_wasm_collection_iterator() {
 #[test]
 fn generation_snapshots_entry_fields_before_serializing() {
     let source = r#"
+        import { Collection } from '@salplabs/build';
         class C extends Collection {
             get __files() { return this.list = super.__files; }
         }
@@ -143,6 +148,7 @@ fn generation_snapshots_entry_fields_before_serializing() {
 #[test]
 fn generation_propagates_marker_errors() {
     let source = r#"
+        import { Collection } from '@salplabs/build';
         class C extends Collection {
             get __salp_collection() { throw Error("cannot check collection"); }
             set __salp_collection(_) {}
@@ -164,6 +170,7 @@ fn generation_propagates_marker_errors() {
 #[test]
 fn generation_accepts_wasm_iterable_entries() {
     let source = r#"
+        import { Collection } from '@salplabs/build';
         class C extends Collection {
             get __files() { return super.__files.values(); }
         }
@@ -192,6 +199,7 @@ fn generation_wasm_keeps_array_like_and_iterator_semantics() {
     ] {
         let source = format!(
             r#"
+            import {{ Collection }} from '@salplabs/build';
             class C extends Collection {{ get __files() {{ {entries} }} }}
             const c = new C();
             c.add("a.json", 1);
@@ -221,6 +229,7 @@ fn generation_requires_an_own_default_export() {
 #[test]
 fn generation_does_not_read_to_json_again_for_a_string_containing_null() {
     let source = r#"
+        import { Collection } from '@salplabs/build';
         const files = new Collection();
         let reads = 0;
         files.add("text.json", new class { x = "null"; get toJSON() { reads++; } });

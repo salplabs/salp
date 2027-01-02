@@ -94,7 +94,7 @@ pub use salp_bedrock::{FeatureGroup, UnusedFile};
 use salp_bedrock_catalog::BedrockSchemaError;
 pub(crate) use salp_text::LineIndex;
 /// Script workspace inputs captured for host type acquisition.
-pub use salp_typescript::Sources as ScriptSources;
+pub use salp_typescript::{acquisition_input, Sources as ScriptSources};
 use thiserror::Error;
 pub use transformer::{TransformerInfo, TransformerOption};
 pub use workspace::{

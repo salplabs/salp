@@ -432,7 +432,10 @@ pub async fn capture(
         },
         Err(error) => return Err(WorkspaceError::Fs(error.to_string())),
     };
-    salp_typescript::acquire_project_sources(&mut scripts, &config_source).await;
+    let report = salp_typescript::acquire_project_sources(&mut scripts, &config_source).await;
+    // Other editors miss the types if this fails, but the analysis has them.
+    let types = salp_typescript::type_files(&scripts);
+    let _ = salp_typescript::write_type_files(fs, &types, report.offline).await;
     files.extend(scripts.files);
     // Script capture reads JSON on demand, so it no longer adds the config.
     if let Some(config) = config_text {

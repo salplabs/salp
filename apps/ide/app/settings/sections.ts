@@ -122,6 +122,7 @@ export const IDE_SETTINGS_SECTIONS = [
       'Cached full release packs for imports, Create Feature and previews. Desktop downloads a release once; web users install its official ZIP.',
     groups: [
       { id: 'source', label: 'Version' },
+      { id: 'script-types', label: 'Script API types' },
       { id: 'downloads', label: 'Storage' }
     ]
   },

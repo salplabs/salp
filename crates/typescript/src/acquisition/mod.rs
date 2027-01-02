@@ -5,17 +5,18 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use base64::Engine;
 use salp_json::{JsonDocument, JsonNode};
 use salp_revision::Revision;
 use semver::Version;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use crate::Sources;
 use archive::{Declarations, PackageVersion};
-use plan::Request;
-pub(crate) use plan::{local_config_path, package_name};
+pub(crate) use plan::{
+    config_value, configs, local_config_path, manifest_modules, normalized, package_name,
+};
+use plan::{Planner, Request};
+pub(crate) use program::Compiler;
 use range::Range;
 
 mod archive;
@@ -34,7 +35,6 @@ pub const SCRIPT_TYPES_CACHE: &str = salp_protocol::StorageArea::ScriptTypes.pat
 #[cfg(test)]
 mod tests;
 
-pub const ACQUIRED_SOURCES_PATH: &str = "salp/.local/types/acquired.json";
 const CACHE_SCHEMA: &str = "npm-declarations-v1";
 // Common packages already exceed 8 MiB of abbreviated version history.
 // Keep the response/cache bounded while accommodating ordinary registry growth.
@@ -84,19 +84,22 @@ pub struct AcquisitionDiagnostic {
 pub struct AcquisitionReport {
     pub packages: usize,
     pub diagnostics: Vec<AcquisitionDiagnostic>,
+    /// Packages are missing because the registry could not be reached.
+    pub offline: bool,
     /// Previously acquired virtual paths removed before re-planning this capture.
     pub removed_paths: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
-struct Ownership {
-    mount: String,
-    files: BTreeMap<String, String>,
-}
-
-#[derive(Serialize, Deserialize)]
 struct CachedMissing {
     fetched_ms: u64,
+}
+
+/// The version that was picked for a selector that fits several ones. It stays
+/// until the user updates, so that types don't change on their own.
+#[derive(Serialize, Deserialize)]
+struct Choice {
+    version: String,
 }
 
 /// Registry knowledge reused across acquisition runs: npm metadata until it
@@ -110,6 +113,8 @@ struct MemoState {
     metadata: BTreeMap<String, (u64, Arc<JsonDocument>)>,
     missing: BTreeMap<String, u64>,
     archives: BTreeMap<(String, String), Arc<ResolvedPackage>>,
+    /// Versions by the cache key of their [`Choice`].
+    choices: BTreeMap<String, String>,
 }
 
 impl AcquisitionMemo {
@@ -176,37 +181,13 @@ fn now_ms() -> u64 {
     salp_host::now_millis()
 }
 
-fn digest(text: &str) -> String {
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(text.as_bytes()))
-}
-
+/// Type files are not inputs: every run acquires what the capture needs.
 fn remove_previous(sources: &mut Sources) -> Vec<String> {
-    let Some(value) = sources.files.remove(ACQUIRED_SOURCES_PATH) else {
-        return Vec::new();
-    };
-    let Ok(entries) = serde_json::from_str::<Vec<Ownership>>(&value) else {
-        return Vec::new();
-    };
-    let mut removed = vec![ACQUIRED_SOURCES_PATH.to_owned()];
-    for entry in entries {
-        if !entry.mount.split('/').any(|part| part == "node_modules") {
-            continue;
-        }
-        // A physical installation or explicit edit takes ownership of the mount.
-        if entry.files.iter().any(|(path, hash)| {
-            sources
-                .files
-                .get(path)
-                .is_some_and(|text| digest(text) != *hash)
-        }) {
-            continue;
-        }
-        let mount_prefix = format!("{}/", entry.mount);
-        for path in entry.files.into_keys() {
-            if path.starts_with(&mount_prefix) && sources.files.remove(&path).is_some() {
-                removed.push(path);
-            }
-        }
+    let removed: Vec<String> = crate::projects::under(sources, salp_fs::layout::TYPES_DIR)
+        .map(|(path, _)| path.to_owned())
+        .collect();
+    for path in &removed {
+        sources.files.remove(path);
     }
     removed
 }
@@ -224,6 +205,12 @@ struct Acquirer<'a, H: ?Sized> {
     /// The game build the project targets, which picks Script API builds.
     /// Without one, the [latest stable](game::latest_stable) picks them.
     target: Option<GameBuild>,
+    /// Ignore earlier [`Choice`]s and cached metadata.
+    update: bool,
+    /// Packages whose metadata this run fetched again for an update.
+    updated: BTreeSet<String>,
+    /// Why the registry could not be reached. One run asks it only once.
+    unreachable: Option<String>,
     report: AcquisitionReport,
 }
 
@@ -257,6 +244,52 @@ impl<H: TypeAcquisitionHost + ?Sized> Acquirer<'_, H> {
                 format!("Cannot persist declaration cache: {error}"),
                 true,
             );
+        }
+    }
+
+    /// Download `url`. Once the registry is unreachable, later downloads fail
+    /// without another attempt.
+    async fn fetch(&mut self, url: &str, accept: &str, limit: usize) -> Result<Vec<u8>, String> {
+        if let Some(error) = &self.unreachable {
+            return Err(error.clone());
+        }
+        let result = self.host.fetch_bytes(url, accept, limit).await;
+        if let Err(error) = &result {
+            if salp_host::http_error_status(error).is_none() && !error.contains("byte limit") {
+                self.unreachable = Some(error.clone());
+            }
+        }
+        result
+    }
+
+    async fn choice(&mut self, key: &str, from: &str) -> Option<String> {
+        if self.update {
+            return None;
+        }
+        if let Some(version) = self.memo.state().choices.get(key) {
+            return Some(version.clone());
+        }
+        let bytes = self.read_cache(NPM_PARTITION, key, from).await?;
+        let choice = serde_json::from_slice::<Choice>(&bytes).ok()?;
+        let mut state = self.memo.state();
+        state.choices.insert(key.to_owned(), choice.version.clone());
+        Some(choice.version)
+    }
+
+    async fn choose(&mut self, key: &str, version: &str, from: &str) {
+        let previous = self
+            .memo
+            .state()
+            .choices
+            .insert(key.to_owned(), version.to_owned());
+        if previous.as_deref() == Some(version) {
+            return;
+        }
+        let choice = Choice {
+            version: version.to_owned(),
+        };
+        if let Ok(bytes) = serde_json::to_vec(&choice) {
+            self.write_cache(NPM_PARTITION, key, &bytes, from).await;
         }
     }
 
@@ -315,11 +348,8 @@ impl<H: TypeAcquisitionHost + ?Sized> Acquirer<'_, H> {
             }
         }
         let url = format!("https://registry.npmjs.org/{}", name.replace('/', "%2f"));
-        let bytes = match self
-            .host
-            .fetch_bytes(&url, "application/vnd.npm.install-v1+json", MAX_METADATA)
-            .await
-        {
+        let accept = "application/vnd.npm.install-v1+json";
+        let bytes = match self.fetch(&url, accept, MAX_METADATA).await {
             Ok(bytes) => bytes,
             Err(error) if salp_host::http_error_status(&error) == Some(404) => {
                 let fetched_ms = now_ms();
@@ -333,7 +363,7 @@ impl<H: TypeAcquisitionHost + ?Sized> Acquirer<'_, H> {
                 }
                 return Err(error);
             }
-            Err(error) if !refresh && cached.is_some() => {
+            Err(error) if (!refresh || self.update) && cached.is_some() => {
                 let cached = cached.expect("checked cached metadata");
                 self.diagnostic(
                     from,
@@ -404,10 +434,24 @@ impl<H: TypeAcquisitionHost + ?Sized> Acquirer<'_, H> {
                 return Ok(value);
             }
         }
-        let metadata = self.metadata(&name, &request.from, false).await?;
         let chosen_target = self.target.clone();
         let fallback = game::latest_stable();
         let target = chosen_target.as_ref().or(fallback.as_ref());
+        let by_game = game::game_selected(&name, &selector, request.manifest);
+        let choice = format!(
+            "{CACHE_SCHEMA}/choice/{name}/{}",
+            match target.filter(|_| by_game) {
+                Some(target) => format!("{selector} {}", target.label()),
+                None => selector.clone(),
+            }
+        );
+        if let Some(version) = self.choice(&choice, &request.from).await {
+            if let Some(value) = self.cached_package(&name, &version, &request.from).await {
+                return Ok(value);
+            }
+        }
+        let refresh = self.update && self.updated.insert(name.clone());
+        let metadata = self.metadata(&name, &request.from, refresh).await?;
         let mut chosen = match select(&metadata, &name, &selector, request.manifest, target) {
             Ok(chosen) => chosen,
             Err(_) => {
@@ -428,16 +472,31 @@ impl<H: TypeAcquisitionHost + ?Sized> Acquirer<'_, H> {
         }
         let selected = chosen.package;
         if let (true, Some(target)) = (chosen.inexact, &chosen_target) {
+            // Without any build for the game, npm may only lack it so far.
+            let available = metadata
+                .root()
+                .and_then(|root| root.get("versions")?.as_object())
+                .filter(|_| request.manifest)
+                .and_then(|versions| game::beta_for(versions, &name, target));
+            let game = target.label();
             self.diagnostic(
                 &request.from,
-                format!(
-                    "{name} has no {selector} build for Minecraft {}; using {}",
-                    target.label(),
-                    selected.version
-                ),
-                true,
+                match &available {
+                    Some(beta) => {
+                        format!("Minecraft {game} has no {name} {selector}. Its version is {beta}")
+                    }
+                    None => format!(
+                        "{name} has no {selector} build for Minecraft {game}; using {}",
+                        selected.version
+                    ),
+                },
+                available.is_none(),
             );
         }
+        // Remember the choice only once its archive is there, so a failed
+        // update keeps the previous one.
+        let choose = !(chosen.inexact && chosen_target.is_some())
+            && exact.as_ref() != Some(&selected.version);
         if selected.name != name {
             return Err("npm registry returned a different package name".into());
         }
@@ -445,14 +504,16 @@ impl<H: TypeAcquisitionHost + ?Sized> Acquirer<'_, H> {
             .cached_package(&name, &selected.version, &request.from)
             .await
         {
+            if choose {
+                self.choose(&choice, &selected.version, &request.from).await;
+            }
             return Ok(value);
         }
         if !archive::registry_url(&selected.dist.tarball) {
             return Err("npm archive URL must use HTTPS registry.npmjs.org".into());
         }
         let bytes = self
-            .host
-            .fetch_bytes(
+            .fetch(
                 &selected.dist.tarball,
                 "application/octet-stream",
                 archive::MAX_ARCHIVE,
@@ -464,6 +525,9 @@ impl<H: TypeAcquisitionHost + ?Sized> Acquirer<'_, H> {
         let partition = game::archive_partition(&name, &selected.version);
         self.write_cache(&partition, &key, &cache, &request.from)
             .await;
+        if choose {
+            self.choose(&choice, &selected.version, &request.from).await;
+        }
         Ok(self.remember_package(ResolvedPackage {
             package: selected,
             declarations,
@@ -503,6 +567,14 @@ impl<H: TypeAcquisitionHost + ?Sized> Acquirer<'_, H> {
             }
         }
     }
+}
+
+/// Whether the package version `actual` is the manifest version `selected`.
+pub(crate) fn manifest_version_matches(actual: &str, selected: &str) -> bool {
+    if selected == "beta" {
+        return actual.contains("-beta.");
+    }
+    actual == selected || (selected.contains('-') && actual.starts_with(&format!("{selected}.")))
 }
 
 fn alias(name: &str, selector: &str) -> Result<(String, String), String> {
@@ -565,7 +637,7 @@ fn select(
             .filter_map(|(version, value)| {
                 let parsed = Version::parse(version).ok()?;
                 let matches = if manifest {
-                    crate::typings::manifest_version_matches(version, selector)
+                    manifest_version_matches(version, selector)
                 } else {
                     range.as_ref().is_some_and(|range| range.matches(&parsed))
                 };
@@ -639,7 +711,7 @@ fn selected_version_matches(sources: &Sources, root: &str, request: &Request) ->
         return true;
     };
     if request.manifest {
-        return crate::typings::manifest_version_matches(actual, &selector);
+        return manifest_version_matches(actual, &selector);
     }
     match (Version::parse(actual), Range::parse(&selector)) {
         (Ok(version), Some(range)) => range.matches(&version),
@@ -653,14 +725,16 @@ pub async fn acquire_sources<H: TypeAcquisitionHost + ?Sized>(
     sources: &mut Sources,
     host: &H,
 ) -> AcquisitionReport {
-    acquire_sources_with_memo(sources, host, &AcquisitionMemo::default()).await
+    acquire_sources_with_memo(sources, host, &AcquisitionMemo::default(), false).await
 }
 
-/// [`acquire_sources`] reusing registry knowledge from earlier runs.
+/// [`acquire_sources`] reusing registry knowledge from earlier runs. `update`
+/// picks the newest versions again instead of those of earlier runs.
 pub async fn acquire_sources_with_memo<H: TypeAcquisitionHost + ?Sized>(
     sources: &mut Sources,
     host: &H,
     memo: &AcquisitionMemo,
+    update: bool,
 ) -> AcquisitionReport {
     // The default memo outlives projects, including packages they alone used.
     memo.state()
@@ -672,14 +746,19 @@ pub async fn acquire_sources_with_memo<H: TypeAcquisitionHost + ?Sized>(
         memo,
         offline: BTreeMap::new(),
         target: game::project_target(sources),
+        update,
+        updated: BTreeSet::new(),
+        unreachable: None,
         report: AcquisitionReport {
             removed_paths,
             ..Default::default()
         },
     };
-    let mut queue = VecDeque::from(plan::initial(sources));
+    let planner = Planner::new(sources);
+    let mut queue = VecDeque::from(planner.initial(sources));
     let mut visited = BTreeSet::new();
-    let mut ownership: Vec<Ownership> = Vec::new();
+    let mut mounted = BTreeSet::new();
+    let mut failed = Vec::new();
     let mut captured_bytes = 0usize;
     while let Some(request) = queue.pop_front() {
         // Traverse only declarations reached from an authored import, including
@@ -698,13 +777,15 @@ pub async fn acquire_sources_with_memo<H: TypeAcquisitionHost + ?Sized>(
             )
             .or(installed)
         };
-        let owned_mismatch = installed.as_ref().is_some_and(|root| {
-            ownership.iter().any(|entry| entry.mount == *root)
+        // The manifest decides about the version that the game runs. Salp's
+        // own packages have to match each importer.
+        let mismatch = installed.as_ref().is_some_and(|root| {
+            (request.manifest || mounted.contains(root))
                 && (!request.fallback
                     || !root.ends_with(&format!("/{}", plan::types_name(&request.name))))
                 && !selected_version_matches(sources, root, &request)
         });
-        let installed = installed.filter(|_| !owned_mismatch);
+        let installed = installed.filter(|_| !mismatch);
         // A JS-only installation has no declarations to traverse. Its @types
         // request gets its own turn below, after resolving any project-local
         // dependency or stub. Count only the resulting declaration work.
@@ -727,7 +808,7 @@ pub async fn acquire_sources_with_memo<H: TypeAcquisitionHost + ?Sized>(
             if fallback_only {
                 if request.fallback {
                     if let Some(mut fallback) =
-                        plan::request(sources, &request.from, &plan::types_name(&request.name))
+                        planner.request(sources, &request.from, &plan::types_name(&request.name))
                     {
                         fallback.optional = request.optional;
                         queue.push_back(fallback);
@@ -737,22 +818,28 @@ pub async fn acquire_sources_with_memo<H: TypeAcquisitionHost + ?Sized>(
             }
             for (path, text) in root_declarations(sources, &root) {
                 for specifier in plan::imports(path, text) {
-                    if let Some(mut dependency) = plan::request(sources, path, &specifier) {
-                        if dependency.mount == format!("node_modules/{}", dependency.name) {
-                            dependency.mount = format!("{root}/node_modules/{}", dependency.name);
-                        }
-                        queue.push_back(dependency);
-                    }
+                    queue.extend(planner.request(sources, path, &specifier));
                 }
             }
+            continue;
+        }
+        // Another importer already selected a version for this place.
+        if mounted.contains(&request.mount) {
             continue;
         }
         let resolved = match acquirer.package(&request).await {
             Ok(value) => value,
             Err(error) => {
+                // One finding reports every download that failed this way.
+                if acquirer.unreachable.as_ref() == Some(&error) {
+                    if !request.optional {
+                        failed.push((request.from, request.name));
+                    }
+                    continue;
+                }
                 if request.fallback && !request.manifest {
                     let name = plan::types_name(&request.name);
-                    if let Some(mut fallback) = plan::request(sources, &request.from, &name) {
+                    if let Some(mut fallback) = planner.request(sources, &request.from, &name) {
                         fallback.optional = request.optional;
                         queue.push_back(fallback);
                     }
@@ -781,7 +868,7 @@ pub async fn acquire_sources_with_memo<H: TypeAcquisitionHost + ?Sized>(
         {
             if request.fallback {
                 let name = plan::types_name(&request.name);
-                if let Some(mut fallback) = plan::request(sources, &request.from, &name) {
+                if let Some(mut fallback) = planner.request(sources, &request.from, &name) {
                     fallback.optional = request.optional;
                     queue.push_back(fallback);
                 }
@@ -811,54 +898,53 @@ pub async fn acquire_sources_with_memo<H: TypeAcquisitionHost + ?Sized>(
             );
             break;
         }
-        let mut owned = BTreeMap::new();
+        let mut owned = Vec::new();
         for (relative, text) in &declarations.files {
             let path = format!("{}/{relative}", request.mount);
             if let std::collections::btree_map::Entry::Vacant(entry) =
                 sources.files.entry(path.clone())
             {
-                owned.insert(path, digest(text));
                 entry.insert(text.clone());
+                owned.push(path);
             }
         }
         acquirer.report.packages += 1;
-        for path in owned.keys().filter(|path| plan::declaration(path)) {
+        for path in owned.iter().filter(|path| plan::declaration(path)) {
             for name in plan::imports(path, &sources.files[path]) {
-                if let Some(mut dependency) = plan::request(sources, path, &name) {
-                    // Dependencies without an explicit selector belong next to
-                    // this package, rather than accidentally hoisting to root.
-                    if dependency.mount == format!("node_modules/{}", dependency.name) {
-                        dependency.mount =
-                            format!("{}/node_modules/{}", request.mount, dependency.name);
-                    }
-                    queue.push_back(dependency);
-                }
+                queue.extend(planner.request(sources, path, &name));
             }
         }
-        ownership.push(Ownership {
-            mount: request.mount,
-            files: owned,
-        });
+        mounted.insert(request.mount);
     }
-    if !ownership.is_empty() {
-        if let Ok(json) = serde_json::to_string(&ownership) {
-            sources
-                .files
-                .insert(ACQUIRED_SOURCES_PATH.to_owned(), json.into());
-        }
+    if let (Some(error), Some((from, _))) = (acquirer.unreachable.clone(), failed.first()) {
+        acquirer.report.offline = true;
+        let from = from.clone();
+        let names = failed
+            .into_iter()
+            .map(|(_, name)| name)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>()
+            .join(", ");
+        acquirer.diagnostic(
+            &from,
+            format!("Cannot download the types of {names}, so scripts that use them are not fully checked: {error}"),
+            true,
+        );
     }
     acquirer.report
 }
 
 /// Acquire through the platform host. Every run in the process shares one memo,
 /// so editors re-planning after dependency edits only reach npm for new packages.
-pub async fn acquire_default_sources(sources: &mut Sources) -> AcquisitionReport {
+pub async fn acquire_default_sources(sources: &mut Sources, update: bool) -> AcquisitionReport {
     static HOST: OnceLock<host::DefaultHost> = OnceLock::new();
     static MEMO: OnceLock<AcquisitionMemo> = OnceLock::new();
     acquire_sources_with_memo(
         sources,
         HOST.get_or_init(host::DefaultHost::default),
         MEMO.get_or_init(AcquisitionMemo::default),
+        update,
     )
     .await
 }
@@ -871,7 +957,7 @@ pub async fn acquire_project_sources(
 ) -> AcquisitionReport {
     let path = crate::sources::PROJECT_CONFIG_PATH;
     let captured = sources.files.insert(path.to_owned(), project_config.into());
-    let report = acquire_default_sources(sources).await;
+    let report = acquire_default_sources(sources, false).await;
     // The capture keeps the files it had: a host may read its config elsewhere.
     match captured {
         Some(captured) => sources.files.insert(path.to_owned(), captured),
@@ -884,7 +970,7 @@ pub async fn acquire_project_sources(
 pub fn acquire_default_sources_blocking(sources: &mut Sources) -> AcquisitionReport {
     std::thread::scope(|scope| {
         scope
-            .spawn(|| salp_host::block_on(acquire_default_sources(sources)))
+            .spawn(|| salp_host::block_on(acquire_default_sources(sources, false)))
             .join()
     })
     .unwrap_or_else(|_| AcquisitionReport {

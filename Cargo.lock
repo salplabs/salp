@@ -5074,6 +5074,7 @@ dependencies = [
  "salp_service",
  "salp_std",
  "salp_text",
+ "salp_typescript",
  "salp_workspace",
  "salp_world",
  "semver",

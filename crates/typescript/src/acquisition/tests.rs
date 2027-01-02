@@ -157,6 +157,10 @@ fn capture(files: &[(&str, &str)]) -> Sources {
         config: None,
     }
 }
+/// The manifest of a behavior pack without modules.
+const PACK: &str = r#"{"modules":[{"type":"data"}]}"#;
+const SERVER: &str = r#"{"dependencies":[{"module_name":"@minecraft/server","version":"2.0.0"}]}"#;
+
 fn no_errors(report: &AcquisitionReport) {
     assert!(
         report
@@ -198,7 +202,7 @@ async fn manifest_exact_version_transitives_and_offline_warm_cache() {
     no_errors(&report);
     assert_eq!(report.packages, 2);
     assert!(sources.files.contains_key(
-        "BP/node_modules/@minecraft/server/node_modules/@minecraft/common/index.d.ts"
+        "salp/.local/types/BP/@minecraft/server/node_modules/@minecraft/common/index.d.ts"
     ));
     assert!(!sources.files.keys().any(|path| path.ends_with(".js")));
     assert!(!host
@@ -230,23 +234,26 @@ async fn missing_npm_packages_are_negatively_cached_per_memo_and_persistently() 
         "https://registry.npmjs.org/@types%2flocal__shim",
     ];
     host.0.lock().unwrap().not_found = missing.map(str::to_owned).into();
-    let original = capture(&[(
-        "BP/scripts/main.ts",
-        "import {world} from '@minecraft/server'; import {x} from '@local/shim';",
-    )]);
+    let original = capture(&[
+        (
+            "BP/scripts/main.ts",
+            "import {world} from '@minecraft/server'; import {x} from '@local/shim';",
+        ),
+        ("BP/manifest.json", SERVER),
+    ]);
     let fetches = |host: &Host| {
         let state = host.0.lock().unwrap();
         missing.map(|url| state.fetches.iter().filter(|fetch| *fetch == url).count())
     };
     let memo = AcquisitionMemo::default();
     let mut sources = original.clone();
-    let report = acquire_sources_with_memo(&mut sources, &host, &memo).await;
+    let report = acquire_sources_with_memo(&mut sources, &host, &memo, false).await;
     assert_eq!(report.packages, 1);
     assert_eq!(fetches(&host), [1, 1]);
     // A typing burst re-plans repeatedly; npm is not asked again in-session.
     for _ in 0..3 {
         let mut sources = original.clone();
-        let report = acquire_sources_with_memo(&mut sources, &host, &memo).await;
+        let report = acquire_sources_with_memo(&mut sources, &host, &memo, false).await;
         assert_eq!(report.packages, 1);
         assert!(report
             .diagnostics
@@ -273,7 +280,7 @@ async fn missing_npm_packages_are_negatively_cached_per_memo_and_persistently() 
     let memo = AcquisitionMemo::default();
     let offline = capture(&[("BP/scripts/main.ts", "import 'never-cached';")]);
     for _ in 0..2 {
-        acquire_sources_with_memo(&mut offline.clone(), &host, &memo).await;
+        acquire_sources_with_memo(&mut offline.clone(), &host, &memo, false).await;
     }
     let state = host.0.lock().unwrap();
     assert_eq!(
@@ -296,24 +303,27 @@ async fn memoized_runs_reuse_metadata_and_archives_without_host_effects() {
         "export const world: 1;",
         json!({}),
     );
-    let original = capture(&[(
-        "BP/scripts/main.ts",
-        "import {world} from '@minecraft/server';",
-    )]);
+    let original = capture(&[
+        (
+            "BP/scripts/main.ts",
+            "import {world} from '@minecraft/server';",
+        ),
+        ("BP/manifest.json", SERVER),
+    ]);
     let memo = AcquisitionMemo::default();
     let mut first = original.clone();
-    no_errors(&acquire_sources_with_memo(&mut first, &host, &memo).await);
+    no_errors(&acquire_sources_with_memo(&mut first, &host, &memo, false).await);
     let count = host.0.lock().unwrap().fetches.len();
     // Without cache access a memoized run still produces identical sources.
     host.0.lock().unwrap().broken_cache = true;
     host.0.lock().unwrap().offline = true;
     let mut second = original;
-    let report = acquire_sources_with_memo(&mut second, &host, &memo).await;
+    let report = acquire_sources_with_memo(&mut second, &host, &memo, false).await;
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
     assert_eq!(host.0.lock().unwrap().fetches.len(), count);
     assert_eq!(first.files, second.files);
     for file in ["index.d.ts", "package.json"] {
-        let path = format!("node_modules/@minecraft/server/{file}");
+        let path = format!("salp/.local/types/BP/@minecraft/server/{file}");
         assert!(first.files[&path].same(&second.files[&path]));
     }
 }
@@ -347,7 +357,7 @@ async fn installed_packages_win_and_only_reachable_declarations_trigger_acquisit
     assert_eq!(sources.files["node_modules/installed/index.d.ts"], before);
     assert!(sources
         .files
-        .contains_key("node_modules/installed/node_modules/helper/index.d.ts"));
+        .contains_key("salp/.local/types/npm/helper/index.d.ts"));
     assert!(host
         .0
         .lock()
@@ -367,7 +377,7 @@ async fn installed_definitely_typed_declarations_avoid_javascript_package_downlo
             r#"{"name":"@types/legacy","version":"1.0.0"}"#,
         ),
         (
-            "node_modules/@types/legacy/index.d.ts",
+            "salp/.local/types/npm/@types/legacy/index.d.ts",
             "export const available: true;",
         ),
     ]);
@@ -396,14 +406,15 @@ async fn transitive_dependencies_can_select_a_distinct_nested_version() {
         ("package.json", r#"{"dependencies":{"a":"1.0.0"}}"#),
     ]);
     no_errors(&acquire_sources(&mut sources, &host).await);
-    assert!(sources.files["node_modules/a/index.d.ts"].contains("a: 1"));
+    assert!(sources.files["salp/.local/types/npm/a/index.d.ts"].contains("a: 1"));
     assert!(
-        sources.files["node_modules/a/node_modules/b/node_modules/a/index.d.ts"].contains("a: 2")
+        sources.files["salp/.local/types/npm/a/node_modules/b/node_modules/a/index.d.ts"]
+            .contains("a: 2")
     );
 }
 
 #[tokio::test]
-async fn distinct_pack_versions_and_changed_manifest_replace_only_owned_files() {
+async fn packs_select_their_own_versions_and_follow_their_manifest() {
     let host = Host::default();
     host.add(
         "@minecraft/server",
@@ -441,16 +452,11 @@ async fn distinct_pack_versions_and_changed_manifest_replace_only_owned_files() 
     no_errors(&report);
     assert!(report
         .removed_paths
-        .contains(&"BP/node_modules/@minecraft/server/index.d.ts".into()));
-    assert!(sources.files["BP/node_modules/@minecraft/server/index.d.ts"].contains("second"));
-    assert!(sources.files["Other/node_modules/@minecraft/server/index.d.ts"].contains("first"));
-    // An explicit installation takes ownership and cannot be deleted on refresh.
-    sources.files.insert(
-        "BP/node_modules/@minecraft/server/index.d.ts".into(),
-        "export const installed: true;".into(),
+        .contains(&"salp/.local/types/BP/@minecraft/server/index.d.ts".into()));
+    assert!(sources.files["salp/.local/types/BP/@minecraft/server/index.d.ts"].contains("second"));
+    assert!(
+        sources.files["salp/.local/types/Other/@minecraft/server/index.d.ts"].contains("first")
     );
-    no_errors(&acquire_sources(&mut sources, &host).await);
-    assert!(sources.files["BP/node_modules/@minecraft/server/index.d.ts"].contains("installed"));
 }
 
 #[tokio::test]
@@ -467,8 +473,10 @@ async fn npm_aliases_and_semver_ranges_use_tarball_identity() {
         ),
     ]);
     no_errors(&acquire_sources(&mut sources, &host).await);
-    assert!(sources.files["node_modules/alias/index.d.ts"].contains("110"));
-    assert!(!sources.files.contains_key("node_modules/actual/index.d.ts"));
+    assert!(sources.files["salp/.local/types/npm/alias/index.d.ts"].contains("110"));
+    assert!(!sources
+        .files
+        .contains_key("salp/.local/types/npm/actual/index.d.ts"));
 }
 
 #[tokio::test]
@@ -500,7 +508,7 @@ async fn javascript_packages_can_use_definitely_typed_without_running_implementa
     no_errors(&acquire_sources(&mut sources, &host).await);
     assert!(sources
         .files
-        .contains_key("node_modules/@types/legacy/index.d.ts"));
+        .contains_key("salp/.local/types/npm/@types/legacy/index.d.ts"));
 }
 
 #[tokio::test]
@@ -567,7 +575,7 @@ async fn wildcard_paths_fall_back_to_imported_npm_packages_when_targets_are_miss
     assert_eq!(report.packages, 1);
     assert!(sources
         .files
-        .contains_key("BP/node_modules/@minecraft/server/index.d.ts"));
+        .contains_key("salp/.local/types/BP/@minecraft/server/index.d.ts"));
     let state = host.0.lock().unwrap();
     assert_eq!(state.fetches.len(), 2);
     assert!(state
@@ -592,7 +600,7 @@ async fn offline_missing_declarations_report_failure_without_mutating_authored_s
     assert!(report
         .diagnostics
         .iter()
-        .any(|diagnostic| !diagnostic.warning && diagnostic.message.contains("offline")));
+        .any(|diagnostic| diagnostic.message.contains("offline")));
     assert_eq!(sources, original);
 }
 
@@ -607,7 +615,7 @@ async fn cache_failures_are_warnings_and_integrity_failures_never_publish() {
     assert!(!report.diagnostics.is_empty());
     assert!(sources
         .files
-        .contains_key("node_modules/example/index.d.ts"));
+        .contains_key("salp/.local/types/npm/example/index.d.ts"));
     let host = Host::default();
     host.add("example", "1.0.0", "export const x: true;", json!({}));
     {
@@ -626,10 +634,7 @@ async fn cache_failures_are_warnings_and_integrity_failures_never_publish() {
         .diagnostics
         .iter()
         .any(|diagnostic| diagnostic.message.contains("integrity")));
-    assert!(!sources
-        .files
-        .keys()
-        .any(|path| path.starts_with("node_modules/")));
+    assert!(!sources.files.keys().any(|path| path.starts_with("salp/")));
 }
 
 #[test]
@@ -1101,24 +1106,24 @@ async fn acquisition_deduplicates_manifest_and_program_planning_across_many_scri
         files,
         config: None,
     };
-    let requests = plan::initial(&sources);
+    let requests = Planner::new(&sources).initial(&sources);
     assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].from, "BP/scripts/mod_0.ts");
+    assert_eq!(requests[0].from, "BP/manifest.json");
     let report = acquire_sources(&mut sources, &host).await;
     no_errors(&report);
     assert_eq!(report.packages, 2);
     assert!(sources
         .files
-        .contains_key("BP/node_modules/@minecraft/server/index.d.ts"));
+        .contains_key("salp/.local/types/BP/@minecraft/server/index.d.ts"));
     assert!(sources.files.contains_key(
-        "BP/node_modules/@minecraft/server/node_modules/@minecraft/common/index.d.ts"
+        "salp/.local/types/BP/@minecraft/server/node_modules/@minecraft/common/index.d.ts"
     ));
     // Re-running acquisition cleanly removes and re-acquires owned files.
     let second = acquire_sources(&mut sources, &host).await;
     no_errors(&second);
     assert!(second
         .removed_paths
-        .contains(&"BP/node_modules/@minecraft/server/index.d.ts".to_owned()));
+        .contains(&"salp/.local/types/BP/@minecraft/server/index.d.ts".to_owned()));
 }
 
 #[tokio::test]
@@ -1139,13 +1144,19 @@ async fn acquisition_regression_retries_expired_metadata_after_reconnecting() {
     }
     let memo = AcquisitionMemo::default();
     let mut offline = project.clone();
-    no_errors(&acquire_sources_with_memo(&mut offline, &host, &memo).await);
-    let path = "node_modules/lib/index.d.ts";
+    no_errors(&acquire_sources_with_memo(&mut offline, &host, &memo, false).await);
+    let path = "salp/.local/types/npm/lib/index.d.ts";
     assert!(offline.files[path].contains("version: 1"));
     host.0.lock().unwrap().offline = false;
     host.add("lib", "2.0.0", "export const version: 2;", json!({}));
     let mut online = project;
-    no_errors(&acquire_sources_with_memo(&mut online, &host, &memo).await);
+    // The version that was picked first stays until the user updates.
+    for (update, version) in [(false, 1), (true, 2), (false, 2)] {
+        no_errors(&acquire_sources_with_memo(&mut online, &host, &memo, update).await);
+        assert!(online.files[path].contains(&format!("version: {version}")));
+    }
+    // A new process reads the same choice from the cache.
+    no_errors(&acquire_sources(&mut online, &host).await);
     assert!(online.files[path].contains("version: 2"));
 }
 
@@ -1159,7 +1170,7 @@ async fn acquisition_regression_forgets_expired_metadata_for_unrelated_projects(
         .metadata
         .insert("old".into(), (0, Arc::new(old)));
     let mut sources = capture(&[("main.ts", "import 'fresh';")]);
-    no_errors(&acquire_sources_with_memo(&mut sources, &host, &memo).await);
+    no_errors(&acquire_sources_with_memo(&mut sources, &host, &memo, false).await);
     let state = memo.state();
     assert!(state.metadata.contains_key("fresh"));
     assert!(!state.metadata.contains_key("old"));
@@ -1185,8 +1196,10 @@ async fn acquisition_regression_aliases_match_the_package_name_as_well_as_versio
             ),
         ]);
         no_errors(&acquire_sources(&mut sources, &host).await);
-        assert!(sources.files[&format!("node_modules/{alias}/index.d.ts")].contains("first"));
-        let path = format!("node_modules/parent/node_modules/{alias}/index.d.ts");
+        assert!(
+            sources.files[&format!("salp/.local/types/npm/{alias}/index.d.ts")].contains("first")
+        );
+        let path = format!("salp/.local/types/npm/parent/node_modules/{alias}/index.d.ts");
         assert!(
             sources
                 .files
@@ -1210,8 +1223,8 @@ async fn acquisition_regression_visits_both_installed_package_roots() {
         ("b/node_modules/lib/index.d.ts", "import 'two';"),
     ]);
     no_errors(&acquire_sources(&mut sources, &host).await);
-    for (root, name) in [("a", "one"), ("b", "two")] {
-        let path = format!("{root}/node_modules/lib/node_modules/{name}/index.d.ts");
+    for name in ["one", "two"] {
+        let path = format!("salp/.local/types/npm/{name}/index.d.ts");
         assert!(sources.files.contains_key(&path), "{path}");
     }
 }
@@ -1236,12 +1249,14 @@ async fn separate_projects_can_use_different_types_for_a_shared_js_package() {
             ),
             ("a/main.ts", "import 'lib';"),
             ("b/main.ts", "import 'lib';"),
+            ("a/manifest.json", PACK),
+            ("b/manifest.json", PACK),
             ("a/package.json", &manifest("1.0.0")),
             ("b/package.json", &manifest("2.0.0")),
         ]);
         no_errors(&acquire_sources(&mut sources, &host).await);
         for (root, version) in [("a", 1), ("b", 2)] {
-            let path = format!("{root}/node_modules/@types/lib/index.d.ts");
+            let path = format!("salp/.local/types/{root}/@types/lib/index.d.ts");
             assert_eq!(
                 sources.files.get(&path).map(AsRef::as_ref),
                 Some(format!("export type V = {version};").as_str()),
@@ -1270,7 +1285,7 @@ async fn shared_fallback_counts_once_toward_the_package_limit() {
     assert_eq!(report.packages, 1);
     assert!(sources
         .files
-        .contains_key("node_modules/@types/lib/index.d.ts"));
+        .contains_key("salp/.local/types/npm/@types/lib/index.d.ts"));
 }
 
 #[tokio::test]
@@ -1295,7 +1310,7 @@ async fn local_types_stub_does_not_consume_a_shared_fallback() {
     no_errors(&acquire_sources(&mut sources, &host).await);
     assert!(sources
         .files
-        .contains_key("node_modules/@types/lib/index.d.ts"));
+        .contains_key("salp/.local/types/npm/@types/lib/index.d.ts"));
 }
 
 #[tokio::test]
@@ -1306,6 +1321,8 @@ async fn separate_projects_share_one_offline_attempt_per_acquisition() {
     let project = capture(&[
         ("a/main.ts", "import 'lib';"),
         ("b/main.ts", "import 'lib';"),
+        ("a/manifest.json", PACK),
+        ("b/manifest.json", PACK),
         ("a/package.json", package),
         ("b/package.json", package),
     ]);
@@ -1317,18 +1334,21 @@ async fn separate_projects_share_one_offline_attempt_per_acquisition() {
             format!("{NPM_PARTITION}:{CACHE_SCHEMA}/metadata/lib"),
             CachedMetadata::encode(0, &data),
         );
+        state.cache.retain(|key, _| !key.contains("/choice/"));
         state.offline = true;
         state.fetches.clear();
     }
     let memo = AcquisitionMemo::default();
-    for count in 1..=2 {
+    for _ in 1..=2 {
         let mut sources = project.clone();
-        no_errors(&acquire_sources_with_memo(&mut sources, &host, &memo).await);
-        assert!(sources.files.contains_key("b/node_modules/lib/index.d.ts"));
+        no_errors(&acquire_sources_with_memo(&mut sources, &host, &memo, false).await);
+        assert!(sources
+            .files
+            .contains_key("salp/.local/types/b/lib/index.d.ts"));
         assert_eq!(
             host.0.lock().unwrap().fetches.len(),
-            count,
-            "one offline fetch per acquisition"
+            1,
+            "later acquisitions use the chosen version"
         );
     }
 }
@@ -1351,10 +1371,10 @@ async fn a_local_js_fallback_does_not_hide_another_projects_installed_declaratio
     no_errors(&acquire_sources(&mut sources, &host).await);
     assert!(sources
         .files
-        .contains_key("node_modules/@types/lib/index.d.ts"));
+        .contains_key("salp/.local/types/npm/@types/lib/index.d.ts"));
     assert!(sources
         .files
-        .contains_key("node_modules/lib/node_modules/helper/index.d.ts"));
+        .contains_key("salp/.local/types/npm/helper/index.d.ts"));
 }
 
 #[tokio::test]
@@ -1367,6 +1387,9 @@ async fn an_overlapping_acquisition_retries_another_runs_offline_fallback() {
         memo: &memo,
         offline: BTreeMap::new(),
         target: None,
+        update: false,
+        updated: BTreeSet::new(),
+        unreachable: None,
         report: AcquisitionReport::default(),
     };
     // A concurrent offline request publishes its fallback after this run began.
@@ -1399,14 +1422,137 @@ async fn pruning_in_another_project_preserves_this_runs_offline_result() {
         memo: &memo,
         offline: BTreeMap::new(),
         target: None,
+        update: false,
+        updated: BTreeSet::new(),
+        unreachable: None,
         report: AcquisitionReport::default(),
     };
     offline.metadata("lib", "a/main.ts", false).await.unwrap();
-    no_errors(&acquire_sources_with_memo(&mut capture(&[]), &host, &memo).await);
+    no_errors(&acquire_sources_with_memo(&mut capture(&[]), &host, &memo, false).await);
     offline.metadata("lib", "b/main.ts", false).await.unwrap();
     assert_eq!(
         host.0.lock().unwrap().fetches.len(),
         1,
         "preserve offline results during pruning"
     );
+}
+
+#[tokio::test]
+async fn an_update_without_a_connection_keeps_the_chosen_version() {
+    let host = Host::default();
+    host.add("lib", "1.0.0", "export {};", json!({}));
+    let mut sources = capture(&[("main.ts", "import 'lib';")]);
+    no_errors(&acquire_sources(&mut sources, &host).await);
+    host.0.lock().unwrap().offline = true;
+    let memo = AcquisitionMemo::default();
+    for update in [true, false] {
+        no_errors(&acquire_sources_with_memo(&mut sources, &host, &memo, update).await);
+        assert!(sources
+            .files
+            .contains_key("salp/.local/types/npm/lib/index.d.ts"));
+    }
+}
+
+#[tokio::test]
+async fn an_update_that_fails_keeps_the_chosen_version() {
+    let host = Host::default();
+    host.add("lib", "1.0.0", "export {};", json!({}));
+    let mut sources = capture(&[("main.ts", "import 'lib';")]);
+    let memo = AcquisitionMemo::default();
+    no_errors(&acquire_sources_with_memo(&mut sources, &host, &memo, false).await);
+    host.add("lib", "1.1.0", "export {};", json!({}));
+    let archive = |url: &String, _: &mut Vec<u8>| !url.ends_with("1.1.0.tgz");
+    host.0.lock().unwrap().responses.retain(archive);
+    let report = acquire_sources_with_memo(&mut sources, &host, &memo, true).await;
+    assert!(report.offline);
+    no_errors(&acquire_sources_with_memo(&mut sources, &host, &memo, false).await);
+    let package = &sources.files["salp/.local/types/npm/lib/package.json"];
+    assert!(package.to_string().contains("1.0.0"), "{package:?}");
+}
+
+#[tokio::test]
+async fn manifests_select_modules_before_a_script_imports_them() {
+    let host = Host::default();
+    let name = "@minecraft/server";
+    host.add(
+        name,
+        "2.0.0",
+        "import { Id } from '@minecraft/vanilla-data'; export const id: Id;",
+        json!({"@minecraft/vanilla-data": ">=1.20.70"}),
+    );
+    host.add(name, "2.1.0-beta.1.21.90-stable", "export {};", json!({}));
+    host.add(name, "2.2.0-beta.1.21.100-stable", "export {};", json!({}));
+    for version in ["1.21.90", "1.21.100"] {
+        host.add(
+            "@minecraft/vanilla-data",
+            version,
+            "export type Id = 1;",
+            json!({}),
+        );
+    }
+    let run = |version: &str, script: &str| {
+        let manifest = format!(
+            r#"{{"modules":[{{"type":"data"}}],"dependencies":[{{"module_name":"{name}","version":"{version}"}}]}}"#
+        );
+        capture(&[
+            (
+                "config.json",
+                r#"{"name":"t","targetVersion":"1.21.90","packs":{}}"#,
+            ),
+            ("BP/manifest.json", &manifest),
+            ("BP/scripts/main.ts", script),
+        ])
+    };
+    let installed = |sources: &Sources| {
+        crate::installed_modules(sources)
+            .into_iter()
+            .map(|module| format!("{}@{}", module.name, module.version))
+            .collect::<Vec<_>>()
+    };
+    let mut sources = run("2.0.0", "export {};");
+    no_errors(&acquire_sources(&mut sources, &host).await);
+    // The game's data is the one of the target, not the newest.
+    assert_eq!(
+        installed(&sources),
+        ["@minecraft/server@2.0.0", "@minecraft/vanilla-data@1.21.90"]
+    );
+    // `beta` is the newest beta of the target.
+    let mut sources = run("beta", "export {};");
+    no_errors(&acquire_sources(&mut sources, &host).await);
+    assert_eq!(
+        installed(&sources),
+        ["@minecraft/server@2.1.0-beta.1.21.90-stable"]
+    );
+    // The target has this module, but not this version.
+    let mut sources = run("2.2.0-beta", "export {};");
+    let report = acquire_sources(&mut sources, &host).await;
+    assert_eq!(report.diagnostics.len(), 1, "{:?}", report.diagnostics);
+    assert!(!report.diagnostics[0].warning);
+    assert_eq!(
+        report.diagnostics[0].message,
+        "Minecraft 1.21.90 has no @minecraft/server 2.2.0-beta. Its version is 2.1.0-beta"
+    );
+    // A module that the manifest doesn't have is not fetched.
+    host.0.lock().unwrap().fetches.clear();
+    let mut sources = run("2.0.0", "import '@minecraft/server-net';");
+    no_errors(&acquire_sources(&mut sources, &host).await);
+    let state = host.0.lock().unwrap();
+    assert!(!state.fetches.iter().any(|url| url.contains("server-net")));
+}
+
+#[tokio::test]
+async fn one_finding_reports_every_download_without_a_connection() {
+    let host = Host::default();
+    host.0.lock().unwrap().offline = true;
+    let mut sources = capture(&[
+        ("BP/scripts/main.ts", "import 'lib'; import 'other';"),
+        ("BP/manifest.json", SERVER),
+    ]);
+    let report = acquire_sources(&mut sources, &host).await;
+    assert_eq!(report.diagnostics.len(), 1, "{:?}", report.diagnostics);
+    let finding = &report.diagnostics[0];
+    assert!(finding.warning);
+    assert_eq!(finding.path.as_deref(), Some("BP/manifest.json"));
+    assert!(finding.message.contains("@minecraft/server, lib, other"));
+    assert_eq!(host.0.lock().unwrap().fetches.len(), 1);
 }

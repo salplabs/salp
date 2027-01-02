@@ -78,6 +78,19 @@ impl NativeWorkspace {
                     self.load(server, root, emit).await;
                 }
             }
+            // The server holds the new text when the watcher reports the file,
+            // so compare it before the save.
+            Some("textDocument/didSave") => {
+                let path = self.root_uri.as_ref().and_then(|root| {
+                    let uri = message["params"]["textDocument"]["uri"].as_str()?;
+                    relative_path_from_workspace_uri(root, uri)
+                });
+                if let Some(path) = path {
+                    let analysis = server.analysis();
+                    self.outdated |= type_input(&path, analysis.saved_project_source(&path))
+                        != type_input(&path, analysis.project_source(&path));
+                }
+            }
             Some("workspace/didChangeWatchedFiles") => {
                 let Some(changes) = message["params"]["changes"].as_array() else {
                     return;
@@ -235,6 +248,10 @@ impl NativeWorkspace {
                 .await;
                 let mut changes = salp_analysis::WorkspaceChanges::default();
                 for (path, kind, source) in loaded {
+                    let saved = server.analysis().saved_project_source(path.as_str());
+                    let current = source.as_ref().and_then(SourceContent::revision).cloned();
+                    self.outdated |=
+                        type_input(path.as_str(), saved) != type_input(path.as_str(), current);
                     self.sources.set_saved(path.clone(), source.clone());
                     if kind == WorkspaceInput::Bytes {
                         server.write_workspace_binary(
@@ -489,6 +506,11 @@ async fn load_batch(
         }
         out
     }
+}
+
+/// What type acquisition reads of the file at `path`.
+fn type_input(path: &str, text: Option<salp_revision::Revision>) -> Option<u64> {
+    salp_analysis::acquisition_input(path, &text?)
 }
 
 async fn read_watched_source(
@@ -1259,6 +1281,37 @@ mod tests {
         handle(&mut host, &mut server, json!({"method":"workspace/didChangeWatchedFiles","params":{"changes":[{"uri":fixture.uri(path),"type":2}]}})).await;
         assert_eq!(source(&host, path).as_deref(), Some("{}"));
         assert!(server.analysis().contains_project_file(&fixture.uri(path)));
+    }
+
+    #[tokio::test]
+    async fn a_saved_config_updates_the_types_for_other_editors() {
+        let fixture = Fixture::new();
+        fixture.write(
+            "config.json",
+            r#"{"name":"test","packs":{"behaviorPack":"BP"}}"#,
+        );
+        fixture.write("BP/manifest.json", r#"{"modules":[{"type":"data"}]}"#);
+        fixture.write("BP/scripts/main.ts", "export {};");
+        fixture.write("tsconfig.json", "{}");
+        let uri = fixture.uri("tsconfig.json");
+        let mut host = NativeWorkspace::default();
+        let mut server = Dispatcher::try_new().unwrap();
+        handle(&mut host, &mut server, open(&uri, "{}")).await;
+        let types = || {
+            let path = "salp/.local/types/BP/tsconfig.scripts.json";
+            std::fs::read_to_string(fixture.0.join(path)).unwrap()
+        };
+        assert!(!types().contains("vendor"));
+        let text = r#"{"exclude":["BP/vendor"]}"#;
+        fixture.write("tsconfig.json", text);
+        for message in [
+            json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":text}]}}),
+            json!({"method":"textDocument/didSave","params":{"textDocument":{"uri":uri}}}),
+            json!({"method":"workspace/didChangeWatchedFiles","params":{"changes":[{"uri":uri,"type":2}]}}),
+        ] {
+            handle(&mut host, &mut server, message).await;
+        }
+        assert!(types().contains("BP/vendor"));
     }
 
     #[tokio::test]

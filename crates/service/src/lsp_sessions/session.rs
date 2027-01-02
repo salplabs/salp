@@ -11,6 +11,7 @@ use std::sync::Arc;
 use super::{closed_lsp_session, LspMessageBatch, LSP_DEFERRED_POLL_BUDGET};
 use files::SessionFiles;
 use journal::FileJournal;
+pub(super) use types::type_sources;
 use types::TypeAcquisition;
 
 mod files;

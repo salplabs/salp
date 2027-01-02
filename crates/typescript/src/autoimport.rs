@@ -21,7 +21,7 @@ use tsrs_module::ResolutionHost;
 use tsrs_projectutil::logging::LogTree;
 use tsrs_vfs::FS;
 
-use crate::{absolute, is_authored_script, Sources, TypeScriptProject};
+use crate::{absolute, is_authored_script, is_script, Checker, Sources};
 
 /// Upstream's `Registry::clone_registry` reads `Instant::now()`, which traps
 /// on wasm32-unknown-unknown, so no registry is ever prepared there and
@@ -55,7 +55,7 @@ fn changes(before: &Sources, after: &Sources, requested: &str) -> Option<Registr
     let mut change = RegistryChange::default();
     let mut packaged = 0;
     let mut uri = |path: &str| {
-        packaged += usize::from(path.split('/').any(|part| part == "node_modules"));
+        packaged += usize::from(is_script(path) && !is_authored_script(path));
         lsconv::file_name_to_document_uri(&absolute(path))
     };
     for (path, text) in &after.files {
@@ -86,7 +86,7 @@ impl AutoImports {
     }
 
     /// Whether requests in `file_name` can use the prepared registry, or none is prepared.
-    pub(crate) fn serves(&self, project: &TypeScriptProject, file_name: &str) -> bool {
+    pub(crate) fn serves(&self, project: &Checker, file_name: &str) -> bool {
         let state = self.lock();
         state.prepared.is_none()
             || state.requested == file_name
@@ -121,7 +121,7 @@ impl AutoImports {
     /// Bring the registry up to date for importing into `file_name`.
     pub(crate) fn prepare(
         &self,
-        project: &TypeScriptProject,
+        project: &Checker,
         fs: &Arc<dyn FS>,
         file_name: &str,
         preferences: &UserPreferences,

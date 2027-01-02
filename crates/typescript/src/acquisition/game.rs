@@ -15,7 +15,7 @@ use salp_protocol::MinecraftEdition;
 /// Partition for declarations that do not belong to one game build:
 /// registry metadata and ordinary npm packages.
 pub(crate) const NPM_PARTITION: &str = "npm";
-const VANILLA_DATA: &str = "@minecraft/vanilla-data";
+pub(super) const VANILLA_DATA: &str = "@minecraft/vanilla-data";
 
 /// One Minecraft build: `1.21.90` (stable) or `1.21.100.20` (preview).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,9 +96,11 @@ pub(super) fn archive_partition(name: &str, version: &str) -> String {
     GameBuild::of_package(name, version).map_or_else(|| NPM_PARTITION.to_owned(), |b| b.partition())
 }
 
-/// Whether `selector` names a family of per-game builds that `target` chooses from.
+/// Whether `selector` names a family of per-game builds that `target` chooses
+/// from: `2.1.0-beta`, or `beta` for the newest beta of the game.
 pub(super) fn game_selected(name: &str, selector: &str, manifest: bool) -> bool {
-    (manifest && selector.ends_with("-beta")) || (name == VANILLA_DATA && selector == "latest")
+    (manifest && (selector == "beta" || selector.ends_with("-beta")))
+        || (name == VANILLA_DATA && selector == "latest")
 }
 
 /// The build of `candidates` (version key, its game build) for `target`: the
@@ -128,13 +130,11 @@ fn closest<'a, T>(
         let after = compare(&build, target).is_gt();
         let slot = if after { &mut newer } else { &mut older };
         let better = slot.as_ref().is_none_or(|(current, current_build, _)| {
-            let order =
-                compare(&build, current_build).then_with(|| semver(version).cmp(&semver(current)));
-            if after {
-                order.is_lt()
-            } else {
-                order.is_gt()
-            }
+            let closer = compare(&build, current_build);
+            let closer = if after { closer.reverse() } else { closer };
+            closer
+                .then_with(|| semver(version).cmp(&semver(current)))
+                .is_gt()
         });
         if better {
             *slot = Some((version, build, value));
@@ -172,10 +172,24 @@ pub(super) fn builds<'d>(
     manifest: bool,
 ) -> impl Iterator<Item = (&'d str, GameBuild, JsonNode<'d>)> {
     versions.iter().filter_map(move |(version, value)| {
-        let family = !manifest || crate::typings::manifest_version_matches(version, selector);
+        let family = !manifest || super::manifest_version_matches(version, selector);
         let build = GameBuild::of_package(name, version)?;
         family.then_some((version, build, value))
     })
+}
+
+/// The newest beta version of `name` for exactly `target`: `2.1.0-beta`.
+pub(super) fn beta_for(
+    versions: salp_json::JsonObject<'_>,
+    name: &str,
+    target: &GameBuild,
+) -> Option<String> {
+    versions
+        .iter()
+        .filter(|(version, _)| GameBuild::of_package(name, version).as_ref() == Some(target))
+        .filter_map(|(version, _)| semver(version))
+        .max()
+        .map(|version| format!("{}.{}.{}-beta", version.major, version.minor, version.patch))
 }
 
 #[cfg(test)]
@@ -250,6 +264,20 @@ mod tests {
             Some(("2.1.0-beta.1.21.90-preview.25", false))
         );
         assert_eq!(pick("1.21.70"), Some(("2.1.0-beta.1.21.80-stable", false)));
+        // One game has several betas of a module; the newest wins on both sides.
+        let betas = [
+            "2.0.0-beta.1.21.80-stable",
+            "1.18.0-beta.1.21.80-stable",
+            "3.0.0-beta.1.21.90-stable",
+        ];
+        for target in ["1.21.70", "1.21.80", "1.21.85"] {
+            let target = GameBuild::parse_target(target).unwrap();
+            let builds = betas
+                .iter()
+                .map(|v| (*v, build("@minecraft/server", v), ()));
+            let (version, ..) = choose(builds, &target).unwrap();
+            assert_eq!(version, betas[0]);
+        }
         // A stable target never gets preview-only APIs while a stable build exists.
         assert_eq!(pick("1.21.100"), Some(("2.1.0-beta.1.21.90-stable", false)));
         let previews = ["2.1.0-beta.1.21.100-preview.20"];

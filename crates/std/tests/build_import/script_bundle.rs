@@ -1307,7 +1307,7 @@ async fn transformers_that_read_scripts_keep_their_output() {
             ),
             (
                 "salp/extensions/names/names.js",
-                "import { dependency } from '@salp/build'; export function apply() { return { kept: String(dependency('BP/scripts/main.ts')).includes('in the bundle') }; }",
+                "import { dependency } from '@salplabs/build'; export function apply() { return { kept: String(dependency('BP/scripts/main.ts')).includes('in the bundle') }; }",
             ),
         ],
         CONFIG,
@@ -1343,7 +1343,7 @@ async fn finalizers_that_can_read_scripts_keep_their_output() {
             ),
             (
                 "salp/extensions/size/finalize.js",
-                "import { read } from '@salp/build'; export function finalize(pack) { return { 'size.json': JSON.stringify({ kept: read('scripts/main.js').includes('in the bundle') }) }; }",
+                "import { read } from '@salplabs/build'; export function finalize(pack) { return { 'size.json': JSON.stringify({ kept: read('scripts/main.js').includes('in the bundle') }) }; }",
             ),
         ],
         &config,

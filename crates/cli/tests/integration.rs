@@ -72,7 +72,7 @@ fn project_extensions_decide_what_a_build_writes() {
     );
     extension(
         "plant.js",
-        "import { omitFile, passthrough, setTransformers } from '@salp/build';
+        "import { omitFile, passthrough, setTransformers } from '@salplabs/build';
         export function load(path, source, options) {
             if (path.endsWith('/stone.json')) { passthrough(); return source; }
             if (path.endsWith('/compost.json')) { omitFile(); return {}; }
@@ -94,7 +94,7 @@ fn project_extensions_decide_what_a_build_writes() {
     extension("tools/sizes/small.js", "export const LITERS = 2;");
     extension(
         "prune.js",
-        "import { omitFile } from '@salp/build';
+        "import { omitFile } from '@salplabs/build';
         export function apply(path, plant) {
             if (plant.dead) omitFile();
             return plant;
@@ -249,7 +249,7 @@ fn check_builds_the_project_before_it_looks_up_names() {
         "RP/texts/en_US.lang",
         "item.demo:ruby.name=Ruby\nitem.demo:rubby.name=Ruby\n",
     );
-    let generator = r#"import { Collection } from "@salp/generator-scripts";
+    let generator = r#"import { Collection } from "@salplabs/build";
 const files = new Collection();
 files.add("./ruby.json", {format_version:"1.21.40","minecraft:item":{description:{identifier:"demo:ruby"},components:{}}});
 export default files;"#;

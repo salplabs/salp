@@ -10,7 +10,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use oxc_resolver::{
     FileMetadata, FileSystem, ResolveError, ResolveOptions, ResolverGeneric, TsconfigDiscovery,
 };
-use salp_fs::ProjectFs;
+use salp_fs::{layout::TYPES_DIR, ProjectFs};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     io,
@@ -187,6 +187,21 @@ pub(super) struct Resolver {
 
 /// Probe the current [`ProbeKind`] of `relative` against captured sources first,
 /// falling back to a single `fs.metadata` (plus `canonicalize` if present).
+/// Stands in for the config that Salp generates in [`TYPES_DIR`], which a
+/// project's `tsconfig.json` references. The generated one maps packages to
+/// their declarations and may not exist yet. A build needs only the project's
+/// own `paths`, for every script.
+const PROJECT_CONFIG: &[u8] = br#"{
+    "extends": "../../../tsconfig.json",
+    "compilerOptions": { "allowJs": true },
+    "include": ["../../../**/*"],
+    "exclude": ["../../../**/node_modules"]
+}"#;
+
+fn is_project_config(path: &Utf8Path) -> bool {
+    salp_fs::layout::types_path(path.as_str()) == Some("tsconfig.json")
+}
+
 pub(crate) async fn probe_kind(
     fs: &dyn ProjectFs,
     relative: &Utf8Path,
@@ -194,6 +209,16 @@ pub(crate) async fn probe_kind(
 ) -> Result<ProbeKind, BundleError> {
     if relative.as_str().is_empty() {
         return Ok(ProbeKind::Dir);
+    }
+    if relative == TYPES_DIR {
+        return Ok(ProbeKind::Dir);
+    }
+    if salp_fs::layout::types_path(relative.as_str()).is_some() {
+        return Ok(if is_project_config(relative) {
+            ProbeKind::File
+        } else {
+            ProbeKind::Missing
+        });
     }
     if ctx.has_source(relative) {
         return Ok(ProbeKind::File);
@@ -530,6 +555,7 @@ impl Resolver {
                 ProbeKind::Missing | ProbeKind::Dir | ProbeKind::Symlink { is_dir: true, .. } => {
                     None
                 }
+                ProbeKind::File if is_project_config(&rel) => Some(PROJECT_CONFIG.to_vec()),
                 ProbeKind::File | ProbeKind::Symlink { is_dir: false, .. } => {
                     if let Some(bytes) = ctx.read_bytes_sync(&rel) {
                         Some(bytes)

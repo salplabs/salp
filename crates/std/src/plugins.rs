@@ -1885,7 +1885,7 @@ mod tests {
             ),
             (
                 "salp/extensions/paths/loader.js",
-                br#"import { passthrough } from '@salp/build'; export function load(path, raw) {
+                br#"import { passthrough } from '@salplabs/build'; export function load(path, raw) {
                     if (path !== 'BP/entities/foo.json') throw new Error(path);
                     passthrough();
                     return raw;

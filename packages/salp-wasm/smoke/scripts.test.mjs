@@ -89,16 +89,14 @@ test('the build artifact runs plugin and generator modules', async () => {
       }
     }),
     'salp/extensions/fixture/loader.ts': `
-    import { createVirtualFile } from '@salp/build';
-    import { parse } from '@salp/json';
-    import { resolve_relative } from '@salp/path';
+    import { createVirtualFile, resolveRelative } from '@salplabs/build';
     import { shared } from './shared';
     const originalGlobals = globalThis.__salp_virtual;
-    const value: number = parse('7');
+    const value: number = JSON.parse('7');
     export function load(path, source) {
       if (originalGlobals !== globalThis.__salp_virtual) throw new Error('host helpers reinitialized');
       if (source === 'first') createVirtualFile('./from-loader.json', '{"sibling":true}');
-      return { value, lexical: eval('value'), path: resolve_relative(path, './sibling.json'), shared };
+      return { value, lexical: eval('value'), path: resolveRelative(path, './sibling.json'), shared };
     }`,
     'salp/extensions/fixture/shared.ts': 'export const shared: number = 11;',
     'BP/first.src': 'first',
@@ -111,11 +109,10 @@ test('the build artifact runs plugin and generator modules', async () => {
       modules: [{ type: 'data', uuid: '0d1e7a8b-2f3c-4d5e-8f90-a1b2c3d4e5f6', version: [1, 0, 0] }]
     }),
     'BP/generated.gen.ts': `
-    import { Collection as Files } from '@salp/generator-scripts';
-    import * as json from '@salp/json';
-    import { resolve_relative } from '@salp/path';
+    import { Collection as Files } from '@salplabs/build';
+    import * as build from '@salplabs/build';
     const files = new Files();
-    files.add(resolve_relative('BP/input.json', './generated.json'), { generated: json.parse('13') });
+    files.add(build.resolveRelative('BP/input.json', './generated.json'), { generated: JSON.parse('13') });
     export default files;`
   }))
     (await file(path, true)).bytes = new TextEncoder().encode(source)

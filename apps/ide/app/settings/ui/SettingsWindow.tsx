@@ -19,6 +19,7 @@ import { ReloadSettingRow } from './ReloadSettings'
 import { ServerSettings } from './ServerSettings'
 import { ProfileSettings } from './ProfileSettings'
 import { UpdateStatusRow, UpdateVersionRow } from './UpdateSettings'
+import { ScriptTypesRow } from './ScriptTypesRow'
 import { DownloadsLinkRow, StorageSettings, VanillaInstalledRow } from './VanillaSettings'
 import { EditorDefaultSettingRow, WorkflowPicker } from './EditorDefaultSettings'
 import {
@@ -251,6 +252,9 @@ export function SettingsWindow(props: { settings: Settings }) {
   const InstalledRow = () => (
     <VanillaInstalledRow vanilla={settings().vanilla} highlighted={highlighted()} />
   )
+  const TypesRow = () => (
+    <ScriptTypesRow types={settings().scriptTypes} highlighted={highlighted()} />
+  )
   const StorageRow = () => (
     <DownloadsLinkRow
       id="vanilla-downloads"
@@ -300,6 +304,7 @@ export function SettingsWindow(props: { settings: Settings }) {
       return EditorRows
     if (section === 'build' && group === 'project' && settings().hasProject()) return ProfileRows
     if (section === 'vanilla' && group === 'source') return InstalledRow
+    if (section === 'vanilla' && group === 'script-types') return TypesRow
     if (section === 'vanilla' && group === 'downloads') return StorageRow
     if (section === 'updates' && settings().updater()) {
       if (group === 'status') return StatusRow

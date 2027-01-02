@@ -417,6 +417,13 @@ pub async fn scaffold_project(
         ensure_pack_icon(fs, *pack_type, options).await?;
     }
     ensure_gitignore(fs).await?;
+    if options.pack_types.contains(&ScaffoldPackType::BehaviorPack) {
+        let path = Utf8Path::new("tsconfig.json");
+        // A `tsconfig.json` would replace the settings of a `jsconfig.json`.
+        if fs.is_free(path).await? && fs.is_free(Utf8Path::new("jsconfig.json")).await? {
+            fs.write_string(path, salp_project_config::TSCONFIG).await?;
+        }
+    }
     if options.ci_workflow {
         install_ci_workflows(fs, &CiWorkflowOptions::default()).await?;
     }
@@ -1113,6 +1120,8 @@ mod tests {
             .await
             .unwrap());
         assert!(fs.exists(Utf8Path::new("worlds")).await.unwrap());
+        let tsconfig = fs.read(Utf8Path::new("tsconfig.json")).await.unwrap();
+        assert_eq!(tsconfig, salp_project_config::TSCONFIG.as_bytes());
         for path in [BUILD_WORKFLOW_PATH, PREVIEW_WORKFLOW_PATH] {
             assert!(fs.exists(Utf8Path::new(path)).await.unwrap(), "{path}");
         }

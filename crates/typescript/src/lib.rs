@@ -23,8 +23,11 @@ use tsrs_vfs::{vfsmatch, FS};
 
 mod acquisition;
 mod autoimport;
+mod editor_config;
 mod formatting;
 mod library;
+mod project;
+mod projects;
 mod sources;
 mod typings;
 mod vfs;
@@ -34,15 +37,21 @@ pub use acquisition::{
     acquire_default_sources, acquire_project_sources, acquire_sources, acquire_sources_with_memo,
     acquisition_configuration_paths, acquisition_input, configuration_paths, AcquisitionDiagnostic,
     AcquisitionFuture, AcquisitionMemo, AcquisitionReport, GameBuild, TypeAcquisitionHost,
-    ACQUIRED_SOURCES_PATH, SCRIPT_TYPES_CACHE,
+    SCRIPT_TYPES_CACHE,
 };
+pub use editor_config::{editor_config_problem, EditorConfigProblem};
 pub use formatting::{format_script, ignored_script_ranges, ScriptFormatError};
+pub use project::TypeScriptProject;
+pub use projects::{
+    installed_modules, sync_type_files, type_files, write_type_files, InstalledModule,
+};
 pub use sources::{
-    affects_input_selection, load_sources_with_captured, load_sources_with_config, InputSelection,
+    affects_input_selection, is_compiler_config, load_sources_with_captured,
+    load_sources_with_config, InputSelection,
 };
 
 pub const ENGINE: &str = "tsrs";
-pub const ENGINE_VERSION: &str = "tsrs-a4d40558-salp4";
+pub const ENGINE_VERSION: &str = "tsrs-a4d40558-salp5";
 /// Match upstream tsrs workers: checking nested types needs a large native stack.
 #[cfg(not(target_arch = "wasm32"))]
 pub const NATIVE_STACK_SIZE: usize = 512 * 1024 * 1024;
@@ -147,9 +156,11 @@ impl Host for ProjectHost {
 /// and region memory (about 40 KB per reuse on a 200-script project).
 const MAX_PROGRAM_REUSES: usize = 128;
 
+/// The program of one [`projects::Definition`].
+///
 /// All upstream `'static` program references remain private to this owner.
 /// Drop releases the language service before its program, then its allocations.
-pub struct TypeScriptProject {
+pub(crate) struct Checker {
     service: Option<LanguageService>,
     program: &'static Program,
     /// Prior `reuse_program` shells; freed on drop after the live service is gone.
@@ -159,40 +170,27 @@ pub struct TypeScriptProject {
     region: Region,
     sources: Arc<Sources>,
     context: Context,
-    setup_diagnostics: Vec<TypeCheckDiagnostic>,
     inputs: Arc<Mutex<vfs::Inputs>>,
     project_id: ProjectID,
     auto_imports: Arc<autoimport::AutoImports>,
 }
 
-impl TypeScriptProject {
-    pub fn new(sources: Sources) -> Result<Self, TypeScriptError> {
-        Self::from_shared(Arc::new(sources))
-    }
-
+impl Checker {
     /// Construct a checker without duplicating its retained source capture.
-    pub fn from_shared(sources: Arc<Sources>) -> Result<Self, TypeScriptError> {
+    pub(crate) fn new(
+        sources: Arc<Sources>,
+        definition: &projects::Definition,
+    ) -> Result<Self, TypeScriptError> {
         let region = Region::new(1 << 20);
         let scope = region.enter();
-        let mut files = sources
+        let config = absolute(&definition.config);
+        let files = sources
             .files
             .iter()
             .map(|(path, source)| (absolute(path), source.clone()))
+            .chain(projects::declarations().map(|(path, text)| (absolute(&path), text)))
+            .chain([(config.clone(), definition.text.clone())])
             .collect::<BTreeMap<_, _>>();
-        let setup_diagnostics = typings::inject(&mut files);
-        let config = sources.config.as_deref().map(absolute).or_else(|| {
-            ["/tsconfig.json", "/jsconfig.json"].into_iter().find(|path| files.contains_key(*path)).map(str::to_owned)
-        }).unwrap_or_else(|| {
-            let config = "/.salp-typescript.json".to_owned();
-            // JavaScript keeps language features without requiring TypeScript
-            // annotations. Projects can opt in with checkJs or // @ts-check.
-            files.insert(config.clone(), serde_json::json!({
-                "compilerOptions": {"target":"ES2022", "module":"ESNext", "moduleResolution":"Bundler", "strict":true, "allowJs":true, "checkJs":false, "noEmit":true, "skipLibCheck":true, "lib":["ES2022"]},
-                "include":["**/*.ts", "**/*.tsx", "**/*.js", "**/*.jsx", "**/*.mts", "**/*.cts", "**/*.mjs", "**/*.cjs"],
-                "exclude":["target", "salp/.local", "node_modules"]
-            }).to_string().into());
-            config
-        });
         let snapshot = vfs::SnapshotFs::new(files);
         let inputs = Arc::clone(&snapshot.inputs);
         let fs: Arc<dyn FS> = Arc::new(snapshot);
@@ -270,7 +268,6 @@ impl TypeScriptProject {
             region,
             sources,
             context,
-            setup_diagnostics,
             inputs,
             project_id: ProjectID(config),
             auto_imports,
@@ -287,7 +284,7 @@ impl TypeScriptProject {
 
     /// Start from `previous`' auto-import registry, so this checker only
     /// re-extracts exports of the files that changed between the two captures.
-    pub fn inherit_auto_imports(&self, previous: &TypeScriptProject) {
+    pub fn inherit_auto_imports(&self, previous: &Checker) {
         self.auto_imports
             .inherit(&previous.auto_imports, &previous.sources);
     }
@@ -383,10 +380,6 @@ impl TypeScriptProject {
             "/",
         ));
         true
-    }
-
-    pub fn sources(&self) -> &Sources {
-        &self.sources
     }
 
     /// LSP values are returned as their standard wire shape, with paths rooted
@@ -581,7 +574,7 @@ impl TypeScriptProject {
     /// source file rather than copied onto every script.
     pub fn configuration_diagnostics(&self) -> Vec<TypeCheckDiagnostic> {
         let _scope = self.region.enter();
-        let mut diagnostics = self.setup_diagnostics.clone();
+        let mut diagnostics = Vec::new();
         let globals = self
             .program
             .get_config_file_parsing_diagnostics()
@@ -629,58 +622,9 @@ impl TypeScriptProject {
         }
         diagnostics
     }
-
-    pub fn check(&self) -> Result<TypeCheckReport, TypeScriptError> {
-        let _scope = self.region.enter();
-        let mut report = TypeCheckReport {
-            engine: ENGINE.into(),
-            files: 0,
-            errors: 0,
-            warnings: 0,
-            diagnostics: self.configuration_diagnostics(),
-        };
-        for path in self.sources.files.keys().filter(|path| {
-            is_script(path)
-                && !is_declaration(path)
-                && !path.split('/').any(|segment| segment == "node_modules")
-        }) {
-            if !self.contains(path) {
-                continue;
-            }
-            report.files += 1;
-            report
-                .diagnostics
-                .extend(self.diagnostics(path)?.into_iter().map(|diagnostic| {
-                    TypeCheckDiagnostic {
-                        path: Some(path.clone()),
-                        diagnostic,
-                    }
-                }));
-        }
-        report.diagnostics.sort_by(|a, b| {
-            a.path
-                .cmp(&b.path)
-                .then(a.diagnostic.range.start.cmp(&b.diagnostic.range.start))
-                .then(a.diagnostic.message.cmp(&b.diagnostic.message))
-        });
-        report
-            .diagnostics
-            .dedup_by(|a, b| a.path == b.path && a.diagnostic == b.diagnostic);
-        report.errors = report
-            .diagnostics
-            .iter()
-            .filter(|d| d.diagnostic.severity == Some(lsp_types::DiagnosticSeverity::ERROR))
-            .count();
-        report.warnings = report
-            .diagnostics
-            .iter()
-            .filter(|d| d.diagnostic.severity == Some(lsp_types::DiagnosticSeverity::WARNING))
-            .count();
-        Ok(report)
-    }
 }
 
-impl Drop for TypeScriptProject {
+impl Drop for Checker {
     fn drop(&mut self) {
         self.service.take();
         // SAFETY: the service is gone and no checker is held. Retired shells from
@@ -710,26 +654,13 @@ fn absolute(path: &str) -> String {
     absolute
 }
 
-fn configuration_path(sources: &Sources) -> Option<String> {
-    sources.config.clone().or_else(|| {
-        ["tsconfig.json", "jsconfig.json"]
-            .into_iter()
-            .find(|path| sources.files.contains_key(*path))
-            .map(str::to_owned)
-    })
-}
-
 /// The authored location for project-wide errors without an upstream span.
 pub fn configuration_diagnostic_path(sources: &Sources) -> Option<String> {
-    configuration_path(sources).or_else(|| {
+    projects::root_config(sources).or_else(|| {
         sources
             .files
             .keys()
-            .find(|path| {
-                is_script(path)
-                    && !is_declaration(path)
-                    && !path.split('/').any(|part| part == "node_modules")
-            })
+            .find(|path| is_authored_script(path) && !is_declaration(path))
             .cloned()
     })
 }
@@ -742,9 +673,11 @@ pub fn is_script(path: &str) -> bool {
     })
 }
 
-/// Whether `path` is a script of the project itself, not of an installed package.
+/// Whether `path` is a script of the project itself, not of a package.
 fn is_authored_script(path: &str) -> bool {
-    is_script(path) && !path.split('/').any(|segment| segment == "node_modules")
+    is_script(path)
+        && salp_fs::layout::types_path(path).is_none()
+        && !path.split('/').any(|segment| segment == "node_modules")
 }
 
 pub fn is_declaration(path: &str) -> bool {
@@ -812,6 +745,13 @@ fn json_value(value: tsrs_core::json::Value) -> serde_json::Value {
 mod tests {
     use super::*;
 
+    /// The checker of a capture with one project.
+    fn checker(sources: Sources) -> Checker {
+        let definitions = projects::definitions(&sources);
+        assert_eq!(definitions.len(), 1);
+        Checker::new(Arc::new(sources), &definitions[0]).unwrap()
+    }
+
     #[test]
     fn direct_diagnostics_match_the_language_service_response() {
         let project = TypeScriptProject::new(Sources {
@@ -820,8 +760,7 @@ mod tests {
                 Revision::from("const x: string = 42;\nconst y = '😀';"),
             )]),
             config: None,
-        })
-        .unwrap();
+        });
         let report = project
             .request(
                 "textDocument/diagnostic",
@@ -892,8 +831,7 @@ mod tests {
         let project = TypeScriptProject::new(Sources {
             files,
             config: None,
-        })
-        .unwrap();
+        });
         for extension in ["js", "jsx", "mjs", "cjs"] {
             let path = format!("main-{extension}.{extension}");
             assert!(project.contains(&path), "{path}");
@@ -925,7 +863,7 @@ mod tests {
             ]),
             config: None,
         };
-        let start = |project: &TypeScriptProject| {
+        let start = |project: &Checker| {
             let found = project
                 .request(
                     "textDocument/references",
@@ -946,7 +884,7 @@ mod tests {
                 start["character"].as_u64().unwrap(),
             )
         };
-        let mut project = TypeScriptProject::new(sources("export function help() {}")).unwrap();
+        let mut project = checker(sources("export function help() {}"));
         assert_eq!(start(&project), (0, 16));
         for (edited, expected) in [
             ("\n\nexport function help() {}", (2, 16)),
@@ -989,7 +927,7 @@ mod tests {
             ]),
             config: None,
         };
-        let offered = |project: &TypeScriptProject| {
+        let offered = |project: &Checker| {
             let result = project
                 .request(
                     "textDocument/completion",
@@ -1006,10 +944,10 @@ mod tests {
                 .map(str::to_owned)
                 .collect::<std::collections::BTreeSet<_>>()
         };
-        let old = TypeScriptProject::new(sources("Old")).unwrap();
+        let old = checker(sources("Old"));
         let names = |name: &str| ["a", "b", "one", "two"].map(|file| format!("{file}{name}"));
         assert_eq!(offered(&old), names("Old").into());
-        let new = TypeScriptProject::new(sources("New")).unwrap();
+        let new = checker(sources("New"));
         new.inherit_auto_imports(&old);
         drop(old);
         assert_eq!(offered(&new), names("New").into());
@@ -1028,8 +966,7 @@ mod tests {
                     ("tsconfig.json".into(), config.into()),
                 ]),
                 config: None,
-            })
-            .unwrap();
+            });
             let diagnostics = project.diagnostics("main.ts").unwrap();
             assert!(!diagnostics.is_empty(), "{lib}");
             assert!(
@@ -1069,8 +1006,7 @@ mod tests {
                 ("tsconfig.json".into(), "{}".into()),
             ]),
             config: None,
-        })
-        .unwrap();
+        });
         for path in ["tsconfig.json", "missing.ts"] {
             let uri = lsconv::file_name_to_document_uri(&absolute(path)).to_string();
             let error = project.diagnostics(path).unwrap_err().to_string();
@@ -1090,8 +1026,7 @@ mod tests {
         let project = TypeScriptProject::new(Sources {
             files: BTreeMap::from([("main.js".into(), "const value = ;".into())]),
             config: None,
-        })
-        .unwrap();
+        });
         let diagnostics = project.diagnostics("main.js").unwrap();
         assert!(
             diagnostics
@@ -1111,7 +1046,7 @@ mod tests {
             ("custom.json".into(), r#"{"compilerOptions":{"resolveJsonModule":true,"module":"esnext","moduleResolution":"bundler"}}"#.into()),
             ("tsconfig.json".into(), r#"{"extends":"./custom.json","include":["main.ts"]}"#.into()),
         ]), config: None };
-        let mut project = TypeScriptProject::new(sources.clone()).unwrap();
+        let mut project = checker(sources.clone());
         project.request("textDocument/hover", serde_json::json!({"textDocument":{"uri":"file:///main.ts"},"position":{"line":0,"character":52}})).unwrap();
         sources
             .files
@@ -1152,7 +1087,7 @@ mod tests {
             ]),
             config: None,
         };
-        let mut project = TypeScriptProject::new(sources.clone()).unwrap();
+        let mut project = checker(sources.clone());
         let before = project
             .request(
                 "textDocument/completion",
@@ -1229,8 +1164,7 @@ mod tests {
                 ),
             ]),
             config: None,
-        })
-        .unwrap();
+        });
         let complete = |path: &str, line: u32, character: u32| {
             assert!(project.contains(path), "{path}");
             project
@@ -1275,7 +1209,7 @@ mod tests {
             ]),
             config: None,
         };
-        let mut project = TypeScriptProject::new(source(0)).unwrap();
+        let mut project = checker(source(0));
         assert!(!project.contains("other/unused.ts"));
         // More often than programs may be reused, as this reuses none.
         for edit in 1..=MAX_PROGRAM_REUSES + 1 {
@@ -1321,11 +1255,12 @@ export const text: string = {edit};
                 config: None,
             }
         };
-        let mut project = TypeScriptProject::new(source(0)).unwrap();
+        let mut project = TypeScriptProject::new(source(0));
         let found = serde_json::to_value(project.check().unwrap()).unwrap();
         assert!(found["errors"].as_u64() >= Some(3), "{found}");
         for edit in 1..4 {
-            assert!(project.try_update_sources(Arc::new(source(edit))));
+            project.update(Arc::new(source(edit)));
+            assert_eq!(project.builds(), 1);
             let again = serde_json::to_value(project.check().unwrap()).unwrap();
             assert_eq!(again, found);
         }
@@ -1340,7 +1275,7 @@ export const text: string = {edit};
             )]),
             config: None,
         };
-        let mut project = TypeScriptProject::new(source(0)).unwrap();
+        let mut project = checker(source(0));
         let reused = (1..=MAX_PROGRAM_REUSES + 1)
             .filter(|edit| project.try_update_sources(Arc::new(source(*edit))))
             .count();
@@ -1357,7 +1292,7 @@ export const text: string = {edit};
             ]),
             config: None,
         };
-        let mut project = TypeScriptProject::new(sources.clone()).unwrap();
+        let mut project = checker(sources.clone());
         sources.files.insert("data.json".into(), "2".into());
         assert!(project.try_update_sources(Arc::new(sources.clone())));
         sources.files.insert("data.json".into(), "3".into());
@@ -1377,14 +1312,14 @@ export const text: string = {edit};
             ]),
             config: None,
         };
-        let mut project = TypeScriptProject::new(sources.clone()).unwrap();
+        let mut project = checker(sources.clone());
         sources.files.insert(
             "unused.json".into(),
             r#"{"value":"latest and longer"}"#.into(),
         );
         assert!(project.try_update_sources(Arc::new(sources.clone())));
         assert_eq!(
-            project.sources().files["unused.json"].as_ref(),
+            project.sources.files["unused.json"].as_ref(),
             r#"{"value":"latest and longer"}"#
         );
         assert_eq!(
@@ -1407,8 +1342,7 @@ export const text: string = {edit};
                 ("main.js".into(), "const count = 3;".into()),
             ]),
             config: None,
-        })
-        .unwrap();
+        });
         let report = project.check().unwrap();
         assert_eq!(report.files, 1);
         assert_eq!(report.errors, 0, "{:?}", report.diagnostics);
@@ -1426,8 +1360,7 @@ export const text: string = {edit};
                 ),
             ]),
             config: None,
-        })
-        .unwrap();
+        });
         assert!(project
             .diagnostics("b.ts")
             .unwrap()
@@ -1456,8 +1389,7 @@ export const text: string = {edit};
                 ),
             ]),
             config: None,
-        })
-        .unwrap();
+        });
         let diagnostics = project.diagnostics("BP/scripts/main.ts").unwrap();
         assert!(
             diagnostics
@@ -1505,14 +1437,14 @@ export const text: string = {edit};
             ]),
             config: None,
         };
-        let complete = |project: &TypeScriptProject, line: u32, character: u32| {
+        let complete = |project: &Checker, line: u32, character: u32| {
             let result = project.request("textDocument/completion", serde_json::json!({"textDocument":{"uri":"file:///BP/scripts/main.ts"},"position":{"line":line,"character":character}})).unwrap();
             result["items"].as_array().cloned().unwrap_or_default()
         };
         let has = |items: &[serde_json::Value], label: &str| {
             items.iter().any(|item| item["label"] == label)
         };
-        let project = TypeScriptProject::new(sources.clone()).unwrap();
+        let project = checker(sources.clone());
         let identifier = complete(&project, 1, 10);
         assert!(has(&identifier, "world"), "{identifier:?}");
         let argument = complete(&project, 2, 19);
@@ -1541,7 +1473,7 @@ export const text: string = {edit};
             "BP/scripts/util.ts".into(),
             "export function renamedHelper(): number { return 1; }".into(),
         );
-        let unused = TypeScriptProject::new(sources.clone()).unwrap();
+        let unused = checker(sources.clone());
         unused.inherit_auto_imports(&project);
         drop(project);
         // So does the one after a checker that never completed anything.
@@ -1549,7 +1481,7 @@ export const text: string = {edit};
         sources
             .files
             .insert("BP/scripts/main.ts".into(), main.into());
-        let next = TypeScriptProject::new(sources).unwrap();
+        let next = checker(sources);
         next.inherit_auto_imports(&unused);
         drop(unused);
         let identifier = complete(&next, 1, 10);
@@ -1559,7 +1491,7 @@ export const text: string = {edit};
     }
 
     #[test]
-    fn missing_script_api_declarations_are_not_implicitly_supplied() {
+    fn missing_script_modules_say_what_to_do() {
         let project = TypeScriptProject::new(Sources {
             files: BTreeMap::from([
                 (
@@ -1569,27 +1501,32 @@ export const text: string = {edit};
                 ),
                 (
                     "BP/scripts/main.ts".into(),
-                    "import { world } from '@minecraft/server';\nworld.sendMessage('hi');".into(),
+                    "import { world } from '@minecraft/server';\nworld.sendMessage('hi');\nimport '@minecraft/server-ui';\nimport '@salplabs/build';".into(),
                 ),
             ]),
             config: None,
-        })
-        .unwrap();
-        assert!(project
-            .source("/node_modules/@minecraft/server/index.d.ts")
-            .is_none());
-        assert!(project
+        });
+        // Type acquisition reports a failed download itself.
+        let messages = project
             .diagnostics("BP/scripts/main.ts")
             .unwrap()
-            .iter()
-            .any(|finding| finding.code == Some(lsp_types::NumberOrString::Number(2307))));
+            .into_iter()
+            .map(|finding| finding.message)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            messages,
+            [
+                "`@minecraft/server-ui` is not in the `dependencies` of BP/manifest.json.",
+                "Only generators and extension hooks can import `@salplabs/build`.",
+            ]
+        );
     }
 
     #[test]
     fn javascript_jsdoc_and_scope_aware_rename() {
         let project = TypeScriptProject::new(Sources { files: BTreeMap::from([
             ("a.js".into(), "// @ts-check\n/** @type {string} */\nlet value = 1;\nfunction shadow(value) { return value; }\nconsole.log(value);".into()),
-        ]), config: None }).unwrap();
+        ]), config: None });
         assert!(project.check().unwrap().errors > 0);
         let edits = project.request("textDocument/rename", serde_json::json!({"textDocument":{"uri":"file:///a.js"},"position":{"line":2,"character":5},"newName":"name"})).unwrap();
         let text = edits.to_string();
@@ -1607,7 +1544,7 @@ export const text: string = {edit};
             ("main.ts".into(), "import { n } from '@lib/util'; const x: string = n;".into()),
             ("lib/util.ts".into(), "export const n = 3;".into()),
             ("ignored.ts".into(), "const broken: number = 'wrong';".into()),
-        ]), config: None }).unwrap();
+        ]), config: None });
         let report = project.check().unwrap();
         assert!(report.errors > 0);
         assert_eq!(report.files, 2);
@@ -1626,8 +1563,7 @@ export const text: string = {edit};
                     "/*😀*/ const n: number = 'bad';".into(),
                 )]),
                 config: None,
-            })
-            .unwrap();
+            });
             let report = project.check().unwrap();
             let diagnostic = report
                 .diagnostics

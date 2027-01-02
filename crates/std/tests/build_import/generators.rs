@@ -18,7 +18,7 @@ fn generator_config() -> salp_project_config::ProjectConfig {
 }
 
 const INITIAL_GENERATOR: &[u8] = br#"
-    import { Collection } from "@salp/generator-scripts";
+    import { Collection } from "@salplabs/build";
     const collection = new Collection();
     collection.add("BP/generated/item.json", { value: 1 });
     export default collection;
@@ -27,7 +27,7 @@ const INITIAL_GENERATOR: &[u8] = br#"
 fn generator_importing(helper: &str) -> String {
     format!(
         r#"
-        import {{ Collection }} from "@salp/generator-scripts";
+        import {{ Collection }} from "@salplabs/build";
         import {{ value }} from "{helper}";
         const collection = new Collection();
         collection.add("BP/generated/item.json", {{ value }});
@@ -41,6 +41,7 @@ async fn javascript_generator_emits_virtual_children() {
     let source = Arc::new(MemFs::with_files([(
         "BP/scripts/mobs.gen.js",
         br#"
+            import { Collection } from "@salplabs/build";
             const c = new Collection();
             c.add("BP/entities/pig.json", { "format_version": "1.20.0", "minecraft:entity": { "description": { "identifier": "demo:pig" } } });
             export default c;
@@ -80,7 +81,7 @@ async fn javascript_generator_emits_virtual_children() {
 async fn scripts_without_a_module_are_named_in_a_warning() {
     let manifest = br#"{"format_version":2,"header":{"name":"B","uuid":"11111111-1111-4111-8111-111111111111","version":[1,0,0]},"modules":[]}"#;
     let generator =
-        br#"const c = new Collection(); c.add("BP/scripts/made.js", "export {}"); export default c;"#;
+        br#"import { Collection } from "@salplabs/build"; const c = new Collection(); c.add("BP/scripts/made.js", "export {}"); export default c;"#;
     let config = r#"{
         "name": "t",
         "packs": { "behaviorPack": "BP" },
@@ -116,7 +117,7 @@ async fn development_session_replaces_only_changed_javascript_generator_children
     let source = Arc::new(MemFs::with_files([
         (
             "BP/scripts/mobs.gen.js",
-            br#"const c = new Collection(); c.add("BP/entities/old.json", {"old":true}); export default c;"#
+            br#"import { Collection } from "@salplabs/build"; const c = new Collection(); c.add("BP/entities/old.json", {"old":true}); export default c;"#
                 .as_slice(),
         ),
         (
@@ -140,7 +141,7 @@ async fn development_session_replaces_only_changed_javascript_generator_children
     source
         .write(
             Utf8Path::new("BP/scripts/mobs.gen.js"),
-            br#"const c = new Collection(); c.add("BP/entities/new.json", {"new":true}); export default c;"#,
+            br#"import { Collection } from "@salplabs/build"; const c = new Collection(); c.add("BP/entities/new.json", {"new":true}); export default c;"#,
         )
         .await
         .unwrap();
@@ -201,6 +202,7 @@ async fn javascript_generator_collection_applies_transformers_via_loader_selecti
     let source = Arc::new(MemFs::with_files([(
         "BP/scripts/mobs.gen.js",
         br#"
+            import { Collection } from "@salplabs/build";
             const c = new Collection();
             c.add("BP/entities/pig.json", { "name": "pig" }, ["omit"]);
             c.add("BP/entities/cow.json", { "name": "cow" }, ["@omit"]);
@@ -240,6 +242,7 @@ async fn javascript_generator_binary_with_transformers_decodes_as_text() {
     let source = Arc::new(MemFs::with_files([(
         "BP/scripts/mobs.gen.js",
         br#"
+            import { Collection } from "@salplabs/build";
             const c = new Collection();
             const bytes = new Uint8Array([123,34,110,97,109,101,34,58,34,112,105,103,34,125]);
             c.add("BP/entities/pig.json", bytes, ["@omit"]);
@@ -271,6 +274,7 @@ async fn javascript_generator_dot_relative_and_cross_pack_paths() {
     let source = Arc::new(MemFs::with_files([(
         "BP/scripts/mobs.gen.js",
         br#"
+            import { Collection } from "@salplabs/build";
             const c = new Collection();
             // project-root path (cross-pack)
             c.add("RP/texts/en_US.lang", "demo.pig=Pig");
@@ -407,7 +411,7 @@ async fn custom_javascript_loader_runs_requested_transformer_and_encoder_hooks()
         ),
         (
             "salp/extensions/text/loaders/text.js",
-            br#"import { setTransformers } from '@salp/build';
+            br#"import { setTransformers } from '@salplabs/build';
                 export function load(path, source, options) { setTransformers(options.transformers); return source; }
                 export function outputPath(path) { return "BP/generated/message.lang"; }
                 export function encode(path, content) { return content + "!"; }"#
@@ -454,7 +458,7 @@ async fn removing_plugin_virtual_generator_removes_nested_children() {
         ),
         (
             "salp/extensions/virtual/loaders/virtual.js",
-            br#"import { createVirtualFile } from '@salp/build'; export function load(path, source) {
+            br#"import { createVirtualFile } from '@salplabs/build'; export function load(path, source) {
                 const generated = "export" + " default {generated:true};";
                 createVirtualFile("BP/generated.gen.js", generated);
                 return source;
@@ -633,7 +637,7 @@ async fn build_generators(
     .map_err(|error| error.to_string())
 }
 
-const PIG: &str = r#"const c = new Collection(); c.add("BP/entities/pig.json", {"minecraft:entity": {"description": {"identifier": "demo:pig"}}}); export default c;"#;
+const PIG: &str = r#"import { Collection } from "@salplabs/build"; const c = new Collection(); c.add("BP/entities/pig.json", {"minecraft:entity": {"description": {"identifier": "demo:pig"}}}); export default c;"#;
 
 /// Generators that collide are diagnosed: two writing one path, or one
 /// replacing an authored file. Strict mode makes it an error.
@@ -758,7 +762,7 @@ const SCRIPT_MANIFEST: &str =
 
 #[tokio::test]
 async fn generators_read_unsaved_imports() {
-    let generator = "import { value } from './value'; const c = new Collection(); c.add('BP/a.json', { value }); export default c;";
+    let generator = "import { Collection } from '@salplabs/build'; import { value } from './value'; const c = new Collection(); c.add('BP/a.json', { value }); export default c;";
     let (_, output, mut session, pipeline) = generator_session(
         &[
             ("BP/a.gen.ts", generator),
@@ -809,7 +813,7 @@ async fn a_generator_added_later_follows_its_imports() {
         false,
     )
     .await;
-    let generator = "import { value } from './scripts/helper'; const c = new Collection(); c.add('BP/made.json', { value }); export default c;";
+    let generator = "import { Collection } from '@salplabs/build'; import { value } from './scripts/helper'; const c = new Collection(); c.add('BP/made.json', { value }); export default c;";
     save_and_build(&mut project, "BP/many.gen.ts", Some(generator))
         .await
         .unwrap();
@@ -836,7 +840,7 @@ async fn generators_follow_what_they_import_from_outside_the_packs() {
             ("shared/deep.ts", "export const deep = 1;"),
             (
                 "BP/a.gen.ts",
-                "import { value } from '../shared/value'; const c = new Collection(); c.add('BP/a.json', { value }); export default c;",
+                "import { Collection } from '@salplabs/build'; import { value } from '../shared/value'; const c = new Collection(); c.add('BP/a.json', { value }); export default c;",
             ),
         ],
         false,
@@ -883,7 +887,7 @@ async fn generators_follow_a_new_file_that_wins_an_import() {
     for folder in ["BP", "shared"] {
         let module = |name: &str| format!("export const value = '{name}';");
         let helper = |extension: &str| format!("{folder}/helper.{extension}");
-        let generator = format!("import {{ value }} from '../{folder}/helper'; const c = new Collection(); c.add('BP/a.json', {{ value }}); export default c;");
+        let generator = format!("import {{ Collection }} from '@salplabs/build'; import {{ value }} from '../{folder}/helper'; const c = new Collection(); c.add('BP/a.json', {{ value }}); export default c;");
         let mut files = vec![
             ("BP/a.gen.ts".to_owned(), generator),
             (helper("mts"), module("mts")),
@@ -959,7 +963,7 @@ async fn a_build_records_what_its_generators_ran_with() {
 
 #[tokio::test]
 async fn a_directory_event_can_remove_a_generator_import() {
-    let generator = "import { value } from '../shared/value'; const c = new Collection(); c.add('BP/a.json', { value }); export default c;";
+    let generator = "import { Collection } from '@salplabs/build'; import { value } from '../shared/value'; const c = new Collection(); c.add('BP/a.json', { value }); export default c;";
     for event in ["shared/value.js", "shared"] {
         let (source, output, mut session, pipeline) = generator_session(
             &[
@@ -998,7 +1002,7 @@ async fn a_directory_event_can_remove_a_generator_import() {
 
 #[tokio::test]
 async fn a_module_generators_stopped_importing_can_go() {
-    let generator = "import { value } from '../shared/value'; const c = new Collection(); c.add('BP/a.json', { value }); export default c;";
+    let generator = "import { Collection } from '@salplabs/build'; import { value } from '../shared/value'; const c = new Collection(); c.add('BP/a.json', { value }); export default c;";
     let mut project = generator_session(
         &[
             (
@@ -1028,7 +1032,7 @@ async fn a_generated_generator_follows_its_imports() {
             ("shared/value.ts", "export const value = 1;"),
             (
                 "BP/a.gen.ts",
-                r#"const c = new Collection(); c.add('BP/b.gen.ts', "import { value } from '../shared/value'; const c = new Collection(); c.add('BP/made.json', { value }); export default c;"); export default c;"#,
+                r#"import { Collection } from '@salplabs/build'; const c = new Collection(); c.add('BP/b.gen.ts', "import { Collection } from '@salplabs/build'; import { value } from '../shared/value'; const c = new Collection(); c.add('BP/made.json', { value }); export default c;"); export default c;"#,
             ),
         ],
         false,
@@ -1059,7 +1063,7 @@ async fn a_generated_generator_follows_its_imports() {
 #[tokio::test]
 async fn strict_rebuilds_fail_on_warnings_about_generated_files() {
     let generator =
-        "const c = new Collection(); c.add('BP/made.json', { made: 1 }); export default c;";
+        "import { Collection } from '@salplabs/build'; const c = new Collection(); c.add('BP/made.json', { made: 1 }); export default c;";
     let mut project = generator_session(&[("BP/a.gen.ts", generator)], true).await;
     project
         .0

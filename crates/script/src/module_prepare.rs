@@ -15,16 +15,23 @@ use thiserror::Error;
 /// Local binding that holds an anonymous or expression `export default`.
 const DEFAULT_LOCAL: &str = "__salp_default";
 
-/// Older generator scripts use the host-provided Collection binding.
-const GENERATOR_MODULE: &str = "@salp/generator-scripts";
-const VIRTUAL_MODULES: &[&str] = &["@salp/json", "@salp/path", "@salp/build"];
+/// The module the script host provides, which the bundler leaves external.
+pub const BUILD_MODULE: &str = "@salplabs/build";
 
 /// Every module the script host provides, which the bundler leaves external.
-pub const HOST_MODULES: [&str; 4] = [
-    VIRTUAL_MODULES[0],
-    VIRTUAL_MODULES[1],
-    VIRTUAL_MODULES[2],
-    GENERATOR_MODULE,
+pub const HOST_MODULES: [&str; 1] = [BUILD_MODULE];
+
+/// Every value exported by `@salplabs/build`.
+pub const BUILD_EXPORTS: [&str; 9] = [
+    "dependency",
+    "read",
+    "passthrough",
+    "omitFile",
+    "omitDependency",
+    "createVirtualFile",
+    "setTransformers",
+    "Collection",
+    "resolveRelative",
 ];
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -35,6 +42,8 @@ pub enum ModuleError {
     DynamicOrCommonJs,
     #[error("module import was not bundled from a relative or documented virtual module")]
     StaticImport,
+    #[error("`{BUILD_MODULE}` has no export `{0}`")]
+    UnknownExport(String),
     #[error("re-exports from other modules are not supported; import and export the binding")]
     ReExport,
 }
@@ -142,8 +151,8 @@ fn lower(source: &str, awaits_imports: bool) -> Result<LoweredModule, ModuleErro
                         };
                         write!(bindings, "const {local} = {value}; ").unwrap();
                     }
-                } else if name != GENERATOR_MODULE {
-                    if !VIRTUAL_MODULES.contains(&name) {
+                } else {
+                    if name != BUILD_MODULE {
                         return Err(ModuleError::StaticImport);
                     }
                     let module = format!("globalThis.__salp_virtual[{name:?}]");
@@ -153,6 +162,9 @@ fn lower(source: &str, awaits_imports: bool) -> Result<LoweredModule, ModuleErro
                             ImportDeclarationSpecifier::ImportSpecifier(specifier) => {
                                 let local = &specifier.local.name;
                                 let imported = export_name(&specifier.imported)?;
+                                if !BUILD_EXPORTS.contains(&imported.as_str()) {
+                                    return Err(ModuleError::UnknownExport(imported));
+                                }
                                 write!(bindings, "const {local} = {module}[{imported:?}]; ")
                                     .unwrap();
                             }
@@ -161,7 +173,7 @@ fn lower(source: &str, awaits_imports: bool) -> Result<LoweredModule, ModuleErro
                                     .unwrap();
                             }
                             ImportDeclarationSpecifier::ImportDefaultSpecifier(_) => {
-                                return Err(ModuleError::StaticImport);
+                                return Err(ModuleError::UnknownExport("default".into()));
                             }
                         }
                     }
@@ -285,15 +297,11 @@ pub(crate) fn prepare_module(source: &str, key: &str) -> Result<String, ModuleEr
     let module = lower_module(source)?;
     Ok(format!(
         "globalThis.__salp_modules = globalThis.__salp_modules || {{}}; \
-         globalThis.__salp_modules[{key:?}] = (function() {{ {COLLECTION} {body}\nreturn {exports};\n}})();",
+         globalThis.__salp_modules[{key:?}] = (function() {{ {body}\nreturn {exports};\n}})();",
         body = module.body,
         exports = module.export_object(),
     ))
 }
-
-/// Generator scripts build their output through this class.
-#[cfg(any(feature = "native-quickjs", feature = "wasm"))]
-const COLLECTION: &str = "class Collection { constructor() { this.__salp_collection = true; this.files = new Map(); } add(path, content, transformers = []) { this.files.set(String(path), { content, transformers }); } get __files() { return Array.from(this.files, ([path, entry]) => ({ path, content: entry.content, transformers: entry.transformers || [] })); } }";
 
 #[cfg(test)]
 mod tests {
@@ -335,7 +343,7 @@ mod tests {
 
     #[test]
     fn import_bindings_keep_line_numbers() {
-        let source = "import { omitFile, dependency } from '@salp/build';\nimport * as json from '@salp/json';\nthrow new Error('line 3');\n";
+        let source = "import { omitFile, dependency } from '@salplabs/build';\nimport * as build from '@salplabs/build';\nthrow new Error('line 3');\n";
         let body = lower_module(source).unwrap().body;
         assert_eq!(body.lines().count(), source.lines().count(), "{body}");
         assert_eq!(body.lines().nth(2), Some("throw new Error('line 3');"));
@@ -433,6 +441,106 @@ mod tests {
             lower_module("const x = require('x');"),
             Err(ModuleError::DynamicOrCommonJs)
         );
-        assert!(lower_module("import { Collection } from '@salp/generator-scripts';").is_ok());
+        for old in [
+            "import { omitFile } from '@salp/build';",
+            "import { parse } from '@salp/json';",
+            "import { resolve_relative } from '@salp/path';",
+            "import { Collection } from '@salp/generator-scripts';",
+        ] {
+            assert_eq!(lower_module(old), Err(ModuleError::StaticImport), "{old}");
+        }
+        assert!(
+            lower_module("import { Collection, resolveRelative } from '@salplabs/build';").is_ok()
+        );
+        assert_eq!(
+            lower_module("import { missing } from '@salplabs/build';"),
+            Err(ModuleError::UnknownExport("missing".into()))
+        );
+        assert_eq!(
+            ModuleError::UnknownExport("missing".into()).to_string(),
+            "`@salplabs/build` has no export `missing`"
+        );
+        assert_eq!(
+            lower_module("import build from '@salplabs/build';"),
+            Err(ModuleError::UnknownExport("default".into()))
+        );
+    }
+
+    #[test]
+    fn build_dts_value_exports_match_rust_export_list() {
+        let source = include_str!("../types/build.d.ts");
+        let allocator = Allocator::default();
+        let parsed = Parser::new(&allocator, source, SourceType::d_ts()).parse();
+        assert!(
+            parsed.diagnostics.is_empty(),
+            "parse errors in build.d.ts: {:?}",
+            parsed.diagnostics
+        );
+
+        let mut dts_exports = Vec::new();
+        let mut found_module = false;
+        for statement in &parsed.program.body {
+            let Statement::TSExternalModuleDeclaration(module) = statement else {
+                continue;
+            };
+            if module.id.value.as_str() != Some(BUILD_MODULE) {
+                continue;
+            }
+            found_module = true;
+            let Some(block) = &module.body else {
+                panic!("expected module block for {BUILD_MODULE}");
+            };
+            for item in &block.body {
+                let Statement::ExportDeclaration(export) = item else {
+                    continue;
+                };
+                match &export.declaration {
+                    Declaration::FunctionDeclaration(function) => {
+                        if let Some(id) = &function.id {
+                            dts_exports.push(id.name.to_string());
+                        }
+                    }
+                    Declaration::ClassDeclaration(class) => {
+                        if let Some(id) = &class.id {
+                            dts_exports.push(id.name.to_string());
+                        }
+                    }
+                    Declaration::VariableDeclaration(variables) => {
+                        for decl in &variables.declarations {
+                            for id in decl.id.get_binding_identifiers() {
+                                dts_exports.push(id.name.to_string());
+                            }
+                        }
+                    }
+                    Declaration::TSEnumDeclaration(en) => {
+                        dts_exports.push(en.id.name.to_string());
+                    }
+                    Declaration::TSTypeAliasDeclaration(_)
+                    | Declaration::TSInterfaceDeclaration(_) => {}
+                    other => panic!("unexpected export declaration in build.d.ts: {other:?}"),
+                }
+            }
+        }
+        assert!(found_module, "missing declare module '{BUILD_MODULE}'");
+        dts_exports.sort();
+        let mut expected: Vec<String> = BUILD_EXPORTS.iter().map(|s| (*s).to_owned()).collect();
+        expected.sort();
+        assert_eq!(dts_exports, expected);
+
+        let script_dts = include_str!("../types/script.d.ts");
+        let parsed = Parser::new(&allocator, script_dts, SourceType::d_ts()).parse();
+        assert!(
+            parsed.diagnostics.is_empty(),
+            "parse errors in script.d.ts: {:?}",
+            parsed.diagnostics
+        );
+        assert!(
+            !parsed
+                .program
+                .body
+                .iter()
+                .any(Statement::is_module_declaration),
+            "script.d.ts must remain an ambient global script file with no import/export"
+        );
     }
 }

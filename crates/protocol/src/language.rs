@@ -85,6 +85,30 @@ pub struct SessionIdRequest {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ScriptModulesRequest {
+    pub session_id: String,
+    /// Look for newer types of the same Minecraft version first, and use them
+    /// in every open project.
+    pub update: bool,
+}
+
+/// A Minecraft module that scripts are checked with.
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptModule {
+    pub name: String,
+    /// The npm version of its types.
+    pub version: String,
+    /// The folder of the pack that selects it, or `None` for a library that
+    /// every script can import.
+    #[cfg_attr(feature = "typescript", ts(optional = nullable))]
+    pub pack: Option<String>,
+}
+
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LspSendRequest {
     pub session_id: String,
     /// JSON-RPC in UTF-8, or a binary edit or request for colors or a

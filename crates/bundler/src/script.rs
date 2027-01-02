@@ -64,7 +64,7 @@ pub async fn bundle_script(
         order: Vec::new(),
         imports: Vec::new(),
         absent: BTreeSet::new(),
-        external: SALP_MODULES.iter().map(|name| (*name).to_owned()).collect(),
+        external: BTreeSet::from([BUILD_MODULE.to_owned()]),
     };
     let context = BundleContext {
         sources: None,
@@ -147,11 +147,6 @@ impl Graph<'_> {
                 let dep = if self.external.contains(specifier.as_ref()) {
                     None
                 } else {
-                    if specifier.starts_with("@minecraft/") {
-                        return Err(BundleError::other(format!(
-                            "{path}: `{specifier}` must be configured as a runtime external"
-                        )));
-                    }
                     // Hook-authored relatives keep resolve_script precedence.
                     // Modules under node_modules use oxc_resolver so package
                     // relative imports can follow exports and index files.
@@ -161,7 +156,17 @@ impl Graph<'_> {
                             .any(|component| component.as_str() == "node_modules");
                     let resolved = if use_package_resolver {
                         let (resolved, _) =
-                            self.resolver.resolve(fs, &path, specifier, ctx).await?;
+                            match self.resolver.resolve(fs, &path, specifier, ctx).await {
+                                Ok(result) => result,
+                                Err(BundleError::Message(_))
+                                    if specifier.starts_with("@minecraft/") =>
+                                {
+                                    return Err(crate::minecraft_resolution_error(
+                                        &path, specifier,
+                                    ));
+                                }
+                                Err(error) => return Err(error),
+                            };
                         if !matches!(resolved.extension(), Some("js" | "mjs" | "ts" | "mts")) {
                             return Err(import_error(
                                 &path,
@@ -258,12 +263,12 @@ impl PolicyVisitor<'_> {
     }
 }
 
-/// Relative paths, documented `@salp/*` host modules, or installed package
-/// specifiers (bare or scoped). Schemes such as `node:` / `https:`, `#`
-/// import maps, tsconfig-only aliases, and unknown `@salp/*` names stay rejected.
+/// Relative paths, `@salplabs/build`, or installed package specifiers (bare or
+/// scoped). Schemes such as `node:` / `https:`, `#` import maps, and
+/// tsconfig-only aliases stay rejected.
 fn allowed_restricted_import(specifier: &str) -> bool {
     is_relative_restricted_import(specifier)
-        || is_salp_virtual(specifier)
+        || specifier == BUILD_MODULE
         || is_package_import(specifier)
 }
 
@@ -271,17 +276,21 @@ fn is_relative_restricted_import(specifier: &str) -> bool {
     specifier.starts_with("./") || specifier.starts_with("../")
 }
 
-/// Modules the script host provides; scripts import them but never bundle them.
-const SALP_MODULES: &[&str] = &[
-    "@salp/json",
-    "@salp/path",
-    "@salp/generator-scripts",
-    "@salp/build",
-];
+/// The module the script host provides; scripts import it but never bundle it.
+const BUILD_MODULE: &str = "@salplabs/build";
 
-fn is_salp_virtual(specifier: &str) -> bool {
-    SALP_MODULES.contains(&specifier)
-}
+/// Every value exported by `@salplabs/build`.
+const BUILD_EXPORTS: &[&str] = &[
+    "dependency",
+    "read",
+    "passthrough",
+    "omitFile",
+    "omitDependency",
+    "createVirtualFile",
+    "setTransformers",
+    "Collection",
+    "resolveRelative",
+];
 
 /// Bare `name`, `name/subpath`, or scoped `@scope/name` package specifiers.
 fn is_package_import(specifier: &str) -> bool {
@@ -290,7 +299,6 @@ fn is_package_import(specifier: &str) -> bool {
         || specifier.starts_with('.')
         || specifier.starts_with('#')
         || specifier.contains(':')
-        || specifier.starts_with("@salp/")
     {
         return false;
     }
@@ -319,8 +327,41 @@ impl<'a> VisitJs<'a> for PolicyVisitor<'_> {
             self.reject(
                 specifier,
                 node.span.start,
-                "only relative project/plugin imports, installed npm packages, and documented @salp/* virtual modules are supported",
+                "only relative project/plugin imports, installed npm packages, and @salplabs/build are supported",
             );
+        } else if specifier == BUILD_MODULE {
+            for item in node.specifiers.iter().flatten() {
+                match item {
+                    ImportDeclarationSpecifier::ImportSpecifier(named) => {
+                        match link::name(&named.imported) {
+                            Ok(imported) => {
+                                if !BUILD_EXPORTS.contains(&imported.as_str()) {
+                                    self.reject(
+                                        specifier,
+                                        named.span.start,
+                                        &format!("`{BUILD_MODULE}` has no export `{imported}`"),
+                                    );
+                                }
+                            }
+                            Err(_) => {
+                                self.reject(
+                                    specifier,
+                                    named.span.start,
+                                    "import names must not contain lone surrogates",
+                                );
+                            }
+                        }
+                    }
+                    ImportDeclarationSpecifier::ImportDefaultSpecifier(default) => {
+                        self.reject(
+                            specifier,
+                            default.span.start,
+                            &format!("`{BUILD_MODULE}` has no export `default`"),
+                        );
+                    }
+                    ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => {}
+                }
+            }
         }
         self.dependencies.push(specifier.to_owned());
         walk_js::walk_import_declaration(self, node);
@@ -532,17 +573,9 @@ fn emit(graph: Graph<'_>, entry: usize) -> Result<ScriptBundle, BundleError> {
     }
     let mut globals = String::new();
     for ((module, imported), alias) in &plan.externals {
-        let value = if module == "@salp/generator-scripts" {
-            match imported.as_deref() {
-                Some("Collection") => "Collection".to_owned(),
-                None => "{ Collection }".to_owned(),
-                _ => "undefined".to_owned(),
-            }
-        } else {
-            match imported {
-                Some(name) => format!("globalThis.__salp_virtual[{module:?}][{name:?}]"),
-                None => format!("globalThis.__salp_virtual[{module:?}]"),
-            }
+        let value = match imported {
+            Some(name) => format!("globalThis.__salp_virtual[{module:?}][{name:?}]"),
+            None => format!("globalThis.__salp_virtual[{module:?}]"),
         };
         globals.push_str(&format!("const {alias} = {value};\n"));
     }
@@ -646,8 +679,10 @@ mod tests {
 
     #[test]
     fn leaves_external_exactly_the_modules_the_script_host_provides() {
-        let mut bundled = SALP_MODULES.to_vec();
-        let mut hosted = salp_script::HOST_MODULES.to_vec();
+        assert_eq!([BUILD_MODULE], salp_script::HOST_MODULES);
+        assert_eq!(BUILD_MODULE, salp_script::BUILD_MODULE);
+        let mut bundled = BUILD_EXPORTS.to_vec();
+        let mut hosted = salp_script::BUILD_EXPORTS.to_vec();
         bundled.sort_unstable();
         hosted.sort_unstable();
         assert_eq!(bundled, hosted);
@@ -702,7 +737,7 @@ mod tests {
         let fs = MemFs::with_files([
             (
                 "entry.ts",
-                "import {\n\ttype Kind,\n\tcheck,\n} from './check';\nimport { omitFile } from '@salp/build';\n\ninterface Unused {\n\ta: Kind;\n}\n\nexport function load(): void {\n\tconst name: string = '雪😀'; check(name as Kind);\n\tomitFile();\n}\n",
+                "import {\n\ttype Kind,\n\tcheck,\n} from './check';\nimport { omitFile } from '@salplabs/build';\n\ninterface Unused {\n\ta: Kind;\n}\n\nexport function load(): void {\n\tconst name: string = '雪😀'; check(name as Kind);\n\tomitFile();\n}\n",
             ),
             (
                 "check.ts",
@@ -751,7 +786,7 @@ mod tests {
     #[tokio::test]
     async fn restricted_scripts_share_one_evaluation_across_diamonds_and_hook_roots() {
         let fs = MemFs::with_files([
-            ("a.ts", "import type { Missing } from '@minecraft/server'; import { shared as first } from './shared'; import * as ns from './shared'; import { parse } from '@salp/json'; export function load() { return [first === ns.shared, first.run, parse('{\"ok\":true}').ok]; }".as_bytes()),
+            ("a.ts", "import type { Missing } from '@minecraft/server'; import { shared as first } from './shared'; import * as ns from './shared'; import { resolveRelative } from '@salplabs/build'; export function load() { return [first === ns.shared, first.run, resolveRelative('BP/a.ts', './b.json')]; }".as_bytes()),
             ("b.js", "import shared from './reader.js'; export function load() { return shared.run; }".as_bytes()),
             ("reader.js", "import { shared } from './shared'; export { shared as default };".as_bytes()),
             ("shared.ts", "globalThis.hookRuns = (globalThis.hookRuns || 0) + 1; export const shared = {run: globalThis.hookRuns};".as_bytes()),
@@ -763,12 +798,12 @@ mod tests {
         let mut host = salp_script::JavaScriptHost::new();
         assert_eq!(
             call(&mut host, "a.ts", &a),
-            serde_json::json!([true, 1, true])
+            serde_json::json!([true, 1, "BP/b.json"])
         );
         assert_eq!(call(&mut host, "b.js", &b), serde_json::json!(1));
         assert_eq!(
             call(&mut host, "a.ts", &a),
-            serde_json::json!([true, 1, true])
+            serde_json::json!([true, 1, "BP/b.json"])
         );
     }
 
@@ -948,8 +983,7 @@ mod tests {
             ("main.js", br#""use strict";
                 import { read as dependency } from './dep';
                 import * as namespace from './dep';
-                import { parse } from '@salp/json';
-                import { Collection } from '@salp/generator-scripts';
+                import { Collection, resolveRelative } from '@salplabs/build';
                 const value = 7;
                 let calls = 0;
                 const local = () => eval('value');
@@ -959,7 +993,7 @@ mod tests {
                     let strict = false;
                     try { eval('unboundEvalWrite = true'); } catch { strict = true; }
                     return [local(), eval('value'), eval('dependency()'),
-                        eval('namespace.read()'), eval('parse(\'{"ok":true}\')').ok,
+                        eval('namespace.read()'), eval("resolveRelative('BP/a.js', './b.json')"),
                         eval('new Collection().__salp_collection'), strict, calls];
                 }
             "#.as_slice()),
@@ -977,7 +1011,7 @@ mod tests {
         let mut host = salp_script::JavaScriptHost::new();
         assert_eq!(
             call(&mut host, "main.js", &main),
-            serde_json::json!([7, 19, [11, 1], [11, 1], true, true, true, 1])
+            serde_json::json!([7, 19, [11, 1], [11, 1], "BP/b.json", true, true, 1])
         );
         assert_eq!(
             call(&mut host, "second.js", &second),
@@ -985,7 +1019,7 @@ mod tests {
         );
         assert_eq!(
             call(&mut host, "main.js", &main),
-            serde_json::json!([7, 19, [11, 1], [11, 1], true, true, true, 2])
+            serde_json::json!([7, 19, [11, 1], [11, 1], "BP/b.json", true, true, 2])
         );
         let typed = compile(&fs, "typed.ts").await.unwrap();
         assert_eq!(call(&mut host, "typed.ts", &typed), serde_json::json!(31));
@@ -997,7 +1031,8 @@ mod tests {
             r#"import value from './\ud800.js'; export const load = () => value;"#,
             "import value from 'node:fs'; export const load = () => value;",
             "import value from 'https://example.invalid/module.js'; export const load = () => value;",
-            "import value from '@salp/unknown'; export const load = () => value;",
+            "import value from '@salplabs/build'; export const load = () => value;",
+            "import { missing } from '@salplabs/build'; export const load = () => 1;",
             "export const load = () => import('./dep.js');",
             "export const load = name => import(`./${name}.js`);",
             "export const load = () => require('./dep.js');",
@@ -1193,15 +1228,15 @@ mod tests {
     #[tokio::test]
     async fn host_globals_and_import_text_stay_synchronous() {
         let fs = MemFs::with_files([
-            ("main.js", b"import '@salp/json'; import { Collection as Files } from '@salp/generator-scripts'; import * as json from '@salp/json'; const source = 'import(\"npm\")'; globalThis.originalVirtual = globalThis.__salp_virtual; globalThis.originalParse = json.parse; export function load() { return [new Files().__salp_collection, json.parse('3'), source]; }".as_slice()),
-            ("second.js", b"import { parse } from '@salp/json'; export function load() { return globalThis.originalVirtual === globalThis.__salp_virtual && globalThis.originalParse === parse; }".as_slice()),
+            ("main.js", b"import '@salplabs/build'; import { Collection as Files } from '@salplabs/build'; import * as build from '@salplabs/build'; const source = 'import(\"npm\")'; globalThis.originalVirtual = globalThis.__salp_virtual; globalThis.originalResolve = build.resolveRelative; export function load() { return [new Files().__salp_collection, build.resolveRelative('BP/a.js', './b.json'), source]; }".as_slice()),
+            ("second.js", b"import { resolveRelative } from '@salplabs/build'; export function load() { return globalThis.originalVirtual === globalThis.__salp_virtual && globalThis.originalResolve === resolveRelative; }".as_slice()),
         ]);
         let bundle = compile(&fs, "main.js").await.unwrap();
         assert!(bundle.dependencies.is_empty());
         let mut host = salp_script::JavaScriptHost::new();
         assert_eq!(
             call(&mut host, "main.js", &bundle),
-            serde_json::json!([true, 3, "import(\"npm\")"])
+            serde_json::json!([true, "BP/b.json", "import(\"npm\")"])
         );
         let second = compile(&fs, "second.js").await.unwrap();
         assert_eq!(
@@ -1212,6 +1247,92 @@ mod tests {
             call(&mut host, "second.js", &second),
             serde_json::json!(true)
         );
+    }
+
+    #[tokio::test]
+    async fn unknown_build_exports_fail_even_when_unused_or_in_helpers() {
+        let unused = MemFs::with_files([(
+            "main.js",
+            b"import { nonexistent } from '@salplabs/build'; export const load = () => 1;"
+                .as_slice(),
+        )]);
+        let error = compile(&unused, "main.js").await.unwrap_err().to_string();
+        assert!(
+            error.contains("`@salplabs/build` has no export `nonexistent`"),
+            "{error}"
+        );
+
+        let helper = MemFs::with_files([
+            (
+                "main.js",
+                b"import { value } from './helper.js'; export const load = () => value;".as_slice(),
+            ),
+            (
+                "helper.js",
+                b"import { nope } from '@salplabs/build'; export const value = 1;".as_slice(),
+            ),
+        ]);
+        let error = compile(&helper, "main.js").await.unwrap_err().to_string();
+        assert!(
+            error.contains("`@salplabs/build` has no export `nope`"),
+            "{error}"
+        );
+        assert!(error.contains("helper.js"), "{error}");
+
+        let default_import = MemFs::with_files([(
+            "main.js",
+            b"import build from '@salplabs/build'; export const load = () => build;".as_slice(),
+        )]);
+        let error = compile(&default_import, "main.js")
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("`@salplabs/build` has no export `default`"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn restricted_policy_bundles_installed_minecraft_libraries() {
+        let fs = MemFs::with_files([
+            (
+                "main.js",
+                b"import { MinecraftBlockTypes } from '@minecraft/vanilla-data'; export const load = () => MinecraftBlockTypes.Stone;".as_slice(),
+            ),
+            (
+                "node_modules/@minecraft/vanilla-data/package.json",
+                br#"{"name":"@minecraft/vanilla-data","exports":"./lib/index.js"}"#.as_slice(),
+            ),
+            (
+                "node_modules/@minecraft/vanilla-data/lib/index.js",
+                b"export const MinecraftBlockTypes = { Stone: 'minecraft:stone' };".as_slice(),
+            ),
+        ]);
+        let bundle = compile(&fs, "main.js").await.unwrap();
+        assert_eq!(
+            call(&mut salp_script::JavaScriptHost::new(), "main.js", &bundle),
+            serde_json::json!("minecraft:stone")
+        );
+
+        let missing = MemFs::with_files([
+            (
+                "main.js",
+                b"import { world } from '@minecraft/server'; export const load = () => world;"
+                    .as_slice(),
+            ),
+            (
+                "node_modules/@minecraft/server/package.json",
+                br#"{"name":"@minecraft/server","types":"./index.d.ts"}"#.as_slice(),
+            ),
+            (
+                "node_modules/@minecraft/server/index.d.ts",
+                b"export declare const world: unknown;".as_slice(),
+            ),
+        ]);
+        let error = compile(&missing, "main.js").await.unwrap_err().to_string();
+        assert!(error.contains("manifest.json"), "{error}");
+        assert!(error.contains("install"), "{error}");
     }
 }
 
@@ -1296,9 +1417,9 @@ mod projection_tests {
     #[tokio::test]
     async fn module_ids_prefixes_external_aliases_and_import_surfaces_remain_exact() {
         let fs = MemFs::with_files([
-            ("one.js", "import helper from './helper.js'; import { parse } from '@salp/json'; export default () => helper(parse('1'));"),
-            ("two.js", "import { Collection } from '@salp/generator-scripts'; import other from './other.js'; import helper from './helper.js'; const __salp_script_ = 1; export default () => helper(other + __salp_script_);"),
-            ("helper.js", "import { parse } from '@salp/json'; export default function (value) { const local = parse('2'); return eval('value + local'); }"),
+            ("one.js", "import helper from './helper.js'; import { resolveRelative } from '@salplabs/build'; export default () => helper(resolveRelative('BP/a.js', './b.json'));"),
+            ("two.js", "import { Collection } from '@salplabs/build'; import other from './other.js'; import helper from './helper.js'; const __salp_script_ = 1; export default () => helper(other + __salp_script_);"),
+            ("helper.js", "import { resolveRelative } from '@salplabs/build'; export default function (value) { const local = resolveRelative('BP/x.js', './y.json'); return eval('value + local'); }"),
             ("other.js", "export default 5;"),
         ]);
         let program = RestrictedScriptProgram::default();

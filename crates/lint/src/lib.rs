@@ -562,6 +562,7 @@ async fn run_once(
                         &config_source,
                         &files,
                         (&rules, &filter),
+                        &mut originals,
                     ),
                     salp_analysis::Languages::from_manifests(fs, &manifests),
                     build,
@@ -575,6 +576,7 @@ async fn run_once(
                 let compiler_input = |path: &str| {
                     (salp_typescript::is_script(path) || configurations.authored.contains(path))
                         && !path.split('/').any(|part| part == "node_modules")
+                        && !salp_fs::layout::is_internal(path)
                 };
                 checked_paths.insert(project::CONFIG_PATH.to_owned());
                 checked_paths.extend(

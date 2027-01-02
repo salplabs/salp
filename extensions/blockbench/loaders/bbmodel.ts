@@ -3,7 +3,7 @@
 // build inputs, so client entities can reference the geometry, textures and
 // animations, with completion and diagnostics, before anything is exported.
 
-import { createVirtualFile, omitFile, type Loader } from '@salp/build'
+import { createVirtualFile, omitFile, type Loader } from '@salplabs/build'
 import { unwrapBBModel } from '../bbmodel'
 
 export const load: Loader = (path, source, options) => {

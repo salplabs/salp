@@ -865,7 +865,7 @@ impl Analysis {
 
     /// URIs of project files that no editor has open and that have
     /// diagnostics (JSON, Molang, mcfunction, `.lang`).
-    /// Project files no editor has open, outside `node_modules` and in a
+    /// Project files no editor has open, outside of packages and in a
     /// supported language: project-relative paths in path order.
     pub fn closed_project_files(&self) -> Vec<&str> {
         let Some(project) = self.project.as_ref() else {
@@ -882,6 +882,7 @@ impl Analysis {
             .map(|(path, _)| path)
             .filter(|path| {
                 !path.split('/').any(|part| part == "node_modules")
+                    && !salp_fs::layout::is_internal(path)
                     && self.is_supported_path(path)
                     && open
                         .binary_search_by(|open| open.as_str().cmp(path))

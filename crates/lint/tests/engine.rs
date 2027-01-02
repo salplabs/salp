@@ -1708,3 +1708,47 @@ async fn config_json_is_checked_against_its_schema() {
     assert!(finding.rule.starts_with("std/schema/"), "{finding:#?}");
     assert_eq!(finding.path.as_deref(), Some("config.json"));
 }
+
+#[tokio::test]
+async fn a_safe_fix_references_the_types_for_other_editors() {
+    const RULE: &str = "std/typescript/editor-config";
+    let dir = project("");
+    assert!(!rules(&lint(dir.path(), request(dir.path())).await).contains(&RULE));
+    write(
+        dir.path(),
+        "BP/scripts/main.ts",
+        "export const a: number = 1;",
+    );
+    write(dir.path(), "tools/a.ts", "export {};");
+    let fix = || {
+        let mut req = request(dir.path());
+        req.categories = vec![LintCategory::Language];
+        req.fix = LintFixMode::Safe;
+        req
+    };
+    let config = dir.path().join("tsconfig.json");
+
+    let report = lint(dir.path(), fix()).await;
+    assert_eq!(report.fixed_files, ["tsconfig.json"]);
+    assert!(!rules(&report).contains(&RULE));
+    assert_eq!(
+        fs::read_to_string(&config).unwrap(),
+        salp_project_config::TSCONFIG
+    );
+    assert!(dir
+        .path()
+        .join("salp/.local/types/BP/tsconfig.scripts.json")
+        .exists());
+
+    fs::write(&config, r#"{ "include": ["BP"] }"#).unwrap();
+    assert!(!rules(&lint(dir.path(), fix()).await).contains(&RULE));
+    let fixed = fs::read_to_string(&config).unwrap();
+    assert!(fixed.contains(r#""files": [] }"#), "{fixed}");
+
+    // It would stop checking the file in `tools`.
+    fs::write(&config, r#"{ "include": ["BP", "tools"] }"#).unwrap();
+    let report = lint(dir.path(), fix()).await;
+    let found = find(&report, RULE);
+    assert!(found.message.contains("tools/a.ts"), "{found:?}");
+    assert!(found.fixes.is_empty());
+}

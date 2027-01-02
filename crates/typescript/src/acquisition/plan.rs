@@ -6,9 +6,13 @@ use oxc::{
     ast_visit::{walk, Visit},
     parser::{ParseOptions, Parser},
 };
+use salp_fs::layout::types_path;
 use salp_json::{JsonDocument, JsonNode};
 
 use crate::Sources;
+
+/// The module of Salp's own build API.
+const BUILD_MODULE: &str = "@salplabs/build";
 
 #[derive(Clone, Debug)]
 pub(super) struct Request {
@@ -280,15 +284,12 @@ pub fn acquisition_input(path: &str, text: &str) -> Option<u64> {
             | "yarn.lock"
             | "bun.lock"
     ) || path == "config.json"
-        || crate::sources::compiler_config(name);
+        || crate::is_compiler_config(name);
     if config {
         (0u8, text).hash(&mut hasher);
     } else if crate::is_script(path) {
-        let inputs = inputs(path, text);
-        if inputs == Inputs::default() {
-            return None;
-        }
-        (1u8, inputs).hash(&mut hasher);
+        // A script without imports still adds its folder to a project.
+        (1u8, inputs(path, text)).hash(&mut hasher);
     } else {
         return None;
     }
@@ -355,7 +356,7 @@ fn dependency(value: JsonNode<'_>, name: &str) -> Option<(String, bool)> {
     None
 }
 
-fn normalized(path: &str) -> String {
+pub(crate) fn normalized(path: &str) -> String {
     salp_fs::normalize_lexical_path(camino::Utf8Path::new(path))
         .as_str()
         .trim_start_matches('/')
@@ -396,22 +397,13 @@ fn config_path(sources: &Sources, from: &str, reference: &str) -> Option<String>
 }
 
 /// `config`'s value at an RFC 6901 pointer.
-fn config_value<'a>(config: &'a JsonDocument, pointer: &str) -> Option<JsonNode<'a>> {
+pub(crate) fn config_value<'a>(config: &'a JsonDocument, pointer: &str) -> Option<JsonNode<'a>> {
     config.root()?.pointer(pointer)
 }
 
-fn configs(sources: &Sources) -> Vec<(String, JsonDocument)> {
-    let root = sources
-        .config
-        .as_ref()
-        .map(|path| normalized(path))
-        .or_else(|| {
-            ["tsconfig.json", "jsconfig.json"]
-                .into_iter()
-                .find(|path| sources.files.contains_key(*path))
-                .map(str::to_owned)
-        });
-    let mut queue = root.into_iter().collect::<Vec<_>>();
+/// The config at `root` and those it extends, in the order of precedence.
+pub(crate) fn configs(sources: &Sources, root: Option<&str>) -> Vec<(String, JsonDocument)> {
+    let mut queue = root.into_iter().map(str::to_owned).collect::<Vec<_>>();
     let mut seen = BTreeSet::new();
     let mut configs = Vec::new();
     while let Some(path) = queue.pop() {
@@ -461,13 +453,14 @@ pub fn acquisition_configuration_paths(sources: &Sources) -> BTreeSet<String> {
 fn config_paths(sources: &Sources, include_missing: bool) -> BTreeSet<String> {
     let mut paths = BTreeSet::new();
     // A fallback script can own a diagnostic, but never configures the compiler.
-    let Some(path) = crate::configuration_path(sources) else {
-        return paths;
-    };
-    if path.ends_with(".json") || path.ends_with(".jsonc") {
-        paths.insert(path);
-    }
-    for (path, config) in configs(sources) {
+    paths.extend(
+        crate::projects::root_config(sources)
+            .filter(|path| path.ends_with(".json") || path.ends_with(".jsonc")),
+    );
+    let all = crate::projects::user_configs(sources)
+        .into_iter()
+        .flat_map(|(path, _)| configs(sources, Some(&path)));
+    for (path, config) in all {
         paths.insert(path.clone());
         if let Some(extends) = config_value(&config, "/extends") {
             let names = extends
@@ -600,126 +593,210 @@ fn is_local_alias(sources: &Sources, configs: &[(String, JsonDocument)], name: &
     base_url.is_some_and(|base| source_path_resolves(sources, &child(&base, name), 0))
 }
 
-pub(super) fn request(sources: &Sources, from: &str, specifier: &str) -> Option<Request> {
-    request_with_configs(sources, &configs(sources), from, specifier)
+/// The modules in the `dependencies` of a pack's manifest, with their versions.
+pub(crate) fn manifest_modules(sources: &Sources, pack: &str) -> Vec<(String, String)> {
+    let Some(manifest) = sources
+        .files
+        .get(&child(pack, "manifest.json"))
+        .and_then(|text| JsonDocument::parse_strict(text.clone(), None).ok())
+    else {
+        return Vec::new();
+    };
+    config_value(&manifest, "/dependencies")
+        .and_then(JsonNode::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|dependency| {
+            let name = dependency.get("module_name")?.as_str()?;
+            let version = dependency.get("version")?.as_str()?;
+            Some((name.to_owned(), version.to_owned()))
+        })
+        .collect()
 }
 
-fn request_with_configs(
-    sources: &Sources,
-    configs: &[(String, JsonDocument)],
-    from: &str,
-    specifier: &str,
-) -> Option<Request> {
-    if is_local_alias(sources, configs, specifier) {
-        return None;
-    }
-    let name = package_name(specifier)?;
-    let mut selected = None;
-    let mut install = String::new();
-    let mut manifest = false;
-    let mut optional = false;
-    for directory in ancestors(from) {
-        if let Some(document) = sources
-            .files
-            .get(&child(directory, "manifest.json"))
-            .and_then(|text| JsonDocument::parse_strict(text.clone(), None).ok())
-        {
-            if let Some(selector) = config_value(&document, "/dependencies")
-                .and_then(JsonNode::as_array)
-                .into_iter()
-                .flatten()
-                .find(|dep| dep.get("module_name").and_then(JsonNode::as_str) == Some(&name))
-                .and_then(|dep| dep.get("version"))
-                .and_then(JsonNode::as_str)
-            {
-                selected = Some(selector.to_owned());
-                install = directory.to_owned();
-                manifest = true;
-                break;
-            }
-        }
-        if let Some(document) = sources
-            .files
-            .get(&child(directory, "package.json"))
-            .and_then(|text| JsonDocument::parse_strict(text.clone(), None).ok())
-        {
-            if let Some((selector, is_optional)) =
-                document.root().and_then(|root| dependency(root, &name))
-            {
-                selected = Some(selector);
-                install = directory.to_owned();
-                optional = is_optional;
-                break;
-            }
-        }
-    }
-    let mount = child(&install, &format!("node_modules/{name}"));
-    let fallback = !name.starts_with("@types/");
-    Some(Request {
-        name,
-        selector: selected.unwrap_or_else(|| "latest".into()),
-        mount,
-        from: from.to_owned(),
-        manifest,
-        optional,
-        fallback,
-    })
+/// Turns the imports of a source capture into package requests.
+pub(super) struct Planner {
+    /// Script packs and the modules of their manifests.
+    packs: Vec<(String, Vec<(String, String)>)>,
+    folders: Vec<String>,
 }
 
-pub(super) fn initial(sources: &Sources) -> Vec<Request> {
-    let mut demands = Vec::new();
-    let mut ambient = BTreeSet::new();
-    let mut program = super::program::configured_files(sources);
-    for (path, text) in &sources.files {
-        if !crate::is_authored_script(path) {
-            continue;
+impl Planner {
+    pub(super) fn new(sources: &Sources) -> Self {
+        let folders = crate::projects::script_packs(sources);
+        let packs = folders
+            .iter()
+            .map(|pack| (pack.clone(), manifest_modules(sources, pack)))
+            .collect();
+        Self { packs, folders }
+    }
+
+    /// Whether a manifest provides `name` to the files of `pack`. Code outside
+    /// of packs runs in any of them.
+    fn provided(&self, pack: Option<&str>, name: &str) -> bool {
+        self.packs
+            .iter()
+            .filter(|(folder, _)| pack.is_none_or(|pack| pack == folder))
+            .any(|(_, modules)| modules.iter().any(|(module, _)| module == name))
+    }
+
+    /// The package that `specifier` needs in `from`, a declaration file.
+    pub(super) fn request(
+        &self,
+        sources: &Sources,
+        from: &str,
+        specifier: &str,
+    ) -> Option<Request> {
+        let pack = crate::projects::pack_of(&self.folders, from);
+        self.find(sources, from, pack, specifier)
+    }
+
+    fn find(
+        &self,
+        sources: &Sources,
+        from: &str,
+        pack: Option<&str>,
+        specifier: &str,
+    ) -> Option<Request> {
+        let name = package_name(specifier)?;
+        // Salp ships these declarations.
+        if name == BUILD_MODULE || self.provided(pack, &name) {
+            return None;
         }
-        let inputs = match &mut program {
-            Some(program) => {
-                let Some(inputs) = program.files.remove(path) else {
-                    continue;
-                };
-                inputs
+        let selected = ancestors(from).find_map(|directory| {
+            let text = sources.files.get(&child(directory, "package.json"))?;
+            let package = JsonDocument::parse_strict(text.clone(), None).ok()?;
+            let (selector, optional) = dependency(package.root()?, &name)?;
+            Some((directory, selector, optional))
+        });
+        let acquired = types_path(from).is_some();
+        // The checker reports these at the import. Only code outside of the
+        // game can select them with a package.json.
+        if salp_project_config::is_game_module(&name)
+            && (selected.is_none() || (pack.is_some() && !acquired))
+        {
+            return None;
+        }
+        let (install, mut selector, optional) =
+            selected.unwrap_or_else(|| ("", "latest".into(), false));
+        let mount = if name == super::game::VANILLA_DATA {
+            // A module accepts many versions of the game's data. The project
+            // uses the one of its game.
+            if acquired {
+                selector = "latest".into();
             }
-            None => inputs(path, text),
+            crate::projects::package_mount(None, &name)
+        } else if acquired {
+            // Dependencies belong next to the package that needs them.
+            let root = if types_path(install).is_some() {
+                install
+            } else {
+                package_folder(sources, from)
+            };
+            child(root, &format!("node_modules/{name}"))
+        } else {
+            let pack = pack.filter(|pack| {
+                !pack.is_empty() && (install == *pack || install.starts_with(&format!("{pack}/")))
+            });
+            crate::projects::package_mount(pack, &name)
         };
-        ambient.extend(inputs.ambient);
-        demands.extend(inputs.imports.into_iter().map(|name| (path, name)));
+        let fallback = !name.starts_with("@types/");
+        Some(Request {
+            name,
+            selector,
+            mount,
+            from: from.to_owned(),
+            manifest: false,
+            optional,
+            fallback,
+        })
     }
-    // Project-declared ambient modules type these imports already; npm has
-    // nothing for local shims like `declare module '@salp/generator-scripts'`.
-    let mut requests = Vec::new();
-    // Resolve a specifier once per directory, preserving the first importer
-    // for diagnostics. Sources remain fixed throughout initial planning.
-    let configs = configs(sources);
-    let mut seen = BTreeSet::new();
-    for (path, name) in &demands {
-        let directory = path.rsplit_once('/').map_or("", |(parent, _)| parent);
-        if !seen.insert((directory, name)) {
-            continue;
-        }
-        if ambient.iter().any(|pattern| ambient_match(pattern, name)) {
-            continue;
-        }
-        if let Some(request) = request_with_configs(sources, &configs, path, name) {
-            requests.push(request);
-        }
-    }
-    if let Some(program) = &program {
-        for name in &program.types {
-            if let Some(request) =
-                request_with_configs(sources, &configs, &program.config, &types_name(name))
+
+    /// The modules of every manifest whose pack has scripts, and the packages
+    /// that authored scripts and configs name.
+    pub(super) fn initial(&self, sources: &Sources) -> Vec<Request> {
+        let definitions = crate::projects::definitions(sources);
+        let compiler = super::program::Compiler::new(sources, &definitions);
+        let mut requests = Vec::new();
+        for (pack, modules) in &self.packs {
+            if !definitions
+                .iter()
+                .any(|definition| definition.pack.as_ref() == Some(pack))
             {
-                requests.push(request);
+                continue;
+            }
+            requests.extend(modules.iter().filter(|(name, _)| valid_name(name)).map(
+                |(name, version)| Request {
+                    name: name.clone(),
+                    selector: version.clone(),
+                    mount: crate::projects::package_mount(Some(pack), name),
+                    from: child(pack, "manifest.json"),
+                    manifest: true,
+                    optional: false,
+                    fallback: false,
+                },
+            ));
+        }
+        for definition in &definitions {
+            let configs = configs(sources, definition.user_config.as_deref());
+            let program = compiler.program(&definition.config);
+            // Project-declared ambient modules type these imports already.
+            let ambient = program
+                .files
+                .values()
+                .flat_map(|inputs| &inputs.ambient)
+                .collect::<BTreeSet<_>>();
+            // Resolve a specifier once per directory, preserving the first
+            // importer for diagnostics.
+            let mut seen = BTreeSet::new();
+            for (path, inputs) in &program.files {
+                let directory = path.rsplit_once('/').map_or("", |(parent, _)| parent);
+                for name in &inputs.imports {
+                    if !seen.insert((directory, name))
+                        || ambient.iter().any(|pattern| ambient_match(pattern, name))
+                        || is_local_alias(sources, &configs, name)
+                    {
+                        continue;
+                    }
+                    let pack = definition.pack.as_deref();
+                    requests.extend(self.find(sources, path, pack, name));
+                }
+            }
+            let config = definition
+                .user_config
+                .as_ref()
+                .unwrap_or(&definition.config);
+            for name in &program.types {
+                let pack = definition.pack.as_deref();
+                requests.extend(self.find(sources, config, pack, &types_name(name)));
             }
         }
+        requests
     }
-    requests
+}
+
+/// The folder of the acquired package that contains `path`.
+fn package_folder<'a>(sources: &Sources, path: &'a str) -> &'a str {
+    ancestors(path)
+        .find(|folder| sources.files.contains_key(&child(folder, "package.json")))
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn initial(sources: &Sources) -> Vec<Request> {
+        Planner::new(sources).initial(sources)
+    }
+
+    /// Whether an import in `main.ts` needs a package.
+    fn requested(sources: &Sources, specifier: &str) -> bool {
+        let mut sources = sources.clone();
+        let text = format!("import '{specifier}';");
+        sources.files.insert("main.ts".into(), text.into());
+        !initial(&sources).is_empty()
+    }
 
     #[test]
     fn ignores_lone_surrogate_specifiers_without_losing_valid_dependencies() {
@@ -780,9 +857,10 @@ mod tests {
     fn ambient_module_declarations_satisfy_imports_but_augmentations_do_not() {
         let sources = Sources {
             files: [
-                ("types/shim.d.ts", "declare module '@salp/generator-scripts' { export const x: 1; }\ndeclare module '*.lang';"),
+                ("types/shim.d.ts", "declare module 'generated' { export const x: 1; }\ndeclare module '*.lang';"),
                 ("types/augment.d.ts", "import '@minecraft/common';\ndeclare module '@minecraft/server' { interface World { extra: 1 } }"),
-                ("BP/scripts/main.ts", "import { x } from '@salp/generator-scripts'; import t from './en_US.lang'; import 'texts/en.lang'; import { world } from '@minecraft/server';"),
+                ("BP/scripts/main.ts", "import { x } from 'generated'; import t from './en_US.lang'; import 'texts/en.lang'; import { world } from '@minecraft/server';"),
+                ("BP/manifest.json", r#"{"modules":[{"type":"data"}],"dependencies":[{"module_name":"@minecraft/server","version":"2.0.0"},{"module_name":"@minecraft/common","version":"1.0.0"}]}"#),
             ].into_iter().map(|(path, text)| (path.to_owned(), text.into())).collect(),
             config: None,
         };
@@ -800,13 +878,7 @@ mod tests {
     }
 
     #[test]
-    fn acquisition_plan_accepts_mixed_case_script_extensions() {
-        let sources = Sources {
-            files: [("UI.TSX".into(), "import 'widget';".into())].into(),
-            config: None,
-        };
-        let requests = initial(&sources);
-        assert!(requests.iter().any(|request| request.name == "widget"));
+    fn acquisition_inputs_accept_mixed_case_script_extensions() {
         assert!(acquisition_input("UI.TSX", "import 'widget';").is_some());
     }
 
@@ -830,8 +902,8 @@ mod tests {
             .into(),
             config: None,
         };
-        assert!(request(&sources, "main.ts", "local/x").is_none());
-        assert!(request(&sources, "main.ts", "local/missing").is_some());
+        assert!(!requested(&sources, "local/x"));
+        assert!(requested(&sources, "local/missing"));
     }
 
     #[test]
@@ -853,7 +925,7 @@ mod tests {
             config: None,
         };
         assert!(configuration_paths(&sources).contains("node_modules/cfg/base.json"));
-        assert!(request(&sources, "main.ts", "local/x").is_none());
+        assert!(!requested(&sources, "local/x"));
     }
 
     #[test]
@@ -869,10 +941,7 @@ mod tests {
             acquisition_input("BP/scripts/main.ts", before),
             acquisition_input("BP/scripts/main.ts", import)
         );
-        assert_eq!(
-            acquisition_input("BP/scripts/plain.ts", "export const a = 1;"),
-            None
-        );
+        assert!(acquisition_input("BP/scripts/plain.ts", "export const a = 1;").is_some());
         assert_ne!(
             acquisition_input("types/a.d.ts", "declare module 'a';"),
             acquisition_input("types/a.d.ts", "declare module 'b';")
@@ -917,16 +986,10 @@ mod tests {
             "local/folder",
             "local/package",
         ] {
-            assert!(
-                request(&sources, "main.ts", specifier).is_none(),
-                "{specifier}"
-            );
+            assert!(!requested(&sources, specifier), "{specifier}");
         }
-        for specifier in ["local/missing", "local/specific/file", "@minecraft/server"] {
-            assert!(
-                request(&sources, "main.ts", specifier).is_some(),
-                "{specifier}"
-            );
+        for specifier in ["local/missing", "local/specific/file", "@minecraft/math"] {
+            assert!(requested(&sources, specifier), "{specifier}");
         }
         // Relative paths remain relative to the configuration declaring them
         // when inherited and no baseUrl is configured.
@@ -938,7 +1001,7 @@ mod tests {
             "configs/base.json".into(),
             r#"{"compilerOptions":{"paths":{"local/*":["../src/*"]}}}"#.into(),
         );
-        assert!(request(&sources, "main.ts", "local/file").is_none());
-        assert!(request(&sources, "main.ts", "local/missing").is_some());
+        assert!(!requested(&sources, "local/file"));
+        assert!(requested(&sources, "local/missing"));
     }
 }

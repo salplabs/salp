@@ -112,6 +112,7 @@ impl OverlayLint {
             &config_source,
             &files,
             (&rules, &PathFilter::new(&[])),
+            &mut crate::fix::Originals::new(),
         )
         .await?;
         let loaders = files.loaders;

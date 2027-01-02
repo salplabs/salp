@@ -34,7 +34,9 @@ mod non_finite;
 pub use javascript_quickjs::JavaScriptHost;
 #[cfg(feature = "wasm")]
 pub use javascript_wasm::JavaScriptHost;
-pub use module_prepare::{lower_async_module, LoweredModule, ModuleError, HOST_MODULES};
+pub use module_prepare::{
+    lower_async_module, LoweredModule, ModuleError, BUILD_EXPORTS, BUILD_MODULE, HOST_MODULES,
+};
 #[cfg(any(feature = "native-quickjs", feature = "wasm"))]
 pub use program::{Loaded, Program, ProgramHost, ProgramOutput, ProgramValue};
 #[cfg(feature = "native-quickjs")]

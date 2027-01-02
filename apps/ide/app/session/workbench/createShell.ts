@@ -127,6 +127,7 @@ export function createShell(session: Session, extensions: UiExtensionHost): Work
     session: {
       shell,
       layout,
+      languageService: session.languageService,
       library,
       files: { intake: files.intake },
       editor: { documents: editor.documents },

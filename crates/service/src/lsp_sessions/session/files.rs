@@ -68,6 +68,9 @@ impl SessionFiles {
         types: &mut TypeAcquisition,
         changes: DocumentChanges,
     ) {
+        for save in &changes.saves {
+            types.written(save.path.as_str());
+        }
         if changes.files.is_empty() {
             return;
         }

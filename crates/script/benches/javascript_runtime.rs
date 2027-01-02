@@ -194,7 +194,7 @@ fn byte_buffer_kinds(c: &mut Criterion) {
 }
 
 fn context_invocation(c: &mut Criterion) {
-    let source = "import { dependency, passthrough } from '@salp/build'; export function load(value) { passthrough(); return { value, dependency: dependency('base.json') }; }";
+    let source = "import { dependency, passthrough } from '@salplabs/build'; export function load(value) { passthrough(); return { value, dependency: dependency('base.json') }; }";
     let args = [json_arg(json!({"value": 1}))];
     let mut context = InvocationContext::default();
     context.dependency.insert(
@@ -272,7 +272,7 @@ fn generator_collections(c: &mut Criterion) {
     let mut group = c.benchmark_group("javascript_generator_collection");
     for count in [1usize, 100, 1000] {
         let source = format!(
-            "const files = new Collection(); for (let i = 0; i < {count}; i++) files.add(`BP/items/${{i}}.json`, {{ value: i }}); export default files;"
+            "import {{ Collection }} from '@salplabs/build'; const files = new Collection(); for (let i = 0; i < {count}; i++) files.add(`BP/items/${{i}}.json`, {{ value: i }}); export default files;"
         );
         group.bench_with_input(BenchmarkId::from_parameter(count), &source, |b, source| {
             let mut host = JavaScriptHost::new();
@@ -288,7 +288,7 @@ fn generator_collections(c: &mut Criterion) {
 }
 
 fn generator_binary(c: &mut Criterion) {
-    let source = "const files = new Collection(); files.add('BP/items/data.bin', new Uint8Array(1024 * 1024)); export default files;";
+    let source = "import { Collection } from '@salplabs/build'; const files = new Collection(); files.add('BP/items/data.bin', new Uint8Array(1024 * 1024)); export default files;";
     c.bench_function("javascript_generator_binary", |b| {
         let mut host = JavaScriptHost::new();
         b.iter(|| {
@@ -301,7 +301,7 @@ fn generator_binary(c: &mut Criterion) {
 }
 
 fn generator_collection_generic(c: &mut Criterion) {
-    let source = "const files = new Collection(); for (let i = 0; i < 1000; i++) files.add(`BP/items/${i}.json`, { value: i }); export default files;";
+    let source = "import { Collection } from '@salplabs/build'; const files = new Collection(); for (let i = 0; i < 1000; i++) files.add(`BP/items/${i}.json`, { value: i }); export default files;";
     c.bench_function("javascript_generator_collection_generic", |b| {
         let mut host = JavaScriptHost::new();
         b.iter(|| {

@@ -66,6 +66,9 @@ wire_enum! {
         State,
         /// One project's rebuildable caches, one partition per area.
         ProjectCache,
+        /// The TypeScript configs and types of one project's scripts, which
+        /// other editors read.
+        ProjectTypes,
         /// Files deleted in the IDE, kept for restore.
         ProjectTrash,
         /// Changes that are not in the project yet, one partition per draft.
@@ -107,7 +110,7 @@ pub struct StorageAreaInfo {
 
 impl StorageArea {
     /// Every area, in the order Settings lists them.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::Vanilla,
         Self::Bds,
         Self::ScriptTypes,
@@ -128,6 +131,7 @@ impl StorageArea {
         Self::AgentJournal,
         Self::WorkspaceRecovery,
         Self::ProjectCache,
+        Self::ProjectTypes,
         Self::ProjectTrash,
         Self::ProjectDrafts,
     ];
@@ -244,6 +248,15 @@ impl StorageArea {
                 Files,
                 "Project caches",
                 true,
+                true,
+                true,
+            ),
+            Self::ProjectTypes => (
+                "salp/.local/types",
+                Project,
+                Files,
+                "Types for other editors",
+                false,
                 true,
                 true,
             ),
@@ -479,6 +492,7 @@ mod tests {
                 | StorageArea::LiveReload
                 | StorageArea::State
                 | StorageArea::ProjectCache
+                | StorageArea::ProjectTypes
                 | StorageArea::ProjectTrash
                 | StorageArea::ProjectDrafts
                 | StorageArea::ProjectLibrary
@@ -511,7 +525,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(seen.len(), 22);
+        assert_eq!(seen.len(), 23);
         let paths: std::collections::HashSet<_> =
             StorageArea::ALL.iter().map(|area| area.path()).collect();
         assert_eq!(

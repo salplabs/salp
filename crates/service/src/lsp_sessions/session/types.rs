@@ -41,6 +41,20 @@ impl TypeInput {
     }
 }
 
+/// What type acquisition reads, or `None` without scripts.
+pub(in crate::lsp_sessions) fn type_sources(
+    server: &mut Dispatcher,
+) -> Option<Arc<salp_typescript::Sources>> {
+    let mut sources = server.typescript_sources()?;
+    // Its `targetVersion` picks the Script API builds.
+    if let Some(config) = server.analysis().project_config_source() {
+        Arc::make_mut(&mut sources)
+            .files
+            .insert("config.json".to_owned(), config.into());
+    }
+    Some(sources)
+}
+
 type TypeInputKeys = BTreeMap<String, TypeInput>;
 
 /// The state of type acquisition. If an input changes during a fetch, the state
@@ -70,6 +84,9 @@ pub(in crate::lsp_sessions) struct TypeAcquisition {
     pub(in crate::lsp_sessions) generation: u64,
     /// Compare only the last edit of each script between polls.
     pending_scripts: BTreeSet<String>,
+    /// Inputs of the last capture that differ from the saved files. Other
+    /// editors get the types once these are saved.
+    unsaved: BTreeSet<String>,
 }
 
 impl Default for TypeAcquisition {
@@ -78,6 +95,7 @@ impl Default for TypeAcquisition {
             phase: Phase::Needed(BTreeMap::new()),
             generation: 0,
             pending_scripts: BTreeSet::new(),
+            unsaved: BTreeSet::new(),
         }
     }
 }
@@ -92,8 +110,20 @@ impl TypeAcquisition {
         matches!(self.phase, Phase::Fetching(_)) && generation == self.generation
     }
 
-    pub(super) fn installed_package_changed(&mut self) {
+    pub(in crate::lsp_sessions) fn installed_package_changed(&mut self) {
         if !matches!(self.phase, Phase::NoScripts) {
+            self.invalidate();
+        }
+    }
+
+    /// Whether the last capture read what the saved files contain.
+    pub(in crate::lsp_sessions) fn matches_disk(&self) -> bool {
+        self.unsaved.is_empty()
+    }
+
+    /// Write the types for other editors if they waited for this file.
+    pub(super) fn written(&mut self, path: &str) {
+        if self.unsaved.contains(path) {
             self.invalidate();
         }
     }
@@ -268,19 +298,13 @@ impl TypeAcquisition {
         let Phase::Reserved(previous) = &mut self.phase else {
             return None;
         };
-        let Some(mut sources) = server.typescript_sources() else {
+        let Some(sources) = type_sources(server) else {
             // Remember that there are no scripts, so that edits to JSON files
             // don't capture the sources again.
             self.phase = Phase::NoScripts;
             server.background_wake().notify();
             return None;
         };
-        // Its `targetVersion` picks the Script API builds.
-        if let Some(config) = server.analysis().project_config_source() {
-            Arc::make_mut(&mut sources)
-                .files
-                .insert("config.json".to_owned(), config.into());
-        }
         let mut configs = salp_typescript::acquisition_configuration_paths(&sources);
         let mut keys: TypeInputKeys = sources
             .files
@@ -300,6 +324,23 @@ impl TypeAcquisition {
         // Keep unresolved references too, so restoring a deleted base config
         // invalidates any fallback request still in flight.
         keys.extend(configs.into_iter().map(|path| (path, TypeInput::default())));
+        let analysis = server.analysis();
+        self.unsaved = keys
+            .iter()
+            .filter(|(path, input)| {
+                let Some(text) = sources.files.get(*path) else {
+                    return false;
+                };
+                match analysis.saved_project_source(path) {
+                    Some(saved) if saved == *text => false,
+                    Some(_) if input.digest.is_none() => true,
+                    Some(saved) => salp_typescript::acquisition_input(path, &saved) != input.digest,
+                    // The config can come from elsewhere.
+                    None => path.as_str() != "config.json",
+                }
+            })
+            .map(|(path, _)| path.clone())
+            .collect();
         self.phase = Phase::Fetching(keys);
         Some((self.generation, sources))
     }

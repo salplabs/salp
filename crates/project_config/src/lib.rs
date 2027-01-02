@@ -13,11 +13,13 @@ pub mod pack_paths;
 pub mod profile;
 pub mod reload;
 pub mod rules;
+pub mod script_types;
 pub mod target;
 pub use config::*;
 pub use naming::{archive_name, ArchiveName, ArchivePack, PackNaming};
 pub use profile::{Profile, ProfileError, CI_PROFILE, DEV_PROFILE, RELEASE_PROFILE};
 pub use rules::RuleSet;
+pub use script_types::{is_game_module, BUILD_TYPES, SCRIPT_TYPES, TSCONFIG};
 pub use target::{
     strip_pack_root, OutputTargets, OverwriteRule, PackKind, TargetEntry, TargetName, TargetPlan,
     TargetResolver,

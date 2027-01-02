@@ -53,6 +53,7 @@ const MACHINE_ROWS = [
     label: 'Minecraft Preview'
   }
 ] as const
+import { createScriptTypes } from './scriptTypes'
 import { createVanillaSettings } from './vanillaSettings'
 import { nativeUpdater } from '~/shell/useNativeUpdate'
 
@@ -86,6 +87,7 @@ export type SettingsDependencies = {
       edit: (source: string, config: unknown) => string
     ): Promise<readonly ProfileSummary[]>
   }
+  languageService: Parameters<typeof createScriptTypes>[0]
   library: {
     readonly workspace: Pick<
       ReturnType<typeof useProjectWorkspace>,
@@ -397,6 +399,8 @@ export function createSettings(
       return pin ? { profile, ...pin } : null
     },
     vanilla,
+    /** The Minecraft modules of the open project's scripts. */
+    scriptTypes: createScriptTypes(page.languageService),
     /** The desktop updater; absent in the browser. */
     updater: () => (desktop() ? nativeUpdater() : undefined),
     updateChannel: preferences.updateChannel,

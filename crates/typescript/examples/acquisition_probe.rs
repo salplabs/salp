@@ -108,6 +108,7 @@ fn main() {
             &mut sources,
             host,
             &memo,
+            false,
         ));
         (start.elapsed(), report.packages, sources.files.len())
     };
