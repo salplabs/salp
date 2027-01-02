@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use salp_lsp::Dispatcher;
@@ -69,7 +69,7 @@ pub(in crate::lsp_sessions) struct TypeAcquisition {
     phase: Phase,
     pub(in crate::lsp_sessions) generation: u64,
     /// Compare only the last edit of each script between polls.
-    pending_scripts: BTreeMap<String, Option<salp_revision::Revision>>,
+    pending_scripts: BTreeSet<String>,
 }
 
 impl Default for TypeAcquisition {
@@ -77,7 +77,7 @@ impl Default for TypeAcquisition {
         Self {
             phase: Phase::Needed(BTreeMap::new()),
             generation: 0,
-            pending_scripts: BTreeMap::new(),
+            pending_scripts: BTreeSet::new(),
         }
     }
 }
@@ -109,12 +109,7 @@ impl TypeAcquisition {
         };
     }
 
-    pub(super) fn edited(
-        &mut self,
-        analysis: &salp_analysis::Analysis,
-        path: &str,
-        text: Option<&salp_revision::Revision>,
-    ) {
+    pub(super) fn edited(&mut self, analysis: &salp_analysis::Analysis, path: &str) {
         let Some(keys) = self.phase.current_keys() else {
             return;
         };
@@ -127,14 +122,19 @@ impl TypeAcquisition {
             if matches!(self.phase, Phase::NoScripts) {
                 self.invalidate();
             } else {
-                self.pending_scripts.insert(path.to_owned(), text.cloned());
+                self.pending_scripts.insert(path.to_owned());
             }
             return;
         }
         if !keys.contains_key(path) && salp_typescript::acquisition_input(path, "").is_none() {
             return;
         }
-        self.compare(analysis, path, text);
+        let text = if path == "config.json" {
+            analysis.project_config_source().map(Into::into)
+        } else {
+            analysis.project_source(path)
+        };
+        self.compare(analysis, path, text.as_ref());
     }
 
     /// Check the final edits between requests and before publishing a fetch.
@@ -143,7 +143,8 @@ impl TypeAcquisition {
         &mut self,
         server: &mut Dispatcher,
     ) -> bool {
-        while let Some((path, text)) = self.pending_scripts.pop_first() {
+        while let Some(path) = self.pending_scripts.pop_first() {
+            let text = server.analysis().project_source(&path);
             self.compare(server.analysis(), &path, text.as_ref());
             if self.phase.current_keys().is_none() {
                 return true;

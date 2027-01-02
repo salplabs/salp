@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use salp_lsp::Dispatcher;
 use salp_workspace::SourceContent;
@@ -10,19 +11,27 @@ pub(crate) type Journaled = Option<SourceContent>;
 struct Write {
     source: SourceContent,
     seed_only: bool,
+    editor_save: bool,
 }
 
-#[derive(Debug)]
 struct PendingSave {
+    sources: Option<Arc<salp_workspace::WorkspaceSources>>,
     editor: String,
-    published: String,
     write: Write,
+}
+
+impl Drop for PendingSave {
+    fn drop(&mut self) {
+        if let Some(sources) = &self.sources {
+            sources.release_pending_save(&self.editor.to_ascii_lowercase());
+        }
+    }
 }
 
 /// Watcher changes keep exact spellings, including both sides of a
 /// case-only rename. A later write supersedes a pending editor save even
 /// when it uses another spelling, but deleting the old spelling does not.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct FileJournal {
     // A replacement file can share its path with a deleted folder. Each
     // deletion has its own seed_only flag, independent of later writes.
@@ -57,36 +66,46 @@ impl FileJournal {
         self.deletions.is_empty() && self.writes.is_empty() && self.folded_saves.is_empty()
     }
 
-    /// Return the exact path to retire alongside this save in the build snapshot.
-    pub(super) fn save(&mut self, save: &salp_analysis::DocumentSave) -> Option<String> {
+    pub(super) fn save(
+        &mut self,
+        save: &salp_analysis::DocumentSave,
+        sources: Option<&Arc<salp_workspace::WorkspaceSources>>,
+    ) {
         let write = Write {
             source: SourceContent::Text(save.text.clone()),
             seed_only: false,
+            editor_save: true,
         };
         let Some(editor) = &save.editor_spelling else {
             self.writes.insert(salp_fs::PathKey::new(&save.path), write);
-            return None;
+            return;
         };
         self.writes.remove(&salp_fs::PathKey::new(editor));
-        let previous = self.folded_saves.insert(
-            editor.to_ascii_lowercase(),
+        let key = editor.to_ascii_lowercase();
+        if let Some(previous) = self.folded_saves.get_mut(&key) {
+            previous.editor.clone_from(editor);
+            previous.write = write;
+            return;
+        }
+        if let Some(sources) = sources {
+            sources.track_pending_save(&key);
+        }
+        self.folded_saves.insert(
+            key,
             PendingSave {
+                sources: sources.cloned(),
                 editor: editor.clone(),
-                published: save.path.clone(),
                 write,
             },
-        )?;
-        (previous.published != save.path).then_some(previous.published)
+        );
     }
 
-    /// Returns the other spelling of a save that this change supersedes.
-    pub(super) fn insert(&mut self, path: String, source: Journaled) -> Option<String> {
-        let mut superseded = None;
+    pub(super) fn insert(&mut self, path: String, source: Journaled) {
         let path = salp_fs::PathKey::from(path);
         // A later deletion supersedes writes below the folder from editors and watchers.
         if source.is_none() {
             if matches!(path.as_str(), "" | ".") {
-                return None;
+                return;
             }
             salp_fs::remove_subtree(&mut self.writes, &path);
             salp_fs::remove_subtree(&mut self.deletions, &path);
@@ -103,11 +122,7 @@ impl FileJournal {
                     .get(&key)
                     .is_some_and(|save| save.editor == path.as_str())
             {
-                superseded = self
-                    .folded_saves
-                    .remove(&key)
-                    .map(|save| save.published)
-                    .filter(|saved| saved != path.as_str());
+                self.folded_saves.remove(&key);
             }
         }
         if let Some(source) = source {
@@ -116,12 +131,12 @@ impl FileJournal {
                 Write {
                     source,
                     seed_only: false,
+                    editor_save: false,
                 },
             );
         } else {
             self.deletions.insert(path, false);
         }
-        superseded
     }
 }
 
@@ -136,19 +151,22 @@ impl FileJournal {
             server.write_workspace_file(&mut batch, path.as_str(), None, None);
         }
         for (path, write) in &self.writes {
-            let source = &write.source;
+            let source = match sources {
+                Some(sources) if write.editor_save => {
+                    sources.reconcile_save(None, path.as_str().into(), &write.source)
+                }
+                _ => Some(write.source.clone()),
+            };
             Self::replay_file_change(server, &mut batch, path.as_str(), source);
         }
-        for save in self.folded_saves.values_mut() {
-            let source = &save.write.source;
-            // The editor saved before the scan knew the file's own spelling.
+        for (key, save) in &self.folded_saves {
             let live = server.analysis().project_spelling(&save.editor);
-            if live != save.published {
-                if let Some(sources) = sources {
-                    let old = std::mem::replace(&mut save.published, live.clone());
-                    sources.respell_saved(old.into(), live.clone().into(), source.clone());
+            let source = match sources {
+                Some(sources) => {
+                    sources.reconcile_save(Some(key), live.as_str().into(), &save.write.source)
                 }
-            }
+                None => Some(save.write.source.clone()),
+            };
             Self::replay_file_change(server, &mut batch, &live, source);
         }
         server.commit_workspace_changes(batch);
@@ -158,14 +176,15 @@ impl FileJournal {
         server: &mut Dispatcher,
         changes: &mut salp_analysis::WorkspaceChanges,
         path: &str,
-        source: &SourceContent,
+        source: Journaled,
     ) {
         match source {
-            SourceContent::Text(text) => {
-                server.write_workspace_file(changes, path, Some(text.clone()), None)
+            None => server.write_workspace_file(changes, path, None, None),
+            Some(SourceContent::Text(text)) => {
+                server.write_workspace_file(changes, path, Some(text), None)
             }
-            SourceContent::Binary(bytes) => {
-                server.write_workspace_binary(changes, path, Some(bytes.clone()), None)
+            Some(SourceContent::Binary(bytes)) => {
+                server.write_workspace_binary(changes, path, Some(bytes), None)
             }
         }
     }

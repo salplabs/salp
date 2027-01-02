@@ -71,33 +71,22 @@ impl SessionFiles {
         if changes.files.is_empty() {
             return;
         }
-        for (path, text) in &changes.files {
-            types.edited(server.analysis(), path.as_str(), text.effective());
+        for (path, _) in &changes.files {
+            types.edited(server.analysis(), path.as_str());
         }
-        let saves: Vec<_> = changes
-            .saves
-            .into_iter()
-            .map(|save| {
-                let retired = self
-                    .journal
-                    .as_mut()
-                    .and_then(|journal| journal.save(&save));
-                (retired, save.path, save.text)
-            })
-            .collect();
+        if let Some(journal) = &mut self.journal {
+            for save in &changes.saves {
+                journal.save(save, self.sources.as_ref().map(|(sources, _)| sources));
+            }
+        }
         if let Some((sources, owner)) = &self.sources {
             sources.publish_documents(
                 owner,
-                saves.into_iter().flat_map(|(retired, path, text)| {
-                    retired
-                        .into_iter()
-                        .map(|old| (old.into(), None))
-                        .chain(std::iter::once((path.into(), Some(text))))
-                }),
                 changes
-                    .files
+                    .saves
                     .into_iter()
-                    .map(|(path, binding)| (path, binding.into_overlay())),
+                    .map(|save| (save.path.into(), Some(save.text))),
+                changes.files.into_iter(),
             );
             server.share_edits();
         }
@@ -105,10 +94,7 @@ impl SessionFiles {
 
     pub(super) fn journal_file_change(&mut self, path: String, source: Journaled) {
         if let Some(journal) = &mut self.journal {
-            if let (Some(saved), Some((sources, _))) = (journal.insert(path, source), &self.sources)
-            {
-                sources.set_saved(saved.into(), None);
-            }
+            journal.insert(path, source);
         }
     }
 

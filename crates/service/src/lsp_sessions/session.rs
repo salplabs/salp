@@ -459,7 +459,9 @@ impl LspSessionState {
         if let Some(sources) = self.files.sources() {
             if content.is_some() {
                 // A disk read already stored the source with its timestamp.
-                if !from_disk {
+                if from_disk {
+                    sources.observe_saved_path(path.as_str().into());
+                } else {
                     sources.set_saved(path.clone().into(), content.clone());
                 }
             } else if !matches!(salp_fs::canonical_path_str(&path).as_ref(), "" | ".") {

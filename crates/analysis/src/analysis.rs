@@ -1018,7 +1018,7 @@ impl Analysis {
 
     /// Committed source of a project file. The project index holds only
     /// cross-file facts, so consumers that need file text read it here.
-    pub(crate) fn project_source(&self, relative_path: &str) -> Option<salp_revision::Revision> {
+    pub fn project_source(&self, relative_path: &str) -> Option<salp_revision::Revision> {
         let file = self.project.as_ref()?.file(relative_path)?;
         Some(file.revision(&self.db).clone())
     }
@@ -1115,6 +1115,17 @@ impl Analysis {
         source: Option<salp_revision::Revision>,
         revision: Option<u64>,
     ) {
+        self.write_file(changes, relative_path, source, revision, |_| {});
+    }
+
+    pub(crate) fn write_file(
+        &mut self,
+        changes: &mut WorkspaceChanges,
+        relative_path: &str,
+        source: Option<salp_revision::Revision>,
+        revision: Option<u64>,
+        mut retired: impl FnMut(&str),
+    ) {
         let relative = normalize_slashes(relative_path.trim_start_matches('/'));
         if relative.is_empty() {
             return;
@@ -1145,10 +1156,12 @@ impl Analysis {
                 project.set_disk(db, path.clone(), None);
             }
             if source.is_none() && self.case_insensitive_paths {
-                if let Some(path) =
-                    Self::respell_editors(project, db, &mut self.documents, &relative)
-                {
-                    changes.files.push(path);
+                for old in removed.iter().chain(std::iter::once(&relative)) {
+                    if let Some(path) = Self::respell_editors(project, db, &mut self.documents, old)
+                    {
+                        retired(old);
+                        changes.files.push(path);
+                    }
                 }
             }
         }

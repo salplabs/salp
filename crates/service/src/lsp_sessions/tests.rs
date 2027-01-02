@@ -5648,3 +5648,159 @@ fn latest_folded_save_retires_the_first_published_path_before_replay() {
         Some("B")
     );
 }
+
+#[test]
+fn revision_ownership_across_a_directory_case_rename() {
+    let uri = "file:///Work/Pack/BP/Scripts/main.ts";
+    let (mut state, sources) = folded_session(uri);
+    let new = "BP/Scripts/main.ts";
+    state
+        .apply_file_changes(vec![
+            WorkspaceFileChangeDto {
+                path: "BP/scripts".into(),
+                source: None,
+                revision: None,
+            },
+            WorkspaceFileChangeDto {
+                path: new.into(),
+                source: Some("disk".into()),
+                revision: None,
+            },
+        ])
+        .unwrap();
+    let view = sources.snapshot(Some("editor"));
+    assert_eq!(view.source(new.into()), Some("const edited = true;"));
+    assert_eq!(view.source("BP/scripts/main.ts".into()), None);
+    assert_eq!(
+        state
+            .server
+            .analysis()
+            .project_document_revision(uri)
+            .unwrap()
+            .0,
+        new
+    );
+}
+
+#[test]
+fn revision_ownership_across_sessions_seeding_out_of_order() {
+    let old = "BP/scripts/Main.ts";
+    let new = "BP/scripts/main.ts";
+    for (first_path, second_path) in [(old, old), (old, new)] {
+        check_pending_saves(first_path, second_path, true);
+    }
+}
+
+#[test]
+fn revision_ownership_across_sessions_newer_alias() {
+    check_pending_saves("BP/scripts/main.ts", "BP/scripts/Main.ts", true);
+}
+
+#[test]
+fn revision_ownership_across_sessions_unchanged_spelling() {
+    check_pending_saves("BP/scripts/main.ts", "BP/scripts/main.ts", true);
+}
+
+#[test]
+fn revision_ownership_across_sessions_case_sensitive() {
+    check_pending_saves("BP/scripts/main.ts", "BP/scripts/main.ts", false);
+}
+
+fn pending_sessions(
+    folded: bool,
+) -> (
+    LspSessionState,
+    LspSessionState,
+    Arc<salp_workspace::WorkspaceSources>,
+) {
+    let sources = Arc::new(salp_workspace::WorkspaceSources::default());
+    let session = |owner: &str| {
+        let mut state =
+            LspSessionState::new(Dispatcher::try_new().unwrap(), "file:///Work/Pack".into());
+        state.server.set_case_insensitive_paths(folded);
+        state.files.bind_sources(sources.clone(), owner.into());
+        state
+    };
+    (session("first"), session("second"), sources)
+}
+
+fn check_pending_saves(first_path: &str, second_path: &str, folded: bool) {
+    let root = "file:///Work/Pack";
+    let old = "BP/scripts/Main.ts";
+    let new = "BP/scripts/main.ts";
+    for newest_first in [true, false] {
+        let (mut first, mut second, sources) = pending_sessions(folded);
+        save_before_seed(&mut first, first_path, "A");
+        save_before_seed(&mut second, second_path, "B");
+        let order = if newest_first {
+            [&mut second, &mut first]
+        } else {
+            [&mut first, &mut second]
+        };
+        for state in order {
+            state
+                .install_seed(
+                    test_snapshot(root, &[(new, "original")]),
+                    salp_lsp::Languages::bundled(),
+                    Default::default(),
+                    1,
+                )
+                .unwrap();
+            assert_eq!(
+                state.server.analysis().saved_project_source(new).as_deref(),
+                Some("B")
+            );
+        }
+        assert_eq!(sources.saved_text(new.into()).as_deref(), Some("B"));
+        assert!(sources.saved_text(old.into()).is_none());
+    }
+}
+
+#[test]
+fn revision_ownership_across_sessions_deleting_the_earlier_spelling() {
+    let (mut first, mut second, sources) = pending_sessions(true);
+    let old = "BP/scripts/main.ts";
+    let new = "BP/scripts/Main.ts";
+    save_before_seed(&mut first, old, "A");
+    save_before_seed(&mut second, new, "B");
+    first
+        .apply_file_change(WorkspaceFileChangeDto {
+            path: old.into(),
+            source: None,
+            revision: None,
+        })
+        .unwrap();
+    assert_eq!(sources.saved_text(new.into()).as_deref(), Some("B"));
+}
+
+#[test]
+fn revision_ownership_across_sessions_deleting_the_latest_save() {
+    let root = "file:///Work/Pack";
+    let path = "BP/scripts/main.ts";
+    for (folded, latest) in [(false, path), (true, path), (true, "BP/scripts/Main.ts")] {
+        let (mut first, mut second, sources) = pending_sessions(folded);
+        save_before_seed(&mut first, path, "A");
+        save_before_seed(&mut second, latest, "B");
+        second
+            .apply_file_change(WorkspaceFileChangeDto {
+                path: latest.into(),
+                source: None,
+                revision: None,
+            })
+            .unwrap();
+        first
+            .install_seed(
+                test_snapshot(root, &[(path, "original")]),
+                salp_lsp::Languages::bundled(),
+                Default::default(),
+                1,
+            )
+            .unwrap();
+        assert!(
+            first.server.analysis().saved_project_source(path).is_none(),
+            "{folded} {latest}"
+        );
+        assert!(sources.saved_text(path.into()).is_none());
+        assert!(sources.saved_text(latest.into()).is_none());
+    }
+}

@@ -46,35 +46,13 @@ impl Analysis {
     }
 }
 
-/// The final editor contribution of a path. Closing the last alias restores
-/// the saved input, which can be absent after a deletion.
-pub enum Binding {
-    Open(Revision),
-    Closed(Option<Revision>),
-}
-
-impl Binding {
-    pub fn effective(&self) -> Option<&Revision> {
-        match self {
-            Self::Open(text) => Some(text),
-            Self::Closed(saved) => saved.as_ref(),
-        }
-    }
-
-    pub fn into_overlay(self) -> Option<Revision> {
-        match self {
-            Self::Open(text) => Some(text),
-            Self::Closed(_) => None,
-        }
-    }
-}
-
 /// Saves retain message order. Each affected path has one final binding.
 #[derive(Default)]
 #[must_use]
 pub struct DocumentChanges {
     pub saves: Vec<DocumentSave>,
-    pub files: Vec<(PathKey, Binding)>,
+    /// Only editor overlays. Closing the last alias removes the overlay.
+    pub files: Vec<(PathKey, Option<Revision>)>,
 }
 
 impl Analysis {
@@ -83,14 +61,10 @@ impl Analysis {
         // A single edit is already the winner, even before a project exists.
         if let [DocumentEvent::Edited(uri)] = events.as_slice() {
             if let Some((path, text)) = self.project_document_revision(uri.as_str()) {
-                changes
-                    .files
-                    .push((PathKey::new(path), Binding::Open(text.clone())));
+                changes.files.push((PathKey::new(path), Some(text.clone())));
             } else if let Some(path) = self.document_path(root, uri.as_str()) {
                 let text = self.document_revision(uri.as_str()).expect("open editor");
-                changes
-                    .files
-                    .push((path.into(), Binding::Open(text.clone())));
+                changes.files.push((path.into(), Some(text.clone())));
             }
             return changes;
         }
@@ -114,7 +88,7 @@ impl Analysis {
                 }
             };
             if let Some(path) = path {
-                changes.files.push((path.into(), Binding::Closed(None)));
+                changes.files.push((path.into(), None));
             }
         }
         self.resolve(root, &mut changes);
@@ -134,7 +108,7 @@ impl Analysis {
             previous
                 .into_iter()
                 .chain(self.document_paths(root))
-                .map(|path| (path, Binding::Closed(None))),
+                .map(|path| (path, None)),
         );
         self.resolve(root, &mut changes);
         changes
@@ -147,13 +121,7 @@ impl Analysis {
         for (path, binding) in files {
             if let Some(project) = &self.project {
                 if !path.as_str().is_empty() {
-                    *binding = match project.overlay(path.as_str()) {
-                        Some(text) => Binding::Open(text.clone()),
-                        None if path.as_str() == "config.json" => {
-                            Binding::Closed(self.project_config_source().map(Into::into))
-                        }
-                        None => Binding::Closed(project.saved_source(path.as_str()).cloned()),
-                    };
+                    *binding = project.overlay(path.as_str()).cloned();
                     continue;
                 }
             }
@@ -165,7 +133,7 @@ impl Analysis {
                 })
                 .max_by_key(|doc| doc.edited)
             {
-                *binding = Binding::Open(doc.text.clone());
+                *binding = Some(doc.text.clone());
             }
         }
     }
@@ -193,7 +161,7 @@ impl WatchedFile<'_> {
             let path = salp_fs::canonical_path_str(path);
             files
                 .binary_search_by(|(key, _)| key.as_path_str().cmp(salp_fs::PathStr::new(&path)))
-                .is_ok_and(|at| matches!(files[at].1, Binding::Open(_)))
+                .is_ok_and(|at| files[at].1.is_some())
         };
         let path = self.path.as_str();
         let saved = self.saved.as_ref();
@@ -215,27 +183,22 @@ impl Analysis {
         revision: Option<u64>,
     ) -> WatchedFile<'a> {
         let first = batch.files().len();
-        let was_open = self
-            .project
-            .as_ref()
-            .is_some_and(|p| p.overlay(&path).is_some());
-        self.write_workspace_file(batch, &path, saved.clone(), revision);
-        let affected = &batch.files()[first..];
         let mut documents = DocumentChanges::default();
+        self.write_file(batch, &path, saved.clone(), revision, |old| {
+            documents.files.push((PathKey::new(old), None));
+        });
+        let affected = &batch.files()[first..];
         if let Some(project) = &self.project {
-            for other in affected.iter().filter(|other| **other != path) {
+            for other in affected
+                .iter()
+                .filter(|other| **other != path)
+                .chain(std::iter::once(&path))
+            {
                 if let Some(text) = project.overlay(other) {
                     documents
                         .files
-                        .push((PathKey::new(other), Binding::Open(text.clone())));
+                        .push((PathKey::new(other), Some(text.clone())));
                 }
-            }
-            if was_open {
-                let binding = project
-                    .overlay(&path)
-                    .cloned()
-                    .map_or_else(|| Binding::Closed(saved.clone()), Binding::Open);
-                documents.files.push((PathKey::new(&path), binding));
             }
         }
         documents.files.sort_unstable_by(|a, b| a.0.cmp(&b.0));

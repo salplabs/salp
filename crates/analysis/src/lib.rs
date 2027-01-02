@@ -32,7 +32,7 @@ mod molang_arguments;
 mod molang_variables;
 mod navigation;
 mod open_documents;
-pub use open_documents::{Binding, DocumentChanges, DocumentEvent, DocumentSave, WatchedFile};
+pub use open_documents::{DocumentChanges, DocumentEvent, DocumentSave, WatchedFile};
 mod project;
 pub mod queries;
 mod render_controller_names;
