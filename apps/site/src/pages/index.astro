@@ -2,7 +2,9 @@
 import type { ImageMetadata } from 'astro'
 import { getImage, Image } from 'astro:assets'
 import BaseLayout from '../layouts/BaseLayout.astro'
+import DetectSystem from '../components/DetectSystem.astro'
 import Footer from '../components/Footer.astro'
+import GetSalp from '../components/GetSalp.astro'
 import Header from '../components/Header.astro'
 import { websiteData } from '../lib/seo'
 import { SITE_LINKS } from '../lib/siteLinks'
@@ -85,17 +87,13 @@ const devices = [
   { name: 'tablet', view: worldFar },
   { name: 'phone', view: worldLow }
 ]
-const actions = [
-  { label: 'Get the desktop app', href: SITE_LINKS.releases },
-  { label: 'Open web app', href: SITE_LINKS.webApp },
-  { label: 'Get the CLI', href: `${SITE_LINKS.installDocs}#install-the-cli` }
-]
 ---
 <BaseLayout
   title="Salp: free add-on maker for Minecraft Bedrock"
   description="Make custom mobs, items, blocks and textures for Minecraft Bedrock. Free, open source and in alpha. Works online in your browser or as a desktop app."
   data={websiteData(Astro.site!)}
 >
+  <DetectSystem />
   <Header overlay />
   <div class="landing">
     <main>
@@ -107,9 +105,7 @@ const actions = [
         <section class="hero">
           <h1>Make mobs<br />nobody has<br />met yet.</h1>
           <p>Salp is the free <strong>add&#8209;on maker for Minecraft Bedrock</strong>. Use it on your desktop or in your browser.</p>
-          <div class="buttons">
-            {actions.map(({ label, href }, index) => <a class:list={['button', index === 0 && 'main']} href={href}>{label}</a>)}
-          </div>
+          <GetSalp note />
         </section>
         <section class="dive">
           <div class="dive-window" data-settle>
@@ -262,9 +258,7 @@ const actions = [
         <Image class="stand-in" src={overbite} alt="" width={900} />
         <div>
           <h2>Go make<br /><span>something.</span></h2>
-          <div class="buttons">
-            {actions.map(({ label, href }, index) => <a class:list={['button', index === 0 && 'main']} href={href}>{label}</a>)}
-          </div>
+          <GetSalp />
           <p>Free, open source, no account. Salp is in alpha, so expect bugs and changes, and keep a backup of your add&#8209;on.</p>
         </div>
       </section>

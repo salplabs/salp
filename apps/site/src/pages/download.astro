@@ -1,0 +1,126 @@
+---
+import { Icon } from 'astro-icon/components'
+import DetectSystem from '../components/DetectSystem.astro'
+import GuideLayout from '../layouts/GuideLayout.astro'
+import { DOWNLOAD_PAGE, EXTENSION_FILES, EXTENSION_PAGE, fileSize, RELEASE_PAGE, SYSTEMS, VERSION } from '../lib/release'
+import { SITE_LINKS } from '../lib/siteLinks'
+import '../styles/download.css'
+
+const systems = await Promise.all(
+  SYSTEMS.map(async system => ({
+    ...system,
+    files: await Promise.all(
+      system.files.map(async file => ({ ...file, size: await fileSize(file.url) }))
+    )
+  }))
+)
+/** Where a system isn't the visitor's own. */
+const elsewhere = (own: string) =>
+  ['mac', 'windows', 'linux', 'web', 'unknown'].filter(id => id !== own).join(' ')
+const SCRIPTS = 'https://raw.githubusercontent.com/salplabs/salp/main/scripts'
+---
+<GuideLayout {...DOWNLOAD_PAGE} breadcrumb={[{ label: 'Download', href: SITE_LINKS.download }]}>
+  <DetectSystem />
+  {systems.map(({ id, name, icon, needs, files, steps }) => (
+    <section class="download-own" data-on={id} aria-labelledby={`own-${id}`}>
+      <div>
+        <h2 id={`own-${id}`}>Salp for {name}</h2>
+        <p>{needs}</p>
+        <div class="download-files">
+          {files.map(({ label, type, url, size }, index) => (
+            <div>
+              <a class:list={['button', index === 0 && 'main']} href={url} data-file={index === 0 ? id : undefined}>
+                <Icon name={index === 0 ? icon : 'lucide:download'} class="size-[1.15em]" aria-hidden="true" />
+                {index === 0 ? `Download for ${name}` : label}
+              </a>
+              <small>{[type, size].filter(Boolean).join(' · ')}</small>
+            </div>
+          ))}
+        </div>
+        <p class="download-started" role="status"></p>
+      </div>
+      <div data-steps={id}>
+        <h3>{id === 'linux' ? 'Install it' : 'Open it for the first time'}</h3>
+        <ol>{steps.map(step => <li set:html={step} />)}</ol>
+      </div>
+    </section>
+  ))}
+  <section class="download-own" data-on="web" aria-labelledby="own-web">
+    <div>
+      <h2 id="own-web">Use Salp right here</h2>
+      <p>The desktop app needs a Mac, a Windows PC or a Linux PC. On this device, Salp runs in your browser.</p>
+      <div class="download-files"><a class="button main" href={SITE_LINKS.webApp}>Open web app</a></div>
+    </div>
+  </section>
+
+  <section class="download-section" aria-labelledby="systems">
+    <h2 id="systems">
+      <span data-on="mac windows linux">Other systems</span>
+      <span data-on="web unknown">Desktop app</span>
+    </h2>
+    <div class="download-grid">
+      {systems.map(({ id, name, icon, needs, files, steps }) => (
+        <div class="download-card" data-on={elsewhere(id)}>
+          <h3><Icon name={icon} class="size-5" aria-hidden="true" />{name}</h3>
+          <p>{needs}</p>
+          <ul>
+            {files.map(({ label, type, url, size }) => (
+              <li><a href={url}>{label}</a> <small>{[type, size].filter(Boolean).join(' · ')}</small></li>
+            ))}
+          </ul>
+          <details data-steps={id}>
+            <summary>How to install it</summary>
+            <ol>{steps.map(step => <li set:html={step} />)}</ol>
+          </details>
+        </div>
+      ))}
+    </div>
+  </section>
+
+  <section class="download-section" aria-labelledby="tools">
+    <h2 id="tools">For your own editor</h2>
+    <div class="download-grid">
+      <div class="download-card" id="vscode">
+        <h3><Icon name="simple-icons:visualstudiocode" class="size-5" aria-hidden="true" />VS Code</h3>
+        <p>Checks, completions and builds in VS Code. It updates itself.</p>
+        <a class="button small" href={EXTENSION_PAGE}>Install from the Marketplace</a>
+        <details>
+          <summary>Download a VSIX file</summary>
+          <p>For editors without the Marketplace, such as Cursor. Run <b>Extensions: Install from VSIX…</b> in the command palette.</p>
+          <ul class="download-row">{EXTENSION_FILES.map(({ label, url }) => <li><a href={url}>{label}</a></li>)}</ul>
+        </details>
+      </div>
+      <div class="download-card" id="cli">
+        <h3><Icon name="lucide:terminal" class="size-5" aria-hidden="true" />CLI</h3>
+        <p>
+          Builds and checks from any terminal, and a language server for other editors.{' '}
+          <span data-on="windows">Run this in PowerShell:</span>
+          <span data-on="mac linux web unknown">Run this on macOS or Linux:</span>
+        </p>
+        <pre data-on="windows"><code>irm {SCRIPTS}/install.ps1 | iex</code></pre>
+        <pre data-on="mac linux web unknown"><code>curl -fsSL {SCRIPTS}/install.sh | sh</code></pre>
+        <a href={`${SITE_LINKS.installDocs}#install-the-cli`}>Other systems and options</a>
+      </div>
+    </div>
+  </section>
+
+  <p class="download-rest">
+    This is version {VERSION}. <a href={RELEASE_PAGE}>Release notes, checksums and all files</a> are on GitHub.
+  </p>
+</GuideLayout>
+
+<script>
+  // The landing page links here with `?start=<system>`, so the steps are on screen while the file downloads.
+  const url = new URL(location.href)
+  const file = document.querySelector<HTMLAnchorElement>(
+    `[data-file="${CSS.escape(url.searchParams.get('start') ?? '')}"]`
+  )
+  if (file) {
+    // Reloading the page or coming back to it must not download the file again.
+    url.searchParams.delete('start')
+    history.replaceState(null, '', url)
+    const started = file.closest('section')!.querySelector('.download-started')!
+    started.textContent = 'Your download is starting. If nothing happens, click the button.'
+    location.assign(file.href)
+  }
+</script>

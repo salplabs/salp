@@ -1,0 +1,7 @@
+---
+import { detectSystem } from '../lib/detectSystem'
+
+/** Shows the elements whose `data-on` lists the visitor's system. Goes before them, so nothing flashes. */
+const source = `document.documentElement.dataset.system = (${detectSystem})(navigator)`
+---
+<script is:inline set:html={source} />

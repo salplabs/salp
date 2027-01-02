@@ -4,12 +4,13 @@ import { SITE_LINKS } from '../lib/siteLinks'
 import Container from './Container.astro'
 
 const year = new Date().getFullYear()
-const columns = [
+const columns: { label: string; links: { label: string; href: string; external?: boolean }[] }[] = [
   {
     label: 'Product',
     links: [
-      { label: 'Desktop app', href: SITE_LINKS.releases, external: true },
+      { label: 'Desktop app', href: SITE_LINKS.download },
       { label: 'Web app', href: SITE_LINKS.webApp },
+      { label: 'VS Code', href: `${SITE_LINKS.download}#vscode` },
       { label: 'CLI', href: '/docs/cli/overview' },
       { label: 'Salp Agent', href: '/docs/app/agent' },
       { label: 'Dedicated Server', href: '/docs/app/dedicated-server' }

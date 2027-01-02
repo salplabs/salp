@@ -3,6 +3,7 @@ import { getCollection } from 'astro:content'
 import { BLOG_PAGE, blogImage, blogPath, getPosts } from '../../lib/blog'
 import { docsPublicPath, readSectionTitles } from '../../lib/docs'
 import { GUIDES_PAGE, guidePath } from '../../lib/guides'
+import { DOWNLOAD_PAGE } from '../../lib/release'
 import { drawOgCard, drawOgCover, type OgCard } from '../../lib/ogCard'
 
 /** One link preview per page: `/og/home.png`, `/og/docs/….png`, `/og/guides/….png` and `/og/blog/….png`. */
@@ -34,6 +35,12 @@ export const getStaticPaths: GetStaticPaths = async () => {
     {
       params: { slug: 'blog' },
       props: { card: { area: 'Blog', section: 'News', title: BLOG_PAGE.headline } }
+    },
+    {
+      params: { slug: 'download' },
+      props: {
+        card: { area: 'Download', section: 'Mac, Windows and Linux', title: DOWNLOAD_PAGE.headline }
+      }
     },
     ...docs,
     ...guides,
