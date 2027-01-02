@@ -613,7 +613,8 @@ fn request_with_configs(
     if is_local_alias(sources, configs, specifier) {
         return None;
     }
-    let name = package_name(specifier)?;
+    // Salp provides the modules of its own scope, so npm never has them.
+    let name = package_name(specifier).filter(|name| !name.starts_with("@salp/"))?;
     let mut selected = None;
     let mut install = String::new();
     let mut manifest = false;
@@ -687,7 +688,7 @@ pub(super) fn initial(sources: &Sources) -> Vec<Request> {
         demands.extend(inputs.imports.into_iter().map(|name| (path, name)));
     }
     // Project-declared ambient modules type these imports already; npm has
-    // nothing for local shims like `declare module '@salp/generator-scripts'`.
+    // nothing for local shims like `declare module 'generated'`.
     let mut requests = Vec::new();
     // Resolve a specifier once per directory, preserving the first importer
     // for diagnostics. Sources remain fixed throughout initial planning.
@@ -780,9 +781,9 @@ mod tests {
     fn ambient_module_declarations_satisfy_imports_but_augmentations_do_not() {
         let sources = Sources {
             files: [
-                ("types/shim.d.ts", "declare module '@salp/generator-scripts' { export const x: 1; }\ndeclare module '*.lang';"),
+                ("types/shim.d.ts", "declare module 'generated' { export const x: 1; }\ndeclare module '*.lang';"),
                 ("types/augment.d.ts", "import '@minecraft/common';\ndeclare module '@minecraft/server' { interface World { extra: 1 } }"),
-                ("BP/scripts/main.ts", "import { x } from '@salp/generator-scripts'; import t from './en_US.lang'; import 'texts/en.lang'; import { world } from '@minecraft/server';"),
+                ("BP/scripts/main.ts", "import { x } from 'generated'; import '@salp/build'; import t from './en_US.lang'; import 'texts/en.lang'; import { world } from '@minecraft/server';"),
             ].into_iter().map(|(path, text)| (path.to_owned(), text.into())).collect(),
             config: None,
         };
