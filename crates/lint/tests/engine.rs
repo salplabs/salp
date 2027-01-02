@@ -1743,7 +1743,9 @@ async fn a_safe_fix_references_the_types_for_other_editors() {
     fs::write(&config, r#"{ "include": ["BP"] }"#).unwrap();
     assert!(!rules(&lint(dir.path(), fix()).await).contains(&RULE));
     let fixed = fs::read_to_string(&config).unwrap();
-    assert!(fixed.contains(r#""files": [] }"#), "{fixed}");
+    for part in [r#""files": [],"#, r#""include": [] }"#] {
+        assert!(fixed.contains(part), "{fixed}");
+    }
 
     // It would stop checking the file in `tools`.
     fs::write(&config, r#"{ "include": ["BP", "tools"] }"#).unwrap();
