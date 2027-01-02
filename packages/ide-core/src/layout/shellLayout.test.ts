@@ -5,6 +5,7 @@ import {
   isViewVisible,
   moveView,
   regionOf,
+  resolveActiveView,
   restoreShellLayout,
   serializeShellLayout,
   showView,
@@ -93,5 +94,64 @@ describe('shell layout', () => {
     expect(restoreShellLayout('{', VIEWS)).toEqual(defaults)
     expect(restoreShellLayout('{"version":99}', VIEWS)).toEqual(defaults)
     expect(restoreShellLayout(null, VIEWS)).toEqual(defaults)
+  })
+
+  it('retains unknown views matching the retain predicate while dropping others', () => {
+    type ExtView = View | `extension.${string}`
+    const stored = JSON.stringify({
+      version: 1,
+      left: {
+        views: ['explorer', 'removed', 'extension.acme.notes', 'extension.acme.notes', 'search'],
+        active: 'extension.acme.notes',
+        last: 'extension.acme.notes'
+      },
+      right: {
+        views: ['extension.acme.inspector', 'removed-right'],
+        active: 'removed-right',
+        last: 'extension.acme.inspector'
+      }
+    })
+    const layout = restoreShellLayout<ExtView>(stored, VIEWS, {
+      retain: id => id.startsWith('extension.') && id.length > 'extension.'.length
+    })
+    expect(layout.left).toEqual({
+      views: ['explorer', 'extension.acme.notes', 'search'],
+      active: 'extension.acme.notes',
+      last: 'extension.acme.notes'
+    })
+    expect(layout.right).toEqual({
+      views: ['extension.acme.inspector', 'agent'],
+      active: null,
+      last: 'extension.acme.inspector'
+    })
+  })
+
+  it('resolves the active view to the next available view when stored active is unavailable', () => {
+    const available = new Set(['explorer', 'search'])
+    const isAvailable = (view: string) => available.has(view)
+    expect(
+      resolveActiveView(
+        { views: ['explorer', 'extension.a.b', 'search'], active: 'extension.a.b', last: null },
+        isAvailable
+      )
+    ).toBe('search')
+    expect(
+      resolveActiveView(
+        { views: ['explorer', 'search', 'extension.a.b'], active: 'extension.a.b', last: null },
+        isAvailable
+      )
+    ).toBe('explorer')
+    expect(
+      resolveActiveView(
+        { views: ['extension.a.b'], active: 'extension.a.b', last: null },
+        isAvailable
+      )
+    ).toBeNull()
+    expect(
+      resolveActiveView(
+        { views: ['explorer', 'extension.a.b'], active: null, last: 'explorer' },
+        isAvailable
+      )
+    ).toBeNull()
   })
 })

@@ -3,6 +3,7 @@ import {
   getSidebarPane,
   isSidebarPaneId,
   IDE_SIDEBAR_PANE_ORDER,
+  trackSidebarPanes,
   type SidebarPaneId
 } from './sidebar/sidebarPanes'
 import {
@@ -56,6 +57,7 @@ function sidebarAction(id: SidebarPaneId, options: SidebarActions) {
 }
 
 export function sidebarActions(options: SidebarActions) {
+  trackSidebarPanes()
   return IDE_SIDEBAR_PANE_ORDER.map(id => sidebarAction(id, options))
 }
 
@@ -132,6 +134,7 @@ export function sidebarNavigationItems(options: {
       })
     ]
   }
+  if (!regions) trackSidebarPanes()
   return regions
     ? [
         ...regions.left.flatMap(pane => item(pane, 'left')),
