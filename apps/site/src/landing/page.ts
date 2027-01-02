@@ -59,6 +59,8 @@ function watchEngine() {
 
 /** How many model units tall a standing mob needs, with a little air. */
 const STANDING = 42
+/** How far into a story step, as a fraction, its code is finished and the mob changes. */
+const DONE = 0.45
 
 type Direct = (
   bounds: DOMRect,
@@ -138,13 +140,16 @@ function watchStory() {
       at = stepProgress(starts, track.height - height, passed)
     } else at = clamp(passed / (track.height - pin.clientHeight)) * steps.length
     const active = Math.min(steps.length - 1, Math.floor(at))
-    for (const [index, step] of steps.entries())
+    for (const [index, step] of steps.entries()) {
       step.toggleAttribute('data-active', index === active)
+      for (const element of [step, panels[index]!])
+        element.toggleAttribute('data-done', at >= index + DONE)
+    }
     return at
   }
 }
 
-/** Scrolling builds, paints and wakes the Overbite, then the Buckle brings its candle. */
+/** The mobs do what the code says: the Overbite grows, gets its texture and walks, and the Buckle lights its candle. */
 function directStory(showStory: () => number): Direct {
   const pin = find('pin')
   const reel = find('reel')
@@ -165,17 +170,18 @@ function directStory(showStory: () => number): Direct {
     const fitted = Math.min(0.0105, Math.max(0, floor - ceiling) / STANDING / height)
     const placements: Placement<MobName>[] = []
     const change = ease(clamp((at - 2.85) * 3))
+    const size = mix(0.6, 1, ease(clamp((at - DONE) * 4)))
     if (change < 1)
       placements.push({
-        mob: 'overbite',
+        mob: 'walker',
         x: x - change,
         y,
-        unit: narrow ? fitted : 0.0175,
+        unit: (narrow ? fitted : 0.0175) * size,
         turn: 2.1 + at * 0.24 + sway,
         tilt: 0.16,
-        built: clamp(at * 1.35 - 0.12),
-        painted: clamp((at - 1) * 1.25),
-        alive: at > 1.95 ? 1 : 0
+        built: clamp(at * 3 + 0.1),
+        painted: clamp((at - 1 - DONE) * 3),
+        alive: at > 2 + DONE ? 1 : 0
       })
     if (change > 0)
       placements.push({
@@ -186,7 +192,7 @@ function directStory(showStory: () => number): Direct {
         turn: 2.3 + (at - 3) * 0.5 + sway,
         tilt: 0.2,
         alive: change < 1 ? 1 : 0,
-        lit: clamp((at - 3.2) * 4)
+        lit: clamp((at - 3 - DONE) * 4)
       })
     return placements
   }
@@ -227,7 +233,7 @@ async function start() {
   ])
   const scenes: [string, MobName[], () => Direct][] = [
     ['swamp', ['lull'], directSwamp],
-    ['pin', ['overbite', 'buckle'], () => directStory(showStory)],
+    ['pin', ['walker', 'buckle'], () => directStory(showStory)],
     ['end', ['overbite'], directEnd]
   ]
   const cast = (names: MobName[]) =>

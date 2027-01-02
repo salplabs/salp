@@ -10,9 +10,23 @@ export function pageTitle(headline: string): string {
   return headline.includes('Salp') ? headline : `${headline} · Salp`
 }
 
-/** Tells Google the site's name. */
-export function websiteData(site: URL) {
-  return { '@context': 'https://schema.org', '@type': 'WebSite', name: 'Salp', url: site.href }
+/** Tells search engines the site's name and what Salp is. */
+export function homeData(site: URL) {
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      { '@type': 'WebSite', name: 'Salp', url: site.href },
+      {
+        '@type': 'SoftwareApplication',
+        name: 'Salp',
+        description: 'A free, open source IDE for Minecraft Bedrock add-ons.',
+        url: site.href,
+        applicationCategory: 'DeveloperApplication',
+        operatingSystem: 'macOS, Windows, Linux, Web',
+        offers: { '@type': 'Offer', price: 0, priceCurrency: 'USD' }
+      }
+    ]
+  }
 }
 
 /** Search results show this instead of the address. A section's first page is its own section link, so it is listed once. */

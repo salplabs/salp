@@ -7,7 +7,7 @@ import DetectSystem from '../components/DetectSystem.astro'
 import Footer from '../components/Footer.astro'
 import GetSalp from '../components/GetSalp.astro'
 import Header from '../components/Header.astro'
-import { websiteData } from '../lib/seo'
+import { homeData } from '../lib/seo'
 import { shikiColors } from '../lib/shiki.mjs'
 import { SITE_LINKS } from '../lib/siteLinks'
 import '../landing/landing.css'
@@ -18,6 +18,10 @@ import write from '../landing/images/panel-write.webp'
 import fix from '../landing/images/panel-fix.webp'
 import molang from '../landing/images/panel-molang.webp'
 import script from '../landing/images/panel-script.webp'
+import writeDone from '../landing/images/panel-write-done.webp'
+import fixDone from '../landing/images/panel-fix-done.webp'
+import molangDone from '../landing/images/panel-molang-done.webp'
+import scriptDone from '../landing/images/panel-script-done.webp'
 import lull from '../landing/images/lull.webp'
 import overbite from '../landing/images/overbite.webp'
 import flowPhone from '../landing/images/phone-flow.webp'
@@ -34,11 +38,12 @@ import worldFar from '../landing/images/world-far.webp'
 import worldLow from '../landing/images/world-low.webp'
 
 const packUrl = '/downloads/overbite-gold-tooth.mcaddon'
+/** Each step shows code before and after a change. The mob beside it changes at the same moment. */
 const steps = [
-  { title: 'Write it.', text: 'Salp suggests the components and values your Minecraft version has.', image: write, alt: 'Salp completes minecraft:health in an entity file and explains it' },
-  { title: 'Fix it.', text: 'It finds the wrong texture path before you start Minecraft.', image: fix, alt: 'Salp marks a wrong texture path and suggests the right one' },
-  { title: 'Wake it up.', text: 'Molang gets completions and checks too, right inside your JSON.', image: molang, alt: 'Salp completes query.is_moving in a client entity' },
-  { title: 'Script it.', text: 'JavaScript or TypeScript, with types for the Script API you use.', image: script, alt: 'Salp completes isSleeping in a script' }
+  { title: 'Write it.', text: 'Salp suggests the components and values your Minecraft version has.', image: write, done: writeDone, alt: 'Salp completes minecraft:scale in an entity file' },
+  { title: 'Fix it.', text: 'It finds the wrong texture path before you start Minecraft.', image: fix, done: fixDone, alt: 'Salp marks a wrong texture path and suggests the right one' },
+  { title: 'Wake it up.', text: 'Molang gets completions and checks too, right inside your JSON.', image: molang, done: molangDone, alt: 'Salp completes query.is_moving in a client entity' },
+  { title: 'Script it.', text: 'JavaScript or TypeScript, with types for the Script API you use.', image: script, done: scriptDone, alt: 'Salp completes isSleeping in a script' }
 ]
 /** A wide screenshot with a phone-sized version of the same moment. */
 const forPhone = async <View extends { phone: ImageMetadata }>(view: View) => ({
@@ -48,14 +53,16 @@ const forPhone = async <View extends { phone: ImageMetadata }>(view: View) => ({
 const studios = await Promise.all(
   [
     { name: 'flow', wide: appFlow, phone: flowPhone, alt: 'The Overbite’s behavior as a graph in Flow Studio' },
-    { name: 'model', wide: appModel, phone: modelPhone, alt: 'A mob in Model Studio, with its parts and its animation timeline' }
+    { name: 'model', wide: appModel, phone: modelPhone, alt: 'A mob in Model Studio' }
   ].map(forPhone)
 )
 /** A generator and the files it makes, one for each of Minecraft's dyes. */
 const generator = `import { Collection } from '@salp/generator-scripts'
-import { colors } from './colors.js'
 
 const files = new Collection()
+const colors = ['white', 'light_gray', 'gray', 'black', 'brown', 'red',
+  'orange', 'yellow', 'lime', 'green', 'cyan', 'light_blue', 'blue',
+  'purple', 'magenta', 'pink']
 
 for (const color of colors) {
   files.add(\`./\${color}_lamp.json\`, {
@@ -113,7 +120,7 @@ const terminal = [
 ]
 const places = await Promise.all(
   [
-    { name: 'native', label: 'Desktop app', line: 'Install it.', wide: nativeWide, phone: enginePhone, alt: 'A function open in the desktop app, with a suggestion for an effect and the project’s problems below' },
+    { name: 'native', label: 'Desktop app', line: 'Install it.', wide: nativeWide, phone: nativeWide, alt: 'A function open in the desktop app, with a suggestion for an effect' },
     { name: 'web', label: 'Web app', line: 'Or open a tab.', wide: webWide, phone: enginePhone, alt: 'The same project in a browser' }
   ].map(forPhone)
 )
@@ -125,8 +132,8 @@ const devices = [
 ---
 <BaseLayout
   title="Salp: free IDE for Minecraft Bedrock add-ons"
-  description="Write Minecraft Bedrock add-ons with completions, error checks, TypeScript and fast builds. Free, open source and in alpha. Desktop app, web app and CLI."
-  data={websiteData(Astro.site!)}
+  description="Make Minecraft Bedrock add-ons with code completion, error checks, TypeScript and fast builds. Free and open source, on your desktop, in your browser or in your terminal."
+  data={homeData(Astro.site!)}
 >
   <DetectSystem />
   <Header overlay />
@@ -164,13 +171,19 @@ const devices = [
                 <h2>{step.title}</h2>
                 <p>{step.text}</p>
               </div>
-              <Image src={step.image} alt={step.alt} class="panel" />
+              <div class="panel">
+                <Image src={step.image} alt={step.alt} />
+                <Image src={step.done} alt="" class="done" />
+              </div>
             </article>
           ))}
         </div>
         <div class="reel" data-reel>
           {steps.map(step => (
-            <Image src={step.image} alt={step.alt} loading="eager" decoding="async" />
+            <div>
+              <Image src={step.image} alt={step.alt} loading="eager" decoding="async" />
+              <Image src={step.done} alt="" class="done" loading="eager" decoding="async" />
+            </div>
           ))}
         </div>
       </section>

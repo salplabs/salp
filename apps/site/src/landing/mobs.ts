@@ -20,6 +20,13 @@ const breath = mergePatch(lullBreath, {
   }
 })
 
+/** The mob that the custom mob guide builds, from that guide's pack. */
+const overbite = {
+  geometry: overbiteModel['minecraft:geometry'][0]!,
+  texture: overbiteTexture.src,
+  anchor: 13
+}
+
 export const MOBS = {
   lull: {
     ...lull,
@@ -33,12 +40,11 @@ export const MOBS = {
       bones.get('head')!.rotation.y += gaze * 0.35
     }
   },
-  /** The mob that the custom mob guide builds, from that guide's pack. */
-  overbite: {
-    geometry: overbiteModel['minecraft:geometry'][0]!,
-    clip: overbiteAnimations.animations['animation.overbite.bite'],
-    texture: overbiteTexture.src,
-    anchor: 13,
+  overbite: { ...overbite, clip: overbiteAnimations.animations['animation.overbite.bite'] },
+  /** The same mob for the scroll story, which paints it and makes it walk. */
+  walker: {
+    ...overbite,
+    clip: overbiteAnimations.animations['animation.overbite.walk'],
     paintable: true
   },
   buckle: { ...buckle, texture: buckleTexture.src, anchor: 7 }
