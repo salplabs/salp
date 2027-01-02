@@ -35,21 +35,57 @@ const WINDOW: i32 = 60;
 /// and adjacent coarse levels nest without vertical seams.
 const SEA_SURFACE: i32 = 63;
 
-/// Per class (solid, cut-out, blended) of a coarse cell: its block count and
-/// its highest block's y and position.
-#[derive(Clone, Copy)]
-struct CellTops {
-    count: [u16; 3],
-    y: [i32; 3],
-    at: [Top; 3],
+/// Bit 15 of a solid cell's count flags that at least one solid block at LOD 1
+/// lies directly on the region boundary (coarse cell counts are at most 16³ = 4096).
+const BORDER_SOLID_BIT: u16 = 1 << 15;
+
+/// Structure-of-arrays accumulator for one render class across all coarse cells
+/// in a region. Storing classes in separate flat arrays lets cutout and blended
+/// buffers stay unallocated for pure-solid regions, and lets threshold checks
+/// scan only the dense `u16` counts without touching `y` or `at`.
+struct ClassTops {
+    count: Vec<u16>,
+    y: Vec<i32>,
+    at: Vec<Top>,
 }
 
-impl CellTops {
-    const EMPTY: Self = Self {
-        count: [0; 3],
-        y: [i32::MIN; 3],
-        at: [Top::NONE; 3],
-    };
+impl ClassTops {
+    fn new(cells: usize) -> Self {
+        Self {
+            count: vec![0; cells],
+            y: vec![i32::MIN; cells],
+            at: vec![Top::NONE; cells],
+        }
+    }
+
+    #[inline]
+    fn add(&mut self, cell: usize, rows: u16, columns: u16, slab_y: i32, at: Top) {
+        self.count[cell] += columns * rows.count_ones() as u16;
+        let y = slab_y + 15 - rows.leading_zeros() as i32;
+        if y >= self.y[cell] {
+            self.y[cell] = y;
+            self.at[cell] = at;
+        }
+    }
+
+    #[inline]
+    fn add_solid(
+        &mut self,
+        cell: usize,
+        rows: u16,
+        columns: u16,
+        slab_y: i32,
+        at: Top,
+        border: bool,
+    ) {
+        let added = columns * rows.count_ones() as u16;
+        self.count[cell] = (self.count[cell] + added) | if border { BORDER_SOLID_BIT } else { 0 };
+        let y = slab_y + 15 - rows.leading_zeros() as i32;
+        if y >= self.y[cell] {
+            self.y[cell] = y;
+            self.at[cell] = at;
+        }
+    }
 }
 
 /// Where a coarse cell's top block of one class lies: owned column number
@@ -171,16 +207,12 @@ impl WorldRegionSource<'_> {
         // Per coarse cell and class: how many blocks, and the highest one as
         // its y plus where it lies (see `Top`), resolved to a block once at
         // the end instead of for every column that ties at a flat surface.
-        // One record per cell: a column updates several classes of a cell.
-        let mut acc = vec![CellTops::EMPTY; cells];
-        // At LOD 1, solid blocks directly on the region boundary may have
-        // culled the neighboring LOD 0 region's border face; track them so
-        // sparse border cells stay closed instead of exposing a crack.
-        let mut border_solid = if level == 1 {
-            vec![false; cells]
-        } else {
-            Vec::new()
-        };
+        // Stored as separate per-class arrays (SoA) so cutout/blend stay
+        // unallocated for pure-solid regions; LOD 1 border-solid flags pack
+        // into bit 15 of `solid.count`.
+        let mut solid = ClassTops::new(cells);
+        let mut cutout: Option<ClassTops> = None;
+        let mut blend: Option<ClassTops> = None;
         let last_block = (REGION_BLOCKS - 1) as usize;
         let on_border = |block: usize| block == 0 || block == last_block;
         let cell_index = |cx: usize, cy: usize, cz: usize| (cx * side + cz) * rows_per_column + cy;
@@ -215,21 +247,6 @@ impl WorldRegionSource<'_> {
                 let top = |x: usize, z: usize, secondary: bool| {
                     Top::new(column_number, offset, x, z, secondary)
                 };
-                // Add `rows` of `class` from `columns` columns whose last one
-                // in (x, z) order is `at`; ties go to the later column.
-                let mut add =
-                    |cell: usize, class: usize, rows: u16, columns: u16, at: Top, border: bool| {
-                        let tops = &mut acc[cell];
-                        tops.count[class] += columns * rows.count_ones() as u16;
-                        let y = slab_y + 15 - rows.leading_zeros() as i32;
-                        if y >= tops.y[class] {
-                            tops.y[class] = y;
-                            tops.at[class] = at;
-                        }
-                        if border && class == usize::from(SOLID) {
-                            border_solid[cell] = true;
-                        }
-                    };
                 // A uniform layer that every column shows (a uniform primary,
                 // or a uniform secondary with no primary) adds the same rows
                 // for each column: count each coarse cell's columns at once.
@@ -239,6 +256,12 @@ impl WorldRegionSource<'_> {
                     _ => None,
                 };
                 if let Some((masks, is_secondary)) = uniform {
+                    if masks[usize::from(CUTOUT)] != 0 {
+                        cutout.get_or_insert_with(|| ClassTops::new(cells));
+                    }
+                    if masks[usize::from(BLEND)] != 0 {
+                        blend.get_or_insert_with(|| ClassTops::new(cells));
+                    }
                     let mut x = 0;
                     while x < CHUNK_AXIS as usize {
                         let cx = (column_x + x) / scale_blocks;
@@ -254,12 +277,29 @@ impl WorldRegionSource<'_> {
                             let columns = ((x_end - x) * (z_end - z)) as u16;
                             // The cell's last column in (x, z) order wins ties.
                             let at = top(x_end - 1, z_end - 1, is_secondary);
+                            let cell_base = (cx * side + cz) * rows_per_column;
                             for &(cy, bits) in &segments {
-                                let cell = cell_index(cx, cy, cz);
-                                for (class, &mask) in masks.iter().enumerate() {
-                                    if mask & bits != 0 {
-                                        add(cell, class, mask & bits, columns, at, border);
-                                    }
+                                let cell = cell_base + cy;
+                                let solid_rows = masks[usize::from(SOLID)] & bits;
+                                if solid_rows != 0 {
+                                    solid.add_solid(cell, solid_rows, columns, slab_y, at, border);
+                                }
+                                let cutout_rows = masks[usize::from(CUTOUT)] & bits;
+                                if cutout_rows != 0 {
+                                    cutout.as_mut().unwrap().add(
+                                        cell,
+                                        cutout_rows,
+                                        columns,
+                                        slab_y,
+                                        at,
+                                    );
+                                }
+                                let blend_rows = masks[usize::from(BLEND)] & bits;
+                                if blend_rows != 0 {
+                                    blend
+                                        .as_mut()
+                                        .unwrap()
+                                        .add(cell, blend_rows, columns, slab_y, at);
                                 }
                             }
                             z = z_end;
@@ -268,42 +308,135 @@ impl WorldRegionSource<'_> {
                     }
                     continue;
                 }
+                // Fast path: non-uniform primary layer with no secondary layer
+                // and only solid cubes (the common terrain slab).
+                if secondary.is_none() {
+                    if let Some((_, RowMasks::Columns { columns, present })) = primary {
+                        if *present == (1 << SOLID) {
+                            let mut x0 = 0;
+                            while x0 < CHUNK_AXIS as usize {
+                                let cx = (column_x + x0) / scale_blocks;
+                                let x_end =
+                                    ((cx + 1) * scale_blocks - column_x).min(CHUNK_AXIS as usize);
+                                let mut z0 = 0;
+                                while z0 < CHUNK_AXIS as usize {
+                                    let cz = (column_z + z0) / scale_blocks;
+                                    let z_end = ((cz + 1) * scale_blocks - column_z)
+                                        .min(CHUNK_AXIS as usize);
+                                    let cell_base = (cx * side + cz) * rows_per_column;
+                                    for x in x0..x_end {
+                                        let bx_border = level == 1 && on_border(column_x + x);
+                                        let row_cols = &columns[x * 16..x * 16 + 16];
+                                        for (offset_z, col) in
+                                            row_cols[z0..z_end].iter().enumerate()
+                                        {
+                                            let mask = col[0];
+                                            if mask == 0 {
+                                                continue;
+                                            }
+                                            let z = z0 + offset_z;
+                                            let border = bx_border
+                                                || (level == 1 && on_border(column_z + z));
+                                            let at = top(x, z, false);
+                                            for &(cy, bits) in &segments {
+                                                let rows = mask & bits;
+                                                if rows != 0 {
+                                                    solid.add_solid(
+                                                        cell_base + cy,
+                                                        rows,
+                                                        1,
+                                                        slab_y,
+                                                        at,
+                                                        border,
+                                                    );
+                                                }
+                                            }
+                                        }
+                                    }
+                                    z0 = z_end;
+                                }
+                                x0 = x_end;
+                            }
+                            continue;
+                        }
+                    }
+                }
+                let present = primary.map_or(0, |(_, masks)| masks.present())
+                    | secondary.map_or(0, |(_, masks)| masks.present());
+                if present & (1 << CUTOUT) != 0 {
+                    cutout.get_or_insert_with(|| ClassTops::new(cells));
+                }
+                if present & (1 << BLEND) != 0 {
+                    blend.get_or_insert_with(|| ClassTops::new(cells));
+                }
                 for x in 0..CHUNK_AXIS as usize {
                     let bx = column_x + x;
                     let cx = bx / scale_blocks;
+                    let bx_border = level == 1 && on_border(bx);
                     for z in 0..CHUNK_AXIS as usize {
                         let bz = column_z + z;
                         let cz = bz / scale_blocks;
-                        let border = level == 1 && (on_border(bx) || on_border(bz));
+                        let border = bx_border || (level == 1 && on_border(bz));
                         // One bit per row and class; secondary blocks (water
                         // around kelp, seagrass and waterlogged partial blocks)
                         // fill only rows the primary layer leaves empty, as at
                         // full detail.
                         let primary_masks = primary.map_or([0; 3], |(_, masks)| masks.at(x, z));
-                        let present = primary_masks[0] | primary_masks[1] | primary_masks[2];
+                        let primary_present =
+                            primary_masks[0] | primary_masks[1] | primary_masks[2];
                         let secondary_masks = match secondary {
-                            Some((_, masks)) if present != u16::MAX => masks.at(x, z),
+                            Some((_, masks)) if primary_present != u16::MAX => masks.at(x, z),
                             _ => [0; 3],
                         };
-                        let masks = [0, 1, 2].map(|class| {
-                            primary_masks[class] | (secondary_masks[class] & !present)
-                        });
-                        if masks[0] | masks[1] | masks[2] == 0 {
+                        let empty_primary = !primary_present;
+                        let m0 = primary_masks[0] | (secondary_masks[0] & empty_primary);
+                        let m1 = primary_masks[1] | (secondary_masks[1] & empty_primary);
+                        let m2 = primary_masks[2] | (secondary_masks[2] & empty_primary);
+                        if m0 | m1 | m2 == 0 {
                             continue;
                         }
+                        let cell_base = (cx * side + cz) * rows_per_column;
                         for &(cy, bits) in &segments {
                             // The top row of each class decides its layer:
                             // the primary where it has a block, else the
                             // secondary. Rows are resolved per class below.
-                            let cell = cell_index(cx, cy, cz);
-                            for (class, &mask) in masks.iter().enumerate() {
-                                let rows = mask & bits;
-                                if rows == 0 {
-                                    continue;
-                                }
-                                let top_row = 15 - rows.leading_zeros();
-                                let from_secondary = present >> top_row & 1 == 0;
-                                add(cell, class, rows, 1, top(x, z, from_secondary), border);
+                            let cell = cell_base + cy;
+                            let r0 = m0 & bits;
+                            if r0 != 0 {
+                                let top_row = 15 - r0.leading_zeros();
+                                let from_secondary = primary_present >> top_row & 1 == 0;
+                                solid.add_solid(
+                                    cell,
+                                    r0,
+                                    1,
+                                    slab_y,
+                                    top(x, z, from_secondary),
+                                    border,
+                                );
+                            }
+                            let r1 = m1 & bits;
+                            if r1 != 0 {
+                                let top_row = 15 - r1.leading_zeros();
+                                let from_secondary = primary_present >> top_row & 1 == 0;
+                                cutout.as_mut().unwrap().add(
+                                    cell,
+                                    r1,
+                                    1,
+                                    slab_y,
+                                    top(x, z, from_secondary),
+                                );
+                            }
+                            let r2 = m2 & bits;
+                            if r2 != 0 {
+                                let top_row = 15 - r2.leading_zeros();
+                                let from_secondary = primary_present >> top_row & 1 == 0;
+                                blend.as_mut().unwrap().add(
+                                    cell,
+                                    r2,
+                                    1,
+                                    slab_y,
+                                    top(x, z, from_secondary),
+                                );
                             }
                         }
                     }
@@ -328,28 +461,59 @@ impl WorldRegionSource<'_> {
             remap[layer.palette_at(x, row, z) as usize]
         };
         let threshold = (scale * scale * scale / 4) as u16;
-        let mut grid: Vec<u32> = acc
-            .iter()
-            .map(|tops| {
-                if tops.count == [0; 3] {
-                    return AIR;
-                }
-                let top =
-                    [0, 1, 2].map(|class| (tops.y[class], block_at(tops.at[class], tops.y[class])));
-                coarse_cell(tops.count, top, threshold)
-            })
-            .collect();
-        if level == 1 {
-            for ((cell, &has_border_solid), tops) in grid.iter_mut().zip(&border_solid).zip(&acc) {
-                let solid = usize::from(SOLID);
-                if *cell == AIR && has_border_solid {
-                    let block = block_at(tops.at[solid], tops.y[solid]);
-                    if block != AIR {
-                        *cell = block;
+        let has_blend = blend.is_some();
+        let mut grid: Vec<u32> = if cutout.is_none() && blend.is_none() {
+            // Pure-solid region: scan only the dense `u16` counts and resolve
+            // `block_at` only for cells that survive the threshold (or LOD 1
+            // border closure).
+            solid
+                .count
+                .iter()
+                .enumerate()
+                .map(|(cell, &raw)| {
+                    if raw == 0 {
+                        return AIR;
                     }
-                }
-            }
-        }
+                    let count = raw & !BORDER_SOLID_BIT;
+                    if count >= threshold || (raw & BORDER_SOLID_BIT) != 0 {
+                        block_at(solid.at[cell], solid.y[cell])
+                    } else {
+                        AIR
+                    }
+                })
+                .collect()
+        } else {
+            let cutout = cutout.as_ref();
+            let blend = blend.as_ref();
+            (0..cells)
+                .map(|cell| {
+                    let raw_solid = solid.count[cell];
+                    let c0 = raw_solid & !BORDER_SOLID_BIT;
+                    let c1 = cutout.map_or(0, |c| c.count[cell]);
+                    let c2 = blend.map_or(0, |b| b.count[cell]);
+                    if c0 | c1 | c2 == 0 {
+                        return AIR;
+                    }
+                    let y0 = solid.y[cell];
+                    let y1 = cutout.map_or(i32::MIN, |c| c.y[cell]);
+                    let y2 = blend.map_or(i32::MIN, |b| b.y[cell]);
+                    let winner = coarse_cell_winner([c0, c1, c2], [y0, y1, y2], threshold)
+                        .or_else(|| ((raw_solid & BORDER_SOLID_BIT) != 0).then_some(0));
+                    match winner {
+                        Some(0) => block_at(solid.at[cell], y0),
+                        Some(1) => {
+                            let c = cutout.unwrap();
+                            block_at(c.at[cell], y1)
+                        }
+                        Some(2) => {
+                            let b = blend.unwrap();
+                            block_at(b.at[cell], y2)
+                        }
+                        _ => AIR,
+                    }
+                })
+                .collect()
+        };
         if grid.iter().all(|&index| index == AIR) {
             return Ok(empty());
         }
@@ -359,7 +523,8 @@ impl WorldRegionSource<'_> {
         // the region, opaque cells read as air so borders close without
         // cracks; water and glass continue across the border so they never
         // show walls between regions.
-        let mut cells = Vec::new();
+        let mut cells =
+            Vec::with_capacity((side + 2) * (side + 2) * (WINDOW.min(height) as usize + 2));
         let fill_window = |cells: &mut Vec<u32>, y0: i32, y1: i32| -> [usize; 3] {
             let rows = (y1 - y0 + 2) as usize;
             cells.clear();
@@ -368,6 +533,10 @@ impl WorldRegionSource<'_> {
                 for z in -1..=side_i {
                     let cz = z.clamp(0, side_i - 1);
                     let inside = cx == x && cz == z;
+                    if !inside && !has_blend {
+                        cells.extend(std::iter::repeat_n(AIR, rows));
+                        continue;
+                    }
                     let column =
                         &grid[cell_index(cx as usize, 0, cz as usize)..][..rows_per_column];
                     if inside {
@@ -385,9 +554,7 @@ impl WorldRegionSource<'_> {
                     }
                     cells.extend((y0 - 1..y1 + 1).map(|y| {
                         match column.get(usize::try_from(y).unwrap_or(usize::MAX)) {
-                            Some(&index)
-                                if index != AIR && (inside || classes[index as usize] == BLEND) =>
-                            {
+                            Some(&index) if index != AIR && classes[index as usize] == BLEND => {
                                 index
                             }
                             _ => AIR,
@@ -470,25 +637,26 @@ impl WorldRegionSource<'_> {
     }
 }
 
-/// The block a coarse cell shows, from its per-class counts and highest
-/// blocks (`[solid, cut-out, blended]`). Water or glass on top of a cell wins
-/// when it fills at least half of what the cell holds, so shallow seas stay
-/// water; otherwise occluding blocks win once they fill a quarter of the
-/// cell, so sea floors and shores stay solid, and leaves join them for
-/// canopies.
-fn coarse_cell(count: [u16; 3], top: [(i32, u32); 3], threshold: u16) -> u32 {
+/// Which class (`0 = solid`, `1 = cut-out`, `2 = blended`) a coarse cell shows,
+/// or `None` for air, from its per-class counts and highest-block heights.
+/// Water or glass on top of a cell wins when it fills at least half of what the
+/// cell holds, so shallow seas stay water; otherwise occluding blocks win once
+/// they fill a quarter of the cell, so sea floors and shores stay solid, and
+/// leaves join them for canopies.
+#[inline]
+fn coarse_cell_winner(count: [u16; 3], y: [i32; 3], threshold: u16) -> Option<usize> {
     let opaque = count[0] + count[1];
-    let opaque_top = if top[1].0 > top[0].0 { top[1] } else { top[0] };
+    let (opaque_y, opaque_class) = if y[1] > y[0] { (y[1], 1) } else { (y[0], 0) };
     if opaque + count[2] < threshold {
-        AIR
-    } else if count[2] > 0 && count[2] >= opaque && top[2].0 > opaque_top.0 {
-        top[2].1
+        None
+    } else if count[2] > 0 && count[2] >= opaque && y[2] > opaque_y {
+        Some(2)
     } else if count[0] >= threshold {
-        top[0].1
+        Some(0)
     } else if opaque >= threshold || count[2] < opaque {
-        opaque_top.1
+        Some(opaque_class)
     } else {
-        top[2].1
+        Some(2)
     }
 }
 
