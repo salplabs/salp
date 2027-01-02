@@ -50,6 +50,21 @@ async function download(url, token, fetch) {
   return bytes
 }
 
+/** The latest stable version, or the newest alpha, beta or release candidate until there is one. */
+async function latestVersion({ token, repository, fetch }) {
+  const { get } = github({ token, fetch })
+  const release = await get(`/repos/${repository}/releases/latest`).catch(error => {
+    if (error.status !== 404) throw error
+  })
+  if (release) return normalizeVersion(release.tag_name)
+  const manifest = await download(
+    `https://github.com/${repository}/releases/download/channel-beta/latest.json`,
+    token,
+    fetch
+  )
+  return normalizeVersion(JSON.parse(new TextDecoder().decode(manifest)).version)
+}
+
 export async function install({
   version,
   repository = RELEASES,
@@ -62,8 +77,7 @@ export async function install({
 }) {
   const target = platform(system, arch)
   if (version === 'latest') {
-    const release = await github({ token, fetch }).get(`/repos/${repository}/releases/latest`)
-    version = normalizeVersion(release.tag_name)
+    version = await latestVersion({ token, repository, fetch })
   }
   const binary = system === 'win32' ? 'salp.exe' : 'salp'
   const directory = join(toolCache, 'salp', version, target)

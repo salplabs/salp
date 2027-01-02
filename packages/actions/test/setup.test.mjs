@@ -102,6 +102,28 @@ describe('install', () => {
     expect(second.cached).toBe(true)
   })
 
+  it('installs the newest prerelease until there is a stable release', async () => {
+    const files = fetcher(`${digest}  salp-linux-x86_64.tar.gz\n`)
+    const options = {
+      version: 'latest',
+      toolCache: temp(),
+      system: 'linux',
+      arch: 'x64',
+      run: extract(['salp', 'LICENSE', 'salp-bedrock-0.2.0-beta.3.bin'])
+    }
+    const answer = status => async url => {
+      if (url.endsWith('/releases/latest')) return new Response('', { status })
+      if (url.endsWith('/channel-beta/latest.json'))
+        return Response.json({ version: '0.2.0-beta.3' })
+      return files(url)
+    }
+    expect(await install({ ...options, fetch: answer(404) })).toMatchObject({
+      version: '0.2.0-beta.3'
+    })
+    // Another error says nothing about whether there is a stable release.
+    await expect(install({ ...options, fetch: answer(403) })).rejects.toThrow(/403/)
+  })
+
   it('refuses a mismatched checksum or an incomplete archive', async () => {
     const base = { version: '0.15.0', system: 'linux', arch: 'x64' }
     await expect(
