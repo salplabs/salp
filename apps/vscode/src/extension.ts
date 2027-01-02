@@ -3,12 +3,13 @@ import { createProject, installExtension, manageExtensions } from './commands'
 import { Projects } from './explorer'
 import { dataEnvironment, watchData } from './data'
 import { ProjectActions } from './actions'
-import { allowTrigger, matchQuotedEdits, startsJsonValue } from './completion'
+import { matchQuotedEdits, startsJsonValue } from './completion'
+import { LanguageRegistrations } from './languages'
 import * as vscode from 'vscode'
 import { CloseAction, LanguageClient, State } from 'vscode-languageclient/node'
 import { resolveServerCommand } from './serverPath'
 import { ServerProcess, serverVersionWarning } from './server'
-import { isProject, selectorGroups, selectors } from './project'
+import { isProject, selectors } from './project'
 
 /** The client forces a popup for a failed start, even after we stopped it or report it ourselves. */
 class Client extends LanguageClient {
@@ -119,35 +120,22 @@ export function activate(context: vscode.ExtensionContext) {
     const crashes = server.createDefaultErrorHandler()
     const session = { server, process: serverProcess, actions, watcher, command }
     sessions.set(root ?? '', session)
-    server.registerFeature({
-      fillClientCapabilities() {},
-      preInitialize(capabilities, selector) {
-        const languages = capabilities.experimental?.salpLanguages
-        const groups = selectorGroups(root, languages)
-        selector?.splice(0, selector.length, ...Object.values(groups).flat())
-
-        // VS Code can retry a triggered request as an invocation. Register only
-        // meaningful triggers up front so layout characters never open the menu.
-        const completion = capabilities.completionProvider
-        if (!completion) return
-        delete capabilities.completionProvider
-        const feature = server.getFeature('textDocument/completion')
-        for (const [language, documentSelector] of Object.entries(groups)) {
-          if (!documentSelector.length) continue
-          const registerOptions = {
-            ...completion,
-            documentSelector,
-            triggerCharacters: completion.triggerCharacters?.filter(char =>
-              allowTrigger(language, char)
-            )
+    const languages = new LanguageRegistrations(
+      { getFeature: method => server.getFeature(method as 'textDocument/hover') },
+      root
+    )
+    server.registerFeature(languages)
+    server.onNotification(
+      'salp/languages',
+      (params?: { languages?: unknown; errors?: unknown }) => {
+        if (Array.isArray(params?.errors)) {
+          for (const error of params.errors) {
+            if (typeof error === 'string') output.warn(error)
           }
-          feature.register({ id: 'salp-' + language, registerOptions })
         }
-      },
-      initialize() {},
-      getState: () => ({ kind: 'static' }),
-      clear() {}
-    })
+        languages.update(params?.languages)
+      }
+    )
     server.onDidChangeState(({ newState }) => {
       if (sessions.get(root ?? '') !== session) return
       const failed = [...sessions.values()].some(s => s.server.state === State.StartFailed)
