@@ -1215,6 +1215,54 @@ describe('saving places', () => {
     expect(pig.files.hasPendingPlaces).toBe(false)
   })
 
+  it('rechecks pending places when a broken layout becomes readable again', async () => {
+    const { pane, card, layout, places } = await openFlowPane()
+    pane.selection.select([card('demo:grown')])
+    pane.arranging.nudge(10, 0)
+    const saved = places()
+    const { document } = layout
+    document.edit({ changes: [{ from: 0, to: 0, insert: document.text.create('!') }] })
+    pane.adding.addNamed('events', 'demo:one', here)
+    expect(pane.files.hasPendingPlaces).toBe(false)
+    document.edit({ changes: [{ from: 0, to: 1, insert: document.text.create('') }] })
+    expect(places()).toBe(saved)
+    expect(pane.files.hasPendingPlaces).toBe(true)
+  })
+
+  it('keeps a clean graph clean when another entity moves', async () => {
+    const { pane, layout } = await openFlowPane()
+    const { pane: pig, card } = await openFlowPane(ENTITY, '', {
+      filePath: 'entities/pig.json',
+      layout
+    })
+    pane.adding.addNamed('events', 'demo:one', here)
+    await pane.files.flush()
+    expect(pane.files.hasPendingPlaces).toBe(false)
+    const positions = vi.spyOn(pane.flow.layout, 'positions')
+    pig.selection.select([card('demo:grown')])
+    pig.arranging.nudge(10, 0)
+    expect(pane.files.hasPendingPlaces).toBe(false)
+    expect(positions).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])(
+    'does not recreate a removed layout during flush (closed %s)',
+    async closed => {
+      const { pane, card, layout, places } = await openFlowPane()
+      pane.selection.select([card('demo:grown')])
+      pane.arranging.nudge(10, 0)
+      pane.adding.addNamed('events', 'demo:one', here)
+      const saving = pane.files.flush()
+      if (closed) pane.dispose()
+      const { document } = layout
+      document.edit({
+        changes: [{ from: 0, to: document.text.length, insert: document.text.create('') }]
+      })
+      await saving
+      expect(places()).toBe('')
+    }
+  )
+
   it('collects unchanged positions only once across pending checks and saves', async () => {
     const { pane } = await openFlowPane()
     pane.adding.addNamed('events', 'demo:one', here)
@@ -1259,6 +1307,19 @@ describe('saving places', () => {
     expect(pane.handle.hasPendingEdits?.()).toBe(false)
     const cards = JSON.parse(places()).layouts['entities/cow.json'].cards
     expect(cards['/minecraft:entity/events/demo:one']).toEqual([3000, 2000])
+  })
+
+  it('keeps cards added between a checkpoint and the final flush on close', async () => {
+    const { pane, places } = await openFlowPane()
+    pane.adding.addNamed('events', 'demo:one', { x: 3000, y: 2000 })
+    const checkpoint = pane.files.flush()
+    pane.adding.addNamed('events', 'demo:two', { x: 5000, y: 4000 })
+    const closing = pane.files.flush()
+    pane.dispose()
+    await Promise.all([checkpoint, closing])
+    const cards = JSON.parse(places()).layouts['entities/cow.json'].cards
+    expect(cards['/minecraft:entity/events/demo:one']).toEqual([3000, 2000])
+    expect(cards['/minecraft:entity/events/demo:two']).toEqual([5000, 4000])
   })
 
   it('keeps the cards of all files that are saved at the same time', async () => {
