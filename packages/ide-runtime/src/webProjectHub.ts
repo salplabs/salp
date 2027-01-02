@@ -253,16 +253,20 @@ async function openFromHandle(
  */
 export async function chooseProjectFolder(
   dropped?: FileSystemDirectoryHandle,
-  confirmSetup?: ConfirmFolderSetup
+  confirmSetup?: ConfirmFolderSetup,
+  signal?: AbortSignal
 ): Promise<FileSystemDirectoryHandle> {
   const handle = dropped ?? (await pickProjectDirectory())
+  signal?.throwIfAborted()
   await requireHandlePermission(handle)
+  signal?.throwIfAborted()
   if (!(await directoryHasConfig(handle))) {
     const { languageService } = await import('./languageOps')
     await setUpFolder({
       name: handle.name,
       service: languageService(handle),
       rootPath: '',
+      signal,
       confirm: confirmSetup
     })
   }

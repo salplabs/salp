@@ -85,18 +85,16 @@ async function subscribeDesktop(options: DesktopOptions, signal: AbortSignal) {
     if (signal.aborted) release()
     else signal.addEventListener('abort', release, { once: true })
   }
-  await Promise.all([
-    register(
-      listen<string>(host.NATIVE_MENU_ACTION_EVENT, ({ payload }) => {
-        if (!signal.aborted) runMenuAction(payload)
-      })
-    ),
-    register(
-      listen(host.NATIVE_CLOSE_REQUESTED_EVENT, () => {
-        if (!signal.aborted) void requestClose()
-      })
-    )
-  ])
+  void register(
+    listen<string>(host.NATIVE_MENU_ACTION_EVENT, ({ payload }) => {
+      if (!signal.aborted) runMenuAction(payload)
+    })
+  ).catch(cause => console.error('[salp] Failed to connect desktop menu.', cause))
+  await register(
+    listen(host.NATIVE_CLOSE_REQUESTED_EVENT, () => {
+      if (!signal.aborted) void requestClose()
+    })
+  )
   if (signal.aborted) return
   await host.setNativeCloseReady(true)
   const reset = () => {

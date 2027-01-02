@@ -157,6 +157,7 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
         name: nativeFolderName(path) ?? path,
         service: desktop.createDesktopServiceClient(),
         rootPath: path,
+        signal,
         confirm: options.confirmFolderSetup
       })
     }
@@ -168,7 +169,7 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
       const path = await chooseNativeFolder(signal)
       return () => openNativeFolder(path)
     }
-    const folder = await chooseProjectFolder(dropped, options.confirmFolderSetup)
+    const folder = await chooseProjectFolder(dropped, options.confirmFolderSetup, signal)
     return () => openDirectFolder(folder, { mode: modeNow() })
   }
 

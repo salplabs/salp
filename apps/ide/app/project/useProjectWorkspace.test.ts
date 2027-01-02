@@ -14,6 +14,7 @@ import type {
 import { PROTOCOL_VERSION } from '@salplabs/ide-runtime/protocol'
 import { decodeFrame, encodeFrame } from '@salplabs/protocol'
 import { prebootNativeWorkspace } from '@salplabs/ide-runtime/desktop/startup'
+import { useFolderSetupPrompt } from './useFolderSetupPrompt'
 import { useProjectWorkspace } from './useProjectWorkspace'
 import { createWorkspaceDocuments } from '../../test/workspace'
 import type { ProjectCommands, ProjectClosing } from './activeProject'
@@ -40,6 +41,7 @@ const ports = vi.hoisted(() => ({
   createOpfs: vi.fn(),
   importMcaddon: vi.fn(),
   scaffold: vi.fn(),
+  findPacks: vi.fn(),
   adoptPacks: vi.fn(),
   importParent: '/imports',
   pickImport: vi.fn(),
@@ -446,6 +448,7 @@ function nativeCatalog() {
           }
         }
       case 'findPacks':
+        await ports.findPacks()
         return { domain, response: { type: 'paths', paths: ['Ruby BP'] } }
       case 'adoptPacks':
         await ports.adoptPacks(payload)
@@ -1278,6 +1281,45 @@ it('does not restore a saved grant that now requires a user gesture', async () =
   expect(ports.openSession).not.toHaveBeenCalled()
 })
 
+function nativeFolderChoices() {
+  nativeCatalog()
+  ports.pickImport.mockResolvedValueOnce('/packs/Ruby').mockResolvedValueOnce('/packs/Other')
+  ports.exists.mockImplementation(async (_path, root) => root !== '/packs/Ruby')
+  ports.openSession.mockResolvedValue({ dispose: vi.fn(async () => {}) })
+}
+
+it('ignores packs found after another folder was chosen', async () => {
+  nativeFolderChoices()
+  const scan = Promise.withResolvers<void>()
+  ports.findPacks.mockReturnValueOnce(scan.promise)
+  const confirmFolderSetup = vi.fn(async () => true)
+  const workspace = setup({ confirmFolderSetup })
+  await flushPromises()
+  const first = workspace.openFolder()
+  await vi.waitFor(() => expect(ports.findPacks).toHaveBeenCalledOnce())
+  await workspace.openFolder()
+  scan.resolve()
+  await first
+  expect(confirmFolderSetup).not.toHaveBeenCalled()
+  expect(ports.adoptPacks).not.toHaveBeenCalled()
+  expect(ports.openSession).toHaveBeenCalledOnce()
+  expect(shown(workspace).error).toBeNull()
+})
+
+it('dismisses the setup question when another folder opens', async () => {
+  nativeFolderChoices()
+  const prompt = mountOwner(useFolderSetupPrompt)
+  mounted.push(prompt)
+  const workspace = setup({ confirmFolderSetup: prompt.value.ask })
+  await flushPromises()
+  const first = workspace.openFolder()
+  await vi.waitFor(() => expect(prompt.value.requestNow()?.name).toBe('Ruby'))
+  await workspace.openFolder()
+  expect(prompt.value.requestNow()).toBeNull()
+  await first
+  expect(ports.adoptPacks).not.toHaveBeenCalled()
+})
+
 it('asks before making a picked folder of packs a project', async () => {
   nativeCatalog()
   ports.pickImport.mockResolvedValue('/packs/Ruby')
@@ -1287,7 +1329,10 @@ it('asks before making a picked folder of packs a project', async () => {
   const workspace = setup({ confirmFolderSetup })
   await flushPromises()
   await workspace.openFolder()
-  expect(confirmFolderSetup).toHaveBeenCalledExactlyOnceWith({ name: 'Ruby', packs: ['Ruby BP'] })
+  expect(confirmFolderSetup).toHaveBeenCalledExactlyOnceWith(
+    { name: 'Ruby', packs: ['Ruby BP'] },
+    expect.any(AbortSignal)
+  )
   expect(ports.adoptPacks).not.toHaveBeenCalled()
   expect(ports.openSession).not.toHaveBeenCalled()
   expect(shown(workspace).error).toBeNull()

@@ -236,6 +236,21 @@ it('opens a folder of packs once its setup is confirmed, and leaves it alone oth
   expect(await open(true)).toMatchObject({ name: 'Ruby' })
 })
 
+it('leaves a folder unchanged if its selection expires during confirmation', async () => {
+  const folder = fakeDirectory('Ruby', { 'Ruby BP': fakeDirectory('Ruby BP') })
+  const selection = new AbortController()
+  const opening = chooseProjectFolder(
+    folder as unknown as FileSystemDirectoryHandle,
+    async () => {
+      selection.abort()
+      return true
+    },
+    selection.signal
+  )
+  await expect(opening).rejects.toMatchObject({ name: 'AbortError' })
+  expect(folder.children.has('config.json')).toBe(false)
+})
+
 describe('OPFS project discovery', () => {
   it.each(['unavailable', 'rediscovered', 'missing'])(
     'only forgets a confirmed missing OPFS project (%s)',
