@@ -17,6 +17,10 @@ export const extensionEditor = defineEditor({
   },
   parts: documentParts(extensionSessionDefinition, {
     component: ExtensionTab,
-    props: ({ tab }) => ({ path: tab.path, render: tab.contribution.render })
+    props: ({ tab }) => ({
+      path: tab.path,
+      extensionId: tab.contribution.extensionId,
+      render: tab.contribution.render
+    })
   })
 })

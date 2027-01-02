@@ -103,15 +103,6 @@ importers:
       '@salplabs/editor-texture':
         specifier: workspace:*
         version: link:../../packages/editor-texture
-      '@salplabs/extension-blockbench':
-        specifier: workspace:*
-        version: link:../../extensions/blockbench
-      '@salplabs/extension-feature-dependencies':
-        specifier: workspace:*
-        version: link:../../extensions/feature-dependencies
-      '@salplabs/extension-salp-vanilla-packs':
-        specifier: workspace:*
-        version: link:../../extensions/salp-vanilla-packs
       '@salplabs/gpu':
         specifier: workspace:*
         version: link:../../packages/gpu
@@ -381,67 +372,6 @@ importers:
       vscode-languageclient:
         specifier: ^12.0.0
         version: 12.0.0
-
-  extensions/blockbench:
-    devDependencies:
-      '@salplabs/ide-extension-api':
-        specifier: workspace:*
-        version: link:../../packages/ide-extension-api
-      '@typescript/native':
-        specifier: npm:typescript@7.1.2
-        version: typescript@7.1.2
-      vite-plus:
-        specifier: catalog:vite-plus
-        version: 1.12.0(@astrojs/compiler-rs@0.6.0)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/ui@5.1.2)(@volar/typescript@2.4.36(typescript@7.1.2))(@vue/language-core@3.3.13)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.3.0(@noble/hashes@2.5.1))(tsx@4.23.16)(typescript@7.1.2)(vue-tsc@3.3.13(typescript@7.1.2))(yaml@2.9.1)
-
-  extensions/feature-dependencies:
-    dependencies:
-      '@salplabs/catena':
-        specifier: workspace:*
-        version: link:../../packages/catena
-      '@salplabs/json-source':
-        specifier: workspace:*
-        version: link:../../packages/json-source
-    devDependencies:
-      '@salplabs/ide-extension-api':
-        specifier: workspace:*
-        version: link:../../packages/ide-extension-api
-      '@salplabs/ui':
-        specifier: workspace:*
-        version: link:../../packages/ui
-      '@solidjs/web':
-        specifier: 2.0.4
-        version: 2.0.4(solid-js@2.0.4)
-      '@typescript/native':
-        specifier: npm:typescript@7.1.2
-        version: typescript@7.1.2
-      solid-js:
-        specifier: 2.0.4
-        version: 2.0.4
-      vite-plus:
-        specifier: catalog:vite-plus
-        version: 1.12.0(@astrojs/compiler-rs@0.6.0)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/ui@5.1.2)(@volar/typescript@2.4.36(typescript@7.1.2))(@vue/language-core@3.3.13)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.3.0(@noble/hashes@2.5.1))(tsx@4.23.16)(typescript@7.1.2)(vue-tsc@3.3.13(typescript@7.1.2))(yaml@2.9.1)
-
-  extensions/salp-vanilla-packs:
-    devDependencies:
-      '@salplabs/ide-extension-api':
-        specifier: workspace:*
-        version: link:../../packages/ide-extension-api
-      '@salplabs/ui':
-        specifier: workspace:*
-        version: link:../../packages/ui
-      '@solidjs/web':
-        specifier: 2.0.4
-        version: 2.0.4(solid-js@2.0.4)
-      '@typescript/native':
-        specifier: npm:typescript@7.1.2
-        version: typescript@7.1.2
-      solid-js:
-        specifier: 2.0.4
-        version: 2.0.4
-      vite-plus:
-        specifier: catalog:vite-plus
-        version: 1.12.0(@astrojs/compiler-rs@0.6.0)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/ui@5.1.2)(@volar/typescript@2.4.36(typescript@7.1.2))(@vue/language-core@3.3.13)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.3.0(@noble/hashes@2.5.1))(tsx@4.23.16)(typescript@7.1.2)(vue-tsc@3.3.13(typescript@7.1.2))(yaml@2.9.1)
 
   packages/actions:
     devDependencies:

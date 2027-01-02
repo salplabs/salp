@@ -35,16 +35,6 @@ const EXCLUDED_DIRECTORIES = new Set([
   'gallery'
 ])
 
-/** Bundled UI extensions are app dependencies named `@salplabs/extension-*`; scan where they are installed. */
-function extensionPackageDirectories(root) {
-  const manifest = join(root, 'package.json')
-  if (!existsSync(manifest)) return []
-  const { dependencies = {} } = JSON.parse(readFileSync(manifest, 'utf8'))
-  return Object.keys(dependencies)
-    .filter(name => name.startsWith('@salplabs/extension-'))
-    .map(name => realpathSync(join(root, 'node_modules', name)))
-}
-
 /** Icon names in data are as significant as the ones in TSX presentations. */
 export function discoverIcons(root) {
   const dynamic = dynamicIconNames(root)
@@ -79,7 +69,6 @@ export function discoverIcons(root) {
   }
   for (const directory of SOURCE_DIRECTORIES)
     if (existsSync(resolve(root, directory))) visit(resolve(root, directory))
-  for (const directory of extensionPackageDirectories(root)) visit(directory)
   return { names: [...names].sort(), files }
 }
 
@@ -185,7 +174,6 @@ export async function loadIcon(name) {
 export function iconPlugin({ root }) {
   root = realpathSync(root)
   const sources = SOURCE_DIRECTORIES.map(directory => resolve(root, directory)).concat(
-    extensionPackageDirectories(root),
     metadataIconSources(root)
   )
   const selections = new Map()

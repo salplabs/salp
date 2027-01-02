@@ -2,7 +2,6 @@ packages:
   - 'apps/*'
   - 'packages/*'
   # Extensions with app UI are packages; build-hook-only folders have no package.json.
-  - 'extensions/*'
 
 # Keep the IDE and authored packages on one project-local toolchain.
 catalogs:

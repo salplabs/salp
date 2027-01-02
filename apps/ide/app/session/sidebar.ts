@@ -35,7 +35,7 @@ export function createSidebar(
     fileIntake: ActiveWorkspace['fileIntake']
     worldRoots(): readonly string[]
     problems(): ExplorerHost['problems']
-    extensionHost: ExtensionsHost['extensionHost']
+    extensions: Pick<ExtensionsHost, 'installed' | 'prompts'>
     projectExport: Pick<
       ReturnType<typeof useProjectExport>,
       'exportTemplateAction' | 'exportWorldAction'
@@ -313,7 +313,8 @@ export function createSidebar(
   const worlds: WorldsHost = new WorldFiles()
 
   class ExtensionServices extends ProjectBinding implements ExtensionsHost {
-    extensionHost = options.extensionHost
+    installed = options.extensions.installed
+    prompts = options.extensions.prompts
     withDirtyGuard = closing.withDirtyGuard
   }
   const extensions: ExtensionsHost = new ExtensionServices()

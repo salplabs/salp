@@ -36,6 +36,7 @@ export type {
   ExtensionProgress,
   ExtensionProgressTask,
   UiExtensionActivate,
+  UiExtensionAssets,
   UiExtensionManifest,
   UiExtensionSnapshot,
   UiExtensionHostPorts,

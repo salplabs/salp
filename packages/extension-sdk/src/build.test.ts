@@ -153,193 +153,6 @@ describe('building workspace extensions', () => {
     dispose()
     host.dispose()
   })
-
-  it('builds and runs extensions/feature-dependencies (with lazy() and bundled packages)', async () => {
-    const outDir = join(makeTempDir(), 'out')
-    const result = await buildExtension({
-      sourceDir: join(REPO_ROOT, 'extensions/feature-dependencies'),
-      outDir
-    })
-
-    expect(result.manifest.id).toBe('feature-dependencies')
-    expect(result.manifest.contributes?.ui?.path).toBe('extension.js')
-    console.log(
-      `[size] feature-dependencies: ${result.extensionJsBytes} B (styles: ${result.stylesBytes} B, icons: ${result.iconCount})`
-    )
-
-    expect(existsSync(join(outDir, 'package.json'))).toBe(false)
-    expect(existsSync(join(outDir, 'tsconfig.json'))).toBe(false)
-    expect(existsSync(join(outDir, 'extension.tsx'))).toBe(false)
-
-    const mod = await importBuiltExtension(join(outDir, 'extension.js'))
-    expect(mod.apiVersion).toBe(1)
-    expect(mod.styles).toContain('@scope([data-extension=feature-dependencies])')
-    expect(mod.styles).toContain('.text-ui{')
-    expect(mod.styles).not.toContain(':root')
-
-    for (const icon of [
-      'i-lucide-network',
-      'i-lucide-list-tree',
-      'i-lucide-bookmark-check',
-      'i-lucide-circle-alert',
-      'i-lucide-rotate-cw',
-      'i-lucide-search'
-    ]) {
-      expect(mod.icons[icon]?.body, `missing ${icon}`).toBeTruthy()
-    }
-    registerExtensionIcons(mod.icons)
-
-    const openedTabs: Array<{ tab: extensionApi.TabContribution; path: string }> = []
-    const host = extensionApi.createUiExtensionHost()
-    host.bind({
-      showSidebar: () => true,
-      tabs: {
-        open(tab, path) {
-          openedTabs.push({ tab, path })
-          return true
-        },
-        close() {}
-      },
-      files: {
-        icon: () => ({ icon: 'i-lucide-file' }),
-        read: async () => null,
-        write: async () => {},
-        editText: async () => false,
-        remove: async () => {},
-        open: async () => {}
-      },
-      featureGroups: {
-        get: async () => null
-      },
-      references: {
-        get: async path => ({
-          path,
-          kind: 'entity',
-          incoming: [],
-          outgoing: [],
-          complete: true,
-          coverage: 'All files indexed'
-        })
-      }
-    })
-    host.install(result.manifest as extensionApi.UiExtensionManifest, mod.activate)
-    await host.enable(result.manifest.id)
-
-    const snap = host.getSnapshot()
-    expect(snap.extensions[0]?.enabled).toBe(true)
-    expect(snap.extensions[0]?.error).toBeNull()
-    expect(host.fileActionsFor('BP/entities/cow.json').map(a => a.id)).toEqual([
-      'extension.feature-dependencies.view',
-      'extension.feature-dependencies.usages'
-    ])
-
-    await host.runFileAction('extension.feature-dependencies.view', 'BP/entities/cow.json')
-    expect(openedTabs).toHaveLength(1)
-
-    const container = document.createElement('div')
-    container.dataset.extension = result.manifest.id
-    document.body.append(container)
-    const dispose = solidWeb.render(
-      () => openedTabs[0]!.tab.render({ path: 'BP/entities/cow.json' }),
-      container
-    )
-    await settleAsync()
-    expect(container.textContent).toContain('No connected files')
-    dispose()
-    host.dispose()
-  })
-
-  it('builds and runs extensions/salp-vanilla-packs (with lazy() and mdi icon)', async () => {
-    const outDir = join(makeTempDir(), 'out')
-    const result = await buildExtension({
-      sourceDir: join(REPO_ROOT, 'extensions/salp-vanilla-packs'),
-      outDir
-    })
-
-    expect(result.manifest.id).toBe('salp-vanilla-packs')
-    expect(result.manifest.contributes?.ui?.path).toBe('extension.js')
-    console.log(
-      `[size] salp-vanilla-packs: ${result.extensionJsBytes} B (styles: ${result.stylesBytes} B, icons: ${result.iconCount})`
-    )
-
-    const mod = await importBuiltExtension(join(outDir, 'extension.js'))
-    expect(mod.apiVersion).toBe(1)
-    expect(mod.styles).toContain('@scope([data-extension=salp-vanilla-packs])')
-    expect(mod.icons['i-mdi-minecraft']?.body).toBeTruthy()
-    expect(mod.icons['i-lucide-package']?.body).toBeTruthy()
-    expect(mod.icons['i-lucide-download']?.body).toBeTruthy()
-    registerExtensionIcons(mod.icons)
-
-    const host = extensionApi.createUiExtensionHost()
-    host.bind({
-      showSidebar: () => true,
-      resources: {
-        listPacks: async () => [],
-        listFiles: async () => [],
-        openFile: async () => {},
-        importFiles: async () => {},
-        importFile: async () => {},
-        packsStatus: () => 'installed',
-        PacksNotice: () => null
-      }
-    })
-    host.install(result.manifest as extensionApi.UiExtensionManifest, mod.activate)
-    await host.enable(result.manifest.id)
-
-    const snap = host.getSnapshot()
-    expect(snap.extensions[0]?.enabled).toBe(true)
-    expect(snap.extensions[0]?.error).toBeNull()
-
-    const renderSidebar = host.sidebarRenderer('extension.salp-vanilla-packs.explorer')!
-    const container = document.createElement('div')
-    container.dataset.extension = result.manifest.id
-    document.body.append(container)
-    const dispose = solidWeb.render(() => renderSidebar({ close() {} }), container)
-    await settleAsync()
-    expect(container.textContent).toContain('Vanilla packs')
-    dispose()
-    host.dispose()
-  })
-
-  it('builds and runs extensions/blockbench and copies loader hook + local import', async () => {
-    const outDir = join(makeTempDir(), 'out')
-    const result = await buildExtension({
-      sourceDir: join(REPO_ROOT, 'extensions/blockbench'),
-      outDir
-    })
-
-    expect(result.manifest.id).toBe('blockbench')
-    expect(result.manifest.contributes?.ui?.path).toBe('extension.js')
-    console.log(
-      `[size] blockbench: ${result.extensionJsBytes} B (styles: ${result.stylesBytes} B, icons: ${result.iconCount})`
-    )
-
-    expect(result.copiedFiles).toEqual(['bbmodel.ts', 'loaders/bbmodel.ts'])
-    expect(existsSync(join(outDir, 'loaders/bbmodel.ts'))).toBe(true)
-    expect(existsSync(join(outDir, 'bbmodel.ts'))).toBe(true)
-    expect(existsSync(join(outDir, 'Cargo.toml'))).toBe(false)
-    expect(existsSync(join(outDir, 'src'))).toBe(false)
-    expect(existsSync(join(outDir, 'package.json'))).toBe(false)
-    expect(existsSync(join(outDir, 'tsconfig.json'))).toBe(false)
-    expect(existsSync(join(outDir, 'unwrap.ts'))).toBe(false)
-    expect(existsSync(join(outDir, 'extension.ts'))).toBe(false)
-
-    const mod = await importBuiltExtension(join(outDir, 'extension.js'))
-    expect(mod.apiVersion).toBe(1)
-    expect(Object.keys(mod.icons).sort()).toEqual(['i-lucide-box', 'i-lucide-package-open'])
-
-    const host = extensionApi.createUiExtensionHost()
-    host.install(result.manifest as extensionApi.UiExtensionManifest, mod.activate)
-    await host.enable(result.manifest.id)
-
-    expect(host.fileActionsFor('RP/models/entity/cow.bbmodel').map(a => a.id)).toEqual([
-      'extension.blockbench.unwrap'
-    ])
-    expect(host.defaultFileOpener('RP/models/entity/cow.bbmodel')?.id).toBe(
-      'extension.blockbench.model-studio'
-    )
-    host.dispose()
-  })
 })
 
 describe('build validation, styling, icons and packaging rules', () => {
@@ -352,6 +165,54 @@ describe('build validation, styling, icons and packaging rules', () => {
     }
     return dir
   }
+
+  it('runs lazy components from a single file and keeps hook sources out of it', async () => {
+    const sourceDir = writeExtension({
+      'manifest.json': JSON.stringify({
+        id: 'lazy-view',
+        name: 'Lazy View',
+        version: '1.0.0',
+        icon: 'i-mdi-minecraft',
+        contributes: {
+          loaders: [{ name: 'model', path: 'loaders/model.ts', extensions: ['.model'] }],
+          ui: { path: 'extension.tsx' }
+        }
+      }),
+      'loaders/model.ts': `import { parse } from '../model'\nexport const load = parse`,
+      'model.ts': `export const parse = (text: string) => JSON.parse(text)`,
+      'extension.tsx': `import { lazy, Loading } from 'solid-js'
+import { useSidebars } from '@salplabs/ide-extension-api'
+const View = lazy(() => import('./View'))
+export function activate() {
+  const render = () => <Loading fallback="Wait"><View /></Loading>
+  useSidebars().register({ id: 'list', title: 'List', icon: 'i-lucide-package', render })
+}`,
+      'View.tsx': `import { parse } from './model'
+export default () => <p>{parse('"Loaded later"')}</p>`
+    })
+    const outDir = join(makeTempDir(), 'out')
+    const result = await buildExtension({ sourceDir, outDir })
+    expect(result.copiedFiles).toEqual(['loaders/model.ts', 'model.ts'])
+    expect(existsSync(join(outDir, 'extension.tsx'))).toBe(false)
+    expect(existsSync(join(outDir, 'View.tsx'))).toBe(false)
+
+    const mod = await importBuiltExtension(join(outDir, 'extension.js'))
+    expect(Object.keys(mod.icons).sort()).toEqual(['i-lucide-package', 'i-mdi-minecraft'])
+    const host = extensionApi.createUiExtensionHost()
+    host.install(result.manifest as extensionApi.UiExtensionManifest, mod.activate)
+    await host.enable('lazy-view')
+    const [sidebar] = host.getSnapshot().sidebars
+    const container = document.createElement('div')
+    document.body.append(container)
+    const dispose = solidWeb.render(
+      () => host.sidebarRenderer(sidebar!.id)!({ close() {} }),
+      container
+    )
+    await settleAsync()
+    expect(container.textContent).toBe('Loaded later')
+    dispose()
+    host.dispose()
+  })
 
   it('rejects unlisted imports from shared modules with module, name and file', async () => {
     const sourceDir = writeExtension({

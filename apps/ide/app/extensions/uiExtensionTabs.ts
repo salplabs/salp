@@ -9,7 +9,7 @@ interface UiExtensionTab extends EditorTabBase {
   kind: 'extension-view'
   path: string
   contributionId: string
-  contribution: TabContribution
+  contribution: TabContribution & { extensionId: string }
 }
 declare module '~/workbench/tabs/editorTabs' {
   interface ContributedEditorTabs {

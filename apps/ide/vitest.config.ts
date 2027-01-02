@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite-plus'
 import solid from '@solidjs/vite-plugin'
 import { fileURLToPath } from 'node:url'
+import { sharedModulesPlugin } from './build/sharedModules.mjs'
 
 export const setupFiles = [
   'test/browserStorage.ts',
@@ -10,7 +11,7 @@ export const setupFiles = [
 ]
 
 export default defineConfig({
-  plugins: [solid({ performanceTracks: false })],
+  plugins: [sharedModulesPlugin(), solid({ performanceTracks: false })],
   resolve: {
     conditions: ['browser', 'development'],
     alias: {

@@ -10,6 +10,7 @@ import type {
   TabContribution,
   UiExtensionServices,
   UiExtensionActivate,
+  UiExtensionAssets,
   UiExtensionManifest,
   UiExtensionHostOptions,
   UiExtensionHostPorts,
@@ -22,11 +23,11 @@ import { extensionStorage } from './storage'
 import { activateWithServices } from './services'
 
 type Owned<T> = { value: T; scope: ExtensionLifetime; extensionId: string }
-/** Trusted bundled code only. Installed script loading and sandboxing are separate capabilities. */
+/** Runs the code of extensions with the rights of the app, so the caller only installs trusted ones. */
 export function createUiExtensionHost(options: UiExtensionHostOptions = {}) {
   const definitions = new Map<
     string,
-    { manifest: UiExtensionManifest; activate: UiExtensionActivate }
+    { manifest: UiExtensionManifest; activate: UiExtensionActivate; assets?: UiExtensionAssets }
   >()
   const scopes = new Map<string, ExtensionLifetime>()
   const failures = new Map<string, string>()
@@ -309,7 +310,7 @@ export function createUiExtensionHost(options: UiExtensionHostOptions = {}) {
         return !!(
           scope.active &&
           entry?.scope === scope &&
-          ports?.tabs?.open({ ...entry.value, id: key }, path)
+          ports?.tabs?.open({ ...entry.value, id: key, extensionId: id }, path)
         )
       }
     },
@@ -384,13 +385,15 @@ export function createUiExtensionHost(options: UiExtensionHostOptions = {}) {
   async function enable(id: string) {
     if (disposed || scopes.get(id)?.active) return
     const definition = definitions.get(id)
-    if (!definition) throw new Error(`Unknown bundled extension: ${id}`)
+    if (!definition) throw new Error(`Unknown extension: ${id}`)
     const scope = createExtensionLifetime()
     scopes.set(id, scope)
     failures.delete(id)
     publish()
     if (!scope.active || scopes.get(id) !== scope) return
     try {
+      if (definition.assets && options.mountAssets)
+        scope.own(options.mountAssets(id, definition.assets))
       const cleanup = await activateWithServices(definition.activate, makeServices(id, scope))
       if (cleanup) scope.own(cleanup)
     } catch (cause) {
@@ -445,12 +448,16 @@ export function createUiExtensionHost(options: UiExtensionHostOptions = {}) {
         listeners.delete(listener)
       }
     },
-    install(manifest: UiExtensionManifest, activate: UiExtensionActivate) {
+    install(
+      manifest: UiExtensionManifest,
+      activate: UiExtensionActivate,
+      assets?: UiExtensionAssets
+    ) {
       if (disposed) return () => {}
       const { id } = manifest
       extensionKey(id, 'validation')
       if (definitions.has(id)) throw new Error(`Extension already installed: ${id}`)
-      const definition = { manifest, activate }
+      const definition = { manifest, activate, assets }
       definitions.set(id, definition)
       publish()
       return () => {

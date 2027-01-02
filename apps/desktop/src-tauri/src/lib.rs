@@ -10,7 +10,6 @@ mod commands;
 mod desktop_host;
 mod device;
 mod error;
-mod extensions;
 mod favorites;
 mod file_open;
 mod git;
@@ -287,22 +286,6 @@ pub fn run() {
                 clock.finish_phase(startup_timing::phase::BEDROCK_WARMUP, phase);
             }
 
-            #[cfg(debug_assertions)]
-            {
-                let phase = clock.mark(startup_timing::phase::DEV_EXTENSIONS);
-                if let Err(error) = std::thread::Builder::new()
-                    .name("salp-dev-extensions".into())
-                    .spawn(|| {
-                        if let Err(error) = extensions::install_dev_extensions() {
-                            log::warn!("Dev extension sync failed: {error}");
-                        }
-                    })
-                {
-                    log::warn!("Could not start dev extension sync: {error}");
-                }
-                clock.finish_phase(startup_timing::phase::DEV_EXTENSIONS, phase);
-            }
-
             startup_timing::log_probe_milestone("pre_window_build", None);
             let phase = clock.mark(startup_timing::phase::WINDOW_BUILD);
             ensure_main_window(app.handle())?;
@@ -398,7 +381,6 @@ pub fn run() {
             commands::project::write_native_terminal_session,
             commands::project::interrupt_native_terminal_session,
             commands::project::close_native_terminal_session,
-            commands::fs::global_extension_root,
             recovery::lock_recovery_writer,
             recovery::unlock_recovery_writer,
             recovery::read_workspace_recovery,

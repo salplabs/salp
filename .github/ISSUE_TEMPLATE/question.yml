@@ -1,6 +1,6 @@
 name: Question
 description: Ask for help using or contributing to Salp.
-labels: ["type: question"]
+labels: ['type: question']
 body:
   - type: dropdown
     id: area

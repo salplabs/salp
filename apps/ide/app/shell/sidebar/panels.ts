@@ -9,7 +9,8 @@ import type { SearchHost } from '~/workbench/search/searchHost'
 import { sidebarPanels } from '~/session/workbench/sidebarPanels'
 
 export type PanelSession = Omit<PanelDependencies, 'host'> & {
-  uiExtensions?: import('@salplabs/ide-extension-api').UiExtensionHost | null
+  /** Why the UI of an extension doesn't run, by its id. */
+  uiErrors: () => Readonly<Record<string, string>>
   sidebar: {
     host: SidebarHost
     extensions: ExtensionsHost

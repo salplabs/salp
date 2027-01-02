@@ -4,7 +4,7 @@ import type { EditorDefinition } from '~/workbench/editor/defineEditor'
 import { useToast } from '~/shell/notifications/useToast'
 import { useEditorPrefs } from '~/settings/useEditorPrefs'
 import { useAppPrefs } from '~/settings/useAppPrefs'
-import { useExtensions } from '~/extensions/useExtensions'
+import { createExtensions } from './extensions'
 import { useLanguageService } from '~/language/useLanguageService'
 import { browserStorage } from '~/shared/persistentStorage'
 import { useProjectSearch } from '~/workbench/search/useProjectSearch'
@@ -37,7 +37,6 @@ export function createSession(definitions: readonly EditorDefinition[]) {
   const project = createProject(persistentStorage, definitions)
   const { initialProjectId, workspace, config, configEditor } = project
   const hasProject = workspace.hasProject
-  const extensions = useExtensions(workspace)
   const layout = createLayout(workspace, appPrefs, persistentStorage)
   const { panels, panelLayout, requests: sidebarRequests, dialogs } = layout
   const { bottomPanel } = panelLayout
@@ -87,6 +86,16 @@ export function createSession(definitions: readonly EditorDefinition[]) {
   })
   const projectSearch = useProjectSearch({ lifetime, documents, toast })
   watchProject({ workspace, panels, persistentStorage, toast, git, status })
+  const extensions = createExtensions({
+    project,
+    languageService,
+    projectFiles,
+    build: builds.build,
+    toast,
+    restoring: activation.pending,
+    editProjectConfig: configEditor.editProjectConfig,
+    deleteFolder: path => access.mutations.applyExplorerMutation({ kind: 'delete', path })
+  })
   const tools = createProjectTools(project, layout, access, builds, {
     languageService,
     startupSettled,
@@ -120,7 +129,7 @@ export function createSession(definitions: readonly EditorDefinition[]) {
     editorPrefs,
     git,
     fileIntake,
-    extensions,
+    themes: extensions.installed,
     languageService,
     revealPath: sidebarRequests.revealInExplorer
   })
@@ -134,7 +143,7 @@ export function createSession(definitions: readonly EditorDefinition[]) {
     featureGroups,
     ...features.sidebar,
     problems: projectDiagnostics.summary,
-    extensionHost: extensions
+    extensions
   })
   const { agent, actions: agentActions } = connectAgent(project, access, {
     panels,
@@ -190,6 +199,7 @@ export function createSession(definitions: readonly EditorDefinition[]) {
     status,
     gitStatus: git.gitStatus,
     problemCounts: projectDiagnostics.counts,
+    extensions,
     navigation,
     output,
     agent,
@@ -200,7 +210,7 @@ export function createSession(definitions: readonly EditorDefinition[]) {
     },
     shell: {
       panels,
-      extensions,
+      themes: extensions.installed,
       appActions,
       actionContext,
       minecraftSync: targets.minecraftSync,

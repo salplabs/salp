@@ -1,3 +1,4 @@
+import type { ExtensionPrompts } from '~/extensions/extensionPrompts'
 import type { useColorMode } from '~/settings/useColorMode'
 import type { LibraryDependencies } from '~/project/library/libraryTypes'
 import type { SettingsDependencies } from '~/settings/settings'
@@ -20,6 +21,7 @@ export type WindowsModel = {
         restorePhase(): 'idle' | 'opening' | 'tabs'
         openLicenses(version?: string): Promise<void>
       }
+      extensions: { prompts: ExtensionPrompts }
       layout: Pick<Layout, 'mobileViewport'>
       library: {
         workspace: Pick<ReturnType<typeof useProjectWorkspace>, 'catalog'>

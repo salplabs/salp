@@ -158,7 +158,7 @@ export type TabContribution = {
   render(context: { path: string }): JSX.Element
 }
 export type ExtensionTabHost = {
-  open(tab: TabContribution, path: string): boolean
+  open(tab: TabContribution & { extensionId: string }, path: string): boolean
   /** Close the open instances of a contribution with this host-wide ID. */
   close(id: string): void
 }
@@ -272,7 +272,16 @@ export type UiExtensionHostPorts = {
   references?: FileReferenceHost
   tabs?: ExtensionTabHost
 }
+/** What the module of an extension brings along with its code. */
+export type UiExtensionAssets = {
+  /** A stylesheet. */
+  styles: string
+  /** Icons by name, such as `i-lucide-network`. */
+  icons: Record<string, { body: string; width?: number; height?: number }>
+}
 export type UiExtensionHostOptions = {
+  /** Shows the styles and icons of an enabled extension until the result is called. */
+  mountAssets?(id: string, assets: UiExtensionAssets): Dispose
   storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null
   /** The host owns rail registration and persisted docking, never the extension. */
   registerSidebar?(sidebar: Omit<SidebarContribution, 'render'>): Dispose

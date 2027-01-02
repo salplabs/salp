@@ -37,8 +37,9 @@ markStartup(STARTUP_MARKS.entryEvaluated)
   window as Window & { __salpStartupScoreboard?: typeof getStartupScoreboard }
 ).__salpStartupScoreboard = getStartupScoreboard
 function createEntry(): Entry {
+  const icons = createIconRegistry([], { load: loadIcon })
   return {
-    icons: createIconRegistry([], { load: loadIcon }),
+    icons,
     iconRegistrations: [],
     stopped: false,
     lifetime: createApplicationLifetime<Owner>(async () => {
@@ -53,7 +54,7 @@ function createEntry(): Entry {
       const outlets = createShellOutlets()
       return {
         outlets,
-        ...createWorkbenchHost(createUiExtensions(), extensions =>
+        ...createWorkbenchHost(createUiExtensions(icons), extensions =>
           mountWorkbenchSession(extensions, editors)
         )
       }

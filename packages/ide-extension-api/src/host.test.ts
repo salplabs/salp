@@ -59,7 +59,7 @@ function resourcePorts() {
   }
 }
 
-describe('bundled extension ownership', () => {
+describe('extension ownership', () => {
   it('isolates dotted storage names, dotted extension ids and literal percent escapes', async () => {
     const disk = storage()
     const host = createUiExtensionHost({ storage: disk })

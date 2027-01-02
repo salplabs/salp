@@ -83,14 +83,6 @@ function startupManifestGraph(manifest, html) {
   return { reachable, htmlFiles }
 }
 
-// Extension registrations are eager. Their implementations load on first use.
-export const EXTENSION_IMPLEMENTATIONS = [
-  '../../extensions/blockbench/unwrap.ts',
-  '../../extensions/feature-dependencies/keep-list.ts',
-  '../../extensions/feature-dependencies/dependency-view.tsx',
-  '../../extensions/salp-vanilla-packs/VanillaExplorer.tsx'
-]
-
 export function checkIdeStartup({ manifest, html, readChunk }) {
   const studios = studioManifestEntries(manifest)
   const { reachable, htmlFiles } = startupManifestGraph(manifest, html)
@@ -112,10 +104,6 @@ export function checkIdeStartup({ manifest, html, readChunk }) {
       new RegExp(`(?:${record}|${registration}|${glyph})`),
       `${icon} must be bundled before the offline hub renders`
     )
-  }
-  for (const source of EXTENSION_IMPLEMENTATIONS) {
-    assert.equal(manifest[source]?.isDynamicEntry, true, `${source} must remain dynamic`)
-    assert.equal(reachable.has(source), false, `${source} leaked onto the startup import graph`)
   }
   for (const { source, key, entry } of studios) {
     assert.equal(reachable.has(key), false, `${source} leaked onto the startup import graph`)

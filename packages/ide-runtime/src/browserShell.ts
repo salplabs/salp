@@ -1,22 +1,9 @@
 /**
  * Narrow browser shell helpers used by the IDE chrome before a project opens:
- * extensions/themes, path utils, light parsers, Minecraft launch, world config defaults.
+ * extensions, path utils, light parsers, Minecraft launch, world config defaults.
  * Deep session/LSP/WASM adapters stay on `@salplabs/ide-runtime/browser`.
  */
-export {
-  builtinThemeKey,
-  createGlobalExtensionStore,
-  scanExtensions,
-  extensionThemeKey,
-  buildExtensionSnapshot,
-  scopedExtensionStore
-} from './extensions'
-export type {
-  ExtensionFileStore,
-  ExtensionScope,
-  ExtensionSnapshot,
-  ExtensionSource
-} from './extensions'
+export { extensionRequest, listExtensions } from './extensionService'
 
 export {
   normalizeProjectPath,
@@ -71,8 +58,8 @@ export {
 export { openExternalUri, openDocumentationUrl } from './externalUri'
 
 export type {
-  ExtensionRecord,
-  ExtensionTheme,
+  InstalledExtension,
+  InstalledExtensions,
   ThemeDocument,
   OpenedProject,
   WorldEntry,

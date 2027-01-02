@@ -3710,7 +3710,7 @@ fn listing_another_extension_reloads_the_project() {
     let mut reloads = |path: &str, source: String| {
         state.needs_reload(&salp_protocol::WorkspaceFileChange {
             path: path.into(),
-            source: Some(source.into()),
+            source: Some(source),
             revision: None,
         })
     };

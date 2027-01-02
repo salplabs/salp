@@ -14,6 +14,7 @@ import type {
 import { STORAGE_AREAS } from '@salplabs/protocol'
 import type { FsEntry, OpenedProject, ProjectSearchMatch } from './contracts'
 import type { LanguageServerConnection } from './languageServer'
+import { projectServices, type ProjectServices } from './projectServices'
 import type { ServiceClient } from './serviceClient'
 import { hostErrorFromUnknown } from './protocol'
 
@@ -61,45 +62,11 @@ export type ProjectDraft = {
   language(): Promise<LanguageServerConnection>
 }
 
-/** Services a draft goes through: requests name their root in one of two fields. */
-type DraftServices = {
-  root: string
-  request: ServiceClient['request']
-  /** For the domains whose root field is `path`. */
-  requestAtPath: ServiceClient['request']
-}
-
-async function draftServices(
-  project: Pick<OpenedProject, 'id' | 'origin' | 'locationKey'>
-): Promise<DraftServices> {
-  if (project.origin === 'native') {
-    const { tauriServiceRequest } = await import('./tauriServiceTransport')
-    return {
-      root: project.locationKey,
-      request: tauriServiceRequest,
-      requestAtPath: tauriServiceRequest
-    }
-  }
-  const [{ resolveWebProjectDirectoryHandle }, { languageService }, { browserRootPath }] =
-    await Promise.all([
-      import('./webProjectLocation'),
-      import('./languageOps'),
-      import('./serviceFrames')
-    ])
-  const handle = await resolveWebProjectDirectoryHandle(project)
-  if (!handle) throw new Error('Project folder permission is unavailable.')
-  return {
-    root: browserRootPath(handle),
-    request: languageService(handle).request,
-    requestAtPath: languageService(handle, 'path').request
-  }
-}
-
 /** The project's drafts, those of `salp draft` and other agents included. */
 export async function listProjectDrafts(
   project: Pick<OpenedProject, 'id' | 'origin' | 'locationKey'>
 ): Promise<DraftSummary[]> {
-  const { request, root } = await draftServices(project)
+  const { request, root } = await projectServices(project)
   return (await request({ domain: 'draft', request: { type: 'list', rootPath: root } })).drafts
 }
 
@@ -124,9 +91,9 @@ export function openProjectDraft(
   project: Pick<OpenedProject, 'id' | 'origin' | 'locationKey'>,
   { id, title, over }: { id: string; title: string; over?: ProjectDraft }
 ): ProjectDraft {
-  let connected: Promise<DraftServices> | undefined
+  let connected: Promise<ProjectServices> | undefined
   const services = () =>
-    (connected ??= draftServices(project).catch(error => {
+    (connected ??= projectServices(project).catch(error => {
       connected = undefined
       throw error
     }))

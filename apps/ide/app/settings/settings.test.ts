@@ -55,7 +55,7 @@ function fixture() {
       hasProject: () => false,
       buildProfiles: () => [],
       packIds: () => [],
-      extensions: {
+      themes: {
         themeOptions: () => [],
         globalThemes: () => ({}),
         workspaceThemes: () => ({})

@@ -12,11 +12,7 @@ import {
 } from '@salplabs/pegea-lsp'
 import { documentCardTheme } from '@salplabs/ui/document-card'
 import type * as lsp from 'vscode-languageserver-protocol'
-import {
-  bundledLanguages,
-  contributedLanguage,
-  type ContributedLanguage
-} from '~/extensions/languages'
+import { contributedLanguage, type ContributedLanguage } from '~/extensions/languages'
 import { isSalpLspLanguage, lspLanguageIdFromPath } from '~/workbench/codeEditor/editorLanguage'
 import { coloredCode } from '~/workbench/codeEditor/languages'
 import { SCRATCH_DOCUMENT } from './scratchDocuments'
@@ -73,7 +69,7 @@ export class AppLanguageClient extends LanguageClient {
   private readonly held = new Map<string, OpenDocument>()
   /** Held files whose text the server has to get once they close. */
   private readonly unstored = new Set<string>()
-  private languages: readonly ContributedLanguage[] = bundledLanguages
+  private languages: readonly ContributedLanguage[] = []
   private readonly languageListeners = new Set<() => void>()
 
   constructor(readonly project: LanguageClientOptions) {
