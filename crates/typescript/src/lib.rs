@@ -184,14 +184,7 @@ impl Checker {
         let region = Region::new(1 << 20);
         let scope = region.enter();
         let config = absolute(&definition.config);
-        let files = sources
-            .files
-            .iter()
-            .map(|(path, source)| (absolute(path), source.clone()))
-            .chain(projects::declarations().map(|(path, text)| (absolute(&path), text)))
-            .chain([(config.clone(), definition.text.clone())])
-            .collect::<BTreeMap<_, _>>();
-        let snapshot = vfs::SnapshotFs::new(files);
+        let snapshot = vfs::SnapshotFs::capture(&sources, std::slice::from_ref(definition));
         let inputs = Arc::clone(&snapshot.inputs);
         let fs: Arc<dyn FS> = Arc::new(snapshot);
         let inputs_for_lines = Arc::clone(&inputs);
@@ -538,19 +531,14 @@ impl Checker {
                 "`{file}` is not part of the program"
             )));
         }
-        // Keep the service's protocol conversion, without serializing and
-        // reparsing a request or cloning the entire diagnostic response.
         let report = self
             .service
             .as_ref()
             .expect("live service")
             .provide_diagnostics(&self.context, &uri)
             .map_err(|error| TypeScriptError::Analysis(error.to_string()))?;
-        let mut value = json_value(report.to_json());
-        let Some(items) = value.get_mut("items") else {
-            return Ok(Vec::new());
-        };
-        salp_json::from_value(items.take()).map_err(|e| TypeScriptError::Analysis(e.to_string()))
+        let report = report.full_document_diagnostic_report.unwrap_or_default();
+        Ok(report.items.into_iter().map(lsp_diagnostic).collect())
     }
 
     pub fn source(&self, path: &str) -> Option<String> {
@@ -716,6 +704,32 @@ fn request_json(value: &serde_json::Value, depth: usize) -> Option<tsrs_core::js
             Json::Object(object)
         }
     })
+}
+
+/// Related information and tags are missing, because the client capabilities in
+/// [`Checker::new`] don't ask for them.
+fn lsp_diagnostic(diagnostic: protocol::Diagnostic) -> lsp_types::Diagnostic {
+    lsp_types::Diagnostic {
+        range: lsp_range(diagnostic.range),
+        severity: diagnostic.severity.map(|severity| match severity {
+            protocol::DiagnosticSeverity::Error => lsp_types::DiagnosticSeverity::ERROR,
+            protocol::DiagnosticSeverity::Warning => lsp_types::DiagnosticSeverity::WARNING,
+            protocol::DiagnosticSeverity::Hint => lsp_types::DiagnosticSeverity::HINT,
+            _ => lsp_types::DiagnosticSeverity::INFORMATION,
+        }),
+        code: diagnostic
+            .code
+            .and_then(|code| code.integer)
+            .map(lsp_types::NumberOrString::Number),
+        source: diagnostic.source,
+        message: diagnostic.message.string.unwrap_or_default(),
+        ..Default::default()
+    }
+}
+
+fn lsp_range(range: protocol::Range) -> lsp_types::Range {
+    let position = |at: protocol::Position| lsp_types::Position::new(at.line, at.character);
+    lsp_types::Range::new(position(range.start), position(range.end))
 }
 
 /// The same document as a `serde_json` value, moving its strings.

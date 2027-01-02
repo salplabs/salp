@@ -109,14 +109,25 @@ fn package(name: &str, version: &str, bytes: &[u8]) -> PackageVersion {
     PackageVersion {
         name: name.to_owned(),
         version: version.to_owned(),
-        dist: archive::Distribution {
-            tarball: format!(
-                "https://registry.npmjs.org/{}/-/{version}.tgz",
-                name.replace('/', "%2f")
-            ),
-            integrity: format!("sha512-{}", STANDARD.encode(Sha512::digest(bytes))),
-        },
+        integrity: format!("sha512-{}", STANDARD.encode(Sha512::digest(bytes))),
     }
+}
+
+fn tarball(name: &str, version: &str) -> String {
+    let name = name.replace('/', "%2f");
+    format!("https://registry.npmjs.org/{name}/-/{version}.tgz")
+}
+
+/// Registry metadata of one version.
+fn published(name: &str, version: &str, bytes: &[u8]) -> Value {
+    json!({
+        "name": name,
+        "version": version,
+        "dist": {
+            "tarball": tarball(name, version),
+            "integrity": package(name, version, bytes).integrity,
+        },
+    })
 }
 
 impl Host {
@@ -131,7 +142,6 @@ impl Host {
                 b'0',
             ),
         ]);
-        let package = package(name, version, &bytes);
         let url = format!("https://registry.npmjs.org/{}", name.replace('/', "%2f"));
         let mut state = self.0.lock().unwrap();
         let mut metadata: Value = state
@@ -139,12 +149,12 @@ impl Host {
             .get(&url)
             .map(|bytes| serde_json::from_slice(bytes).unwrap())
             .unwrap_or_else(|| json!({"name":name,"versions":{},"dist-tags":{}}));
-        metadata["versions"][version] = serde_json::to_value(&package).unwrap();
+        metadata["versions"][version] = published(name, version, &bytes);
         metadata["dist-tags"]["latest"] = json!(version);
         state
             .responses
             .insert(url, serde_json::to_vec(&metadata).unwrap());
-        state.responses.insert(package.dist.tarball, bytes);
+        state.responses.insert(tarball(name, version), bytes);
     }
 }
 
@@ -266,10 +276,7 @@ async fn missing_npm_packages_are_negatively_cached_per_memo_and_persistently() 
     acquire_sources(&mut sources, &host).await;
     assert_eq!(fetches(&host), [1, 1]);
     let key = format!("{NPM_PARTITION}:{CACHE_SCHEMA}/missing/@local/shim");
-    let expired = serde_json::to_vec(&CachedMissing {
-        fetched_ms: now_ms() - MISSING_TTL_MS - 1,
-    })
-    .unwrap();
+    let expired = (now_ms() - MISSING_TTL_MS - 1).to_le_bytes().to_vec();
     host.0.lock().unwrap().cache.insert(key, expired);
     let mut sources = original.clone();
     acquire_sources(&mut sources, &host).await;
@@ -493,7 +500,7 @@ async fn javascript_packages_can_use_definitely_typed_without_running_implementa
         ("package/package.json", manifest.as_bytes(), b'0'),
         ("package/index.js", b"process.exit(99)", b'0'),
     ]);
-    let package = package("legacy", "1.0.0", &bytes);
+    let package = published("legacy", "1.0.0", &bytes);
     {
         let mut state = host.0.lock().unwrap();
         state.responses.insert(
@@ -502,7 +509,7 @@ async fn javascript_packages_can_use_definitely_typed_without_running_implementa
                 .to_string()
                 .into_bytes(),
         );
-        state.responses.insert(package.dist.tarball, bytes);
+        state.responses.insert(tarball("legacy", "1.0.0"), bytes);
     }
     let mut sources = capture(&[("main.ts", "import 'legacy';")]);
     no_errors(&acquire_sources(&mut sources, &host).await);

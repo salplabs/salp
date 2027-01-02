@@ -1,13 +1,12 @@
 //! Whether other editors and `tsc -b` find the generated
 //! [projects](crate::projects) through the user's `tsconfig.json`.
-use std::ops::{ControlFlow, Range};
+use std::ops::Range;
 
 use salp_fs::layout::TYPES_DIR;
-use salp_json::{for_each_token, JsonDocument, JsonNode, JsonSourceToken, JsonSourceTokenKind};
 use salp_project_config::extension::EXTENSION_ROOT;
 
 use crate::acquisition::{config_value, normalized, Compiler};
-use crate::projects::{definitions, is_solution, root_config};
+use crate::projects::{definitions, is_solution, parsed_config, references, root_config};
 use crate::{is_declaration, Sources};
 
 const REFERENCE: &str = r#"{ "path": "./salp/.local/types" }"#;
@@ -29,12 +28,9 @@ pub enum EditorConfigProblem {
 
 /// `None` if the config is fine or there is no script that needs it.
 pub fn editor_config_problem(sources: &Sources) -> Option<EditorConfigProblem> {
-    let definitions = definitions(sources);
-    let generated = definitions
-        .iter()
-        .filter(|definition| definition.user_config == root_config(sources))
-        .filter(|definition| definition.is_generated())
-        .collect::<Vec<_>>();
+    let root = root_config(sources);
+    let mut generated = definitions(sources);
+    generated.retain(|definition| definition.is_generated() && definition.user_config == root);
     // Extensions are often installed, not written in the project.
     let written = |script: &String| {
         !is_declaration(script) && !script.starts_with(&format!("{EXTENSION_ROOT}/"))
@@ -45,22 +41,21 @@ pub fn editor_config_problem(sources: &Sources) -> Option<EditorConfigProblem> {
     {
         return None;
     }
-    let Some(path) = root_config(sources).filter(|path| sources.files.contains_key(path)) else {
+    let Some(path) = root.filter(|path| sources.files.contains_key(path)) else {
         return Some(EditorConfigProblem::Missing);
     };
-    let text = sources.files[&path].to_string();
     // The checker reports invalid JSON.
-    let config = JsonDocument::parse_tolerant(text.as_str(), None).ok()?;
-    let references = config_value(&config, "/references").and_then(JsonNode::as_array);
-    let referenced = references
-        .into_iter()
-        .flatten()
-        .filter_map(|reference| reference.get("path")?.as_str())
+    let config = parsed_config(sources, &path)?;
+    let object = config.root()?.as_object()?;
+    let referenced = references(&config)
+        .iter()
         .any(|path| normalized(path).trim_end_matches("/tsconfig.json") == TYPES_DIR);
     let solution = is_solution(&config);
     if referenced && solution {
         return None;
     }
+    let mut edits = Vec::new();
+    let mut added = Vec::new();
     if !solution {
         let own = Compiler::new(sources, &[])
             .files(&path)
@@ -75,89 +70,34 @@ pub fn editor_config_problem(sources: &Sources) -> Option<EditorConfigProblem> {
         if let Some(script) = own {
             return Some(EditorConfigProblem::OwnScripts { path, script });
         }
-    }
-    let mut edits = Vec::new();
-    let mut added = Vec::new();
-    if !solution {
-        match (
-            member(&text, &config, "include"),
-            member(&text, &config, "files"),
-        ) {
-            (Some(include), Some(files)) => {
-                edits.push((files, r#""files": []"#.to_owned()));
-                // A member can't go without one of the commas around it.
-                edits.push((with_comma(&text, include), String::new()));
-            }
-            (Some(member), None) | (None, Some(member)) => {
-                edits.push((member, r#""files": []"#.to_owned()));
-            }
-            (None, None) => added.push(r#""files": []"#.to_owned()),
+        if let Some(files) = object.get("files") {
+            edits.push((files.span().range(), "[]".to_owned()));
+        } else {
+            added.push(r#""files": []"#.to_owned());
+        }
+        if let Some(include) = object.get("include") {
+            edits.push((include.span().range(), "[]".to_owned()));
         }
     }
     if !referenced {
-        match (references, config_value(&config, "/references")) {
-            (Some(references), Some(value)) => {
-                let start = value.span().range().start + 1;
-                let empty = references.iter().next().is_none();
-                let separator = if empty { "" } else { ", " };
-                edits.push((start..start, format!("{REFERENCE}{separator}")));
+        match config_value(&config, "/references") {
+            Some(value) => {
+                let others = value.as_array().filter(|others| !others.is_empty());
+                let range = value.span().range();
+                edits.push(match others {
+                    Some(_) => (range.start + 1..range.start + 1, format!("{REFERENCE}, ")),
+                    None => (range, format!("[{REFERENCE}]")),
+                });
             }
-            (None, Some(value)) => edits.push((value.span().range(), format!("[{REFERENCE}]"))),
-            (_, None) => added.push(format!(r#""references": [{REFERENCE}]"#)),
+            None => added.push(format!(r#""references": [{REFERENCE}]"#)),
         }
     }
     if !added.is_empty() {
-        let tokens = tokens(&text);
-        let open = tokens
-            .iter()
-            .position(|token| token.kind == JsonSourceTokenKind::OpenObject)?;
-        let empty = tokens[open + 1..]
-            .iter()
-            .find(|token| token.kind != JsonSourceTokenKind::Comment)
-            .is_none_or(|token| token.kind == JsonSourceTokenKind::CloseObject);
-        let start = tokens[open].range.end;
-        let end = if empty { "\n" } else { "," };
+        let start = object.node().span().start as usize + 1;
+        let end = if object.is_empty() { "\n" } else { "," };
         edits.push((start..start, format!("\n  {}{end}", added.join(",\n  "))));
     }
-    edits.sort_by_key(|(range, _)| (range.start, range.end));
     Some(EditorConfigProblem::Unreferenced { path, edits })
-}
-
-fn tokens(text: &str) -> Vec<JsonSourceToken> {
-    let mut tokens = Vec::new();
-    let _ = for_each_token(text, |token| {
-        tokens.push(token);
-        ControlFlow::Continue(())
-    });
-    tokens
-}
-
-/// The byte range of a top-level member, from its name to the end of its value.
-fn member(text: &str, config: &JsonDocument, name: &str) -> Option<Range<usize>> {
-    let value = config_value(config, &format!("/{name}"))?.span().range();
-    let key = tokens(text).into_iter().rev().find(|token| {
-        token.range.end <= value.start && token.kind == JsonSourceTokenKind::String
-    })?;
-    Some(key.range.start..value.end)
-}
-
-/// Extend the range of a member by the comma after it, or else before it.
-fn with_comma(text: &str, member: Range<usize>) -> Range<usize> {
-    let tokens = tokens(text);
-    let comma = |token: &&JsonSourceToken| token.kind == JsonSourceTokenKind::Comma;
-    let next = tokens
-        .iter()
-        .find(|token| token.range.start >= member.end && token.kind != JsonSourceTokenKind::Comment)
-        .filter(comma);
-    if let Some(next) = next {
-        return member.start..next.range.end;
-    }
-    let previous = tokens
-        .iter()
-        .rev()
-        .find(|token| token.range.end <= member.start && token.kind != JsonSourceTokenKind::Comment)
-        .filter(comma);
-    previous.map_or(member.start, |token| token.range.start)..member.end
 }
 
 #[cfg(test)]
@@ -201,34 +141,35 @@ mod tests {
             ("{}", "{\n  \"files\": [],\n  \"references\": [{ \"path\": \"./salp/.local/types\" }]\n}"),
             (
                 "{\n  // Strict.\n  \"compilerOptions\": {},\n  \"include\": [\"BP\"], // all\n}",
-                "{\n  \"references\": [{ \"path\": \"./salp/.local/types\" }],\n  // Strict.\n  \"compilerOptions\": {},\n  \"files\": [], // all\n}",
+                "{\n  \"files\": [],\n  \"references\": [{ \"path\": \"./salp/.local/types\" }],\n  // Strict.\n  \"compilerOptions\": {},\n  \"include\": [], // all\n}",
             ),
             (
                 r#"{"files":["BP/scripts/main.ts"],"include":["BP"]}"#,
-                "{\n  \"references\": [{ \"path\": \"./salp/.local/types\" }],\"files\": []}",
+                "{\n  \"references\": [{ \"path\": \"./salp/.local/types\" }],\"files\":[],\"include\":[]}",
             ),
             (
                 r#"{"files":[],"references":[{"path":"./site"}]}"#,
                 r#"{"files":[],"references":[{ "path": "./salp/.local/types" }, {"path":"./site"}]}"#,
             ),
-            // Members after a trailing comma, brackets in comments and values
-            // of the wrong type.
+            // Trailing commas, brackets in comments and values of the wrong
+            // type.
             (
-                r#"{"compilerOptions":{"strict":true,},"include":["BP"],"references":/* [] */[{"path":"./site"}]}"#,
-                r#"{"compilerOptions":{"strict":true,},"files": [],"references":/* [] */[{ "path": "./salp/.local/types" }, {"path":"./site"}]}"#,
+                r#"{"compilerOptions":{"strict":true,},"files":["BP/scripts/main.ts"],"include":["BP"],"references":/* [] */[{"path":"./site"}]}"#,
+                r#"{"compilerOptions":{"strict":true,},"files":[],"include":[],"references":/* [] */[{ "path": "./salp/.local/types" }, {"path":"./site"}]}"#,
             ),
             (
                 r#"{"include":null,"files":["BP/scripts/main.ts"],"references":null}"#,
-                r#"{"files": [],"references":[{ "path": "./salp/.local/types" }]}"#,
+                r#"{"include":[],"files":[],"references":[{ "path": "./salp/.local/types" }]}"#,
             ),
         ] {
-            let Some(EditorConfigProblem::Unreferenced { path, edits }) =
+            let Some(EditorConfigProblem::Unreferenced { path, mut edits }) =
                 editor_config_problem(&sources(Some(config)))
             else {
                 panic!("{config}");
             };
             assert_eq!(path, "tsconfig.json");
             let mut fixed = config.to_owned();
+            edits.sort_by_key(|(range, _)| range.start);
             for (range, text) in edits.into_iter().rev() {
                 fixed.replace_range(range, &text);
             }

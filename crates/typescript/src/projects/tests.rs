@@ -1,5 +1,6 @@
 use super::*;
 use crate::TypeScriptProject;
+use serde_json::{json, Value};
 
 fn capture(files: &[(&str, &str)]) -> Sources {
     Sources {

@@ -9,6 +9,7 @@ use oxc::{
 use salp_fs::layout::types_path;
 use salp_json::{JsonDocument, JsonNode};
 
+use crate::projects::{directory, join, parsed_config};
 use crate::Sources;
 
 /// The module of Salp's own build API.
@@ -304,29 +305,11 @@ pub(super) fn types_name(name: &str) -> String {
     }
 }
 
-pub(super) fn declaration(path: &str) -> bool {
-    path.ends_with(".d.ts") || path.ends_with(".d.mts") || path.ends_with(".d.cts")
-}
-
+/// The folder of `from` and those above it, up to the project root.
 fn ancestors(from: &str) -> impl Iterator<Item = &str> {
-    std::iter::successors(
-        Some(from.rsplit_once('/').map_or("", |(parent, _)| parent)),
-        |directory| {
-            if directory.is_empty() {
-                None
-            } else {
-                Some(directory.rsplit_once('/').map_or("", |(parent, _)| parent))
-            }
-        },
-    )
-}
-
-fn child(directory: &str, name: &str) -> String {
-    if directory.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{directory}/{name}")
-    }
+    std::iter::successors(Some(directory(from)), |folder| {
+        (!folder.is_empty()).then(|| directory(folder))
+    })
 }
 
 fn dependency(value: JsonNode<'_>, name: &str) -> Option<(String, bool)> {
@@ -363,27 +346,46 @@ pub(crate) fn normalized(path: &str) -> String {
         .to_owned()
 }
 
+/// The elements of an array.
+pub(crate) fn items(node: Option<JsonNode<'_>>) -> Vec<JsonNode<'_>> {
+    match node.and_then(JsonNode::as_array) {
+        Some(items) => items.iter().collect(),
+        None => Vec::new(),
+    }
+}
+
+/// The strings of an array, or a string on its own.
+pub(crate) fn strings(node: Option<JsonNode<'_>>) -> Vec<&str> {
+    let mut strings = Vec::new();
+    strings.extend(node.and_then(JsonNode::as_str));
+    for item in items(node) {
+        strings.extend(item.as_str());
+    }
+    strings
+}
+
 pub(crate) fn local_config_path(directory: &str, reference: &str) -> Option<String> {
     if reference.starts_with('/') {
         Some(normalized(reference))
     } else if reference.starts_with('.') {
-        Some(normalized(&child(directory, reference)))
+        Some(normalized(&join(directory, reference)))
     } else {
         None
     }
 }
 
 fn config_candidate(sources: &Sources, from: &str, reference: &str) -> Option<String> {
-    let directory = from.rsplit_once('/').map_or("", |(parent, _)| parent);
-    let path = if let Some(path) = local_config_path(directory, reference) {
-        path
-    } else {
-        let name = package_name(reference)?;
-        let root = crate::typings::package_root(&sources.files, from, &name)?;
-        let suffix = reference.strip_prefix(&name)?.trim_start_matches('/');
-        crate::sources::package_config_path(&sources.files, &root, suffix)
-    };
-    Some(path)
+    if let Some(path) = local_config_path(directory(from), reference) {
+        return Some(path);
+    }
+    let name = package_name(reference)?;
+    let root = crate::typings::package_root(&sources.files, from, &name)?;
+    let suffix = reference.strip_prefix(&name)?.trim_start_matches('/');
+    Some(crate::sources::package_config_path(
+        &sources.files,
+        &root,
+        suffix,
+    ))
 }
 
 fn config_path(sources: &Sources, from: &str, reference: &str) -> Option<String> {
@@ -403,36 +405,18 @@ pub(crate) fn config_value<'a>(config: &'a JsonDocument, pointer: &str) -> Optio
 
 /// The config at `root` and those it extends, in the order of precedence.
 pub(crate) fn configs(sources: &Sources, root: Option<&str>) -> Vec<(String, JsonDocument)> {
-    let mut queue = root.into_iter().map(str::to_owned).collect::<Vec<_>>();
-    let mut seen = BTreeSet::new();
-    let mut configs = Vec::new();
+    let mut queue = Vec::from_iter(root.map(str::to_owned));
+    let mut configs: Vec<(String, JsonDocument)> = Vec::new();
     while let Some(path) = queue.pop() {
-        if seen.len() >= 32 || !seen.insert(path.clone()) {
+        if configs.len() >= 32 || configs.iter().any(|(known, _)| *known == path) {
             continue;
         }
-        let Some(config) = sources
-            .files
-            .get(&path)
-            .and_then(|text| JsonDocument::parse_tolerant(text.clone(), None).ok())
-        else {
+        let Some(config) = parsed_config(sources, &path) else {
             continue;
         };
-        let extends = config_value(&config, "/extends")
-            .map(|value| match (value.as_str(), value.as_array()) {
-                (Some(value), _) => vec![value.to_owned()],
-                (_, Some(values)) => values
-                    .iter()
-                    .filter_map(JsonNode::as_str)
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>(),
-                _ => Vec::new(),
-            })
-            .unwrap_or_default();
         // TypeScript applies the last extended config first for inherited options.
-        for reference in &extends {
-            if let Some(path) = config_path(sources, &path, reference) {
-                queue.push(path);
-            }
+        for reference in strings(config_value(&config, "/extends")) {
+            queue.extend(config_path(sources, &path, reference));
         }
         configs.push((path, config));
     }
@@ -457,22 +441,9 @@ fn config_paths(sources: &Sources, include_missing: bool) -> BTreeSet<String> {
         crate::projects::root_config(sources)
             .filter(|path| path.ends_with(".json") || path.ends_with(".jsonc")),
     );
-    let all = crate::projects::user_configs(sources)
-        .into_iter()
-        .flat_map(|(path, _)| configs(sources, Some(&path)));
-    for (path, config) in all {
-        paths.insert(path.clone());
-        if let Some(extends) = config_value(&config, "/extends") {
-            let names = extends
-                .as_array()
-                .map(|values| {
-                    values
-                        .iter()
-                        .filter_map(JsonNode::as_str)
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_else(|| extends.as_str().into_iter().collect());
-            for name in names {
+    for (root, _) in crate::projects::user_configs(sources) {
+        for (path, config) in configs(sources, Some(&root)) {
+            for name in strings(config_value(&config, "/extends")) {
                 if include_missing {
                     if let Some(candidate) = config_candidate(sources, &path, name) {
                         if !sources.files.contains_key(&candidate) {
@@ -480,138 +451,30 @@ fn config_paths(sources: &Sources, include_missing: bool) -> BTreeSet<String> {
                         }
                         paths.insert(candidate);
                     }
-                } else if let Some(path) = config_path(sources, &path, name) {
-                    paths.insert(path);
+                } else {
+                    paths.extend(config_path(sources, &path, name));
                 }
             }
+            paths.insert(path);
         }
     }
     paths
 }
 
-fn source_path_resolves(sources: &Sources, path: &str, depth: usize) -> bool {
-    let path = normalized(path);
-    if sources.files.contains_key(&path) {
-        return true;
-    }
-    let substitutions: &[(&str, &[&str])] = &[
-        (".js", &[".ts", ".tsx", ".d.ts"]),
-        (".jsx", &[".tsx", ".ts", ".d.ts"]),
-        (".mjs", &[".mts", ".d.mts"]),
-        (".cjs", &[".cts", ".d.cts"]),
-    ];
-    if substitutions.iter().any(|(extension, replacements)| {
-        path.strip_suffix(extension).is_some_and(|stem| {
-            replacements
-                .iter()
-                .any(|replacement| sources.files.contains_key(&format!("{stem}{replacement}")))
-        })
-    }) {
-        return true;
-    }
-    if [
-        ".ts",
-        ".tsx",
-        ".js",
-        ".jsx",
-        ".d.ts",
-        ".mts",
-        ".cts",
-        ".mjs",
-        ".cjs",
-        ".d.mts",
-        ".d.cts",
-        "/index.ts",
-        "/index.tsx",
-        "/index.d.ts",
-        "/index.js",
-        "/index.mts",
-        "/index.cts",
-        "/index.d.mts",
-        "/index.d.cts",
-    ]
-    .iter()
-    .any(|extension| sources.files.contains_key(&format!("{path}{extension}")))
-    {
-        return true;
-    }
-    depth < 8
-        && sources
-            .files
-            .get(&child(&path, "package.json"))
-            .and_then(|source| JsonDocument::parse_strict(source.clone(), None).ok())
-            .is_some_and(|package| {
-                ["types", "typings", "main"].iter().any(|field| {
-                    package
-                        .root()
-                        .and_then(|root| root.get(*field))
-                        .and_then(JsonNode::as_str)
-                        .is_some_and(|entry| {
-                            source_path_resolves(sources, &child(&path, entry), depth + 1)
-                        })
-                })
-            })
-}
-
-fn is_local_alias(sources: &Sources, configs: &[(String, JsonDocument)], name: &str) -> bool {
-    let base_url = configs.iter().find_map(|(path, config)| {
-        config_value(config, "/compilerOptions/baseUrl")
-            .and_then(JsonNode::as_str)
-            .map(|base| child(path.rsplit_once('/').map_or("", |(parent, _)| parent), base))
-    });
-    if let Some((path, paths)) = configs.iter().find_map(|(path, config)| {
-        config_value(config, "/compilerOptions/paths")
-            .and_then(JsonNode::as_object)
-            .map(|paths| (path, paths))
-    }) {
-        // TypeScript tries the most specific matching mapping, then falls back
-        // to normal package resolution when none of its targets exists.
-        let mapping = paths.get(name).map(|targets| (targets, "")).or_else(|| {
-            paths
-                .iter()
-                .filter_map(|(pattern, targets)| {
-                    let (prefix, suffix) = pattern.split_once('*')?;
-                    let matched = name.strip_prefix(prefix)?.strip_suffix(suffix)?;
-                    Some((prefix.len(), targets, matched))
-                })
-                .max_by_key(|(length, _, _)| *length)
-                .map(|(_, targets, matched)| (targets, matched))
-        });
-        if let Some((targets, matched)) = mapping {
-            let base = base_url
-                .as_deref()
-                .unwrap_or_else(|| path.rsplit_once('/').map_or("", |(parent, _)| parent));
-            if targets.as_array().is_some_and(|targets| {
-                targets.iter().filter_map(JsonNode::as_str).any(|target| {
-                    source_path_resolves(sources, &child(base, &target.replace('*', matched)), 0)
-                })
-            }) {
-                return true;
-            }
-        }
-    }
-    base_url.is_some_and(|base| source_path_resolves(sources, &child(&base, name), 0))
-}
-
 /// The modules in the `dependencies` of a pack's manifest, with their versions.
 pub(crate) fn manifest_modules(sources: &Sources, pack: &str) -> Vec<(String, String)> {
-    let Some(manifest) = sources
-        .files
-        .get(&child(pack, "manifest.json"))
-        .and_then(|text| JsonDocument::parse_strict(text.clone(), None).ok())
-    else {
-        return Vec::new();
+    let mut modules = Vec::new();
+    let text = sources.files.get(&join(pack, "manifest.json"));
+    let Some(Ok(manifest)) = text.map(|text| JsonDocument::parse_strict(text.clone(), None)) else {
+        return modules;
     };
-    config_value(&manifest, "/dependencies")
-        .and_then(JsonNode::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|dependency| {
-            let name = dependency.get("module_name")?.as_str()?;
-            let version = dependency.get("version")?.as_str()?;
-            Some((name.to_owned(), version.to_owned()))
-        })
-        .collect()
+    for dependency in items(config_value(&manifest, "/dependencies")) {
+        let field = |name: &str| dependency.get(name)?.as_str();
+        if let (Some(name), Some(version)) = (field("module_name"), field("version")) {
+            modules.push((name.to_owned(), version.to_owned()));
+        }
+    }
+    modules
 }
 
 /// Turns the imports of a source capture into package requests.
@@ -651,6 +514,16 @@ impl Planner {
         self.find(sources, from, pack, specifier)
     }
 
+    /// The `@types` package for one without declarations of its own.
+    pub(super) fn fallback(&self, sources: &Sources, request: &Request) -> Option<Request> {
+        let name = types_name(&request.name);
+        let found = self.request(sources, &request.from, &name)?;
+        request.fallback.then_some(Request {
+            optional: request.optional,
+            ..found
+        })
+    }
+
     fn find(
         &self,
         sources: &Sources,
@@ -664,7 +537,7 @@ impl Planner {
             return None;
         }
         let selected = ancestors(from).find_map(|directory| {
-            let text = sources.files.get(&child(directory, "package.json"))?;
+            let text = sources.files.get(&join(directory, "package.json"))?;
             let package = JsonDocument::parse_strict(text.clone(), None).ok()?;
             let (selector, optional) = dependency(package.root()?, &name)?;
             Some((directory, selector, optional))
@@ -693,7 +566,7 @@ impl Planner {
             } else {
                 package_folder(sources, from)
             };
-            child(root, &format!("node_modules/{name}"))
+            join(root, &format!("node_modules/{name}"))
         } else {
             let pack = pack.filter(|pack| {
                 !pack.is_empty() && (install == *pack || install.starts_with(&format!("{pack}/")))
@@ -725,49 +598,43 @@ impl Planner {
             {
                 continue;
             }
-            requests.extend(modules.iter().filter(|(name, _)| valid_name(name)).map(
-                |(name, version)| Request {
-                    name: name.clone(),
-                    selector: version.clone(),
-                    mount: crate::projects::package_mount(Some(pack), name),
-                    from: child(pack, "manifest.json"),
-                    manifest: true,
-                    optional: false,
-                    fallback: false,
-                },
-            ));
+            for (name, version) in modules {
+                if valid_name(name) {
+                    requests.push(Request {
+                        name: name.clone(),
+                        selector: version.clone(),
+                        mount: crate::projects::package_mount(Some(pack), name),
+                        from: join(pack, "manifest.json"),
+                        manifest: true,
+                        optional: false,
+                        fallback: false,
+                    });
+                }
+            }
         }
         for definition in &definitions {
-            let configs = configs(sources, definition.user_config.as_deref());
+            let pack = definition.pack.as_deref();
             let program = compiler.program(&definition.config);
             // Project-declared ambient modules type these imports already.
-            let ambient = program
-                .files
-                .values()
-                .flat_map(|inputs| &inputs.ambient)
-                .collect::<BTreeSet<_>>();
+            let mut ambient = Vec::new();
+            for inputs in program.files.values() {
+                ambient.extend(&inputs.ambient);
+            }
             // Resolve a specifier once per directory, preserving the first
             // importer for diagnostics.
             let mut seen = BTreeSet::new();
             for (path, inputs) in &program.files {
-                let directory = path.rsplit_once('/').map_or("", |(parent, _)| parent);
                 for name in &inputs.imports {
-                    if !seen.insert((directory, name))
-                        || ambient.iter().any(|pattern| ambient_match(pattern, name))
-                        || is_local_alias(sources, &configs, name)
+                    if seen.insert((directory(path), name))
+                        && !ambient.iter().any(|pattern| ambient_match(pattern, name))
                     {
-                        continue;
+                        requests.extend(self.find(sources, path, pack, name));
                     }
-                    let pack = definition.pack.as_deref();
-                    requests.extend(self.find(sources, path, pack, name));
                 }
             }
-            let config = definition
-                .user_config
-                .as_ref()
-                .unwrap_or(&definition.config);
+            let config = definition.user_config.as_ref();
+            let config = config.unwrap_or(&definition.config);
             for name in &program.types {
-                let pack = definition.pack.as_deref();
                 requests.extend(self.find(sources, config, pack, &types_name(name)));
             }
         }
@@ -778,7 +645,7 @@ impl Planner {
 /// The folder of the acquired package that contains `path`.
 fn package_folder<'a>(sources: &Sources, path: &'a str) -> &'a str {
     ancestors(path)
-        .find(|folder| sources.files.contains_key(&child(folder, "package.json")))
+        .find(|folder| sources.files.contains_key(&join(folder, "package.json")))
         .unwrap_or_default()
 }
 

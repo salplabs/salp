@@ -225,7 +225,7 @@ async fn included(
 }
 
 /// Read `paths` into `files`, sharing text the workspace already captured.
-async fn read_into(
+pub(crate) async fn read_into(
     fs: &dyn ProjectFs,
     mut paths: Vec<Utf8PathBuf>,
     captured: &BTreeMap<String, Revision>,
@@ -536,7 +536,7 @@ impl InputSelection {
     }
 }
 
-fn basename(path: &str) -> &str {
+pub(crate) fn basename(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 

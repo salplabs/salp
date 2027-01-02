@@ -55,17 +55,7 @@ pub(crate) struct Compiler<'a> {
 impl<'a> Compiler<'a> {
     /// `definitions` adds the generated configs to the capture.
     pub(crate) fn new(sources: &'a Sources, definitions: &[Definition]) -> Self {
-        let files = sources
-            .files
-            .iter()
-            .map(|(path, source)| (absolute(path), source.clone()))
-            .chain(crate::projects::declarations().map(|(path, text)| (absolute(&path), text)))
-            .chain(definitions.iter().map(|definition| {
-                let path = absolute(&definition.config);
-                (path, definition.text.clone())
-            }))
-            .collect();
-        let fs = Arc::new(vfs::SnapshotFs::new(files));
+        let fs = Arc::new(vfs::SnapshotFs::capture(sources, definitions));
         let host = OwnedHost(Box::into_raw(Box::new(InputHost(fs))));
         Self { sources, host }
     }
@@ -123,9 +113,15 @@ impl<'a> Compiler<'a> {
                     if let Ok((resolved, _)) =
                         resolver.resolve_module_name(&specifier, &path, ModuleKind::ESNext, None)
                     {
-                        if !resolved.resolved_file_name.is_empty() {
-                            queue.push_back(resolved.resolved_file_name.to_owned());
+                        let resolved = resolved.resolved_file_name;
+                        if resolved.is_empty() {
+                            continue;
                         }
+                        // A file of the project itself needs no package.
+                        if !resolved.contains("/node_modules/") {
+                            inputs.imports.remove(&specifier);
+                        }
+                        queue.push_back(resolved.to_owned());
                     }
                 }
                 files.insert(relative.to_owned(), inputs);

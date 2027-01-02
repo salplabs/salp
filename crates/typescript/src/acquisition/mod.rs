@@ -8,12 +8,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 use salp_json::{JsonDocument, JsonNode};
 use salp_revision::Revision;
 use semver::Version;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::Sources;
 use archive::{Declarations, PackageVersion};
 pub(crate) use plan::{
-    config_value, configs, local_config_path, manifest_modules, normalized, package_name,
+    config_value, configs, items, local_config_path, manifest_modules, normalized, package_name,
+    strings,
 };
 use plan::{Planner, Request};
 pub(crate) use program::Compiler;
@@ -35,7 +36,7 @@ pub const SCRIPT_TYPES_CACHE: &str = salp_protocol::StorageArea::ScriptTypes.pat
 #[cfg(test)]
 mod tests;
 
-const CACHE_SCHEMA: &str = "npm-declarations-v1";
+const CACHE_SCHEMA: &str = "npm-declarations-v2";
 // Common packages already exceed 8 MiB of abbreviated version history.
 // Keep the response/cache bounded while accommodating ordinary registry growth.
 const MAX_METADATA: usize = 32 * 1024 * 1024;
@@ -90,18 +91,6 @@ pub struct AcquisitionReport {
     pub removed_paths: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize)]
-struct CachedMissing {
-    fetched_ms: u64,
-}
-
-/// The version that was picked for a selector that fits several ones. It stays
-/// until the user updates, so that types don't change on their own.
-#[derive(Serialize, Deserialize)]
-struct Choice {
-    version: String,
-}
-
 /// Registry knowledge reused across acquisition runs: npm metadata until it
 /// expires, decoded archives, and packages npm reported as missing. Expiry is
 /// the periodic refresh; a version range the memo cannot satisfy refetches.
@@ -113,7 +102,9 @@ struct MemoState {
     metadata: BTreeMap<String, (u64, Arc<JsonDocument>)>,
     missing: BTreeMap<String, u64>,
     archives: BTreeMap<(String, String), Arc<ResolvedPackage>>,
-    /// Versions by the cache key of their [`Choice`].
+    /// The version that was picked for a selector that fits several ones, by
+    /// its cache key. It stays until the user updates, so that types don't
+    /// change on their own.
     choices: BTreeMap<String, String>,
 }
 
@@ -205,7 +196,7 @@ struct Acquirer<'a, H: ?Sized> {
     /// The game build the project targets, which picks Script API builds.
     /// Without one, the [latest stable](game::latest_stable) picks them.
     target: Option<GameBuild>,
-    /// Ignore earlier [`Choice`]s and cached metadata.
+    /// Ignore earlier choices and cached metadata.
     update: bool,
     /// Packages whose metadata this run fetched again for an update.
     updated: BTreeSet<String>,
@@ -270,10 +261,10 @@ impl<H: TypeAcquisitionHost + ?Sized> Acquirer<'_, H> {
             return Some(version.clone());
         }
         let bytes = self.read_cache(NPM_PARTITION, key, from).await?;
-        let choice = serde_json::from_slice::<Choice>(&bytes).ok()?;
+        let version = String::from_utf8(bytes).ok()?;
         let mut state = self.memo.state();
-        state.choices.insert(key.to_owned(), choice.version.clone());
-        Some(choice.version)
+        state.choices.insert(key.to_owned(), version.clone());
+        Some(version)
     }
 
     async fn choose(&mut self, key: &str, version: &str, from: &str) {
@@ -282,14 +273,9 @@ impl<H: TypeAcquisitionHost + ?Sized> Acquirer<'_, H> {
             .state()
             .choices
             .insert(key.to_owned(), version.to_owned());
-        if previous.as_deref() == Some(version) {
-            return;
-        }
-        let choice = Choice {
-            version: version.to_owned(),
-        };
-        if let Ok(bytes) = serde_json::to_vec(&choice) {
-            self.write_cache(NPM_PARTITION, key, &bytes, from).await;
+        if previous.as_deref() != Some(version) {
+            self.write_cache(NPM_PARTITION, key, version.as_bytes(), from)
+                .await;
         }
     }
 
@@ -321,8 +307,7 @@ impl<H: TypeAcquisitionHost + ?Sized> Acquirer<'_, H> {
             if let Some(fetched_ms) = self
                 .read_cache(NPM_PARTITION, &missing_key, from)
                 .await
-                .and_then(|bytes| serde_json::from_slice::<CachedMissing>(&bytes).ok())
-                .map(|cached| cached.fetched_ms)
+                .and_then(|bytes| Some(u64::from_le_bytes(bytes.try_into().ok()?)))
             {
                 if let Some(error) = missing(fetched_ms) {
                     self.memo
@@ -357,10 +342,9 @@ impl<H: TypeAcquisitionHost + ?Sized> Acquirer<'_, H> {
                     .state()
                     .missing
                     .insert(name.to_owned(), fetched_ms);
-                if let Ok(cache) = serde_json::to_vec(&CachedMissing { fetched_ms }) {
-                    self.write_cache(NPM_PARTITION, &missing_key, &cache, from)
-                        .await;
-                }
+                let cache = fetched_ms.to_le_bytes();
+                self.write_cache(NPM_PARTITION, &missing_key, &cache, from)
+                    .await;
                 return Err(error);
             }
             Err(error) if (!refresh || self.update) && cached.is_some() => {
@@ -497,9 +481,6 @@ impl<H: TypeAcquisitionHost + ?Sized> Acquirer<'_, H> {
         // update keeps the previous one.
         let choose = !(chosen.inexact && chosen_target.is_some())
             && exact.as_ref() != Some(&selected.version);
-        if selected.name != name {
-            return Err("npm registry returned a different package name".into());
-        }
         if let Some(value) = self
             .cached_package(&name, &selected.version, &request.from)
             .await
@@ -509,18 +490,18 @@ impl<H: TypeAcquisitionHost + ?Sized> Acquirer<'_, H> {
             }
             return Ok(value);
         }
-        if !archive::registry_url(&selected.dist.tarball) {
+        if !archive::registry_url(&chosen.tarball) {
             return Err("npm archive URL must use HTTPS registry.npmjs.org".into());
         }
         let bytes = self
             .fetch(
-                &selected.dist.tarball,
+                &chosen.tarball,
                 "application/octet-stream",
                 archive::MAX_ARCHIVE,
             )
             .await?;
         let declarations = archive::decode(&selected, &bytes)?;
-        let cache = archive::cache_encode(&selected, &bytes)?;
+        let cache = archive::cache_encode(&selected, &bytes);
         let key = format!("{CACHE_SCHEMA}/archive/{name}/{}", selected.version);
         let partition = game::archive_partition(&name, &selected.version);
         self.write_cache(&partition, &key, &cache, &request.from)
@@ -553,10 +534,7 @@ impl<H: TypeAcquisitionHost + ?Sized> Acquirer<'_, H> {
         let partition = game::archive_partition(name, version);
         let bytes = self.read_cache(&partition, &key, from).await?;
         match archive::cache_decode(&bytes, name, version) {
-            Ok((package, declarations)) => Some(self.remember_package(ResolvedPackage {
-                package,
-                declarations,
-            })),
+            Ok(resolved) => Some(self.remember_package(resolved)),
             Err(error) => {
                 self.diagnostic(
                     from,
@@ -599,6 +577,7 @@ fn alias(name: &str, selector: &str) -> Result<(String, String), String> {
 /// the target's own build is missing and an older one was chosen.
 struct Selected {
     package: PackageVersion,
+    tarball: String,
     inexact: bool,
 }
 
@@ -614,49 +593,60 @@ fn select(
         .get("versions")
         .and_then(JsonNode::as_object)
         .ok_or("Invalid npm versions metadata")?;
-    let exact = versions.get(selector).map(|value| (selector, value));
     let mut inexact = false;
-    let for_game = target
-        .filter(|_| exact.is_none() && game::game_selected(name, selector, manifest))
-        .and_then(|target| game::choose(game::builds(versions, name, selector, manifest), target));
-    if let Some((_, _, exact_build)) = for_game {
-        inexact = !exact_build;
-    }
-    let exact = exact.or(for_game.map(|(version, value, _)| (version, value)));
-    let tagged = metadata
-        .get("dist-tags")
-        .and_then(|tags| tags.get(selector))
-        .and_then(JsonNode::as_str)
-        .and_then(|version| versions.get(version).map(|value| (version, value)));
-    let (version_key, value) = if let Some(value) = exact.or(tagged) {
-        value
-    } else {
-        let range = Range::parse(selector);
-        versions
-            .iter()
-            .filter_map(|(version, value)| {
-                let parsed = Version::parse(version).ok()?;
-                let matches = if manifest {
-                    manifest_version_matches(version, selector)
-                } else {
-                    range.as_ref().is_some_and(|range| range.matches(&parsed))
-                };
-                matches.then_some((parsed, version, value))
-            })
-            .max_by(|(left, _, _), (right, _, _)| left.cmp(right))
-            .map(|(_, version, value)| (version, value))
-            .ok_or_else(|| format!("No npm version matches {selector}"))?
-    };
-    let selected: PackageVersion = salp_json::from_node(value)
-        .map_err(|error| format!("Invalid npm package metadata: {error}"))?;
-    if !plan::valid_name(&selected.name)
-        || selected.version != version_key
-        || Version::parse(&selected.version).is_err()
+    let mut found = versions.get(selector).map(|value| (selector, value));
+    if let (None, Some(target), true) =
+        (found, target, game::game_selected(name, selector, manifest))
     {
-        return Err("Invalid npm package identity".into());
+        let builds = game::builds(versions, name, selector, manifest);
+        if let Some((version, value, exact)) = game::choose(builds, target) {
+            found = Some((version, value));
+            inexact = !exact;
+        }
     }
+    if found.is_none() {
+        let tagged = metadata
+            .get("dist-tags")
+            .and_then(|tags| tags.get(selector)?.as_str());
+        found = tagged.and_then(|version| Some((version, versions.get(version)?)));
+    }
+    if found.is_none() {
+        let range = Range::parse(selector);
+        let mut newest = None;
+        for (version, value) in versions.iter() {
+            let Ok(parsed) = Version::parse(version) else {
+                continue;
+            };
+            let matches = if manifest {
+                manifest_version_matches(version, selector)
+            } else {
+                range.as_ref().is_some_and(|range| range.matches(&parsed))
+            };
+            if matches && newest.as_ref().is_none_or(|newest| parsed >= *newest) {
+                newest = Some(parsed);
+                found = Some((version, value));
+            }
+        }
+    }
+    let (version, value) = found.ok_or_else(|| format!("No npm version matches {selector}"))?;
+    let text = |pointer: &str| value.pointer(pointer).and_then(JsonNode::as_str);
+    if text("/name") != Some(name) || text("/version") != Some(version) {
+        return Err("npm registry returned a different package".into());
+    }
+    let (Some(tarball), Some(integrity), Ok(_)) = (
+        text("/dist/tarball"),
+        text("/dist/integrity"),
+        Version::parse(version),
+    ) else {
+        return Err("Invalid npm package metadata".into());
+    };
     Ok(Selected {
-        package: selected,
+        package: PackageVersion {
+            name: name.to_owned(),
+            version: version.to_owned(),
+            integrity: integrity.to_owned(),
+        },
+        tarball: tarball.to_owned(),
         inexact,
     })
 }
@@ -665,21 +655,10 @@ fn root_declarations<'a>(
     sources: &'a Sources,
     root: &str,
 ) -> impl Iterator<Item = (&'a str, &'a Revision)> {
-    let prefix = format!("{root}/");
-    sources
-        .files
-        .range::<str, _>((
-            std::ops::Bound::Included(prefix.as_str()),
-            std::ops::Bound::Unbounded,
-        ))
-        .map_while(move |(path, text)| {
-            let relative = path.strip_prefix(&prefix)?;
-            Some((path.as_str(), relative, text))
-        })
-        .filter(|(_, relative, _)| {
-            !relative.split('/').any(|part| part == "node_modules") && plan::declaration(relative)
-        })
-        .map(|(path, _, text)| (path, text))
+    let length = root.len() + 1;
+    crate::projects::under(sources, root).filter(move |(path, _)| {
+        crate::is_declaration(path) && !path[length..].split('/').any(|part| part == "node_modules")
+    })
 }
 
 fn has_declarations(sources: &Sources, root: &str) -> bool {
@@ -806,14 +785,7 @@ pub async fn acquire_sources_with_memo<H: TypeAcquisitionHost + ?Sized>(
         }
         if let Some(root) = installed {
             if fallback_only {
-                if request.fallback {
-                    if let Some(mut fallback) =
-                        planner.request(sources, &request.from, &plan::types_name(&request.name))
-                    {
-                        fallback.optional = request.optional;
-                        queue.push_back(fallback);
-                    }
-                }
+                queue.extend(planner.fallback(sources, &request));
                 continue;
             }
             for (path, text) in root_declarations(sources, &root) {
@@ -837,13 +809,7 @@ pub async fn acquire_sources_with_memo<H: TypeAcquisitionHost + ?Sized>(
                     }
                     continue;
                 }
-                if request.fallback && !request.manifest {
-                    let name = plan::types_name(&request.name);
-                    if let Some(mut fallback) = planner.request(sources, &request.from, &name) {
-                        fallback.optional = request.optional;
-                        queue.push_back(fallback);
-                    }
-                }
+                queue.extend(planner.fallback(sources, &request));
                 if !request.optional {
                     acquirer.diagnostic(
                         &request.from,
@@ -851,7 +817,7 @@ pub async fn acquire_sources_with_memo<H: TypeAcquisitionHost + ?Sized>(
                             "Cannot acquire {}@{} declarations: {error}",
                             request.name, request.selector
                         ),
-                        request.fallback && !request.manifest,
+                        request.fallback,
                     );
                 }
                 continue;
@@ -864,14 +830,10 @@ pub async fn acquire_sources_with_memo<H: TypeAcquisitionHost + ?Sized>(
         if !declarations
             .files
             .keys()
-            .any(|path| plan::declaration(path))
+            .any(|path| crate::is_declaration(path))
         {
             if request.fallback {
-                let name = plan::types_name(&request.name);
-                if let Some(mut fallback) = planner.request(sources, &request.from, &name) {
-                    fallback.optional = request.optional;
-                    queue.push_back(fallback);
-                }
+                queue.extend(planner.fallback(sources, &request));
             } else if !request.optional {
                 acquirer.diagnostic(
                     &request.from,
@@ -901,15 +863,13 @@ pub async fn acquire_sources_with_memo<H: TypeAcquisitionHost + ?Sized>(
         let mut owned = Vec::new();
         for (relative, text) in &declarations.files {
             let path = format!("{}/{relative}", request.mount);
-            if let std::collections::btree_map::Entry::Vacant(entry) =
-                sources.files.entry(path.clone())
-            {
-                entry.insert(text.clone());
+            if !sources.files.contains_key(&path) {
+                sources.files.insert(path.clone(), text.clone());
                 owned.push(path);
             }
         }
         acquirer.report.packages += 1;
-        for path in owned.iter().filter(|path| plan::declaration(path)) {
+        for path in owned.iter().filter(|path| crate::is_declaration(path)) {
             for name in plan::imports(path, &sources.files[path]) {
                 queue.extend(planner.request(sources, path, &name));
             }
@@ -919,13 +879,10 @@ pub async fn acquire_sources_with_memo<H: TypeAcquisitionHost + ?Sized>(
     if let (Some(error), Some((from, _))) = (acquirer.unreachable.clone(), failed.first()) {
         acquirer.report.offline = true;
         let from = from.clone();
-        let names = failed
-            .into_iter()
-            .map(|(_, name)| name)
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>()
-            .join(", ");
+        let mut names: Vec<_> = failed.into_iter().map(|(_, name)| name).collect();
+        names.sort_unstable();
+        names.dedup();
+        let names = names.join(", ");
         acquirer.diagnostic(
             &from,
             format!("Cannot download the types of {names}, so scripts that use them are not fully checked: {error}"),

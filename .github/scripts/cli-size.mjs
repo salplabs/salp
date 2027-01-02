@@ -22,7 +22,7 @@ export const limits = {
   salp_json: 332_000,
   salp_source: 49_000,
   salp_syntax: 27_000,
-  salp_typescript: 419_000,
+  salp_typescript: 410_000,
   salp_bundler: 594_000
 }
 

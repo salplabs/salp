@@ -17,18 +17,18 @@
 //!
 //! Packages are not in a `node_modules` folder, because TypeScript suggests
 //! imports only from a `node_modules` folder above the importing file.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{btree_map, BTreeMap, BTreeSet};
+use std::ops::Bound;
 
-use camino::{Utf8Path, Utf8PathBuf};
-use futures_util::future::join_all;
+use camino::Utf8Path;
 use salp_fs::layout::{types_path, INTERNAL_DIR, PROJECT_DIR, TYPES_DIR};
 use salp_fs::{FsError, ProjectFs};
 use salp_json::{JsonDocument, JsonNode};
 use salp_project_config::{extension::EXTENSION_ROOT, BUILD_TYPES, SCRIPT_TYPES};
 use salp_revision::Revision;
-use serde_json::{json, Map, Value};
 
-use crate::acquisition::{config_value, configs, normalized, Compiler};
+use crate::acquisition::{config_value, configs, items, normalized, strings, Compiler};
+use crate::sources::{basename, read_into};
 use crate::{
     acquire_project_sources, is_authored_script, is_declaration, load_sources_with_config, Sources,
     TypeScriptError,
@@ -66,43 +66,32 @@ impl Definition {
 /// Every project of `sources` that has scripts.
 pub(crate) fn definitions(sources: &Sources) -> Vec<Definition> {
     let plan = Plan::new(sources);
-    let root = plan.root.as_ref();
     let mut found = Vec::new();
-    let mut add = |config: String, value: Value, pack: Option<&String>, user: Option<&String>| {
+    let mut add = |kind: &str, path: &str, text, pack: Option<&String>, user: Option<&String>| {
         found.push(Definition {
-            config,
-            text: value.to_string().into(),
+            config: format!(".salp-{kind}.{}.json", path.replace('/', "+")),
+            text,
             roots: BTreeSet::new(),
             pack: pack.cloned(),
             user_config: user.cloned(),
         });
     };
-    let at_root = |kind: &str, path: &str| format!(".salp-{kind}.{}.json", path.replace('/', "+"));
+    let root = plan.root.as_ref();
     for pack in &plan.packs {
-        add(
-            at_root("scripts", pack),
-            plan.scripts(pack, ""),
-            Some(pack),
-            root,
-        );
+        add("scripts", pack, plan.scripts(pack, ""), Some(pack), root);
     }
-    add(at_root("build", ""), plan.build(""), None, root);
+    add("build", "", plan.build(""), None, root);
     for config in &plan.user_configs {
-        add(
-            at_root("user", config),
-            plan.user(config),
-            None,
-            Some(config),
-        );
+        add("user", config, plan.user(config), None, Some(config));
     }
     let compiler = Compiler::new(sources, &found);
     let mut claimed = BTreeSet::new();
     for definition in &mut found {
-        definition.roots = compiler
-            .files(&definition.config)
-            .into_iter()
-            .filter(|path| is_authored_script(path) && claimed.insert(path.clone()))
-            .collect();
+        for path in compiler.files(&definition.config) {
+            if is_authored_script(&path) && claimed.insert(path.clone()) {
+                definition.roots.insert(path);
+            }
+        }
     }
     // Declarations alone are only useful to other scripts.
     found.retain(|definition| definition.roots.iter().any(|path| !is_declaration(path)));
@@ -113,32 +102,31 @@ pub(crate) fn definitions(sources: &Sources) -> Vec<Definition> {
 /// Salp's own declarations and everything that was acquired. Empty if the
 /// project has no script.
 pub fn type_files(sources: &Sources) -> BTreeMap<String, Revision> {
+    let mut files = BTreeMap::new();
     if !definitions(sources).iter().any(Definition::is_generated) {
-        return BTreeMap::new();
+        return files;
     }
     let plan = Plan::new(sources);
-    let mut files: BTreeMap<String, Revision> = under(sources, TYPES_DIR)
-        .map(|(path, text)| (path.to_owned(), text.clone()))
-        .collect();
-    files.extend(declarations());
+    for (path, text) in under(sources, TYPES_DIR) {
+        files.insert(path.to_owned(), text.clone());
+    }
+    for (path, text) in declarations() {
+        files.insert(path, text);
+    }
     let mut references = Vec::new();
-    let mut add = |path: String, value: Value| {
-        let relative = types_path(&path).expect("generated configs are type files");
-        references.push(json!({ "path": format!("./{relative}") }));
-        files.insert(path, pretty(&value));
+    let mut add = |path: String, text| {
+        references.push(format!(r#"{{ "path": "./{path}" }}"#));
+        files.insert(format!("{TYPES_DIR}/{path}"), text);
     };
     for pack in &plan.packs {
-        let folder = join(TYPES_DIR, pack);
-        add(
-            format!("{folder}/{SCRIPT_CONFIG}"),
-            plan.scripts(pack, &folder),
-        );
+        let text = plan.scripts(pack, &join(TYPES_DIR, pack));
+        add(join(pack, SCRIPT_CONFIG), text);
     }
-    add(format!("{TYPES_DIR}/{BUILD_CONFIG}"), plan.build(TYPES_DIR));
-    files.insert(
-        format!("{TYPES_DIR}/tsconfig.json"),
-        pretty(&json!({ "files": [], "references": references })),
-    );
+    add(BUILD_CONFIG.into(), plan.build(TYPES_DIR));
+    let mut config = Members::new("\t");
+    config.add("files", "[]");
+    config.add("references", &format!("[{}]", references.join(", ")));
+    files.insert(format!("{TYPES_DIR}/tsconfig.json"), config.file());
     files
 }
 
@@ -166,45 +154,81 @@ pub async fn write_type_files(
     if files.is_empty() || (offline && fs.exists(&root.join("tsconfig.json")).await?) {
         return Ok(());
     }
-    let old = match fs.exists(root).await? {
+    let mut old = match fs.exists(root).await? {
         true => fs.walk_files(root).await?,
         false => Vec::new(),
     };
-    let paths = old.iter().map(Utf8PathBuf::as_path).collect::<Vec<_>>();
-    let texts = join_all(paths.iter().map(|path| fs.read(path))).await;
-    let current = paths
-        .iter()
-        .zip(&texts)
-        .filter_map(|(path, text)| Some((path.as_str(), text.as_ref().ok()?)))
-        .collect::<BTreeMap<_, _>>();
-    let (configs, declarations): (Vec<_>, Vec<_>) = files
-        .iter()
-        .map(|(path, text)| (Utf8Path::new(path), text.as_bytes()))
-        .filter(|(path, text)| {
-            current
-                .get(path.as_str())
-                .is_none_or(|old| old.as_slice() != *text)
-        })
-        .partition(|(path, _)| path.as_str().ends_with(".json"));
+    // `tsc -b` keeps its build state next to the configs.
+    old.retain(|path| path.extension() != Some("tsbuildinfo"));
+    let mut current = BTreeMap::new();
+    // Files that can't be read are written again.
+    let _ = read_into(fs, old.clone(), &BTreeMap::new(), true, &mut current).await;
+    let mut declarations = Vec::new();
+    let mut configs = Vec::new();
+    for (path, text) in files {
+        if current.get(path) != Some(text) {
+            let changed = match path.ends_with(".json") {
+                true => &mut configs,
+                false => &mut declarations,
+            };
+            changed.push((Utf8Path::new(path), text.as_bytes()));
+        }
+    }
     // The configs refer to the declarations.
     for files in [declarations, configs] {
         for written in fs.write_batch(&files).await? {
             written?;
         }
     }
-    for path in paths {
-        // `tsc -b` keeps its build state next to the configs.
-        if !files.contains_key(path.as_str()) && path.extension() != Some("tsbuildinfo") {
+    for path in &old {
+        if !files.contains_key(path.as_str()) {
             fs.remove_file(path).await?;
         }
     }
     Ok(())
 }
 
-fn pretty(value: &Value) -> Revision {
-    let mut text = serde_json::to_string_pretty(value).expect("JSON values serialize");
-    text.push('\n');
-    text.into()
+/// The members of a JSON object, one per line.
+struct Members {
+    text: String,
+    indent: &'static str,
+}
+
+impl Members {
+    fn new(indent: &'static str) -> Self {
+        let text = String::new();
+        Self { text, indent }
+    }
+
+    /// `value` is JSON text.
+    fn add(&mut self, name: &str, value: &str) {
+        for part in [
+            if self.text.is_empty() { "\n" } else { ",\n" },
+            self.indent,
+            &quoted(name),
+            ": ",
+            value,
+        ] {
+            self.text.push_str(part);
+        }
+    }
+
+    fn object(&self) -> String {
+        format!("{{{}\n{}}}", self.text, &self.indent[1..])
+    }
+
+    fn file(&self) -> Revision {
+        (self.object() + "\n").into()
+    }
+}
+
+fn quoted(text: &str) -> String {
+    serde_json::to_string(text).expect("strings serialize")
+}
+
+fn list(values: &[String]) -> String {
+    let values: Vec<_> = values.iter().map(|value| quoted(value)).collect();
+    format!("[{}]", values.join(", "))
 }
 
 /// Declarations that ship with Salp.
@@ -233,31 +257,36 @@ pub(crate) fn pack_of<'a>(packs: &'a [String], path: &str) -> Option<&'a str> {
 
 /// Folders of the packs that can contain Script API scripts.
 pub(crate) fn script_packs(sources: &Sources) -> Vec<String> {
-    sources
-        .files
-        .iter()
-        .filter(|(path, _)| {
-            basename(path) == "manifest.json"
-                && !inside(path, PROJECT_DIR)
-                && !path.split('/').any(|part| part == "node_modules")
-        })
-        .filter(|(_, text)| {
-            JsonDocument::parse_strict((*text).clone(), None).is_ok_and(|manifest| {
-                let modules = config_value(&manifest, "/modules").and_then(JsonNode::as_array);
-                modules.into_iter().flatten().any(|module| {
-                    matches!(
-                        module.get("type").and_then(JsonNode::as_str),
-                        Some("data" | "script" | "javascript")
-                    )
-                }) || config_value(&manifest, "/dependencies")
-                    .and_then(JsonNode::as_array)
-                    .into_iter()
-                    .flatten()
-                    .any(|dependency| dependency.get("module_name").is_some())
-            })
-        })
-        .map(|(path, _)| directory(path).to_owned())
-        .collect()
+    let mut packs = Vec::new();
+    for (path, text) in &sources.files {
+        if basename(path) != "manifest.json" || inside(path, PROJECT_DIR) || is_installed(path) {
+            continue;
+        }
+        let Ok(manifest) = JsonDocument::parse_strict(text.clone(), None) else {
+            continue;
+        };
+        let scripted = items(config_value(&manifest, "/modules"))
+            .iter()
+            .any(|module| {
+                matches!(
+                    module.get("type").and_then(JsonNode::as_str),
+                    Some("data" | "script" | "javascript")
+                )
+            });
+        if scripted
+            || items(config_value(&manifest, "/dependencies"))
+                .iter()
+                .any(|dependency| dependency.get("module_name").is_some())
+        {
+            packs.push(directory(path).to_owned());
+        }
+    }
+    packs
+}
+
+/// Whether `path` belongs to a package that the user installed.
+fn is_installed(path: &str) -> bool {
+    path.split('/').any(|part| part == "node_modules")
 }
 
 /// The user's config at the project root.
@@ -272,39 +301,24 @@ pub(crate) fn root_config(sources: &Sources) -> Option<String> {
 
 /// The user's root config, those it references and those of extensions.
 pub(crate) fn user_configs(sources: &Sources) -> Vec<(String, JsonDocument)> {
-    let mut pending: Vec<String> = root_config(sources).into_iter().collect();
+    let mut pending = Vec::from_iter(root_config(sources));
     // An extension with its own config is a project of its own, as it is
     // for other editors.
-    pending.extend(
-        sources
-            .files
-            .keys()
-            .filter(|path| {
-                inside(path, EXTENSION_ROOT)
-                    && basename(path) == "tsconfig.json"
-                    && !path.split('/').any(|part| part == "node_modules")
-            })
-            .cloned(),
-    );
-    let mut seen = BTreeSet::new();
-    let mut found = Vec::new();
+    for path in sources.files.keys() {
+        if inside(path, EXTENSION_ROOT) && basename(path) == "tsconfig.json" && !is_installed(path)
+        {
+            pending.push(path.clone());
+        }
+    }
+    let mut found: Vec<(String, JsonDocument)> = Vec::new();
     while let Some(path) = pending.pop() {
-        if !seen.insert(path.clone()) {
+        if found.iter().any(|(known, _)| *known == path) {
             continue;
         }
-        let Some(config) = sources
-            .files
-            .get(&path)
-            .and_then(|text| JsonDocument::parse_tolerant(text.clone(), None).ok())
-        else {
+        let Some(config) = parsed_config(sources, &path) else {
             continue;
         };
-        let references = config_value(&config, "/references")
-            .and_then(JsonNode::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|reference| reference.get("path")?.as_str());
-        for reference in references {
+        for reference in references(&config) {
             let target = normalized(&join(directory(&path), reference));
             if inside(&target, INTERNAL_DIR) {
                 continue;
@@ -320,6 +334,14 @@ pub(crate) fn user_configs(sources: &Sources) -> Vec<(String, JsonDocument)> {
     found
 }
 
+/// The paths of the projects that `config` references, as written.
+pub(crate) fn references(config: &JsonDocument) -> Vec<&str> {
+    items(config_value(config, "/references"))
+        .into_iter()
+        .filter_map(|reference| reference.get("path")?.as_str())
+        .collect()
+}
+
 struct Plan<'a> {
     sources: &'a Sources,
     /// Behavior packs, or the project root if there are none.
@@ -328,7 +350,7 @@ struct Plan<'a> {
     /// `root` if it selects files itself, and the configs it references.
     user_configs: Vec<String>,
     /// Folders and files outside of packs that belong to no other project.
-    shared: Vec<String>,
+    shared: BTreeSet<String>,
     /// Ambient declarations outside of packs, which every project can use.
     ambient: Vec<String>,
 }
@@ -337,59 +359,57 @@ impl<'a> Plan<'a> {
     fn new(sources: &'a Sources) -> Self {
         let root = root_config(sources);
         let mut packs = script_packs(sources);
-        let mut user_configs: Vec<String> = user_configs(sources)
-            .into_iter()
-            .filter(|(_, config)| !is_solution(config))
-            .map(|(path, _)| path)
-            .collect();
-        let explicit = root.as_ref().is_some_and(|root| {
-            user_configs.contains(root)
-                && configs(sources, Some(root)).iter().any(|(_, config)| {
-                    ["/include", "/files"]
-                        .iter()
-                        .any(|key| config_value(config, key).is_some())
-                })
-        });
+        let mut user_configs = Vec::new();
+        for (path, config) in self::user_configs(sources) {
+            // Without its own selection, the root config adds no scripts.
+            let selects = || {
+                let configs = configs(sources, Some(&path));
+                ["/include", "/files"]
+                    .iter()
+                    .any(|key| setting(&configs, key).is_some())
+            };
+            if !is_solution(&config) && (Some(&path) != root.as_ref() || selects()) {
+                user_configs.push(path);
+            }
+        }
+        let explicit = root
+            .as_ref()
+            .is_some_and(|root| user_configs.contains(root));
         if packs.is_empty() && !explicit {
             packs.push(String::new());
         }
-        let outside = sources.files.keys().filter(|path| {
-            is_authored_script(path)
-                && !inside(path, PROJECT_DIR)
-                && !is_generator(path)
-                && !packs
-                    .iter()
-                    .any(|pack| !pack.is_empty() && inside(path, pack))
-        });
-        let covered = root
-            .as_ref()
-            .filter(|_| explicit)
-            .map(|root| Compiler::new(sources, &[]).files(root))
-            .map(BTreeSet::from_iter);
-        // Without its own selection, the root config adds no scripts.
-        if let Some(root) = root.as_ref().filter(|_| !explicit) {
-            user_configs.retain(|path| path != root);
+        // Scripts that configs of the user select.
+        let mut covered = Vec::new();
+        let mut owned = BTreeSet::new();
+        if !user_configs.is_empty() {
+            let compiler = Compiler::new(sources, &[]);
+            for path in &user_configs {
+                let files = compiler.files(path);
+                if Some(path) == root.as_ref() {
+                    covered = files;
+                } else {
+                    owned.extend(files);
+                }
+            }
         }
-        // Scripts that another config of the user selects.
-        let compiler = Compiler::new(sources, &[]);
-        let owned = user_configs
-            .iter()
-            .filter(|path| Some(*path) != root.as_ref())
-            .flat_map(|path| compiler.files(path))
-            .collect::<BTreeSet<_>>();
         let folder = |path: &str| path.split_once('/').map(|(folder, _)| folder.to_owned());
-        let split = owned
-            .iter()
-            .filter_map(|path| folder(path))
-            .collect::<BTreeSet<_>>();
+        let mut split = BTreeSet::new();
+        split.extend(owned.iter().filter_map(|path| folder(path)));
         let mut shared = BTreeSet::new();
         let mut ambient = Vec::new();
-        for path in outside.filter(|path| !owned.contains(*path)) {
+        for path in sources.files.keys() {
+            if !is_authored_script(path)
+                || inside(path, PROJECT_DIR)
+                || is_generator(path)
+                || owned.contains(path)
+                || packs
+                    .iter()
+                    .any(|pack| !pack.is_empty() && inside(path, pack))
+            {
+                continue;
+            }
             if is_declaration(path) {
-                if covered
-                    .as_ref()
-                    .is_none_or(|covered| covered.contains(path))
-                {
+                if !explicit || covered.contains(path) {
                     ambient.push(path.clone());
                 }
             } else if !explicit {
@@ -404,60 +424,55 @@ impl<'a> Plan<'a> {
             packs,
             root,
             user_configs,
-            shared: shared.into_iter().collect(),
+            shared,
             ambient,
         }
     }
 
     /// Scripts of one behavior pack, with the modules of its manifest.
     /// All paths of the config are relative to `base`.
-    fn scripts(&self, pack: &str, base: &str) -> Value {
+    fn scripts(&self, pack: &str, base: &str) -> Revision {
         let up = up(base);
-        let mut files = vec![relative_to(base, &format!("{TYPES_DIR}/script.d.ts"))];
+        let mut files = vec![format!("{up}{TYPES_DIR}/script.d.ts")];
         // Modules are part of the program before a script imports them, so
         // completion can suggest their exports.
-        let modules = self.packages(Some(pack)).into_iter().filter_map(|name| {
-            let mount = package_mount(Some(pack), &name);
-            types_entry(self.sources, &mount)
-        });
-        files.extend(modules.map(|entry| relative_to(base, &entry)));
-        files.extend(self.ambient.iter().map(|path| format!("{up}{path}")));
-        let mut include = vec![format!("{up}{}", join(pack, "**/*"))];
-        if self.packs.first().is_some_and(|first| first == pack) {
-            include.extend(self.shared.iter().map(|path| format!("{up}{path}")));
+        for name in self.packages(Some(pack)) {
+            if let Some(entry) = types_entry(self.sources, &package_mount(Some(pack), &name)) {
+                files.push(up.clone() + &entry);
+            }
         }
-        let mut exclude = vec![format!("{up}**/*.gen.*")];
-        exclude.extend([format!("{up}{PROJECT_DIR}"), format!("{up}target")]);
-        exclude.extend(
-            self.packs
-                .iter()
-                .filter(|other| *other != pack && !inside(pack, other))
-                .map(|other| format!("{up}{other}")),
-        );
+        let mut include = vec![up.clone() + &join(pack, "**/*")];
+        if self.packs[0] == pack {
+            include.extend(self.shared.iter().map(|path| up.clone() + path));
+        }
+        let mut exclude = ["**/*.gen.*", PROJECT_DIR, "target"]
+            .map(|path| up.clone() + path)
+            .to_vec();
+        for other in &self.packs {
+            if other != pack && !inside(pack, other) {
+                exclude.push(up.clone() + other);
+            }
+        }
         self.generated(base, Some(pack), files, include, exclude)
     }
 
     /// Generators and extension hooks, which run during a build.
-    fn build(&self, base: &str) -> Value {
+    fn build(&self, base: &str) -> Revision {
         let up = up(base);
-        let mut files = vec![relative_to(base, &format!("{TYPES_DIR}/build.d.ts"))];
-        files.extend(self.ambient.iter().map(|path| format!("{up}{path}")));
-        let include = ["js", "mjs", "ts", "mts"]
-            .into_iter()
-            .flat_map(|extension| {
-                [
-                    format!("{up}**/*.gen.{extension}"),
-                    format!("{up}{EXTENSION_ROOT}/**/*.{extension}"),
-                ]
-            });
-        let include = include.collect();
-        let mut exclude = vec![format!("{up}{INTERNAL_DIR}"), format!("{up}target")];
-        exclude.extend(
-            self.user_configs
-                .iter()
-                .filter(|path| inside(path, EXTENSION_ROOT))
-                .map(|path| format!("{up}{}", directory(path))),
-        );
+        let files = vec![format!("{up}{TYPES_DIR}/build.d.ts")];
+        let mut include = Vec::new();
+        for extension in ["js", "mjs", "ts", "mts"] {
+            include.push(format!("{up}**/*.gen.{extension}"));
+            include.push(format!("{up}{EXTENSION_ROOT}/**/*.{extension}"));
+        }
+        let mut exclude = [INTERNAL_DIR, "target"]
+            .map(|path| up.clone() + path)
+            .to_vec();
+        for path in &self.user_configs {
+            if inside(path, EXTENSION_ROOT) {
+                exclude.push(up.clone() + directory(path));
+            }
+        }
         self.generated(base, None, files, include, exclude)
     }
 
@@ -465,57 +480,47 @@ impl<'a> Plan<'a> {
         &self,
         base: &str,
         pack: Option<&str>,
-        files: Vec<String>,
+        mut files: Vec<String>,
         include: Vec<String>,
         mut exclude: Vec<String>,
-    ) -> Value {
+    ) -> Revision {
         let configs = configs(self.sources, self.root.as_deref());
         let up = up(base);
+        files.extend(self.ambient.iter().map(|path| up.clone() + path));
         exclude.push(format!("{up}**/node_modules"));
         // `exclude` replaces the one it extends.
-        if let Some((path, patterns)) = configs
-            .iter()
-            .find_map(|(path, config)| Some((path, config_value(config, "/exclude")?.as_array()?)))
-        {
-            let root = self.root.as_deref().unwrap_or_default();
-            exclude.extend(
-                patterns
-                    .iter()
-                    .filter_map(JsonNode::as_str)
-                    .map(|pattern| format!("{up}{}", resolve(root, directory(path), pattern))),
-            );
+        if let Some((path, patterns)) = setting(&configs, "/exclude") {
+            for pattern in strings(Some(patterns)) {
+                exclude.push(up.clone() + &resolve(&configs[0].0, directory(path), pattern));
+            }
         }
-        let option = |name: &str| {
-            configs
-                .iter()
-                .find_map(|(_, config)| config_value(config, &format!("/compilerOptions/{name}")))
-        };
-        let mut options = Map::new();
+        let option = |name: &str| setting(&configs, &format!("/compilerOptions/{name}"));
+        let mut options = Members::new("\t\t");
         for (name, value) in [
-            ("target", json!("ES2022")),
-            ("module", json!("ESNext")),
-            ("lib", json!(["ES2022"])),
-            ("strict", json!(true)),
+            ("target", r#""ES2022""#),
+            ("module", r#""ESNext""#),
+            ("lib", r#"["ES2022"]"#),
+            ("strict", "true"),
             // JavaScript gets language features. Projects can opt in to
             // findings with checkJs or `// @ts-check`.
-            ("allowJs", json!(true)),
-            ("checkJs", json!(false)),
-            ("skipLibCheck", json!(true)),
+            ("allowJs", "true"),
+            ("checkJs", "false"),
+            ("skipLibCheck", "true"),
         ] {
             if option(name).is_none() {
-                options.insert(name.into(), value);
+                options.add(name, value);
             }
         }
         // Other module formats don't allow `Bundler`.
         let bundled = option("module")
-            .and_then(JsonNode::as_str)
+            .and_then(|(_, module)| module.as_str())
             .is_none_or(|module| {
                 let module = module.to_ascii_lowercase();
                 module == "preserve"
                     || (module.starts_with("es") && module != "es3" && module != "es5")
             });
         if option("moduleResolution").is_none() && bundled {
-            options.insert("moduleResolution".into(), json!("Bundler"));
+            options.add("moduleResolution", r#""Bundler""#);
         }
         if option("types").is_none() {
             let node = [
@@ -524,87 +529,77 @@ impl<'a> Plan<'a> {
             ]
             .iter()
             .any(|folder| under(self.sources, folder).next().is_some());
-            let types = if node { vec!["node"] } else { Vec::new() };
-            options.insert("types".into(), json!(types));
+            options.add("types", if node { r#"["node"]"# } else { "[]" });
         }
-        options.extend(self.common_options(&configs, base));
-        let paths = self.paths(&configs, base, pack);
-        if !paths.is_empty() {
-            options.insert("paths".into(), paths.into());
-        }
-        let mut config = Map::new();
+        self.common_options(&mut options, &configs, base, pack);
+        let mut config = Members::new("\t");
         if let Some(root) = &self.root {
-            config.insert("extends".into(), json!(relative_to(base, root)));
+            config.add("extends", &quoted(&(up + root)));
         }
-        config.insert("compilerOptions".into(), options.into());
-        config.insert("files".into(), json!(files));
-        config.insert("include".into(), json!(include));
-        config.insert("exclude".into(), json!(exclude));
-        config.into()
+        config.add("compilerOptions", &options.object());
+        config.add("files", &list(&files));
+        config.add("include", &list(&include));
+        config.add("exclude", &list(&exclude));
+        config.file()
     }
 
-    /// Options of every config: Salp only checks, and finds the acquired
-    /// `@types` packages.
-    fn common_options(&self, configs: &[(String, JsonDocument)], base: &str) -> Map<String, Value> {
-        let sets = |name: &str| {
-            let pointer = format!("/compilerOptions/{name}");
-            configs
-                .iter()
-                .any(|(_, config)| config_value(config, &pointer).is_some())
-        };
-        let mut options = Map::new();
-        options.insert("noEmit".into(), json!(true));
-        for name in ["composite", "incremental", "emitDeclarationOnly"] {
-            if name != "emitDeclarationOnly" || sets(name) {
-                options.insert(name.into(), json!(false));
-            }
+    /// Options of every config: Salp only checks, and finds the packages that
+    /// were acquired for `pack` or the whole project.
+    fn common_options(
+        &self,
+        options: &mut Members,
+        configs: &[(String, JsonDocument)],
+        base: &str,
+        pack: Option<&str>,
+    ) {
+        options.add("noEmit", "true");
+        options.add("composite", "false");
+        options.add("incremental", "false");
+        if setting(configs, "/compilerOptions/emitDeclarationOnly").is_some() {
+            options.add("emitDeclarationOnly", "false");
         }
         let acquired = package_mount(None, "@types");
-        if !sets("typeRoots") && under(self.sources, &acquired).next().is_some() {
-            let roots = ["node_modules/@types", &acquired].map(|root| relative_to(base, root));
-            options.insert("typeRoots".into(), json!(roots));
+        if setting(configs, "/compilerOptions/typeRoots").is_none()
+            && under(self.sources, &acquired).next().is_some()
+        {
+            let up = up(base);
+            let roots = ["node_modules/@types", &acquired].map(|root| up.clone() + root);
+            options.add("typeRoots", &list(&roots));
         }
-        options
+        let mut paths = Members::new("\t\t\t");
+        for (pattern, targets) in self.paths(configs, base, pack) {
+            paths.add(&pattern, &list(&targets));
+        }
+        if !paths.text.is_empty() {
+            options.add("paths", &paths.object());
+        }
     }
 
     /// A config of the user, extended by the declarations that were acquired.
-    fn user(&self, path: &str) -> Value {
+    fn user(&self, path: &str) -> Revision {
         let configs = configs(self.sources, Some(path));
-        let mut options = self.common_options(&configs, "");
         let pack = pack_of(&self.packs, path).filter(|pack| !pack.is_empty());
-        let paths = self.paths(&configs, "", pack);
-        if !paths.is_empty() {
-            options.insert("paths".into(), paths.into());
-        }
-        let mut config = Map::from_iter([
-            ("extends".to_owned(), json!(format!("./{path}"))),
-            ("compilerOptions".to_owned(), options.into()),
-        ]);
-        let selects = |key| {
-            configs
-                .iter()
-                .any(|(_, config)| config_value(config, key).is_some())
-        };
+        let mut options = Members::new("\t\t");
+        self.common_options(&mut options, &configs, "", pack);
+        let mut config = Members::new("\t");
+        config.add("extends", &quoted(&format!("./{path}")));
+        config.add("compilerOptions", &options.object());
+        let own = setting(&configs, "/files");
         // `files` replaces the one it extends.
         if inside(path, EXTENSION_ROOT) {
-            let own = configs.iter().find_map(|(path, config)| {
-                Some((path, config_value(config, "/files")?.as_array()?))
-            });
             let mut files = vec![format!("{TYPES_DIR}/build.d.ts")];
-            files.extend(own.into_iter().flat_map(|(origin, files)| {
-                files
-                    .iter()
-                    .filter_map(JsonNode::as_str)
-                    .map(|file| resolve(path, directory(origin), file))
-            }));
-            config.insert("files".into(), json!(files));
+            if let Some((origin, own)) = own {
+                for file in strings(Some(own)) {
+                    files.push(resolve(path, directory(origin), file));
+                }
+            }
+            config.add("files", &list(&files));
         }
         // The default selection is relative to the generated config.
-        if !selects("/include") && !selects("/files") {
-            let folder = directory(path);
-            config.insert("include".into(), json!([join(folder, "**/*")]));
+        if own.is_none() && setting(&configs, "/include").is_none() {
+            config.add("include", &list(&[join(directory(path), "**/*")]));
         }
-        config.into()
+        config.file()
     }
 
     /// Mappings to the acquired packages, on top of the user's own.
@@ -613,64 +608,69 @@ impl<'a> Plan<'a> {
         configs: &[(String, JsonDocument)],
         base: &str,
         pack: Option<&str>,
-    ) -> Map<String, Value> {
-        let base_url = configs.iter().find_map(|(path, config)| {
-            let url = config_value(config, "/compilerOptions/baseUrl")?.as_str()?;
-            Some(normalized(&join(directory(path), url)))
-        });
+    ) -> BTreeMap<String, Vec<String>> {
+        let base_url = setting(configs, "/compilerOptions/baseUrl")
+            .and_then(|(path, url)| Some(normalized(&join(directory(path), url.as_str()?))));
         // `baseUrl` also applies to the generated mappings.
-        let from = base_url.as_deref().unwrap_or(base);
-        let mut paths = Map::new();
-        for pack in [None].into_iter().chain(pack.map(Some)) {
+        let up = up(base_url.as_deref().unwrap_or(base));
+        let mut paths = BTreeMap::new();
+        let mut packs = vec![None];
+        packs.extend(pack.map(Some));
+        for pack in packs {
             for name in self.packages(pack) {
                 let mount = package_mount(pack, &name);
                 for (specifier, target) in package_exports(self.sources, &name, &mount) {
-                    paths.insert(specifier, json!([relative_to(from, &target)]));
+                    paths.insert(specifier, vec![up.clone() + &target]);
                 }
             }
         }
-        if let Some((path, mappings)) = configs.iter().find_map(|(path, config)| {
-            Some((
-                path,
-                config_value(config, "/compilerOptions/paths")?.as_object()?,
-            ))
-        }) {
+        if let Some((path, mappings)) = setting(configs, "/compilerOptions/paths") {
             let origin = base_url.as_deref().unwrap_or(directory(path));
-            for (pattern, targets) in mappings.iter() {
-                let targets = targets
-                    .as_array()
+            for (pattern, targets) in mappings.as_object().iter().flat_map(|all| all.iter()) {
+                let targets = strings(Some(targets))
                     .into_iter()
-                    .flatten()
-                    .filter_map(JsonNode::as_str)
-                    .map(|target| relative_to(from, &resolve(&configs[0].0, origin, target)))
-                    .collect::<Vec<_>>();
-                match paths.get_mut(pattern).and_then(Value::as_array_mut) {
-                    // The user's own declarations come first, with Salp's
-                    // as the fallback.
-                    Some(known) => {
-                        known.splice(0..0, targets.into_iter().map(Value::from));
-                    }
-                    None => {
-                        paths.insert(pattern.to_owned(), json!(targets));
-                    }
-                }
+                    .map(|target| up.clone() + &resolve(&configs[0].0, origin, target));
+                // The user's own declarations come first, with Salp's as the
+                // fallback.
+                let known: &mut Vec<String> = paths.entry(pattern.to_owned()).or_default();
+                known.splice(0..0, targets);
             }
+        }
+        // Current TypeScript versions ignore `baseUrl` for imports.
+        if let Some(folder) = base_url {
+            let known = paths.entry("*".into()).or_default();
+            known.push(up + &join(&folder, "*"));
         }
         paths
     }
 
     /// Names of the packages that were acquired for `pack`, or for no pack.
-    fn packages(&self, pack: Option<&str>) -> BTreeSet<String> {
+    fn packages(&self, pack: Option<&str>) -> Vec<String> {
         let root = join(TYPES_DIR, pack.unwrap_or(NPM_DIR));
-        under(self.sources, &root)
-            .filter_map(|(path, _)| {
-                let relative = path[root.len()..].trim_start_matches('/');
-                let name = package_root_name(relative)?;
-                // With a pack at the root, its folder contains all others.
-                (pack != Some("") || name.starts_with('@')).then(|| name.to_owned())
-            })
-            .collect()
+        let mut names: Vec<String> = Vec::new();
+        for (path, _) in under(self.sources, &root) {
+            let Some(name) = package_root_name(&path[root.len() + 1..]) else {
+                continue;
+            };
+            // With a pack at the root, its folder contains all others.
+            if (pack != Some("") || name.starts_with('@'))
+                && names.last().is_none_or(|last| last != name)
+            {
+                names.push(name.to_owned());
+            }
+        }
+        names
     }
+}
+
+/// The value at `pointer` of the first config that has one, and its path.
+fn setting<'c>(
+    configs: &'c [(String, JsonDocument)],
+    pointer: &str,
+) -> Option<(&'c str, JsonNode<'c>)> {
+    configs
+        .iter()
+        .find_map(|(path, config)| Some((path.as_str(), config_value(config, pointer)?)))
 }
 
 /// A path in a config of the user. `${configDir}` is the folder of `root`,
@@ -772,6 +772,12 @@ fn package_json(sources: &Sources, mount: &str) -> Option<JsonDocument> {
     JsonDocument::parse_strict(text.clone(), None).ok()
 }
 
+/// The config at `path`, which may have comments and trailing commas.
+pub(crate) fn parsed_config(sources: &Sources, path: &str) -> Option<JsonDocument> {
+    let text = sources.files.get(path)?;
+    JsonDocument::parse_tolerant(text.clone(), None).ok()
+}
+
 /// The declaration file that an import of the package at `mount` resolves to.
 fn types_entry(sources: &Sources, mount: &str) -> Option<String> {
     let package = package_json(sources, mount);
@@ -788,25 +794,27 @@ fn types_entry(sources: &Sources, mount: &str) -> Option<String> {
 /// pack selects, with the folder of that pack.
 pub fn installed_modules(sources: &Sources) -> Vec<InstalledModule> {
     let plan = Plan::new(sources);
-    plan.packs
-        .iter()
-        .map(|pack| Some(pack.as_str()))
-        .chain([None])
-        .flat_map(|pack| {
-            plan.packages(pack)
-                .into_iter()
-                .filter(|name| name.starts_with("@minecraft/"))
-                .filter_map(|name| {
-                    let package = package_json(sources, &package_mount(pack, &name))?;
-                    Some(InstalledModule {
-                        version: config_value(&package, "/version")?.as_str()?.to_owned(),
-                        pack: pack.map(str::to_owned),
-                        name,
-                    })
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect()
+    let mut packs: Vec<_> = plan.packs.iter().map(|pack| Some(pack.as_str())).collect();
+    packs.push(None);
+    let mut modules = Vec::new();
+    for pack in packs {
+        for name in plan.packages(pack) {
+            let package = package_json(sources, &package_mount(pack, &name));
+            let version = package.as_ref().and_then(|package| {
+                let version = config_value(package, "/version")?.as_str()?;
+                name.starts_with("@minecraft/").then(|| version.to_owned())
+            });
+            if let Some(version) = version {
+                let pack = pack.map(str::to_owned);
+                modules.push(InstalledModule {
+                    name,
+                    version,
+                    pack,
+                });
+            }
+        }
+    }
+    modules
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -819,10 +827,11 @@ pub struct InstalledModule {
 
 /// Whether the user's root config leaves all scripts to the generated ones.
 pub(crate) fn is_solution(config: &JsonDocument) -> bool {
-    config_value(config, "/include").is_none()
-        && config_value(config, "/files")
-            .and_then(JsonNode::as_array)
-            .is_some_and(|files| files.iter().next().is_none())
+    let empty = |pointer| {
+        let value = config_value(config, pointer);
+        value.map(|value| value.as_array().is_some_and(|items| items.is_empty()))
+    };
+    empty("/files") == Some(true) && empty("/include") != Some(false)
 }
 
 pub(crate) fn is_generator(path: &str) -> bool {
@@ -834,16 +843,28 @@ pub(crate) fn is_generator(path: &str) -> bool {
 }
 
 /// Files of `sources` below the folder `root`.
-pub(crate) fn under<'a>(
-    sources: &'a Sources,
-    root: &str,
-) -> impl Iterator<Item = (&'a str, &'a Revision)> {
-    let prefix = format!("{root}/");
-    sources
+pub(crate) fn under<'a>(sources: &'a Sources, root: &str) -> Under<'a> {
+    let folder = format!("{root}/");
+    let files = sources
         .files
-        .range(prefix.clone()..)
-        .take_while(move |(path, _)| path.starts_with(&prefix))
-        .map(|(path, text)| (path.as_str(), text))
+        .range::<str, _>((Bound::Included(folder.as_str()), Bound::Unbounded));
+    Under { files, folder }
+}
+
+pub(crate) struct Under<'a> {
+    files: btree_map::Range<'a, String, Revision>,
+    folder: String,
+}
+
+impl<'a> Iterator for Under<'a> {
+    type Item = (&'a str, &'a Revision);
+
+    #[inline(never)]
+    fn next(&mut self) -> Option<Self::Item> {
+        let (path, text) = self.files.next()?;
+        path.starts_with(&self.folder)
+            .then_some((path.as_str(), text))
+    }
 }
 
 fn inside(path: &str, folder: &str) -> bool {
@@ -853,41 +874,24 @@ fn inside(path: &str, folder: &str) -> bool {
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
-fn join(folder: &str, path: &str) -> String {
-    match (folder, path) {
-        ("", path) => path.to_owned(),
-        (folder, "") => folder.to_owned(),
-        _ => format!("{folder}/{path}"),
+pub(crate) fn join(folder: &str, path: &str) -> String {
+    if folder.is_empty() || path.is_empty() {
+        return format!("{folder}{path}");
     }
+    format!("{folder}/{path}")
 }
 
-fn basename(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
-}
-
-fn directory(path: &str) -> &str {
+pub(crate) fn directory(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(folder, _)| folder)
 }
 
-/// `../` for each folder of `base`.
+/// The way from the folder `base` to the project root. A mapping in `paths`
+/// has to start with a dot.
 fn up(base: &str) -> String {
-    "../".repeat(base.split('/').filter(|part| !part.is_empty()).count())
-}
-
-fn relative_to(base: &str, path: &str) -> String {
-    let mut from = base.split('/').filter(|part| !part.is_empty()).peekable();
-    let mut to = path.split('/').peekable();
-    while from.peek().is_some() && from.peek() == to.peek() {
-        from.next();
-        to.next();
+    if base.is_empty() {
+        return "./".into();
     }
-    let up = from.count();
-    let rest = to.collect::<Vec<_>>().join("/");
-    if up == 0 {
-        format!("./{rest}")
-    } else {
-        format!("{}{rest}", "../".repeat(up))
-    }
+    "../".repeat(base.split('/').count())
 }
 
 #[cfg(test)]
