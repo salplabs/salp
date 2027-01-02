@@ -33,6 +33,7 @@
         "application/json": [".json", ".jsonc", ".bbmodel"],
         "text/javascript": [".js", ".ts"],
         "text/plain": [".mcfunction", ".molang", ".lang", ".txt"],
+        "text/markdown": [".md", ".markdown"],
         "application/octet-stream": [".mcstructure"],
         "image/png": [".png"],
         "image/jpeg": [".jpg", ".jpeg"],

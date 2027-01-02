@@ -12,6 +12,7 @@ export type EditorLanguage =
   | 'molang'
   | 'mcfunction'
   | 'lang'
+  | 'markdown'
   | 'plaintext'
 
 /** LSP textDocument languageId values recognized by Salp LSP. */
@@ -22,6 +23,7 @@ type LspLanguageId =
   | 'molang'
   | 'mcfunction'
   | 'lang'
+  | 'markdown'
   | 'javascript'
   | 'typescript'
   | 'plaintext'
@@ -47,6 +49,9 @@ export function languageFromPath(
   }
   if (lower.endsWith('.lang')) {
     return 'lang'
+  }
+  if (lower.endsWith('.md') || lower.endsWith('.markdown')) {
+    return 'markdown'
   }
   if (
     lower.endsWith('.js') ||
@@ -81,6 +86,8 @@ export function lspLanguageIdFromPath(
       return 'mcfunction'
     case 'lang':
       return 'lang'
+    case 'markdown':
+      return 'markdown'
     case 'javascript': {
       const lower = path.toLowerCase()
       if (

@@ -125,7 +125,9 @@ export function useIdeFileIntake(options: {
     }
     const { publish } = fileEvents(operation, options.captureFileChangeNotifications)
     const bytes = await operation.run(file.read)
-    const source = /\.(?:jsonc?|mcfunction|[cm]?js|ts|molang|lang|txt)$/i.test(file.name)
+    const source = /\.(?:jsonc?|mcfunction|[cm]?js|ts|molang|lang|txt|md|markdown)$/i.test(
+      file.name
+    )
       ? new TextDecoder().decode(bytes)
       : ''
     const directory =

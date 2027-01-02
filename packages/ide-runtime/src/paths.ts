@@ -92,7 +92,7 @@ export function portableFolderName(name: string, fallback: string): string {
   return isWindowsDeviceName(folder) ? `_${folder}` : folder
 }
 
-const TEXT_FILE = /\.(?:json|jsonc|lang|mcfunction|txt|js|material|fragment|vertex)$/i
+const TEXT_FILE = /\.(?:json|jsonc|lang|mcfunction|txt|md|markdown|js|material|fragment|vertex)$/i
 
 /** Pack files read and written as text rather than bytes. */
 export function isTextFilePath(path: string): boolean {
