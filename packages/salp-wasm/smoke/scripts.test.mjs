@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import AdmZip from 'adm-zip'
 import { loadBuild } from './support/bedrockData.mjs'
-import { memoryProject } from './support/memoryProject.mjs'
+import { allowScripts, memoryProject } from './support/memoryProject.mjs'
 
 /**
  * The test guests, built offline and locked in a shared target directory with only
@@ -122,6 +122,7 @@ test('the build artifact runs plugin and generator modules', async () => {
     (await file(path, true)).bytes = new TextEncoder().encode(source)
 
   const build = await loadBuild()
+  await allowScripts(build, { root, file }, ['fixture', 'yaml'])
   build.registerProjectRoot('script-fixture', root)
   async function request(request, expected) {
     const bytes = await build.dispatch(encodeFrame({ domain: 'build', request }))

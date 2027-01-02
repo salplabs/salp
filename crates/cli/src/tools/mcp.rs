@@ -67,9 +67,14 @@ pub async fn run(name: Option<String>, config: &str) -> Result<()> {
         format!("agent_{seconds}_{}", std::process::id())
     });
     let id = draft::draft_id(&name)?;
-    draft::refuse_part(&draft::list(&service, &project).await?, &id)?;
-    project.draft = Some(id);
+    let drafts = draft::list(&service, &project).await?;
+    draft::refuse_part(&drafts, &id)?;
+    // A new draft starts with the extensions of the project.
+    if drafts.iter().any(|draft| draft.id == id) {
+        project.draft = Some(id.clone());
+    }
     super::extension::install_missing(&project).await?;
+    project.draft = Some(id);
     let server = Server {
         service,
         project,
