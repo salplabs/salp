@@ -11,7 +11,7 @@ fn dollar_names(source: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Whether a build may add members to the JSON in `source`: it has transformer
-/// statements (`@extend`), or a member a plugin replaces (`$component:…`).
+/// statements (`@extend`), or a member a plugin replaces (`$plugin:name`).
 pub fn is_transformed(source: &str) -> bool {
     dollar_names(source).any(|name| !name.starts_with("$schema\""))
         || salp_json::parse_top_level_comment(source)
@@ -57,11 +57,12 @@ pub fn is_transformed_revision(source: &salp_revision::Revision) -> bool {
 }
 
 /// [`is_transformed`] for JSON UI, where `$name` members are variables: only
-/// statements and members a plugin can replace (`$component:…`) count.
+/// statements and members a plugin can replace (`$plugin:name`) count.
 pub fn is_transformed_ui(source: &str) -> bool {
     dollar_names(source).any(|name| {
-        let name = name.split('"').next().unwrap_or_default();
-        name.contains(':') || name == "$component_definition"
+        name.split('"')
+            .next()
+            .is_some_and(|name| name.contains(':'))
     }) || salp_json::parse_top_level_comment(source)
         .map_or(true, |statements| !statements.is_empty())
 }
@@ -99,8 +100,7 @@ fn dollar_candidates_preserve_schema_and_ui_rules() {
         (r#"{"雪":"a$b"}"#, false, false),
         (r#"{"$schemaExtra":true}"#, true, false),
         (r#"{"$label":"text"}"#, true, false),
-        (r#"{"$schema":"a","$component:demo":{}}"#, true, true),
-        (r#"{"$component_definition":{}}"#, true, true),
+        (r#"{"$schema":"a","$plugin:demo":{}}"#, true, true),
     ] {
         assert_eq!(is_transformed(text), transformed, "{text}");
         assert_eq!(is_transformed_ui(text), ui, "{text}");
