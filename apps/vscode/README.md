@@ -26,9 +26,10 @@ to request completions there.
 
 ## Get started
 
-1. In VS Code 1.91 or newer, run **Extensions: Install from VSIX…** and choose
-   the Salp package for the OS and architecture where the extension runs.
-   The platform package includes the CLI and Bedrock data.
+1. In VS Code 1.91 or newer, install Salp from the
+   [Marketplace](https://marketplace.visualstudio.com/items?itemName=salplabs.salp-vscode).
+   For editors without it, [download a VSIX file](https://salp.app/download#vscode) and run
+   **Extensions: Install from VSIX…**. The extension includes the CLI and Bedrock data.
 2. Open a trusted folder containing a Salp `config.json` at its root, or run
    **Salp: Create Project** to create and open a new project in its own window.
    Salp recognizes a project by its name and pack paths. JSON comments are fine.
