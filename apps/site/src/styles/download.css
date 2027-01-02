@@ -28,6 +28,12 @@
   gap: 1rem;
   margin-top: 1.75rem;
 }
+@media (max-width: 22rem) {
+  .download-files .button {
+    gap: 0.6rem;
+    padding-inline: 0.6rem;
+  }
+}
 .download-started:not(:empty) {
   margin-top: 1.25rem;
   color: var(--ink);
@@ -100,9 +106,6 @@ ol[data-steps='linux'] {
 .download-card .button:hover {
   background: #33363c;
 }
-.download-card small {
-  color: var(--faint);
-}
 /* Every card has something in its second row. A card that spans both rows would move the fold-out next to it. */
 .download-card > :is(details, .download-more) {
   margin-bottom: -1.4rem;
@@ -156,6 +159,9 @@ ol[data-steps='linux'] {
 }
 .download-rows a:hover {
   background: #33363c;
+}
+.download-rows a:hover small {
+  color: var(--ink);
 }
 .download-rows span {
   flex: 1;

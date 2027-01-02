@@ -71,7 +71,7 @@ const elsewhere = (own: string) =>
                   <a href={url}>
                     <Icon name="lucide:download" class="size-4" aria-hidden="true" />
                     <span>{label} {type !== `.${label}` && <small>{type}</small>}</span>
-                    <small>{size}</small>
+                    {size && <small>{size}</small>}
                   </a>
                 </li>
               ))}
