@@ -101,9 +101,9 @@ export async function drawOgCard(card: OgCard): Promise<Buffer> {
         : [
             at(
               { top: 116, flexDirection: 'column', fontSize: 92, ...headline },
-              box({}, 'Make mobs'),
-              box({}, 'nobody has'),
-              box({}, 'met yet.')
+              box({}, 'Turn ideas'),
+              box({}, 'into add-ons,'),
+              box({}, 'anywhere.')
             ),
             at(
               { bottom: 89, gap: 8, color: MIST },

@@ -1,6 +1,6 @@
 <p>
   <a href="https://salp.app">
-    <img src="docs/images/readme/hero.webp" width="100%" alt="Salp: Make mobs nobody has met yet. The free studio for Minecraft Bedrock add-ons. One Rust engine in your browser, on your desktop and in your terminal.">
+    <img src="docs/images/readme/hero.webp" width="100%" alt="Salp: Turn ideas into add-ons, anywhere. The free studio for Minecraft Bedrock add-ons. One engine for the desktop and web app, the CLI, VS Code and CI.">
   </a>
 </p>
 

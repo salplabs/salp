@@ -123,7 +123,8 @@ html:not(.is-live) [data-mobs] {
   padding: max(13svh, 6rem) var(--gutter) 0;
 }
 .hero h1 {
-  font-size: clamp(3.4rem, min(8.3vw, 11.5svh), 9rem);
+  font-size: clamp(3.4rem, min(7.2vw, 14svh), 9rem);
+  word-spacing: 0.05em;
 }
 .landing .hero > p:not(.more-downloads) {
   max-width: 34rem;
@@ -746,7 +747,7 @@ html:not(.is-live) .cli .views img {
   .swamp {
     --title: clamp(2.6rem, min(14.5vw, 8svh), 4.6rem);
     /* Right below the text, so the flower and the face under it clear a phone's address bar. */
-    --surface: max(74svh, calc(2.85 * var(--title) + 26.5rem));
+    --surface: max(74svh, calc(2.85 * var(--title) + 28rem));
   }
   .hero {
     height: calc(var(--surface) + 24svh);

@@ -120,8 +120,11 @@ const elsewhere = (own: string) =>
           </p>
           <Command data-on="windows" text={`irm ${new URL('/install.ps1', Astro.site)} | iex`} />
           <Command data-on="mac linux web unknown" text={`curl -fsSL ${new URL('/install.sh', Astro.site)} | sh`} />
-          <a href={`${SITE_LINKS.installDocs}#install-the-cli`}>Other systems and options</a>
         </div>
+        <a class="download-more" href={`${SITE_LINKS.installDocs}#install-the-cli`}>
+          Other systems and options
+          <Icon name="lucide:arrow-right" class="size-4" aria-hidden="true" />
+        </a>
       </div>
     </div>
   </section>
