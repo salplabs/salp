@@ -41,9 +41,9 @@ const packUrl = '/downloads/overbite-gold-tooth.mcaddon'
 /** Each step shows code before and after a change. The mob beside it changes at the same moment. */
 const steps = [
   { title: 'Write it.', text: 'Salp suggests the components and values your Minecraft version has.', image: write, done: writeDone, alt: 'Salp completes minecraft:scale in an entity file' },
-  { title: 'Fix it.', text: 'It finds the wrong texture path before you start Minecraft.', image: fix, done: fixDone, alt: 'Salp marks a wrong texture path and suggests the right one' },
+  { title: 'Fix it.', text: 'It finds the typo in your function before you start Minecraft.', image: fix, done: fixDone, alt: 'Salp marks the misspelled name of a mob in a function' },
   { title: 'Wake it up.', text: 'Molang gets completions and checks too, right inside your JSON.', image: molang, done: molangDone, alt: 'Salp completes query.is_moving in a client entity' },
-  { title: 'Script it.', text: 'JavaScript or TypeScript, with types for the Script API you use.', image: script, done: scriptDone, alt: 'Salp completes isSleeping in a script' }
+  { title: 'Script it.', text: 'JavaScript or TypeScript, with types for the Script API you use.', image: script, done: scriptDone, alt: 'Salp shows what applyImpulse expects in a script' }
 ]
 /** A wide screenshot with a phone-sized version of the same moment. */
 const forPhone = async <View extends { phone: ImageMetadata }>(view: View) => ({

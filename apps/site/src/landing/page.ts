@@ -149,52 +149,54 @@ function watchStory() {
   }
 }
 
-/** The mobs do what the code says: the Overbite grows, gets its texture and walks, and the Buckle lights its candle. */
+/** The story's three mobs: where each stands from the middle, in model units, and its size. */
+const SWARM = [
+  { mob: 'first', x: 0, y: 6, size: 1 },
+  { mob: 'second', x: -27, y: -9, size: 0.72 },
+  { mob: 'third', x: 27, y: -9, size: 0.72 }
+] as const
+
+/** How high a mob is at this moment of its jump, from 0 to 1. It rests between two jumps. */
+function jumpHeight(clock: number): number {
+  const passed = (clock % 1) / 0.6
+  return passed < 1 ? 4 * passed * (1 - passed) : 0
+}
+
+/** The mobs do what the code says: the first one grows, two more join it, and they all walk and then jump. */
 function directStory(showStory: () => number): Direct {
   const pin = find('pin')
   const reel = find('reel')
   const texts = [...pin.querySelectorAll<HTMLElement>('.step-text')]
   /** Progress in steps. It glides, because the steps of a mouse wheel would look jerky. */
   let at: number | undefined
-  return (bounds, { height }, delta, clock) => {
+  return (bounds, { width, height }, delta, clock) => {
     const wanted = showStory()
     at = at === undefined ? wanted : mix(at, wanted, 1 - Math.exp(-delta * 9))
-    // On a phone the mob stands between the longest text and the end of the pinned part.
+    /** How far the code of a step has taken effect. */
+    const done = (step: number, speed = 4) => ease(clamp((at! - step - DONE) * speed))
+    // On a phone the mobs stand between the longest text and the end of the pinned part.
     const narrow = reel.offsetHeight > 0
     const floor = pin.clientHeight
     const ceiling = narrow ? Math.max(...texts.map(text => text.offsetTop + text.offsetHeight)) : 0
-    const sway = Math.sin(clock * 0.5) * 0.1
-    const x = narrow ? 0.5 : 0.28
-    const y = (bounds.top + (narrow ? (ceiling + floor) / 2 : bounds.height * 0.44)) / height
+    const x = narrow ? 0.5 : 0.25
+    const y = (bounds.top + (narrow ? (ceiling + floor) / 2 : bounds.height * 0.42)) / height
     // A phone on its side may leave no room at all; a negative size would flip the mob.
     const fitted = Math.min(0.0105, Math.max(0, floor - ceiling) / STANDING / height)
-    const placements: Placement<MobName>[] = []
-    const change = ease(clamp((at - 2.85) * 3))
-    const size = mix(0.6, 1, ease(clamp((at - DONE) * 4)))
-    if (change < 1)
-      placements.push({
-        mob: 'walker',
-        x: x - change,
-        y,
-        unit: (narrow ? fitted : 0.0175) * size,
-        turn: 2.1 + at * 0.24 + sway,
-        tilt: 0.16,
-        built: clamp(at * 3 + 0.1),
-        painted: clamp((at - 1 - DONE) * 3),
-        alive: at > 2 + DONE ? 1 : 0
-      })
-    if (change > 0)
-      placements.push({
-        mob: 'buckle',
-        x: x + 1 - change,
-        y,
-        unit: narrow ? fitted : 0.019,
-        turn: 2.3 + (at - 3) * 0.5 + sway,
-        tilt: 0.2,
-        alive: change < 1 ? 1 : 0,
-        lit: clamp((at - 3 - DONE) * 4)
-      })
-    return placements
+    // Three mobs fit beside the panel, even in a window that is higher than wide.
+    const full = narrow ? fitted : Math.min(0.0165, (0.0115 * width) / height)
+    const joined = done(1)
+    // The first mob makes room for the others.
+    const unit = full * mix(0.5, 1, done(0)) * mix(1, narrow ? 0.62 : 0.52, joined)
+    const jump = done(3)
+    return SWARM.map(({ mob, x: across, y: down, size }, index) => ({
+      mob,
+      x: x + (across * joined * unit * height) / width,
+      y: y + (down * joined - 9 * jump * jumpHeight(clock + index * 0.15)) * unit,
+      unit: index ? unit * size * joined : unit,
+      turn: 2.5 + across * 0.008 + at! * 0.12 + Math.sin(clock * 0.5) * 0.1,
+      tilt: 0.16,
+      alive: at! > 2 + DONE ? 1 : 0
+    })).filter(({ unit }) => unit > 0)
   }
 }
 
@@ -233,7 +235,7 @@ async function start() {
   ])
   const scenes: [string, MobName[], () => Direct][] = [
     ['swamp', ['lull'], directSwamp],
-    ['pin', ['walker', 'buckle'], () => directStory(showStory)],
+    ['pin', ['first', 'second', 'third'], () => directStory(showStory)],
     ['end', ['overbite'], directEnd]
   ]
   const cast = (names: MobName[]) =>

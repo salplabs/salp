@@ -5,8 +5,6 @@ import lullBreath from '../../content/guides/custom-particles/pack/RP/particles/
 import sporeTexture from '../../content/guides/custom-particles/pack/RP/textures/particle/lull_breath_ember.png'
 import { mergePatch } from '../scenes/mergePatch'
 import type { StageModel } from '../scenes/modelStage'
-import buckle from './mobs/buckle.json'
-import buckleTexture from './mobs/buckle.png'
 import lull from './mobs/lull.json'
 import lullTexture from './mobs/lull.png'
 
@@ -27,6 +25,8 @@ const overbite = {
   anchor: 13
 }
 
+const walking = { ...overbite, clip: overbiteAnimations.animations['animation.overbite.walk'] }
+
 export const MOBS = {
   lull: {
     ...lull,
@@ -41,12 +41,9 @@ export const MOBS = {
     }
   },
   overbite: { ...overbite, clip: overbiteAnimations.animations['animation.overbite.bite'] },
-  /** The same mob for the scroll story, which paints it and makes it walk. */
-  walker: {
-    ...overbite,
-    clip: overbiteAnimations.animations['animation.overbite.walk'],
-    paintable: true
-  },
-  buckle: { ...buckle, texture: buckleTexture.src, anchor: 7 }
+  // The scroll story's mobs. Each needs a body of its own.
+  first: walking,
+  second: walking,
+  third: walking
 } satisfies Record<string, StageModel>
 export type MobName = keyof typeof MOBS
