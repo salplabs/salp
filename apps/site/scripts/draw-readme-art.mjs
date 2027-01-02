@@ -1273,7 +1273,6 @@ const THIRD = 268
 
 const previews = 'content/guides/pull-request-previews/'
 const screenshots = [
-  ['src/landing/images/editor-explain.webp', `${readmeImages}editor-explain.webp`, FULL],
   ...['custom-mob', 'custom-block', 'custom-sword'].map(name => [
     `content/guides/${name}/preview.webp`,
     `${readmeImages}${name}.webp`,

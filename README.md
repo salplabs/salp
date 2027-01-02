@@ -6,18 +6,18 @@
 
 # Salp
 
-Completions and live errors while you type, builds on every save, and the same checks in your editor, your terminal and CI.\
+An IDE for Minecraft Bedrock add-ons: completions and live errors while you type, builds on every save, and the same checks in the app, your terminal and CI.\
 **Free, open source, and no account needed.**
 
-[**Open the web app**](https://edit.salp.app) ·
-[Download](https://salp.app/download) ·
+[**Download the app**](https://salp.app/download) ·
+[Open it in your browser](https://edit.salp.app) ·
 [Docs](https://salp.app/docs/getting-started/introduction) ·
 [Guides](https://salp.app/guides)
 
 > [!WARNING]
 > Salp is in **alpha**. Expect bugs and breaking changes, and keep your projects in Git or backed up.
 
-![VS Code explaining a wrong damage value in a mob's JSON, found by Salp's language server](docs/images/readme/editor-explain.webp)
+![A script open in Salp, with suggestions from Minecraft's Script API, and the mistakes Salp found in a function, a script and an item listed below](docs/images/readme/app-script.webp)
 
 ## One engine, wherever you build
 
@@ -29,11 +29,11 @@ The web app doesn't send your project to a build server, and the CLI isn't a cut
 
 |                 | How to get it                                                                    | Best for                                                 |
 | --------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| **Web app**     | [Open it](https://edit.salp.app), nothing to install                             | Trying Salp and quick edits                              |
 | **Desktop app** | [Download an installer](https://salp.app/download)                               | Daily work and testing in Minecraft                      |
-| **VS Code**     | [Get the extension](https://salp.app/download#vscode)                            | Building and playtesting in VS Code                      |
+| **Web app**     | [Open it](https://edit.salp.app), nothing to install                             | Trying Salp and quick edits                              |
 | **CLI**         | [Install it](https://salp.app/docs/getting-started/installation#install-the-cli) | Your own editor and scripts                              |
 | **CI**          | [Add the GitHub Action](https://salp.app/docs/cli/ci), or run `salp ci` anywhere | Minecraft downloads in one updating pull request comment |
+| **VS Code**     | [Get the extension](https://salp.app/download#vscode)                            | Building and playtesting in VS Code                      |
 
 ## Quick start
 
