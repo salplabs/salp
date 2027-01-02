@@ -11,10 +11,8 @@ import {
 import {
   Dialog,
   Button,
-  Empty,
   Icon,
   Input,
-  Kbd,
   LoadingState,
   ResizeHandle,
   Surface,
@@ -25,6 +23,7 @@ import { CodeChrome } from '~/workbench/codeEditor/ui/CodeChrome'
 import { FeatureEditorPane } from './FeatureEditorPane'
 import { TextEditorPane } from '~/workbench/codeEditor/ui/TextEditorPane'
 import { EditorTabs } from '~/workbench/tabs/ui/EditorTabs'
+import { EmptyEditor } from './EmptyEditor'
 import { EditorToolbar } from './EditorToolbar'
 import { CodeContextMenu } from '~/workbench/codeEditor/ui/CodeContextMenu'
 
@@ -65,7 +64,12 @@ function RenameGroup(props: { group: Group }) {
     </Dialog>
   )
 }
-function EditorGroup(props: { released: boolean; group: Group; runAction?: (id: string) => void }) {
+function EditorGroup(props: {
+  released: boolean
+  group: Group
+  newFileShortcut?: readonly string[]
+  runAction?: (id: string) => void
+}) {
   const id = `salp-editor-pane-${createUniqueId()}`
   let tabs: HTMLDivElement | undefined,
     insertLine: HTMLSpanElement | undefined,
@@ -147,40 +151,10 @@ function EditorGroup(props: { released: boolean; group: Group; runAction?: (id: 
               <LoadingState class="absolute inset-0" variant="fill" label="Restoring editor…" />
             </Show>
             <Show when={props.group.kind() === 'empty'}>
-              <Empty
-                class="absolute inset-0"
-                icon="file-code"
-                title="Open a file to start editing"
-                description="Pick a file in the explorer, search for one, or scaffold something new."
-                actions={
-                  <Show when={props.runAction}>
-                    <Button
-                      size="sm"
-                      icon="search"
-                      onClick={() => props.runAction?.('work.commandBar')}
-                    >
-                      Find a file
-                      <Kbd keys={['mod', 'P']} size="xs" class="ms-1.5" />
-                    </Button>
-                    <Button
-                      size="sm"
-                      icon="file-plus"
-                      variant="ghost"
-                      onClick={() => props.runAction?.('file.newFile')}
-                    >
-                      New file
-                    </Button>
-                    <Button
-                      size="sm"
-                      icon="file-plus"
-                      variant="ghost"
-                      data-tour="create-feature"
-                      onClick={() => props.runAction?.('file.createFeature')}
-                    >
-                      Create feature
-                    </Button>
-                  </Show>
-                }
+              <EmptyEditor
+                group={props.group}
+                newFileShortcut={props.newFileShortcut}
+                runAction={props.runAction}
               />
             </Show>
           </div>
@@ -209,6 +183,7 @@ function splitPercent(width: string | undefined, count: number) {
 /** The editor groups beside each other. Each borrows the elements that its pane shows in. */
 export function EditorWorkspaceView(props: {
   workspace: EditorWorkspace | null
+  newFileShortcut?: readonly string[]
   runAction?: (id: string) => void
 }) {
   const groups = () => props.workspace?.groups() ?? []
@@ -248,7 +223,12 @@ export function EditorWorkspaceView(props: {
                 data-focused={group().focused() || undefined}
                 class="flex h-full flex-col"
               >
-                <EditorGroup released={released()} group={group()} runAction={props.runAction} />
+                <EditorGroup
+                  released={released()}
+                  group={group()}
+                  newFileShortcut={props.newFileShortcut}
+                  runAction={props.runAction}
+                />
               </Surface>
             </div>
             <Show when={index() < groups().length - 1}>

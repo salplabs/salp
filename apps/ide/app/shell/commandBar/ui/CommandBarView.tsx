@@ -28,6 +28,12 @@ type CommandBarViewProps = {
 }
 
 const SCOPES = {
+  projects: {
+    icon: 'search',
+    title: 'Open Project',
+    placeholder: 'Search projects by name…',
+    empty: 'No projects match your search.'
+  },
   files: {
     icon: 'search',
     title: 'Quick Open',
@@ -273,7 +279,13 @@ export function CommandBarView(props: CommandBarViewProps) {
             <>
               <Divider decorative spacing="none" />
               <div class="salp-command-prefix-hints flex items-center gap-1 [&_.salp-button]:font-normal">
-                <For each={PREFIX_HINTS}>
+                <For
+                  each={
+                    props.bar.hasProject()
+                      ? PREFIX_HINTS
+                      : PREFIX_HINTS.filter(hint => hint.prefix === '>')
+                  }
+                >
                   {hint => (
                     <Button
                       size="xs"

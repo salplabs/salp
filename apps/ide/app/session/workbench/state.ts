@@ -156,7 +156,11 @@ export function createSessionState(context: ShellModels): WorkbenchState {
       const keybind = action && resolveKeybind(action)
       return keybind ? displayKeybindParts(keybind, mac) : []
     }
-    return { quickOpen: keys('work.commandBar'), build: keys('work.build') }
+    return {
+      quickOpen: keys('work.commandBar'),
+      build: keys('work.build'),
+      newFile: keys('file.newFile')
+    }
   })
   const windowStyle = createMemo(() => {
     const style: Record<string, string | number> = {}

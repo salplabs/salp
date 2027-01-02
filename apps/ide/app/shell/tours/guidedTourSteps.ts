@@ -340,7 +340,7 @@ function getStartedSteps(env: TourEnvironment): TourStepSpec[] {
     {
       id: 'open',
       title: 'Open a project you have',
-      target: '[data-testid="hub-open"]',
+      target: '[data-testid="hub-open"], [data-action-id="hub-open"]',
       placement: 'bottom',
       blocks: [
         text(
@@ -359,7 +359,7 @@ function getStartedSteps(env: TourEnvironment): TourStepSpec[] {
     {
       id: 'import',
       title: 'Import or open files',
-      target: '[data-testid="hub-import"]',
+      target: '[data-testid="hub-import"], [data-action-id="hub-import"]',
       placement: 'top',
       blocks: [
         text(
@@ -371,7 +371,7 @@ function getStartedSteps(env: TourEnvironment): TourStepSpec[] {
     {
       id: 'create',
       title: 'Start something new',
-      target: '[data-testid="hub-create"]',
+      target: '[data-testid="hub-create"], [data-action-id="hub-create"]',
       placement: 'bottom',
       blocks: [
         text(

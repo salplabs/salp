@@ -2,16 +2,27 @@
 export type CommandBarMode = 'quickOpen' | 'commands'
 
 /** Which result source the current query targets. */
-export type CommandBarScope = 'files' | 'symbols' | 'workspaceSymbols' | 'features' | 'commands'
+export type CommandBarScope =
+  | 'projects'
+  | 'files'
+  | 'symbols'
+  | 'workspaceSymbols'
+  | 'features'
+  | 'commands'
 
-export function commandBarScope(mode: CommandBarMode | undefined, query: string): CommandBarScope {
+/** `library`: the Library shows, where a search without a prefix finds projects. */
+export function commandBarScope(
+  mode: CommandBarMode | undefined,
+  query: string,
+  library = false
+): CommandBarScope {
   if (mode === 'commands') return 'commands'
   const raw = query.trimStart()
   if (raw.startsWith('@')) return 'symbols'
   if (raw.startsWith('#')) return 'workspaceSymbols'
   if (raw.startsWith('.')) return 'features'
   if (raw.startsWith('>')) return 'commands'
-  return 'files'
+  return library ? 'projects' : 'files'
 }
 
 /** The part of the query that should be matched against item text. */

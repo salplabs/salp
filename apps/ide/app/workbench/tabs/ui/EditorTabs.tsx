@@ -1,5 +1,13 @@
 import { For, Show } from 'solid-js'
-import { FileTab, TabAction, TabGroup, TabList, TabStrip, ToolbarButton } from '@salplabs/ui'
+import {
+  classes,
+  FileTab,
+  TabAction,
+  TabGroup,
+  TabList,
+  TabStrip,
+  ToolbarButton
+} from '@salplabs/ui'
 import type { EditorGroup, ShownTab as Tab } from '~/workbench/editor/group'
 import { EditorFeatureMenu } from './EditorFeatureMenu'
 
@@ -86,7 +94,7 @@ export function EditorTabs(props: {
   }
   return (
     <TabStrip
-      class="salp-native-editor-tabs"
+      class={classes('salp-native-editor-tabs', props.group.kind() === 'empty' && 'hidden!')}
       focused={props.group.focused()}
       data-salp-tab-strip
       actions={

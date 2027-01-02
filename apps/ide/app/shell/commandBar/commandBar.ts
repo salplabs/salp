@@ -8,12 +8,13 @@ import { vanillaPacks } from '~/vanillaPacks'
 import { createEffect, createMemo, createSignal, onCleanup } from '@solidjs/signals'
 
 import type { Accessor } from '@solidjs/signals'
-import type { FileIconAppearance } from '@salplabs/ide-runtime/protocol'
+import type { FileIconAppearance, ProjectCatalogEntry } from '@salplabs/ide-runtime/protocol'
 import type { CommandBarSymbol } from './commandBarItems'
 import { commandBarScope, commandBarSearchText, type CommandBarMode } from './commandBarText'
 import type { ActionRegistry } from '../actions/actions'
 import {
   commandBarFiles,
+  commandBarProjects,
   commandBarResults,
   joinResults,
   NO_RESULTS,
@@ -30,6 +31,11 @@ export type CommandBarDependencies = {
     readonly dirtyCount: Accessor<number>
     readonly appActions: { readonly registry: ActionRegistry; run(id: string): unknown }
     actionContext(): { readonly actionRevision?: number }
+  }
+  library: {
+    readonly visible: Accessor<boolean>
+    readonly workspace: { readonly catalogProjects: Accessor<ProjectCatalogEntry[]> }
+    openRecent(id: string): unknown
   }
   command: {
     open: Accessor<boolean>
@@ -98,7 +104,9 @@ export function createCommandBar(
       onError(cause)
     }
   }
-  const scope = createMemo(() => commandBarScope(page.command.mode(), query()))
+  const scope = createMemo(() =>
+    commandBarScope(page.command.mode(), query(), page.library.visible())
+  )
   const searchText = createMemo(() => commandBarSearchText(scope(), query()))
   // Prepared when someone searches, and once for each list: a lazy memo would forget it on close.
   let projectSearch: FileSearch | undefined
@@ -158,20 +166,23 @@ export function createCommandBar(
       )
     }
     return commandBarResults({
-      items: resolveCommandBarItems({
-        mode: page.command.mode(),
-        query: query(),
-        registry: page.shell.appActions.registry,
-        hasProject: page.shell.hasProject(),
-        dirtyCount: page.shell.dirtyCount(),
-        get features() {
-          const kinds = selectedTypes()
-          const features = featureProject.groups()
-          return kinds.length ? features.filter(({ kind }) => kinds.includes(kind)) : features
-        },
-        symbols: search.commandSymbols(),
-        workspaceSymbols: search.workspaceSymbols()
-      }),
+      items:
+        scope() === 'projects'
+          ? commandBarProjects(page.library.workspace.catalogProjects(), searchText())
+          : resolveCommandBarItems({
+              mode: page.command.mode(),
+              query: query(),
+              registry: page.shell.appActions.registry,
+              hasProject: page.shell.hasProject(),
+              dirtyCount: page.shell.dirtyCount(),
+              get features() {
+                const kinds = selectedTypes()
+                const features = featureProject.groups()
+                return kinds.length ? features.filter(({ kind }) => kinds.includes(kind)) : features
+              },
+              symbols: search.commandSymbols(),
+              workspaceSymbols: search.workspaceSymbols()
+            }),
       resolveAction: action => ({
         title: resolveActionValue(action.title, ''),
         icon: resolveActionValue(action.icon, undefined),
@@ -331,6 +342,7 @@ export function createCommandBar(
       choice = null
       if (entry.kind === 'file') choice = () => page.command.openFile(entry.path)
       else if (entry.kind === 'symbol') choice = () => search.openCommandSymbol(entry.symbol)
+      else if (entry.kind === 'project') choice = () => page.library.openRecent(entry.project.id)
       else if (entry.kind === 'action') choice = () => page.shell.appActions.run(entry.action.id)
       else if (entry.feature.seedPath) {
         const { key, seedPath } = entry.feature

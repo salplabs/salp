@@ -55,6 +55,7 @@ const GROUP = {
   pane: null,
   code: null,
   dropHint: null,
+  lastFile: null,
   renaming: null,
   toolbar: [],
   controls: [],
@@ -86,6 +87,7 @@ export function editorGroupActions() {
     onTabClick: vi.fn<EditorGroup['onTabClick']>(),
     onTabKeyDown: vi.fn<EditorGroup['onTabKeyDown']>(),
     onTabPointerDown: vi.fn<EditorGroup['onTabPointerDown']>(),
+    openFile: vi.fn<EditorGroup['openFile']>(),
     rename: vi.fn<EditorGroup['rename']>(async () => {}),
     cancelRename: vi.fn<EditorGroup['cancelRename']>(),
     menu: featureMenuActions()

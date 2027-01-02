@@ -2,7 +2,7 @@ import { Show } from 'solid-js'
 import { ActionCard, SegmentedControl } from '@salplabs/ui'
 import type { ProjectHubCapabilities } from '@salplabs/ide-runtime/protocol'
 import { EDITOR_WORKFLOWS } from '~/files/editorDefaults'
-import { updatePreference, usePreferenceValues } from '~/settings/idePreferences'
+import { updatePreference, usePreferenceValues } from '~/settings/preferences'
 import { SalpChain } from './SalpChain'
 
 /** Choosing Custom needs the list of file types, which is in the settings. */

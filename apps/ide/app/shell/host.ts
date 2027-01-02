@@ -46,7 +46,7 @@ export type WorkbenchState = {
   hasProject: boolean
   project: WorkbenchProject | null
   recentProjects: WorkbenchProject[]
-  shortcuts: { quickOpen: string[]; build: string[] }
+  shortcuts: { quickOpen: string[]; build: string[]; newFile: string[] }
   dirtyCount: number
   runtimeKind: string
   platform: 'mac' | 'other'

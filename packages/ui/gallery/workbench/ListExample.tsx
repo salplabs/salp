@@ -89,6 +89,24 @@ export function ListExample() {
               }
             />
           </ListGroup>
+          <div class="mt-4 grid">
+            <ListItem
+              variant="plain"
+              onActivate={() => setOpened('Opened Ruby Tools')}
+              activateLabel="Open Ruby Tools"
+              leading={<Monogram label="RT" hue={140} />}
+              title="Ruby Tools"
+              meta="Just now"
+            />
+            <ListItem
+              variant="plain"
+              onActivate={() => setOpened('Opened Mob Arena')}
+              activateLabel="Open Mob Arena"
+              leading={<Monogram label="MA" hue={200} />}
+              title="Mob Arena"
+              meta="~/addons/mob-arena"
+            />
+          </div>
           <p role="status" class="mt-2 text-xs text-[var(--salp-text-muted)]">
             {opened()}
           </p>

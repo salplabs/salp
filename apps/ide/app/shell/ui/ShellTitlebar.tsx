@@ -46,6 +46,7 @@ export function ShellTitlebar(props: {
     | 'build'
     | 'commandBar'
     | 'hasEditor'
+    | 'libraryVisible'
     | 'hasProject'
     | 'menus'
     | 'navigation'
@@ -244,9 +245,13 @@ export function ShellTitlebar(props: {
           bar={snapshot().commandBar}
           class={s.search}
           pill={{
-            placeholder: projectName() ? `Search ${projectName()}…` : 'Search files and commands…',
+            placeholder: snapshot().libraryVisible
+              ? 'Search projects…'
+              : projectName()
+                ? `Search ${projectName()}…`
+                : 'Search files and commands…',
             shortcuts: snapshot().shortcuts.quickOpen,
-            disabled: !snapshot().hasEditor
+            disabled: !snapshot().hasEditor && !snapshot().libraryVisible
           }}
         />
       </div>

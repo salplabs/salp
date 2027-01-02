@@ -7,6 +7,13 @@ export function selectRecentProjects(
   return [...projects].sort((a, b) => b.lastOpenedAt - a.lastOpenedAt).slice(0, limit)
 }
 
+/** The favorites and then the rest, each with the last opened first. */
+export function sortProjects(projects: ProjectCatalogEntry[]): ProjectCatalogEntry[] {
+  return selectRecentProjects(projects, Infinity).sort(
+    (a, b) => Number(!!b.favorite) - Number(!!a.favorite)
+  )
+}
+
 export function isLinkedProject(project: ProjectCatalogEntry): boolean {
   return project.origin === 'fsa-library' || !!project.libraryId
 }
