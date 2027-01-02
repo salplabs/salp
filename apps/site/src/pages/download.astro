@@ -61,13 +61,15 @@ const SCRIPTS = 'https://raw.githubusercontent.com/salplabs/salp/main/scripts'
     <div class="download-grid">
       {systems.map(({ id, name, icon, needs, files, steps }) => (
         <div class="download-card" data-on={elsewhere(id)}>
-          <h3><Icon name={icon} class="size-5" aria-hidden="true" />{name}</h3>
-          <p>{needs}</p>
-          <ul>
-            {files.map(({ label, type, url, size }) => (
-              <li><a href={url}>{label}</a> <small>{[type, size].filter(Boolean).join(' · ')}</small></li>
-            ))}
-          </ul>
+          <div>
+            <h3><Icon name={icon} class="size-5" aria-hidden="true" />{name}</h3>
+            <p>{needs}</p>
+            <ul>
+              {files.map(({ label, type, url, size }) => (
+                <li><a href={url}>{label}</a> <small>{[type, size].filter(Boolean).join(' · ')}</small></li>
+              ))}
+            </ul>
+          </div>
           <details data-steps={id}>
             <summary>How to install it</summary>
             <ol>{steps.map(step => <li set:html={step} />)}</ol>
@@ -81,9 +83,11 @@ const SCRIPTS = 'https://raw.githubusercontent.com/salplabs/salp/main/scripts'
     <h2 id="tools">For your own editor</h2>
     <div class="download-grid">
       <div class="download-card" id="vscode">
-        <h3><Icon name="simple-icons:visualstudiocode" class="size-5" aria-hidden="true" />VS Code</h3>
-        <p>Checks, completions and builds in VS Code. It updates itself.</p>
-        <a class="button small" href={EXTENSION_PAGE}>Install from the Marketplace</a>
+        <div>
+          <h3><Icon name="simple-icons:visualstudiocode" class="size-5" aria-hidden="true" />VS Code</h3>
+          <p>Checks, completions and builds in VS Code. It updates itself.</p>
+          <a class="button small" href={EXTENSION_PAGE}>Install from the Marketplace</a>
+        </div>
         <details>
           <summary>Download a VSIX file</summary>
           <p>For editors without the Marketplace, such as Cursor. Run <b>Extensions: Install from VSIX…</b> in the command palette.</p>
@@ -91,15 +95,17 @@ const SCRIPTS = 'https://raw.githubusercontent.com/salplabs/salp/main/scripts'
         </details>
       </div>
       <div class="download-card" id="cli">
-        <h3><Icon name="lucide:terminal" class="size-5" aria-hidden="true" />CLI</h3>
-        <p>
-          Builds and checks from any terminal, and a language server for other editors.{' '}
-          <span data-on="windows">Run this in PowerShell:</span>
-          <span data-on="mac linux web unknown">Run this on macOS or Linux:</span>
-        </p>
-        <pre data-on="windows"><code>irm {SCRIPTS}/install.ps1 | iex</code></pre>
-        <pre data-on="mac linux web unknown"><code>curl -fsSL {SCRIPTS}/install.sh | sh</code></pre>
-        <a href={`${SITE_LINKS.installDocs}#install-the-cli`}>Other systems and options</a>
+        <div>
+          <h3><Icon name="lucide:terminal" class="size-5" aria-hidden="true" />CLI</h3>
+          <p>
+            Builds and checks from any terminal, and a language server for other editors.{' '}
+            <span data-on="windows">Run this in PowerShell:</span>
+            <span data-on="mac linux web unknown">Run this on macOS or Linux:</span>
+          </p>
+          <pre data-on="windows"><code>irm {SCRIPTS}/install.ps1 | iex</code></pre>
+          <pre data-on="mac linux web unknown"><code>curl -fsSL {SCRIPTS}/install.sh | sh</code></pre>
+          <a href={`${SITE_LINKS.installDocs}#install-the-cli`}>Other systems and options</a>
+        </div>
       </div>
     </div>
   </section>

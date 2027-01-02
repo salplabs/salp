@@ -76,6 +76,9 @@
   margin-top: 1.25rem;
 }
 .download-card {
+  display: grid;
+  gap: 1.25rem;
+  align-content: start;
   min-width: 0;
   padding: 1.4rem 1.5rem;
   border: 1px solid var(--line);
@@ -93,7 +96,7 @@
   font-weight: 600;
   color: var(--ink);
 }
-.download-card :is(ul, details, pre, .button) {
+.download-card :is(ul, pre, .button) {
   margin-top: 0.9rem;
 }
 .download-card .button {
@@ -105,14 +108,31 @@
 .download-card small {
   color: var(--faint);
 }
-.download-card summary {
-  cursor: pointer;
+.download-card details {
+  margin-bottom: -1.4rem;
 }
-.download-card summary:hover {
-  color: var(--ink);
+/* Cards side by side share their rows, so a fold-out that opens doesn't move the one next to it. */
+@media (min-width: 45rem) {
+  .download-grid {
+    grid-auto-rows: 1fr auto;
+    row-gap: 0;
+  }
+  .download-card {
+    grid-row: span 2;
+    grid-template-rows: subgrid;
+    row-gap: 1.25rem;
+    margin-bottom: 1.25rem;
+  }
+  .download-card > :only-child {
+    grid-row: span 2;
+  }
 }
-.download-card details > p {
-  margin-top: 0.6rem;
+.download-card details > :is(ol, ul):last-child {
+  margin-top: 0.25rem;
+  padding-bottom: 1.4rem;
+}
+.download-card details > p + ul:last-child {
+  margin-top: 0.75rem;
 }
 .download-row {
   display: flex;
