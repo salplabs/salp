@@ -19,7 +19,6 @@ export function ExtensionDetails(props: { extensions: Extensions }) {
   const offer = () => details().offer()
   const version = () => details().version() ?? undefined
   const busy = () => !!props.extensions.busy()
-  const has = (row: { version: string } | null) => row?.version === version()
   return (
     <Window
       open
@@ -51,21 +50,19 @@ export function ExtensionDetails(props: { extensions: Extensions }) {
           </Show>
           <Button
             variant="ghost"
-            disabled={busy() || has(details().installedForAll())}
+            disabled={busy() || details().forAllProjects()}
             onClick={() => props.extensions.installForAll(offer()!.id, version())}
           >
-            {has(details().installedForAll())
-              ? 'Installed for all projects'
-              : 'Install for all projects'}
+            {details().forAllProjects() ? 'Installed for all projects' : 'Install for all projects'}
           </Button>
           <Button
             variant="solid"
             tone="primary"
             loading={busy()}
-            disabled={has(details().installedInProject())}
+            disabled={details().inProject()}
             onClick={() => props.extensions.addToProject(offer()!.id, version())}
           >
-            {has(details().installedInProject()) ? 'In this project' : 'Add to project'}
+            {details().inProject() ? 'In this project' : 'Add to project'}
           </Button>
         </div>
       }
@@ -77,7 +74,7 @@ export function ExtensionDetails(props: { extensions: Extensions }) {
             {loaded => (
               <>
                 <span>{loaded().license}</span>
-                <Show when={loaded().repository}>
+                <Show when={/^https?:/i.test(loaded().repository ?? '') && loaded().repository}>
                   {url => (
                     <a
                       class="text-[var(--salp-accent)] hover:underline"

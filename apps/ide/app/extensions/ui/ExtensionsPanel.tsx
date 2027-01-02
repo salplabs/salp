@@ -1,4 +1,4 @@
-import { createSignal, For, lazy, Loading, Show } from 'solid-js'
+import { createMemo, createSignal, For, lazy, Loading, Show } from 'solid-js'
 import {
   Button,
   ConfirmationDialog,
@@ -215,7 +215,8 @@ function RowAction(props: { extensions: Extensions; row: ExtensionRow; action: E
 
 function ExtensionErrors(props: { errors: readonly string[] }) {
   // The list reuses the row for other extensions, which start closed.
-  const [open, setOpen] = createSignal(() => (props.errors, false))
+  const text = createMemo(() => props.errors.join('\n'))
+  const [open, setOpen] = createSignal(() => (text(), false))
   return (
     <Popover
       open={open()}

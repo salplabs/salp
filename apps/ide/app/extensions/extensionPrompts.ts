@@ -1,4 +1,5 @@
 import { createEffect, untrack } from '@solidjs/signals'
+import { isOperationRetired } from '@salplabs/ide-core/workspace'
 import type { BuildStats } from '@salplabs/protocol'
 import type { NotificationSink } from '~/shell/notifications/notifications'
 import { Cell } from '~/shared/cell'
@@ -31,6 +32,8 @@ export function createExtensionPrompts(options: {
     try {
       await work()
     } catch (cause) {
+      // Another project was opened.
+      if (isOperationRetired(cause)) return
       const description = cause instanceof Error ? cause.message : String(cause)
       toast.add({ title, description, color: 'error' })
     }
@@ -50,7 +53,10 @@ export function createExtensionPrompts(options: {
       actions: [
         {
           label: 'Install',
-          onClick: () => attempt('Could not install the extensions', installed.installMissing)
+          onClick: () =>
+            attempt('Could not install the extensions', () =>
+              installed.installAll(installed.listNow().missing)
+            )
         }
       ]
     })
@@ -70,6 +76,7 @@ export function createExtensionPrompts(options: {
         asked.clear()
         question.set(null)
         toast.remove?.('extensions-missing')
+        toast.remove?.('extensions-unlisted')
       }
       if (!project) return
       askForTrust()
@@ -96,9 +103,11 @@ export function createExtensionPrompts(options: {
         {
           label: 'Add to project',
           onClick: () =>
-            attempt('Could not add the extensions', async () => {
-              for (const id of ids) await installed.addToProject(id, global[id])
-            })
+            attempt('Could not add the extensions', () =>
+              installed.installAll(
+                ids.map(id => ({ id, version: global[id]!, source: 'listed' as const }))
+              )
+            )
         },
         {
           label: 'Don’t ask again',

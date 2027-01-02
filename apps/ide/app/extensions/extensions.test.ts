@@ -60,6 +60,14 @@ async function setup() {
       extensions: ['listed', 'local', 'everywhere', 'lost', 'new'].map(id => offer(id)),
       stale: false
     })),
+    details: vi.fn(async () => ({
+      readme: '',
+      versions: [
+        { version: '2.0.0', size: null },
+        { version: '1.0.0', size: 1 },
+        { version: '0.9.0', size: 1 }
+      ]
+    })),
     icon: vi.fn(async () => 'data:image/svg+xml,x'),
     addToProject: vi.fn(async () => {}),
     installForAll: vi.fn(async () => {}),
@@ -159,6 +167,27 @@ it('uninstalls after a confirmation', async () => {
   expect(installed.uninstall).not.toHaveBeenCalled()
   await model.settle(model.confirmation()!.id, true)
   expect(installed.uninstall).toHaveBeenCalledWith('everywhere')
+})
+
+it('shows the details of the newest version that works, and where it is installed', async () => {
+  const { model } = await setup()
+  const shown = async (key: string) => {
+    model.open(key)
+    for (let turn = 0; turn < 3; turn++) await whenSettled()
+    const { version, inProject, forAllProjects } = model.details
+    return [version(), inProject(), forAllProjects()]
+  }
+  expect(await shown('project:listed')).toEqual(['1.0.0', true, false])
+  model.details.selectVersion('0.9.0')
+  await whenSettled()
+  expect([model.details.inProject(), model.details.forAllProjects()]).toEqual([false, true])
+  expect(await shown('project:lost')).toEqual(['1.0.0', false, false])
+  // The copy in the project replaces all versions.
+  model.details.selectVersion('0.9.0')
+  expect(await shown('project:local')).toEqual(['1.0.0', true, false])
+  model.details.selectVersion('0.9.0')
+  await whenSettled()
+  expect(model.details.inProject()).toBe(true)
 })
 
 it('loads an icon once, when a row shows it', async () => {

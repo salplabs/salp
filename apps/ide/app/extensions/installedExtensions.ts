@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, onCleanup } from '@solidjs/signals'
-import type { RegistryExtension } from '@salplabs/protocol'
+import type { MissingExtension, RegistryExtension } from '@salplabs/protocol'
 import {
   extensionRequest,
   listExtensions,
@@ -170,16 +170,21 @@ export function createInstalledExtensions(options: {
     await changed()
   }
 
-  /** Asks once on each computer before the first install. */
-  async function mayInstall() {
-    if (list.now.noticeAccepted) return true
-    notice.now?.answer(false)
+  async function showNotice() {
     const accepted = await new Promise<boolean>(answer => notice.set({ answer }))
     notice.set(null)
     if (!accepted) return false
     await extensionRequest({ type: 'acceptNotice' }, projectNow())
     list.set({ ...list.now, noticeAccepted: true })
     return true
+  }
+
+  /** Asks once on each computer before the first install. */
+  let asking: Promise<boolean> | undefined
+  async function mayInstall() {
+    if (list.now.noticeAccepted) return true
+    asking ??= showNotice().finally(() => (asking = undefined))
+    return asking
   }
 
   function captureProject() {
@@ -224,6 +229,15 @@ export function createInstalledExtensions(options: {
     return true
   }
 
+  /** Installs several for the open project, and stops when another one is opened. */
+  async function installAll(wanted: readonly MissingExtension[]) {
+    const operation = captureProject()
+    for (const { id, version, source } of wanted) {
+      const install = source === 'global' ? installForAll : addToProject
+      if (!(await operation.run(() => install(id, version)))) return
+    }
+  }
+
   return {
     ...createExtensionThemes({
       workspace,
@@ -242,10 +256,7 @@ export function createInstalledExtensions(options: {
     refresh,
     addToProject,
     installForAll,
-    async installMissing() {
-      for (const { id, version, source } of list.now.missing)
-        if (!(await (source === 'global' ? installForAll : addToProject)(id, version))) return
-    },
+    installAll,
     async removeFromProject(id: string) {
       await setVersion(id, undefined)
       await changed()

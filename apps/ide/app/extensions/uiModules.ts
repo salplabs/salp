@@ -34,7 +34,7 @@ async function importModule(source: string): Promise<UiModule> {
 /** Runs the UI of the extensions that the user trusts, for as long as they apply. */
 export function loadUiModules(
   host: UiExtensionHost,
-  installed: Pick<InstalledExtensions, 'list' | 'uiSource'>,
+  installed: Pick<InstalledExtensions, 'list' | 'listedProject' | 'uiSource'>,
   load: (source: string) => Promise<UiModule> = importModule
 ) {
   const loaded = new Map<string, Loaded>()
@@ -44,6 +44,10 @@ export function loadUiModules(
   function unload(id: string) {
     loaded.get(id)?.remove()
     loaded.delete(id)
+  }
+
+  function fail(id: string, message: string) {
+    errors.set({ ...errors.now, [id]: message })
   }
 
   async function show(extension: InstalledExtension, isCurrent: () => boolean) {
@@ -66,15 +70,23 @@ export function loadUiModules(
       styles: module.styles,
       icons: module.icons
     })
-    loaded.set(id, { source, remove })
+    const entry = { source, remove }
+    loaded.set(id, entry)
     await host.enable(id)
+    // The list can change meanwhile without replacing it.
+    if (loaded.get(id) !== entry) return
     const failure = host.getSnapshot().extensions.find(item => item.id === id)?.error
-    if (failure) throw new Error(failure)
+    if (!failure) return
+    unload(id)
+    fail(id, failure)
   }
 
   createEffect(
-    () => installed.list().extensions,
-    extensions => {
+    () => ({
+      extensions: installed.list().extensions,
+      complete: installed.listedProject() !== undefined
+    }),
+    ({ extensions, complete }) => {
       const request = ++revision
       const isCurrent = () => request === revision
       const wanted = extensions.filter(
@@ -82,13 +94,14 @@ export function loadUiModules(
       )
       for (const id of [...loaded.keys()])
         if (!wanted.some(extension => extension.id === id)) unload(id)
+      // While another project opens, those for all projects keep running.
+      if (!complete) return
       errors.set({})
       for (const extension of wanted)
         show(extension, isCurrent).catch(cause => {
           if (!isCurrent()) return
           unload(extension.id)
-          const message = cause instanceof Error ? cause.message : String(cause)
-          errors.set({ ...errors.now, [extension.id]: message })
+          fail(extension.id, cause instanceof Error ? cause.message : String(cause))
         })
     }
   )

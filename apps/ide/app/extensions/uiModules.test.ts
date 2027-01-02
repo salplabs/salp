@@ -2,13 +2,16 @@
 import { createSignal } from '@solidjs/signals'
 import type { UiExtensionActivate } from '@salplabs/ide-extension-api'
 import type { InstalledExtension } from '@salplabs/ide-runtime/browser/shell'
-import { afterEach, expect, it, vi } from 'vitest'
-import { createLifetime } from '~/shared/owner'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { createLifetime, type Lifetime } from '~/shared/owner'
 import { whenSettled } from '~/shared/settled'
 import { createUiExtensions } from './createUiExtensions'
 import { loadUiModules } from './uiModules'
 
-const scope = createLifetime(null)
+let scope: Lifetime
+beforeEach(() => {
+  scope = createLifetime(null)
+})
 afterEach(() => scope.dispose())
 const settle = async () => {
   await whenSettled()
@@ -37,8 +40,13 @@ it('runs the UI of trusted extensions for as long as they apply', async () => {
   const [list, setList] = createSignal({
     extensions: [extension('aa', true), extension('bb', null)]
   })
+  const listedProject = () => null
   const modules = scope.run(() =>
-    loadUiModules(host, { list, uiSource: async (id: string) => sources[id]! } as never, load)
+    loadUiModules(
+      host,
+      { list, listedProject, uiSource: async (id: string) => sources[id]! } as never,
+      load
+    )
   )
   const active = () =>
     host
@@ -67,5 +75,42 @@ it('runs the UI of trusted extensions for as long as they apply', async () => {
   expect(host.getSnapshot().extensions).toEqual([])
   expect(document.querySelectorAll('[data-extension-styles]')).toHaveLength(0)
   expect(remove).toHaveBeenCalledTimes(4)
+  host.dispose()
+})
+
+it('reads nothing while another project opens, and reports code that fails late', async () => {
+  const extension = { id: 'aa', name: 'aa', contributes: ['ui'], trusted: true }
+  const host = createUiExtensions({ register: () => () => {} })
+  const started = Promise.withResolvers<void>()
+  const [list, setList] = createSignal({ extensions: [extension] })
+  const [listedProject, setListedProject] = createSignal<object | null | undefined>(null)
+  const uiSource = vi.fn(async () => 'a')
+  const modules = scope.run(() =>
+    loadUiModules(
+      host,
+      { list, listedProject, uiSource } as never,
+      vi.fn(async () => ({
+        apiVersion: 1,
+        styles: '',
+        icons: {},
+        activate: (async () => started.promise) as unknown as UiExtensionActivate
+      }))
+    )
+  )
+  await settle()
+  setListedProject(undefined)
+  setList({ extensions: [{ ...extension }] })
+  await settle()
+  expect(uiSource).toHaveBeenCalledOnce()
+  expect(host.getSnapshot().extensions).toHaveLength(1)
+
+  setListedProject({})
+  await settle()
+  expect(uiSource).toHaveBeenCalledTimes(2)
+  started.reject(new Error('It broke late'))
+  await settle()
+  expect(modules.errors()).toEqual({ aa: 'It broke late' })
+  // The next list tries again.
+  expect(host.getSnapshot().extensions).toEqual([])
   host.dispose()
 })

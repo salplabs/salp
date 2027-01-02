@@ -233,6 +233,33 @@ it('keeps what applies to all projects while another one opens', async () => {
   expect(editorLanguages().map(language => language.id)).toEqual(['a'])
 })
 
+it('asks several installs at a time together', async () => {
+  list = { ...NOTHING, noticeAccepted: false }
+  const test = setup()
+  await settle()
+  const installs = [test.installed.installForAll('a'), test.installed.installForAll('b')]
+  await settle()
+  test.prompts.notice()!.answer(true)
+  expect(await Promise.all(installs)).toEqual([true, true])
+  expect(test.prompts.notice()).toBeNull()
+  expect(requests('acceptNotice')).toHaveLength(1)
+})
+
+it('installs nothing for a project that was opened meanwhile', async () => {
+  const missing = ['a', 'b'].map(id => ({ id, version: '1.0.0', source: 'global' as const }))
+  list = { ...NOTHING, missing }
+  const test = setup()
+  await settle()
+  const pending = Promise.withResolvers<unknown>()
+  runtime.request.mockReturnValueOnce(pending.promise)
+  const installing = test.installed.installAll(missing)
+  await settle()
+  test.open('b')
+  pending.resolve({ type: 'installed', version: '1.0.0' })
+  await expect(installing).rejects.toThrow('stale')
+  expect(requests('install').map(({ id }) => id)).toEqual(['a'])
+})
+
 it('asks about what a project brings until there is an answer', async () => {
   list = {
     ...NOTHING,
@@ -311,8 +338,10 @@ it('offers to list what a build used, unless the user turned it down', async () 
 
   const [other] = await built(['b'])
   other.actions[1].onClick()
+  test.toast.remove.mockClear()
   test.open('b')
   await settle()
+  expect(test.toast.remove).toHaveBeenCalledWith('extensions-unlisted')
   expect(await built(['b'])).toHaveLength(1)
   test.open('a')
   await settle()
