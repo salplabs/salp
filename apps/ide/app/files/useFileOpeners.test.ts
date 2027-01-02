@@ -1,6 +1,6 @@
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { whenSettled } from '~/shared/settled'
-import { createEffect, createMemo, createRoot, createSignal } from '@solidjs/signals'
+import { createEffect, createMemo, createRoot } from '@solidjs/signals'
 
 import { expect, it, vi } from 'vite-plus/test'
 import { editorCatalog, openingEditor, replaceEditors } from '../../test/editors'
@@ -122,7 +122,7 @@ it.each([
   const project = createTestProjectWorkspace({ id: 'original', fs: { readText, readBytes } })
   const opened = vi.spyOn(documents, kind === 'text' ? 'open' : 'openMedia')
   const focusEditor = vi.fn()
-  const openers = fileOpeners(project, documents, { editor: createSignal({ focusEditor })[0] })
+  const openers = fileOpeners(project, documents, { editor: () => ({ focusEditor }) })
   try {
     const pending = openers.openExplorerFile(kind === 'text' ? 'old.txt' : 'old.ogg', {
       forceText: kind === 'text'
@@ -258,7 +258,7 @@ function routingFixture(options: Pick<FileOpenersOptions, 'savedGroups'> = {}) {
   const focusEditor = vi.fn()
   const revealPath = vi.fn()
   const openers = fileOpeners(project, documents, {
-    editor: createSignal({ focusEditor, revealPath })[0],
+    editor: () => ({ focusEditor, revealPath }),
     ...options
   })
   return { documents, openers, readText, readBytes, focusEditor, revealPath, project }
@@ -540,7 +540,7 @@ it.each(['text', 'contributed'] as const)(
             )
           ]
     )
-    const openers = fileOpeners(project, documents, { editor: createSignal({ focusEditor })[0] })
+    const openers = fileOpeners(project, documents, { editor: () => ({ focusEditor }) })
     try {
       const id = await openers.openExplorerFileInGroup(path, groupId, () => true, undefined, {
         activate: false

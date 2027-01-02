@@ -183,7 +183,7 @@ describe('History', () => {
 
   it('publishes history changes to the native toolbar graph when the cursor moves', async () => {
     const owner = createLifetime()
-    const [version, publish] = owner.run(() => createSignal(0))
+    const [version, publish] = createSignal(0)
     const history = new History<string>({
       track: () => {
         version()

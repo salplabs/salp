@@ -10,6 +10,8 @@ use crate::{
 #[derive(Debug)]
 enum CachedEntry {
     Static(f64),
+    // Execution alone needs only the value. Keep syntax once a caller requests it.
+    ParsedStatic(Box<(f64, MolangDocument)>),
     // Inline path storage makes a document large; keep cache entries small.
     Dynamic(Box<MolangDocument>),
 }
@@ -43,11 +45,11 @@ impl MolangEngine {
     }
 
     #[inline]
-    fn cached(&mut self, source: &str) -> Option<&CachedEntry> {
+    fn cached(&mut self, source: &str) -> Option<&mut CachedEntry> {
         if !self.use_cache {
             return None;
         }
-        let entry = self.cache.get(source)?;
+        let entry = self.cache.get_mut(source)?;
         if !self.diagnostics.is_empty() {
             self.diagnostics.clear();
         }
@@ -64,6 +66,7 @@ impl MolangEngine {
         if let Some(entry) = self.cached(source) {
             return match entry {
                 CachedEntry::Static(value) => (*value).into(),
+                CachedEntry::ParsedStatic(parsed) => parsed.0.into(),
                 CachedEntry::Dynamic(expression) => execute(expression, host),
             };
         }
@@ -93,7 +96,12 @@ impl MolangEngine {
     pub fn parse(&mut self, source: &str) -> MolangDocument {
         if let Some(entry) = self.cached(source) {
             return match entry {
-                CachedEntry::Static(value) => MolangDocument::number(source, *value),
+                CachedEntry::Static(value) => {
+                    let expression = parse_expression(source);
+                    *entry = CachedEntry::ParsedStatic(Box::new((*value, expression.clone())));
+                    expression
+                }
+                CachedEntry::ParsedStatic(parsed) => parsed.1.clone(),
                 CachedEntry::Dynamic(expression) => (**expression).clone(),
             };
         }

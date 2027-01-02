@@ -8,7 +8,7 @@ import { resolveGroupedPreviewAssets } from '../previewAssets'
 import { ModelStudioView } from './ModelEditor'
 import { createSignal, flush, Loading } from 'solid-js'
 import { ViewShown } from '@salplabs/ui'
-import { createEffect as observeEffect } from '@solidjs/signals'
+import { createEffect } from '@solidjs/signals'
 import { createLifetime as createOwnerScope } from '~/shared/owner'
 import { whenSettled as settledTick } from '~/shared/settled'
 import {
@@ -266,7 +266,7 @@ async function fixture(
     const observer = createOwnerScope(null)
     cleanups.push(observer.dispose)
     observer.run(() =>
-      observeEffect(
+      createEffect(
         () =>
           registry
             .read()
@@ -710,7 +710,7 @@ it('reads the running entity along with drawn frames, and never while the model 
   cleanups.push(scope.dispose)
   const seen: Array<Record<string, string>> = []
   scope.run(() =>
-    observeEffect(exposed.controllerStates, states => {
+    createEffect(exposed.controllerStates, states => {
       seen.push(states)
     })
   )

@@ -3,7 +3,7 @@ import { AssetChangeBus } from '@salplabs/asset-source'
 import { replaceJsoncValue, type Jsonc } from '@salplabs/json-source'
 import { WorkspaceSources } from '@salplabs/ide-core/workspace'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createSignal, createStore as createShallowMutable, markRaw } from '@solidjs/signals'
+import { createSignal, createStore, markRaw } from '@solidjs/signals'
 import { whenSettled as settledTick } from '~/shared/settled'
 import { flushPromises, mountOwner } from '../../../test/owner'
 import { PreviewAssetStore } from '~/workbench/preview/assetStore'
@@ -172,7 +172,7 @@ function fixture(
     parseJsonc: async source => JSON.parse(source)
   })
   const preview = createPreviewResource<ViewerHandle>('preview:test', viewer => viewer.dispose())
-  const [props, setProps] = createShallowMutable<ModelPreviewPanelInput>({
+  const [props, setProps] = createStore<ModelPreviewPanelInput>({
     path: options.path ?? 'RP/models/test.geo.json',
     previewResource: markRaw(preview),
     files: options.files,

@@ -138,6 +138,191 @@ async fn gone(fs: &dyn ProjectFs, path: &Utf8Path) -> bool {
     matches!(fs.metadata(path).await, Err(FsError::NotFound { .. }))
 }
 
+use super::{
+    closed_session, excluded_roots, invalid, BuildChange, BuildSession, BuildSessionId,
+    BuildSessions, Follower, HostError, ProjectBuildHost, Refresh, SessionHandles, SourceDelta,
+};
+use std::sync::Arc;
+
+/// Whether `session` already has the saved contents that `disk` reports.
+pub(super) fn holds(
+    session: &ProjectBuildHost,
+    path: &camino::Utf8Path,
+    disk: &salp_project::DiskChange,
+) -> bool {
+    let salp_project::DiskChange::Observed(saved, _) = disk else {
+        return false;
+    };
+    session.saved_source(path).as_ref() == Some(saved)
+}
+
+impl SessionHandles {
+    pub(super) fn watch(&self) -> std::sync::MutexGuard<'_, Option<Follower>> {
+        self.watch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Keep the watcher from reporting what `entry` is about to write.
+    pub(super) fn ignore_outputs(&self, entry: &BuildSession) {
+        if let Some(watch) = &*self.watch() {
+            watch.exclude(entry.unwatched(self.admitted.root_path()));
+        }
+    }
+}
+impl BuildSession {
+    /// Forget the reports of the file or files at `path` that the session, which
+    /// just read them again, holds other contents of: they changed in between.
+    pub(super) fn forget_outdated_reports(&mut self, path: &salp_fs::PathKey) {
+        if let Some(reported) = &mut self.reported {
+            reported.forget_outdated(path, |path| match self.dash {
+                None => self.session.saved_source(path),
+                // The session holds the compiled packs of a bridge. project.
+                Some(_) => self.sources.saved_source(path),
+            });
+        }
+    }
+
+    /// [`Self::forget_outdated_reports`] of all files if the session read them
+    /// since.
+    pub(super) fn check_reports(&mut self) {
+        let reported = self.reported.as_mut();
+        if reported.is_some_and(|reported| std::mem::take(&mut reported.unchecked)) {
+            self.forget_outdated_reports(&salp_fs::PathKey::from(""));
+        }
+    }
+
+    /// Tell the session what the watcher saw, except what it knows already.
+    async fn take_in(
+        &mut self,
+        paths: Vec<crate::WatchedPath>,
+        fs: &dyn salp_fs::ProjectFs,
+    ) -> Result<SourceDelta, HostError> {
+        self.check_reports();
+        // The root stands for lost events, which the next build makes
+        // up for. A large build into the project causes them too, so
+        // they are no reason to build by themselves.
+        if paths.iter().any(|changed| changed.path.as_str().is_empty()) {
+            self.refresh.request_reread();
+            let mut changed = Vec::new();
+            for event in paths {
+                if event.path.as_str().is_empty() {
+                    continue;
+                }
+                // The editor's own save can arrive in such a batch too.
+                if let Some(reported) = &self.reported {
+                    if reported.confirms_save(&event, fs).await {
+                        continue;
+                    }
+                }
+                changed.push(event.path.into_string());
+            }
+            if !changed.is_empty() {
+                self.refresh = Refresh::Unread;
+                self.session.checking_sources();
+            }
+            return Ok(SourceDelta {
+                revision: self.session.revision(),
+                changed,
+            });
+        }
+        let mut news = Vec::new();
+        for changed in paths {
+            if changed.rescan {
+                if let Some(reported) = &mut self.reported {
+                    if !reported.directory(&changed.path, fs).await {
+                        continue;
+                    }
+                }
+                news.push(BuildChange::Directory(changed.path));
+            } else {
+                news.push(BuildChange::Upsert(changed.path));
+            }
+        }
+        match self.apply(&news, fs, true).await {
+            Ok(delta) => Ok(delta),
+            // These events don't come again, and an error would end the watch.
+            // The next build reads everything and reports what is still wrong.
+            Err(_) => {
+                self.refresh = Refresh::Unread;
+                self.session.checking_sources();
+                Ok(SourceDelta {
+                    revision: self.session.revision(),
+                    changed: news
+                        .iter()
+                        .map(|change| change.path().to_string())
+                        .collect(),
+                })
+            }
+        }
+    }
+
+    /// Folders of the project at `root` the watcher ignores.
+    fn unwatched(&self, root: &str) -> Vec<camino::Utf8PathBuf> {
+        excluded_roots(root, self.session.config(), self.session.output_roots())
+    }
+}
+impl BuildSessions {
+    /// Follow the project's files, or stop. Enabling again starts over.
+    pub(super) async fn watch_session(
+        &self,
+        session_id: &BuildSessionId,
+        enabled: bool,
+    ) -> Result<(), HostError> {
+        let handles = self.lookup(session_id)?;
+        if enabled && salp_workspace::split_draft_root(handles.admitted.root_path()).is_some() {
+            // Its folder doesn't hold the project's files.
+            return Err(HostError::unsupported("Drafts cannot be followed"));
+        }
+        let actor = handles.actor.clone();
+        let roots = Arc::clone(&self.sources);
+        actor
+            .call(move |entry| {
+                Box::pin(async move {
+                    *handles.watch() = None;
+                    entry.reported = None;
+                    if enabled {
+                        let root = handles.admitted.root_path();
+                        let excluded = entry.unwatched(root);
+                        let watch = roots.follow(&handles.admitted.source_id, root, excluded)?;
+                        *handles.watch() = Some(watch);
+                        entry.reported = Some(Reported::default());
+                        // Whatever happened before went unseen.
+                        entry.refresh.request_reread();
+                    }
+                    Ok(())
+                })
+            })
+            .await?
+    }
+
+    /// Wait until something else changes files of the watched project and tell
+    /// the session. Returns nothing changed for what the session knew already.
+    pub(super) async fn next_changes(
+        &self,
+        session_id: &BuildSessionId,
+    ) -> Result<SourceDelta, HostError> {
+        // The session may close while this waits, so it holds no lease.
+        let next = self
+            .lookup(session_id)?
+            .watch()
+            .as_ref()
+            .map(Follower::next)
+            .ok_or_else(|| invalid("The build session is not watched"))?;
+        let paths = next.await.ok_or_else(|| closed_session(session_id))?;
+        let handles = self.lookup(session_id)?;
+        let actor = handles.actor.clone();
+        actor
+            .call(move |entry| {
+                Box::pin(async move {
+                    let fs = handles.admitted.source_fs.as_ref();
+                    entry.take_in(paths, fs).await
+                })
+            })
+            .await?
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;

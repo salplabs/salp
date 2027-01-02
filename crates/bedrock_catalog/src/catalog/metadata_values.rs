@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::schema_ir::Array;
+use std::hash::{Hash, Hasher};
 
 /// A value or description a schema offers: a node of a chunk, or a member
 /// (or description) of a project reference set.

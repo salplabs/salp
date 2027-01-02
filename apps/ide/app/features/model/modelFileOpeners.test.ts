@@ -1,10 +1,6 @@
 import { editorServices } from '../../../test/editorServices'
 import { savesText } from '../../../test/savedFiles'
-import {
-  createMemo as createDerived,
-  createSignal as createShallowCell,
-  createEffect as observe
-} from '@solidjs/signals'
+import { createEffect, createMemo, createSignal } from '@solidjs/signals'
 import { createLifetime } from '~/shared/owner'
 import { whenSettled as settledTick } from '~/shared/settled'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -409,14 +405,14 @@ it.each([undefined, 'animation'])(
     documents.focusGroup(target)
     const gate = Promise.withResolvers<ResolvedAnimationAssets>()
     vi.mocked(resolveAnimationAssets).mockReturnValueOnce(gate.promise)
-    const [project] = createShallowCell(f.host.project(animationPath))
+    const [project] = createSignal(f.host.project(animationPath))
     const openers = useFileOpeners({
       workspace: { project, projectNow: project } as never,
       documents,
       panels: { showPanel: vi.fn() } as never,
       languageService: { connection: () => null, waitForIndex: async () => {} } as never,
-      modelPreviewContext: createDerived(() => ({})) as never,
-      textureContext: createDerived(() => null),
+      modelPreviewContext: createMemo(() => ({})) as never,
+      textureContext: createMemo(() => null),
       requestFeatureGroup: async () => ({}),
       editor: () => null
     })
@@ -431,7 +427,7 @@ it.each([undefined, 'animation'])(
     const selections: string[] = []
     const observation = createLifetime()
     observation.run(() =>
-      observe(documents.focusedGroupId, id => {
+      createEffect(documents.focusedGroupId, id => {
         selections.push(id)
       })
     )

@@ -1,4 +1,3 @@
-import { createSignal } from '@solidjs/signals'
 import { expect, it, vi } from 'vite-plus/test'
 import { agentToolkits } from '~/features/agentToolkits'
 import { createWorkspaceDocuments } from '../../../../test/workspace'
@@ -49,7 +48,7 @@ function draftOver(
       readText: async (path: string) => (files.has(path) ? await fs.readText(path) : null)
     },
     queries: {
-      connection: createSignal({} as LanguageServerConnection)[0],
+      connection: () => ({}) as LanguageServerConnection,
       indexReady: () => true,
       indexError: () => null
     },

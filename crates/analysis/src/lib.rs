@@ -73,9 +73,9 @@ pub use findings::{
 };
 pub use formatting::{format_source, FormatError};
 pub use handlers::edit_sources::SourcedEdit;
-pub use handlers::navigation::{ProvenanceReferences, ReferenceKind};
 pub use handlers::queries::{
-    SourceTransformerComment, SourceTransformerStatement, TranslationFile, TranslationMatch,
+    ProvenanceReferences, ReferenceKind, SourceTransformerComment, SourceTransformerStatement,
+    TranslationFile, TranslationMatch,
 };
 pub use handlers::quick_fixes::plain_snippet;
 pub use handlers::usages::{

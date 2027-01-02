@@ -359,6 +359,55 @@ pub enum LanguageQuery {
     },
 }
 
+/// The sources a query reads. Only document queries can leave edits pending.
+pub enum QueryInputs<'a> {
+    Document,
+    Project,
+    /// The project and a release, with no answer from the release alone.
+    Definitions(&'a crate::VanillaVersion),
+    /// Resolve through layers even when no release is installed.
+    Layers(Option<&'a crate::VanillaVersion>),
+    /// Use the project index directly when no release is installed.
+    OptionalLayers(Option<&'a crate::VanillaVersion>),
+    /// Decode images outside the session using a snapshot of its packs.
+    BlockTextures,
+}
+
+impl LanguageQuery {
+    pub fn inputs(&self) -> QueryInputs<'_> {
+        match self {
+            Self::TypeScriptSource { .. }
+            | Self::JsonEditorModels { .. }
+            | Self::SchemaReferencePlaces { .. }
+            | Self::JsonTransformers { .. } => QueryInputs::Document,
+            Self::ProjectRevision
+            | Self::SymbolReferences { .. }
+            | Self::RenamePlan { .. }
+            | Self::CodeActionPlans { .. }
+            | Self::FeatureGroups
+            | Self::FileReferences { .. }
+            | Self::UnusedFiles
+            | Self::FeatureCatalog { .. }
+            | Self::TranslationFiles
+            | Self::TranslationLookup { .. }
+            | Self::SchemaValues { .. }
+            | Self::Materials => QueryInputs::Project,
+            Self::Definitions { vanilla, .. } => QueryInputs::Definitions(vanilla),
+            Self::TextureFiles { vanilla, .. }
+            | Self::WorldBlocks { vanilla }
+            | Self::BiomeTints { vanilla, .. } => QueryInputs::Layers(vanilla.as_ref()),
+            Self::FeatureGroup { vanilla, .. }
+            | Self::ModelAssets { vanilla, .. }
+            | Self::FeatureVisual { vanilla, .. }
+            | Self::LightningFind { vanilla, .. }
+            | Self::LightningCacheData { vanilla, .. } => {
+                QueryInputs::OptionalLayers(vanilla.as_ref())
+            }
+            Self::BlockTextures { .. } => QueryInputs::BlockTextures,
+        }
+    }
+}
+
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

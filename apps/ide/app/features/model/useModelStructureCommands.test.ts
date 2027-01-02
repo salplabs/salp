@@ -1,10 +1,6 @@
 import { restoreModelView } from './runtime/modelViewSettings'
 import { whenSettled } from '~/shared/settled'
-import {
-  createMemo as createDerived,
-  createSignal as createCell,
-  type Accessor
-} from '@solidjs/signals'
+import { type Accessor, createMemo, createSignal } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
 import { compileBedrockGeometry, type BedrockGeometry } from '@salplabs/model-viewer/core'
 import {
@@ -22,7 +18,7 @@ import { useModelSelectionState } from './runtime/useModelSelectionState'
 import { useModelStructureCommands } from './runtime/useModelStructureCommands'
 
 function createContext() {
-  const [document] = createCell<GeometryDocument | null>({
+  const [document] = createSignal<GeometryDocument | null>({
     formatVersion: '1.21.0',
     legacy: false,
     extras: {},
@@ -55,11 +51,11 @@ function createContext() {
     persistModelViewState: vi.fn(),
     getPreview: () => null
   })
-  const [refs, setRefs] = createCell<ModelElementRef[]>([{ kind: 'bone', bone: 'root' }])
-  const [locked, setLocked] = createCell<ModelElementRef | null>(null)
+  const [refs, setRefs] = createSignal<ModelElementRef[]>([{ kind: 'bone', bone: 'root' }])
+  const [locked, setLocked] = createSignal<ModelElementRef | null>(null)
   let clipboard: ModelClipboardPayload | null = null
   const context = {
-    activeGeometry: createDerived(() => document()!.geometries[0]!),
+    activeGeometry: createMemo(() => document()!.geometries[0]!),
     boneByName: selection.boneByName,
     boneSubtree: selection.boneSubtree,
     selectionRefs: () => refs(),

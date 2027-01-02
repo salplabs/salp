@@ -17,23 +17,6 @@ use crate::features::{features, Symbol};
 use crate::indexed_json::IndexedJson;
 use crate::short_names::ShortNameQuery;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReferenceKind {
-    Typed,
-    Function,
-    Translation,
-    Text,
-    Unavailable,
-}
-
-#[derive(Debug)]
-pub struct ProvenanceReferences {
-    pub symbol: Option<String>,
-    pub kind: ReferenceKind,
-    /// False marks a textual heuristic, never a typed semantic edge.
-    pub locations: Vec<(Location, bool)>,
-}
-
 /// These edits replace the contents of quoted JSON strings verbatim.
 pub(crate) fn requires_json_escape(c: char) -> bool {
     c.is_control() || matches!(c, '"' | '\\')
@@ -237,152 +220,6 @@ impl Analysis {
             .unwrap_or_default()
     }
 
-    /// Read current project sources without opening a duplicate document.
-    pub fn provenance_references(
-        &self,
-        uri: &str,
-        position: (u32, u32),
-        allow_text_fallback: bool,
-    ) -> ProvenanceReferences {
-        let position = lsp_types::Position::new(position.0, position.1);
-        let unavailable = || ProvenanceReferences {
-            symbol: None,
-            kind: ReferenceKind::Unavailable,
-            locations: Vec::new(),
-        };
-        let closed;
-        let document = if let Some(document) = self.document(uri) {
-            document.ensure_analysis_with_db(&self.bedrock, Some(&self.db), self.source_file(uri));
-            document
-        } else {
-            let Some(file) = self.project_source_file(uri) else {
-                return unavailable();
-            };
-            closed = self.new_document(
-                uri,
-                String::new(),
-                0,
-                file.revision(&self.db).clone(),
-                None,
-                Some(crate::documents::DocumentInput {
-                    file,
-                    workspace: self.project_input(uri),
-                }),
-            );
-            closed.ensure_analysis_with_db(&self.bedrock, Some(&self.db), Some(file));
-            &closed
-        };
-        let offset = document
-            .effective_snapshot()
-            .position_to_offset(&document.text, position);
-        if document
-            .effective_snapshot()
-            .line_index
-            .position(&document.text, offset)
-            != position
-        {
-            return unavailable();
-        }
-        let Some(symbol) = self.symbol_at(document, offset) else {
-            return unavailable();
-        };
-        let (value, kind, locations) = match symbol {
-            Symbol::MolangArgument { symbol, .. } => {
-                let locations = self
-                    .molang_argument_references(uri, &symbol, true)
-                    .into_iter()
-                    .map(|location| (location, true))
-                    .collect();
-                (symbol.name, ReferenceKind::Typed, locations)
-            }
-            Symbol::Function { name, .. } => {
-                let mut locations = self.mcfunction_reference_locations(uri, &name);
-                if let Some(definition) = self.mcfunction_definition_location(uri, &name) {
-                    if !locations.contains(&definition) {
-                        locations.push(definition)
-                    }
-                }
-                (
-                    name,
-                    ReferenceKind::Function,
-                    locations
-                        .into_iter()
-                        .map(|location| (location, true))
-                        .collect(),
-                )
-            }
-            Symbol::Translation { key, .. } => {
-                let locations = self
-                    .translation_reference_locations(uri, &key)
-                    .into_iter()
-                    .map(|location| (location, true))
-                    .collect();
-                (key, ReferenceKind::Translation, locations)
-            }
-            Symbol::Typed { symbol, .. } => {
-                let locations = self
-                    .typed_reference_locations(uri, &symbol, true)
-                    .into_iter()
-                    .filter_map(|location| {
-                        let semantic = crate::Language::detect(location.uri.as_str(), "")
-                            == crate::Language::Json;
-                        (semantic || allow_text_fallback).then_some((location, semantic))
-                    })
-                    .collect();
-                (symbol.value, ReferenceKind::Typed, locations)
-            }
-            Symbol::MolangVariable {
-                name,
-                pointer,
-                owning,
-                ..
-            } => {
-                let locations = self
-                    .molang_variable_locations(
-                        uri,
-                        &pointer,
-                        &name,
-                        owning,
-                        crate::molang_variables::Accesses::All,
-                    )
-                    .into_iter()
-                    .map(|location| (location, true))
-                    .collect();
-                (name, ReferenceKind::Typed, locations)
-            }
-            Symbol::ShortName {
-                kind,
-                name,
-                controller,
-                ..
-            } => {
-                let locations = self
-                    .short_name_locations(uri, kind, &name, controller, ShortNameQuery::All)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|location| (location, true))
-                    .collect();
-                (name, ReferenceKind::Typed, locations)
-            }
-            Symbol::Word { word, .. } => {
-                let locations = if allow_text_fallback {
-                    self.find_word_locations(uri, &word)
-                        .into_iter()
-                        .map(|location| (location, false))
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-                (word, ReferenceKind::Text, locations)
-            }
-        };
-        ProvenanceReferences {
-            symbol: Some(value),
-            kind,
-            locations,
-        }
-    }
-
     pub fn prepare_rename(
         &self,
         params: TextDocumentPositionParams,
@@ -482,14 +319,15 @@ impl Analysis {
                 {
                     return None;
                 }
-                self.typed_edit_locations(uri, &symbol)?
-                    .into_iter()
-                    .filter(|location| {
-                        allow_text_fallback
-                            || crate::Language::detect(location.uri.as_str(), "")
-                                == crate::Language::Json
-                    })
-                    .collect()
+                let mut locations = self.typed_locations(uri, &symbol, true, true)?;
+                if !allow_text_fallback {
+                    locations.retain(|location| {
+                        crate::Language::detect(location.uri.as_str(), "") == crate::Language::Json
+                    });
+                }
+                let mut edit = text_edits(locations, new_name);
+                self.rename_identifier_keys(uri, &symbol, new_name, &mut edit)?;
+                return Some(edit);
             }
             Symbol::MolangVariable {
                 name,
@@ -694,18 +532,8 @@ impl Analysis {
             .unwrap_or_default()
     }
 
-    /// Typed locations for an edit: `None` when an occurrence has no authored
-    /// text to edit, such as a value a plugin generated (`$loop` output) or a
-    /// generated file. Renaming the rest would leave it behind, so a rename
-    /// is only offered when every occurrence is authored.
-    fn typed_edit_locations(
-        &self,
-        scope_uri: &str,
-        symbol: &salp_bedrock::TypedSymbol,
-    ) -> Option<Vec<Location>> {
-        self.typed_locations(scope_uri, symbol, true, true)
-    }
-
+    /// Exact edits require authored text for every occurrence. A generated
+    /// value with no source range prevents renaming the whole symbol.
     fn typed_locations(
         &self,
         scope_uri: &str,
@@ -752,7 +580,12 @@ impl Analysis {
         }
         for location in self.find_word_locations(scope_uri, &symbol.value) {
             let language = crate::documents::Language::detect(location.uri.as_str(), "");
-            if language != crate::documents::Language::Json && !locations.contains(&location) {
+            // Only parsed keys in the resource pack can be renamed in .lang
+            // files. A text match could also be a value or a comment.
+            if language != crate::Language::Json
+                && !(exact && language == crate::Language::Lang)
+                && !locations.contains(&location)
+            {
                 locations.push(location);
             }
         }

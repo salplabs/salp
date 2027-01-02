@@ -1,5 +1,5 @@
 import { trackLifetimes } from '../../../test/lifetimes'
-import { createSignal as createCell } from '@solidjs/signals'
+import { createSignal } from '@solidjs/signals'
 import { whenSettled as settledTick } from '~/shared/settled'
 import { describe, expect, it } from 'vitest'
 import { useBiomeTintPreviewState } from './biomeTintPreviewState'
@@ -44,7 +44,7 @@ describe('shared biome tint preview state', () => {
     expect(otherProject.selectedBiomeTintId[0]()).toBeNull()
     expect(otherProject.layerSelection[0]()).toEqual({ normal: false, colorable: true })
 
-    const [path, setPath] = createCell('RP/textures/blocks/grass.png')
+    const [path, setPath] = createSignal('RP/textures/blocks/grass.png')
     const switched = owner.run(() => useBiomeTintPreviewState(() => context, path))
     setPath('RP/textures/blocks/leaves.png')
     await settledTick()

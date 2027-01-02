@@ -459,7 +459,7 @@ async fn a_new_import_in_a_closed_script_schedules_type_acquisition() {
     languages
         .call_session(&project.id, "initial imports", |state| {
             Box::pin(async move {
-                state.capture_type_sources();
+                state.types.capture_for_test(&mut state.server);
             })
         })
         .await
@@ -563,11 +563,10 @@ async fn a_folder_that_only_looks_changed_is_no_change() {
     let languages = &project.service.state.languages;
     // Types that were acquired are part of the index, but no files on disk.
     let install = languages.call_session(&project.id, "types", |state| {
-        assert!(state.reserve_type_acquisition());
-        let (generation, _) = state.capture_reserved_type_sources().unwrap();
+        assert!(state.types.reserve());
+        let (generation, _) = state.types.capture(&mut state.server).unwrap();
         let types = vec![(TYPES.to_owned(), Some("export {}".into()))];
-        state.install_types(generation, types, Vec::new());
-        state.finish_type_acquisition();
+        assert!(state.install_types(generation, types, Vec::new()));
         Box::pin(async {})
     });
     install.await.unwrap();

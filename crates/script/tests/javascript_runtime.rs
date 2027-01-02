@@ -1,6 +1,4 @@
-use salp_script::{
-    GeneratorOutput, InvocationContext, JavaScriptHost, JavaScriptHostPool, ScriptValue,
-};
+use salp_script::{GeneratorOutput, InvocationContext, JavaScriptHost, ScriptValue};
 use serde_json::{json, Value};
 
 fn text(value: impl Into<String>) -> ScriptValue {
@@ -196,36 +194,24 @@ fn retains_module_state_between_invocations() {
 }
 
 #[test]
-fn host_pool_reuses_worker_affine_module_state() {
-    let mut pool = JavaScriptHostPool::new(1);
-    let source = "let count = 0;\nexport function load() { count += 1; return count; }";
-    assert_eq!(pool.len(), 1);
-    assert_eq!(
-        pool.call(
-            0,
-            "pooled.js",
-            source,
-            "load",
-            &[],
-            &InvocationContext::default(),
-        )
-        .unwrap()
-        .0,
-        ScriptValue::Json("1".into())
-    );
-    assert_eq!(
-        pool.call(
-            0,
-            "pooled.js",
-            source,
-            "load",
-            &[],
-            &InvocationContext::default(),
-        )
-        .unwrap()
-        .0,
-        ScriptValue::Json("2".into())
-    );
+fn worker_hosts_keep_independent_module_state() {
+    let source = "let count = 0; export function load() { return ++count; }";
+    let mut first = JavaScriptHost::new();
+    let mut second = JavaScriptHost::new();
+    for host in [&mut first, &mut second] {
+        for count in 1..=2 {
+            let (value, _) = host
+                .call(
+                    "worker.js",
+                    source,
+                    "load",
+                    &[],
+                    &InvocationContext::default(),
+                )
+                .unwrap();
+            assert_eq!(value, count);
+        }
+    }
 }
 
 #[test]
@@ -700,7 +686,7 @@ fn build_imports_are_scoped_to_hook_calls() {
 
 #[test]
 fn restoring_a_script_after_a_failed_edit_loads_it_again() {
-    let working = "export function load() { return 7; }";
+    let working = "let count = 0; export function load() { return ++count; }";
     let mut host = JavaScriptHost::new();
     let mut call = |source: &str| {
         host.call_value(

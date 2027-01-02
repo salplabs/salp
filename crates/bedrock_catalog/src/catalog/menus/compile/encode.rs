@@ -3,6 +3,7 @@
 use super::*;
 use crate::schema_ir::menus::{Columns, Group, GroupKind, Part, RecordWords};
 use crate::schema_ir::NULL;
+use std::hash::Hash;
 
 /// A record to write. Equal records are stored once.
 #[derive(Clone, PartialEq, Eq, Hash)]

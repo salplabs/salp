@@ -1,6 +1,10 @@
 import { Text } from '@salplabs/pegea/document'
 import { afterEach, expect, it, vi } from 'vitest'
-import { resourceHistory } from '@salplabs/ide-core/workspace'
+import {
+  ResourceTransactions,
+  resourceHistory,
+  type TransactionResource
+} from '@salplabs/ide-core/workspace'
 import { useToast } from '~/shell/notifications/useToast'
 import { createDocumentResource } from './documentResource'
 import { EditorResourceRegistry } from './editorResourceStore'
@@ -199,6 +203,23 @@ it('lets a closed file go once a new edit replaces the undone step it shared', a
   await f.a.commit('another way', { allowInvalid: true })
   await Promise.resolve()
   expect(f.store.forPath('b')).toEqual([])
+})
+
+it('tells each file once when an edit replaces an undone step of many files', () => {
+  const left = vi.fn()
+  const transactions = new ResourceTransactions({ left })
+  const step = transactions.create()
+  const files = Array.from({ length: 50 }, () => {
+    const file = {
+      dropTransaction: vi.fn(() => transactions.leave(step, file, 'redo'))
+    } as unknown as TransactionResource
+    step.members.add(file)
+    return file
+  })
+  transactions.leave(step, files[0]!, 'redo')
+  expect(files[0]!.dropTransaction).not.toHaveBeenCalled()
+  for (const file of files.slice(1)) expect(file.dropTransaction).toHaveBeenCalledOnce()
+  expect(left).toHaveBeenCalledOnce()
 })
 
 it('undoes and redoes all other edits after one file has dropped a shared step', async () => {

@@ -1,5 +1,5 @@
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
-use salp_script::{InvocationContext, JavaScriptHost, JavaScriptHostPool, ScriptValue};
+use salp_script::{InvocationContext, JavaScriptHost, ScriptValue};
 use serde_json::json;
 use std::hint::black_box;
 
@@ -65,11 +65,10 @@ fn cold_setup(c: &mut Criterion) {
 
 fn pooled_setup(c: &mut Criterion) {
     c.bench_function("javascript_pooled_setup", |b| {
-        let mut pool = JavaScriptHostPool::new(1);
+        let mut host = JavaScriptHost::new();
         b.iter(|| {
-            let result = pool
-                .call(
-                    0,
+            let result = host
+                .call_value(
                     "pooled.js",
                     "export function load(value) { return value; }",
                     "load",

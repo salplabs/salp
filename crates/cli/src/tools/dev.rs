@@ -97,7 +97,7 @@ pub async fn run(
             manager.use_profile(project.path.as_std_path(), flags.profile.clone(), preview);
             server::ensure_eula(&manager, options.accept_eula)?;
             server::print_logs(&manager);
-            server::stop_on_interrupt(&manager);
+            server::stop_on_interrupt();
             Some(manager)
         }
         None => None,
@@ -148,7 +148,7 @@ pub async fn run(
                 // Builds publish into the server as the `server` target and it
                 // reloads or restarts after each; the first one starts it.
                 if let (Some(manager), false) = (&server, server_started) {
-                    server::start_for_dev(manager, &project_path).await?;
+                    server::start_console(manager, &project_path).await?;
                     server_started = true;
                 }
                 // The build already reloaded a connected Minecraft; say so, or

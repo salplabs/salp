@@ -59,6 +59,45 @@ impl ContentKind {
     }
 }
 
+impl crate::TypedSymbol {
+    /// Translation keys the game derives from this identifier. Use the whole
+    /// rename group so references and declarations select the same templates.
+    pub fn translation_key_templates<'a>(
+        &self,
+        catalog: &'a salp_bedrock_catalog::BedrockCatalog,
+    ) -> Vec<&'a str> {
+        let tables = crate::pack_spider::symbols::group_tables();
+        let mut keys = Vec::new();
+        for &node in tables.nodes_in_group(self.group) {
+            let node = node as usize;
+            if &*tables.cache_keys[node] != "identifier" {
+                continue;
+            }
+            let kind = &*tables.file_types[node];
+            if let Some(rule) = catalog.duplication(kind) {
+                keys.extend(
+                    rule.name_key
+                        .iter()
+                        .chain(&rule.related_name_keys)
+                        .map(String::as_str),
+                );
+            }
+            // The game also reads keys outside the feature's display names.
+            match kind {
+                "entity" => keys.extend([
+                    "action.hint.exit.{identifier}",
+                    "item.{identifier}_spawn_egg.name",
+                ]),
+                "item" => keys.extend(["item.{identifier}", "item.{identifier}.name"]),
+                _ => {}
+            }
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        keys
+    }
+}
+
 /// Identifiers of the content a project defines, by kind; `None` when there
 /// may be more than the index holds.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

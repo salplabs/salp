@@ -17,7 +17,7 @@ use super::{
 use crate::analysis::Analysis;
 use crate::completion::{
     json_completions, json_string_value_range, json_string_value_ranges, CompletionItems,
-    JsonCompletionOptions, JsonCompletionResult,
+    CompletionResult, JsonCompletionOptions,
 };
 use crate::diagnostics::json_code_actions;
 use crate::documents::{byte_range_with_index, translation_key_at, Document, DocumentSnapshot};
@@ -74,23 +74,18 @@ fn typed_symbol_at(analysis: &Analysis, document: &Document, offset: usize) -> O
     })
 }
 
-/// The JSON list for a request. It belongs to its reply and nothing keeps it:
-/// resolving an item only adds documentation to what the client sends back.
-pub(crate) fn json_completion_list(
-    analysis: &Analysis,
-    request: &CompletionRequest<'_>,
-) -> (CompletionItems, bool) {
-    let mut result = json_completion(analysis, request);
-    if let CompletionItems::Items(items) = &mut result.items {
-        if request.pages_results() && items.len() > MENU_PAGE {
-            items.truncate(MENU_PAGE);
-            result.is_incomplete = true;
-        }
-    }
-    (result.items, result.is_incomplete)
-}
-
 impl LanguageFeatures for Json {
+    fn completion(&self, analysis: &Analysis, request: &CompletionRequest<'_>) -> CompletionResult {
+        let mut result = json_completion(analysis, request);
+        if let CompletionItems::Items(items) = &mut result.items {
+            if request.pages_results() && items.len() > MENU_PAGE {
+                items.truncate(MENU_PAGE);
+                result.is_incomplete = true;
+            }
+        }
+        result
+    }
+
     fn hover(&self, analysis: &Analysis, document: &Document, position: Position) -> Option<Hover> {
         let snapshot = document.effective_snapshot();
         let text = &document.text;
@@ -354,7 +349,7 @@ fn in_molang_literal(document: &Document, offset: usize) -> bool {
 
 /// Embedded languages own completion inside their strings; schema-driven JSON
 /// completion applies everywhere else.
-fn json_completion(analysis: &Analysis, request: &CompletionRequest<'_>) -> JsonCompletionResult {
+fn json_completion(analysis: &Analysis, request: &CompletionRequest<'_>) -> CompletionResult {
     let document = request.document;
     let snapshot = document.effective_snapshot();
     let text = &document.text;
@@ -378,10 +373,9 @@ fn embedded_completion(
     request: &CompletionRequest<'_>,
     snapshot: &DocumentSnapshot,
     offset: usize,
-) -> Option<JsonCompletionResult> {
+) -> Option<CompletionResult> {
     let document = request.document;
     let text = &document.text;
-    let position = request.position;
     let services = analysis.services(request.uri);
     if let Some((embedded, inner)) = embedded_json_at(
         &services.mcfunction,
@@ -399,26 +393,12 @@ fn embedded_completion(
     // required slash is missing). Falling through would leak unrelated
     // JSON/schema suggestions.
     if snapshot.is_in_embedded_command(offset) {
-        let provider = LspSchemaValueProvider::new(
-            analysis.bedrock.as_ref(),
-            analysis.project_index_handle(request.uri),
-        )
-        .with_only_name(request.only_label);
-        let commands = McfunctionSource::JsoncParsed {
-            source: text,
-            lines: &snapshot.line_index,
-            entries: snapshot.embedded_mcfunction(),
-        };
-        let service = &services.mcfunction;
-        let list = if request.include_documentation {
-            service.document_completions_with_documentation(commands, position, &provider)
-        } else {
-            service.document_completions(commands, position, &provider)
-        };
-        return Some(JsonCompletionResult {
-            items: CompletionItems::Items(list.items),
-            is_incomplete: list.is_incomplete,
-        });
+        return Some(super::embedded_command_completion(
+            &services.mcfunction,
+            analysis,
+            request,
+            snapshot,
+        ));
     }
     if !snapshot.embedded_molang().is_empty() {
         if let Some(entry) = snapshot
@@ -451,7 +431,7 @@ fn embedded_completion(
                         })
                         .unwrap_or_default()
                 });
-                return Some(JsonCompletionResult::complete(
+                return Some(CompletionResult::complete(
                     argument.embedded_items_with_kind(
                         values,
                         quote,
@@ -494,7 +474,7 @@ fn embedded_completion(
                     );
                 }
             }
-            return Some(JsonCompletionResult::complete(items));
+            return Some(CompletionResult::complete(items));
         }
     }
     None
@@ -509,8 +489,8 @@ fn close_unclosed_string(
     snapshot: &DocumentSnapshot,
     text: &str,
     offset: usize,
-    mut result: JsonCompletionResult,
-) -> JsonCompletionResult {
+    mut result: CompletionResult,
+) -> CompletionResult {
     let unclosed_at_cursor = snapshot
         .json_index()
         .and_then(|index| index.unclosed_string_end_at(text, offset))
@@ -571,7 +551,7 @@ fn json_schema_completion(
     analysis: &Analysis,
     request: &CompletionRequest<'_>,
     snapshot: &DocumentSnapshot,
-) -> JsonCompletionResult {
+) -> CompletionResult {
     let document = request.document;
     let position = request.position;
     let validation_context = analysis.completion_validation_context(

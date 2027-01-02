@@ -106,13 +106,13 @@ function fixture(
         tabs: () => [],
         maximized: () => false,
         build: {
-          state: createSignal({
+          state: () => ({
             phase: 'building',
             startedAt: 1000,
             finishedAt: null,
             progress: null,
             error: null
-          })[0],
+          }),
           elapsedMs: () => tick() - 1000,
           watchEnabled: () => true,
           exports: () => false,

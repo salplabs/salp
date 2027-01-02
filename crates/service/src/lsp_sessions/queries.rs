@@ -7,19 +7,59 @@ use salp_protocol::{
     TransformerStatementInfo, TranslationEntry, TranslationFile,
 };
 
-/// Answer a project query (`answer` in tests, without vanilla). Visual queries carrying a vanilla release answer
-/// over `vanilla`, the service's index of that release, layered under the
-/// project (see `salp_bedrock::Layers`); without one they answer from the
-/// project's memoized queries alone.
+impl super::session::LspSessionState {
+    #[cfg(test)]
+    pub(crate) fn query(&mut self, query: LanguageQuery) -> Result<LanguageQueryResult, HostError> {
+        self.query_layered(query, None)
+    }
+
+    pub(crate) fn query_layered(
+        &mut self,
+        query: LanguageQuery,
+        vanilla: Option<&salp_bedrock::VanillaLayer>,
+    ) -> Result<LanguageQueryResult, HostError> {
+        let analysis = match query.inputs() {
+            salp_protocol::QueryInputs::Document => {
+                self.ensure_open()?;
+                self.server.analysis()
+            }
+            _ => self.current_project()?,
+        };
+        answer_layered(analysis, query, vanilla)
+    }
+
+    fn current_project(&mut self) -> Result<&Analysis, HostError> {
+        self.ensure_open()?;
+        self.server.commit_project_query_inputs();
+        Ok(self.server.analysis())
+    }
+
+    /// The project's packs as a layer for reading block textures off the
+    /// session: committed buffers included, shared by `Arc`, never copied.
+    #[cfg(feature = "vanilla")]
+    pub(crate) fn texture_layer(&mut self) -> Result<Option<salp_bedrock::PackLayer>, HostError> {
+        Ok(self.current_project()?.pack_layer())
+    }
+
+    /// The jigsaw view, template entries and bytes the index holds, with
+    /// pending buffer edits committed first.
+    pub(crate) fn jigsaw_preview_sources(
+        &mut self,
+        source_path: &str,
+    ) -> Result<salp_bedrock::index_queries::JigsawPreviewSources, HostError> {
+        self.current_project()?
+            .jigsaw_preview_sources(source_path)
+            .ok_or_else(|| crate::error::internal("the project is not indexed yet"))?
+            .map_err(crate::error::internal)
+    }
+}
+
 #[cfg(test)]
-pub(super) fn answer(
-    analysis: &Analysis,
-    query: LanguageQuery,
-) -> Result<LanguageQueryResult, HostError> {
+fn answer(analysis: &Analysis, query: LanguageQuery) -> Result<LanguageQueryResult, HostError> {
     answer_layered(analysis, query, None)
 }
 
-pub(super) fn answer_layered(
+fn answer_layered(
     analysis: &Analysis,
     query: LanguageQuery,
     vanilla: Option<&salp_bedrock::VanillaLayer>,
@@ -51,16 +91,7 @@ pub(super) fn answer_layered(
             limit,
             expected_revision,
         } => {
-            if path.is_empty()
-                || path.starts_with('/')
-                || path.contains('\\')
-                || path.contains(':')
-                || path.split('/').any(|part| part == ".." || part.is_empty())
-            {
-                return Err(invalid_query(
-                    "symbol references need a project-relative file path",
-                ));
-            }
+            validate_project_path(&path, "symbol references need a project-relative file path")?;
             let revision = analysis.project_revision();
             if expected_revision.is_some_and(|expected| expected != revision) {
                 return Err(invalid_query(
@@ -70,73 +101,44 @@ pub(super) fn answer_layered(
             let uri = analysis
                 .project_file_uri(&path)
                 .ok_or_else(|| invalid_query("project analysis is unavailable"))?;
+            let start = offset as usize;
             let report = analysis.provenance_references(
                 &uri,
                 (position.line, position.character),
                 allow_text_fallback,
+                start..start.saturating_add(limit.clamp(1, 500) as usize),
             );
-            let root = analysis
-                .workspace_root_uri()
-                .ok_or_else(|| invalid_query("project analysis is unavailable"))?;
-            let mut hits = report
-                .locations
-                .into_iter()
-                .filter_map(|(location, semantic)| {
-                    Some(salp_protocol::SymbolReferenceHit {
-                        path: salp_analysis::relative_path_from_workspace_uri(
-                            &root,
-                            location.uri.as_str(),
-                        )?,
-                        range: TextRange {
-                            start: TextPosition {
-                                line: location.range.start.line,
-                                character: location.range.start.character,
-                            },
-                            end: TextPosition {
-                                line: location.range.end.line,
-                                character: location.range.end.character,
-                            },
-                        },
-                        provenance: if semantic {
-                            salp_protocol::ReferenceProvenance::Semantic
-                        } else {
-                            salp_protocol::ReferenceProvenance::TextFallback
-                        },
-                    })
-                })
-                .collect::<Vec<_>>();
-            hits.sort_by(|a, b| {
-                a.path.cmp(&b.path).then_with(|| {
-                    (
-                        a.range.start.line,
-                        a.range.start.character,
-                        a.range.end.line,
-                        a.range.end.character,
-                    )
-                        .cmp(&(
-                            b.range.start.line,
-                            b.range.start.character,
-                            b.range.end.line,
-                            b.range.end.character,
-                        ))
-                })
-            });
-            hits.dedup();
-            let total = hits.len() as u32;
+            let total = report.total as u32;
             let offset = offset.min(total);
             let mut size = 0;
+            let mut encoded = Vec::new();
             let mut page_hits = Vec::new();
-            for hit in hits
-                .drain(offset as usize..)
-                .take(limit.clamp(1, 500) as usize)
-            {
-                let bytes = serde_json::to_vec(&hit)
-                    .map_err(|_| invalid_query("invalid reference location"))?
-                    .len();
-                if size + bytes > 55_000 {
+            for (path, range, semantic) in report.locations {
+                let hit = salp_protocol::SymbolReferenceHit {
+                    path,
+                    range: TextRange {
+                        start: TextPosition {
+                            line: range.start.line,
+                            character: range.start.character,
+                        },
+                        end: TextPosition {
+                            line: range.end.line,
+                            character: range.end.character,
+                        },
+                    },
+                    provenance: if semantic {
+                        salp_protocol::ReferenceProvenance::Semantic
+                    } else {
+                        salp_protocol::ReferenceProvenance::TextFallback
+                    },
+                };
+                encoded.clear();
+                serde_json::to_writer(&mut encoded, &hit)
+                    .map_err(|_| invalid_query("invalid reference location"))?;
+                if size + encoded.len() > 55_000 {
                     break;
                 }
-                size += bytes;
+                size += encoded.len();
                 page_hits.push(hit);
             }
             if offset < total && page_hits.is_empty() {
@@ -276,16 +278,7 @@ pub(super) fn answer_layered(
             }
         }
         LanguageQuery::FileReferences { path } => {
-            if path.is_empty()
-                || path.starts_with('/')
-                || path.contains('\\')
-                || path.contains(':')
-                || path.split('/').any(|part| part == ".." || part.is_empty())
-            {
-                return Err(invalid_query(
-                    "file references need a project-relative file path",
-                ));
-            }
+            validate_project_path(&path, "file references need a project-relative file path")?;
             let report = analysis
                 .file_references(&path)
                 .ok_or_else(|| invalid_query("project analysis is unavailable"))?;
@@ -411,21 +404,11 @@ pub(crate) fn answer_without_session(
     ))
 }
 
-/// Whether `query` answers over `Layers`: texture and block queries always
-/// (they resolve over the project even without a release), visual and
-/// lightning queries and feature groups when a release is layered.
 fn answers_layered(query: &LanguageQuery, vanilla: bool) -> bool {
-    match query {
-        LanguageQuery::TextureFiles { .. }
-        | LanguageQuery::WorldBlocks { .. }
-        | LanguageQuery::BiomeTints { .. } => true,
-        // Every seed's walk reads both layers: a project seed's members
-        // include the vanilla files it references.
-        LanguageQuery::FeatureGroup { .. }
-        | LanguageQuery::ModelAssets { .. }
-        | LanguageQuery::FeatureVisual { .. }
-        | LanguageQuery::LightningFind { .. }
-        | LanguageQuery::LightningCacheData { .. } => vanilla,
+    use salp_protocol::QueryInputs;
+    match query.inputs() {
+        QueryInputs::Layers(_) => true,
+        QueryInputs::OptionalLayers(_) => vanilla,
         _ => false,
     }
 }
@@ -582,6 +565,13 @@ fn cache_result(
         },
         None => LanguageQueryResult::CacheData { data },
     }
+}
+
+fn validate_project_path(path: &str, error: &str) -> Result<(), HostError> {
+    if path.contains(['\\', ':']) || path.split('/').any(|part| part.is_empty() || part == "..") {
+        return Err(invalid_query(error));
+    }
+    Ok(())
 }
 
 fn invalid_query(message: &str) -> HostError {
@@ -901,6 +891,36 @@ mod semantic_reference_tests {
         assert!(query(&analysis, &source, false, 1, 1, Some(page.revision)).is_err());
     }
     #[test]
+    fn reference_pages_match_the_order_of_the_complete_report() {
+        let (mut analysis, source) = fixture();
+        let client = r#"{"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":"demo:cow"}}}"#;
+        for i in 0..15 {
+            analysis.apply_workspace_file_change(
+                &format!("RP/entity/é {i}.json"),
+                Some(client),
+                None,
+            );
+        }
+        analysis.commit_project_now();
+        for fallback in [false, true] {
+            let all = query(&analysis, &source, fallback, 0, 500, None).unwrap();
+            assert_eq!(all.total, 17 + u32::from(fallback));
+            let mut hits = Vec::new();
+            for offset in (0..all.total).step_by(4) {
+                let page =
+                    query(&analysis, &source, fallback, offset, 4, Some(all.revision)).unwrap();
+                assert_eq!(page.total, all.total);
+                assert_eq!(page.offset, offset);
+                hits.extend(page.hits);
+            }
+            assert_eq!(hits, all.hits);
+            let past = query(&analysis, &source, fallback, u32::MAX, 0, None).unwrap();
+            assert_eq!(past.offset, all.total);
+            assert!(past.complete && past.hits.is_empty());
+        }
+    }
+
+    #[test]
     fn references_validate_scope_and_position_without_fabricating_nearest_symbols() {
         let (analysis, _) = fixture();
         for path in [
@@ -1002,16 +1022,7 @@ mod closed_function_reference_regression {
 }
 
 fn semantic_query_uri(analysis: &Analysis, path: &str) -> Result<String, HostError> {
-    if path.is_empty()
-        || path.starts_with('/')
-        || path.contains('\\')
-        || path.contains(':')
-        || path.split('/').any(|part| part.is_empty() || part == "..")
-    {
-        return Err(invalid_query(
-            "semantic plans need a project-relative file path",
-        ));
-    }
+    validate_project_path(path, "semantic plans need a project-relative file path")?;
     analysis
         .project_file_uri(path)
         .ok_or_else(|| invalid_query("project analysis is unavailable"))

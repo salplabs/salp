@@ -92,8 +92,8 @@ it('leaves the problems and badges of other files alone when one changes', async
   const diagnostics = owner.run(() =>
     useProjectDiagnostics({
       ...language,
-      build: createSignal(emptyBuild())[0],
-      minecraft: createSignal(new Map<string, ProblemDiagnostic[]>())[0],
+      build: emptyBuild,
+      minecraft: () => new Map<string, ProblemDiagnostic[]>(),
       projectRoot: () => '/project' as const
     })
   )
@@ -137,14 +137,13 @@ it('shows an unused ignore once when the language server and lint both report it
   const diagnostics = owner.run(() =>
     useProjectDiagnostics({
       ...languageProblems({ 'BP/a.mcfunction': [at(0)] }),
-      build: createSignal(emptyBuild())[0],
-      minecraft: createSignal(new Map<string, ProblemDiagnostic[]>())[0],
-      lint: createSignal(
+      build: emptyBuild,
+      minecraft: () => new Map<string, ProblemDiagnostic[]>(),
+      lint: () =>
         new Map([
           ['BP/a.mcfunction', [lint(0), lint(4)]],
           ['BP/notes.txt', [lint(0)]]
-        ])
-      )[0],
+        ]),
       projectRoot: () => '/project' as const
     })
   )

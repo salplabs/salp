@@ -1,6 +1,7 @@
 //! Standalone Molang documents.
 
-use lsp_types::{CompletionItem, Hover, Position, SignatureHelp};
+use crate::completion::CompletionResult;
+use lsp_types::{Hover, Position, SignatureHelp};
 
 use super::{CompletionRequest, LanguageFeatures};
 use crate::analysis::Analysis;
@@ -9,14 +10,10 @@ use crate::documents::Document;
 pub(super) struct Molang;
 
 impl LanguageFeatures for Molang {
-    fn completion(
-        &self,
-        analysis: &Analysis,
-        request: &CompletionRequest<'_>,
-    ) -> (Vec<CompletionItem>, bool) {
+    fn completion(&self, analysis: &Analysis, request: &CompletionRequest<'_>) -> CompletionResult {
         let document = request.document;
         let Some(parsed) = document.effective_snapshot().molang() else {
-            return (Vec::new(), false);
+            return CompletionResult::default();
         };
         let items = if request.include_documentation {
             analysis
@@ -30,7 +27,7 @@ impl LanguageFeatures for Molang {
                 parsed,
             )
         };
-        (items, false)
+        CompletionResult::complete(items)
     }
 
     fn hover(&self, analysis: &Analysis, document: &Document, position: Position) -> Option<Hover> {

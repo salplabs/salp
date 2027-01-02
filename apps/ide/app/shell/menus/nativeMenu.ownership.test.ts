@@ -101,17 +101,16 @@ it('resolves the latest menu only after paint and cancels pending frames on disp
   const groups = vi.fn((..._: unknown[]) => [])
   const mount = () => {
     const scope = createLifetime()
-    const [, setDirty] = scope.run(() => {
-      const count = createSignal(0)
+    const [dirtyCount, setDirty] = createSignal(0)
+    scope.run(() =>
       useNativeMenu({
         shell: {
-          actionContext: () => ({ hasProject: true, dirtyCount: count[0]() }),
+          actionContext: () => ({ hasProject: true, dirtyCount: dirtyCount() }),
           appActions: { registry: { menuGroups: groups } }
         },
         library: { workspace: { runtimeKind: () => 'tauri' } }
       })
-      return count
-    })
+    )
     return { scope, setDirty }
   }
   const first = mount()

@@ -5,6 +5,7 @@ import type { ExplorerHost } from './explorerHost'
 import type { SidebarProjectOperation } from '~/shell/sidebar/sidebarHost'
 import { Cell } from '~/shared/cell'
 import { taskProgress } from '~/shell/taskProgress'
+import { studioFileMoves } from '../editor/studioFiles'
 import { parentPath } from './fileTree'
 import { preferenceSnapshot } from '~/settings/preferences'
 import type { useExplorerTree } from './useExplorerTree'
@@ -79,9 +80,9 @@ export function useExplorerTrash(options: {
     const path = to ?? entry.path
     const draftMessage =
       'Close editors at the restore destination before restoring; their drafts will be preserved.'
-    const hasDestinationEditor = () =>
+    const hasDestinationEditor = (path: string) =>
       host.openEditors.some(editor => isProjectPathEqualOrUnder(editor.path, path))
-    if (hasDestinationEditor()) {
+    if (hasDestinationEditor(path)) {
       setTrashError(draftMessage)
       return
     }
@@ -97,13 +98,17 @@ export function useExplorerTrash(options: {
       const restored = await owner.runWrite(() =>
         restoreProjectTrash(owner.fs, id, {
           to: path,
+          companionMoves: studioFileMoves(entry.path, path, entry.kind === 'directory'),
+          checkDestination(restored) {
+            if (hasDestinationEditor(restored)) throw new Error(draftMessage)
+          },
           scope: fs,
           isCurrent,
           publish: async restored => {
             task.update({ detail: `Refreshing ${restored}` })
             // Publish admitted disk effects through the captured project before
             // releasing its recovery copy, even if publication itself fails.
-            if (hasDestinationEditor()) throw new Error(draftMessage)
+            if (hasDestinationEditor(restored)) throw new Error(draftMessage)
             await owner.run(() => host.applyMutation({ kind: 'rescan', path: restored }))
             await owner.run(() => tree.refreshDirectories([parentPath(restored)]))
           }
@@ -116,6 +121,7 @@ export function useExplorerTrash(options: {
       if (owner.isCurrent()) task.fail(error)
       if (owner.isCurrent())
         await owner.run(() => tree.refreshDirectories([parentPath(path)])).catch(() => {})
+      if (isCurrent()) await refreshTrash()
       if (isCurrent()) setTrashError(error instanceof Error ? error.message : String(error))
     } finally {
       task.finish()

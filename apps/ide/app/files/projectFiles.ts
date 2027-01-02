@@ -160,10 +160,11 @@ type Publish = (changes: WorkspaceMutation[]) => Promise<void>
 async function trashEntry(
   { fs, project }: ProjectOperation,
   path: string,
-  isCurrent: () => boolean
+  isCurrent: () => boolean,
+  companions?: string[]
 ) {
   const { trashProjectPath } = await import('@salplabs/ide-runtime/browser/trash')
-  return trashProjectPath(fs, path, { scope: project.fs, isCurrent })
+  return trashProjectPath(fs, path, { scope: project.fs, isCurrent, companions })
 }
 
 /**
@@ -187,10 +188,11 @@ export async function allOrNothing(
         }),
       async trash(path) {
         const { id } = await trashEntry(operation, path, operation.isCurrent)
-        return async () => {
+        finished.push(async () => {
           const { restoreProjectTrash } = await import('@salplabs/ide-runtime/browser/trash')
           await restoreProjectTrash(fs, id, { scope: fs })
-        }
+        })
+        return id
       },
       done: takeBack => void finished.push(takeBack)
     })
@@ -296,13 +298,15 @@ async function deleteEntry(
         .find(resource => !discarded?.includes(resource))
       if (unsaved) throw unsavedChanges(unsaved.sourcePaths?.[0] ?? path)
       await allOrNothing(operation, async steps => {
+        const companions: string[] = []
         for (const companion of paths.slice(1))
-          if (await fs.exists(companion)) steps.done(await steps.trash(companion))
+          if (await fs.exists(companion)) companions.push(await steps.trash(companion))
         if (change.kind === 'remove') return fs.remove(path)
         await trashEntry(
           operation,
           path,
-          () => operation.isCurrent() && (change.isCurrent?.() ?? true)
+          () => operation.isCurrent() && (change.isCurrent?.() ?? true),
+          companions
         )
       })
       return paths

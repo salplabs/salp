@@ -77,6 +77,14 @@ export function useDeviceLink(options: {
     return requested
   }
 
+  // Builds of the project before say nothing about this one. A device that asked gets this one.
+  createEffect(options.project, (_, before) => {
+    if (!before) return
+    lastFailure = null
+    changedBuild += 1
+    if (building && finishBuild()) answerRequest()
+  })
+
   type Desktop = Awaited<ReturnType<typeof runtime>>
   let page: ReturnType<typeof observe> | undefined
   const lifetime = createGenerationGate()

@@ -1,11 +1,7 @@
 import { restoreModelView } from './runtime/modelViewSettings'
 import { useModelSelectionState } from './runtime/useModelSelectionState'
 import { whenSettled } from '~/shared/settled'
-import {
-  createMemo as createDerived,
-  createSignal as createCell,
-  createSignal as createShallowCell
-} from '@solidjs/signals'
+import { createMemo, createSignal } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
 import {
   setGeometryField,
@@ -21,7 +17,7 @@ import {
 } from './runtime/useModelElementCommands'
 
 function createContext() {
-  const [document, setDocument] = createCell<GeometryDocument>({
+  const [document, setDocument] = createSignal<GeometryDocument>({
     formatVersion: '1.21.0',
     legacy: false,
     extras: {},
@@ -41,22 +37,22 @@ function createContext() {
       }
     ]
   })
-  const [selectedBoneName, setSelectedBoneName] = createCell<string | null>('root')
-  const [selectedCubeIndex, setSelectedCubeIndex] = createCell<number | null>(0)
-  const [selectedLocatorName, setSelectedLocatorName] = createCell<string | null>(null)
-  const [lockedElements, setLockedElements] = createCell<Record<string, boolean>>({})
-  const [animationDocument] = createShallowCell<AnimationDocument | null>(null)
-  const [, setAnimateStatus] = createCell<string | null>(null)
-  const currentBone = createDerived(
+  const [selectedBoneName, setSelectedBoneName] = createSignal<string | null>('root')
+  const [selectedCubeIndex, setSelectedCubeIndex] = createSignal<number | null>(0)
+  const [selectedLocatorName, setSelectedLocatorName] = createSignal<string | null>(null)
+  const [lockedElements, setLockedElements] = createSignal<Record<string, boolean>>({})
+  const [animationDocument] = createSignal<AnimationDocument | null>(null)
+  const [, setAnimateStatus] = createSignal<string | null>(null)
+  const currentBone = createMemo(
     () => document().geometries[0]!.bones.find(bone => bone.name === selectedBoneName()) ?? null
   )
-  const currentLocator = createDerived(() => {
+  const currentLocator = createMemo(() => {
     const bone = currentBone(),
       locator = selectedLocatorName()
     return bone && locator ? (bone.locators?.[locator] ?? null) : null
   })
-  const [extraCubes, setExtraCubes] = createCell<number[]>([])
-  const selectedCubes = createDerived(() => {
+  const [extraCubes, setExtraCubes] = createSignal<number[]>([])
+  const selectedCubes = createMemo(() => {
     const bone = currentBone()
     const index = selectedCubeIndex()
     if (!bone || index === null) return []
@@ -65,7 +61,7 @@ function createContext() {
     )
   })
   const context: ModelElementCommandContext = {
-    activeGeometry: createDerived(() => document().geometries[0] ?? null),
+    activeGeometry: createMemo(() => document().geometries[0] ?? null),
     currentBone,
     currentLocator,
     selectedCubes,
@@ -134,7 +130,7 @@ describe('useModelElementCommands', () => {
   it('keeps the selection used by structure commands after renaming a bone', async () => {
     const { document, context } = createContext()
     const geometry = document().geometries[0]!
-    const [model, writeModel] = createCell<GeometryDocument | null>(document())
+    const [model, writeModel] = createSignal<GeometryDocument | null>(document())
     const selection = useModelSelectionState({
       document: model,
       restored: restoreModelView({}),

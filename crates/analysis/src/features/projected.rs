@@ -1,5 +1,6 @@
 //! Catalog and editor features for contributed semantic projections.
 use super::{CompletionRequest, LanguageFeatures};
+use crate::completion::CompletionResult;
 use crate::documents::{byte_range_with_index, uri_path_string, Document, DocumentSnapshot};
 use crate::{Analysis, Finding, FindingContext, Severity};
 use lsp_types::{
@@ -94,12 +95,8 @@ impl LanguageFeatures for Projected {
         code_actions(document, &file.findings, diagnostics)
     }
 
-    fn completion(
-        &self,
-        analysis: &Analysis,
-        request: &CompletionRequest<'_>,
-    ) -> (Vec<CompletionItem>, bool) {
-        let none = (Vec::new(), false);
+    fn completion(&self, analysis: &Analysis, request: &CompletionRequest<'_>) -> CompletionResult {
+        let none = CompletionResult::default();
         let snapshot = request.document.effective_snapshot();
         let (Some(language), Some(projected)) =
             (snapshot.extension_language(), snapshot.projected())
@@ -136,7 +133,7 @@ impl LanguageFeatures for Projected {
                         .as_ref()
                         .map(|catalog| (catalog, context.as_ref())),
                 ) {
-                    return (items, false);
+                    return CompletionResult::complete(items);
                 }
             }
         }
@@ -175,7 +172,7 @@ impl LanguageFeatures for Projected {
             .trim_start_matches(['"', '\'']);
         let query = salp_json::FuzzyQuery::new(prefix);
         let limit = if request.pages_results() {
-            512
+            salp_bedrock_catalog::MENU_PAGE
         } else {
             usize::MAX
         };
@@ -312,7 +309,7 @@ impl LanguageFeatures for Projected {
                 })
             })
             .collect();
-        (items, incomplete)
+        CompletionResult::new(items, incomplete)
     }
 
     fn hover(&self, analysis: &Analysis, document: &Document, position: Position) -> Option<Hover> {

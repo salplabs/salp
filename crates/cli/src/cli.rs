@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use salp_project_config::BuildMode;
+use salp_protocol::ExportFormat;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -119,8 +120,8 @@ pub enum Commands {
         config: String,
         /// Archive format (default: the profile's, else mcaddon). `mcpack` writes one
         /// archive per pack; `mcworld` and `mctemplate` package a project world with built packs.
-        #[arg(long, value_enum)]
-        format: Option<ArchiveFormat>,
+        #[arg(long, value_parser = export_format_parser())]
+        format: Option<ExportFormat>,
         /// Pack ids from `config.json` `packs` to export (default: the profile's, else all)
         #[arg(long, value_delimiter = ',')]
         packs: Option<Vec<String>>,
@@ -488,54 +489,26 @@ impl From<CliBuildMode> for BuildMode {
     }
 }
 
-/// Archive written by `salp export`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
-pub enum ArchiveFormat {
-    /// Zip of the built packs.
-    Mcaddon,
-    /// One archive per built pack.
-    Mcpack,
-    /// Playable world containing one project world and the built packs.
-    Mcworld,
-    /// World template containing one project world and the built packs.
-    Mctemplate,
-}
+fn export_format_parser() -> impl clap::builder::TypedValueParser<Value = ExportFormat> {
+    use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
+    use ExportFormat::*;
 
-impl ArchiveFormat {
-    pub fn extension(self) -> &'static str {
-        match self {
-            Self::Mcaddon => "mcaddon",
-            Self::Mcpack => "mcpack",
-            Self::Mcworld => "mcworld",
-            Self::Mctemplate => "mctemplate",
-        }
-    }
-
-    pub fn is_world(self) -> bool {
-        matches!(self, Self::Mcworld | Self::Mctemplate)
-    }
-}
-
-impl From<salp_protocol::ExportFormat> for ArchiveFormat {
-    fn from(format: salp_protocol::ExportFormat) -> Self {
-        match format {
-            salp_protocol::ExportFormat::Mcaddon => Self::Mcaddon,
-            salp_protocol::ExportFormat::Mcpack => Self::Mcpack,
-            salp_protocol::ExportFormat::Mcworld => Self::Mcworld,
-            salp_protocol::ExportFormat::Mctemplate => Self::Mctemplate,
-        }
-    }
-}
-
-impl From<ArchiveFormat> for salp_protocol::ExportFormat {
-    fn from(format: ArchiveFormat) -> Self {
-        match format {
-            ArchiveFormat::Mcaddon => Self::Mcaddon,
-            ArchiveFormat::Mcpack => Self::Mcpack,
-            ArchiveFormat::Mcworld => Self::Mcworld,
-            ArchiveFormat::Mctemplate => Self::Mctemplate,
-        }
-    }
+    PossibleValuesParser::new(
+        [
+            (Mcaddon, "Zip of the built packs"),
+            (Mcpack, "One archive per built pack"),
+            (
+                Mcworld,
+                "Playable world containing one project world and the built packs",
+            ),
+            (
+                Mctemplate,
+                "World template containing one project world and the built packs",
+            ),
+        ]
+        .map(|(format, help)| PossibleValue::new(format.extension()).help(help)),
+    )
+    .try_map(|name| wire(&name))
 }
 
 #[derive(Subcommand, Debug)]
@@ -797,9 +770,9 @@ mod tests {
     use clap::Parser;
 
     use super::{
-        server_reload, ArchiveFormat, Cli, CliBuildMode, CliDraftSide, CliLintCategory,
-        CliLintFormat, Commands, DraftAction, ServerAction, ServerReload, ServerWorldAction,
-        UpgradeChannel, WorldAction,
+        server_reload, Cli, CliBuildMode, CliDraftSide, CliLintCategory, CliLintFormat, Commands,
+        DraftAction, ExportFormat, ServerAction, ServerReload, ServerWorldAction, UpgradeChannel,
+        WorldAction,
     };
 
     #[test]
@@ -949,8 +922,8 @@ mod tests {
     #[test]
     fn parses_export_formats_packs_and_channel() {
         for (format, name) in [
-            (ArchiveFormat::Mcworld, "mcworld"),
-            (ArchiveFormat::Mctemplate, "mctemplate"),
+            (ExportFormat::Mcworld, "mcworld"),
+            (ExportFormat::Mctemplate, "mctemplate"),
         ] {
             let output = format!("out.{name}");
             let cli = Cli::try_parse_from([
@@ -1001,7 +974,7 @@ mod tests {
         else {
             panic!("expected export");
         };
-        assert_eq!(format, Some(ArchiveFormat::Mcpack));
+        assert_eq!(format, Some(ExportFormat::Mcpack));
         assert_eq!(packs.unwrap(), ["behaviorPack", "resourcePack"]);
         assert_eq!(channel.as_deref(), Some("pr-1"));
 

@@ -1,6 +1,6 @@
 use super::{
-    collect_enum_values, dedup_json_values, specialize_format_version_schema, BedrockCatalog,
-    BedrockCompletionTarget, BedrockDynamicProperty, EmbeddedLanguageActivation,
+    collect_enum_values, dedup_json_values, validation::specialize_format_version_schema,
+    BedrockCatalog, BedrockCompletionTarget, BedrockDynamicProperty, EmbeddedLanguageActivation,
     EmbeddedMcfunctionLeadingSlash, SchemaMetadata, TestValidator,
     MAX_SCHEMA_PROPERTY_TRAVERSAL_NODES,
 };
@@ -1542,9 +1542,9 @@ fn bundled_catalogs_share_raw_schemas_and_isolate_context_caches() {
         &first.schemas.projected,
         &second.schemas.projected,
     ));
-    assert!(!std::sync::Arc::ptr_eq(
-        &first.validators,
-        &second.validators,
+    assert!(Arc::ptr_eq(
+        &first.schemas.shared_validators,
+        &second.schemas.shared_validators,
     ));
 
     first
@@ -1560,8 +1560,6 @@ fn bundled_catalogs_share_raw_schemas_and_isolate_context_caches() {
         .unwrap()
         .by_selection
         .contains_key("bedrock/schema/manifest/main.json"));
-    assert!(first.validators.lock().unwrap().values.is_empty());
-    assert!(second.validators.lock().unwrap().values.is_empty());
     assert!(second.schemas.projected.read().unwrap().is_empty());
 }
 
@@ -1578,8 +1576,19 @@ fn catalog_overrides_do_not_mutate_shared_raw_schemas() {
         json!({"type": "integer"}),
     )]));
 
+    assert!(!Arc::ptr_eq(
+        &overridden.schemas.shared_validators,
+        &bundled.schemas.shared_validators
+    ));
     assert!(overridden
         .validate_value("manifest", &json!(5))
+        .unwrap()
+        .is_empty());
+    let context = overridden.validation_context(Arc::default());
+    assert!(!overridden
+        .resolve_schema("manifest", Some(&context))
+        .unwrap()
+        .validate_value(&json!(5))
         .unwrap()
         .is_empty());
     assert!(!bundled
@@ -1618,13 +1627,7 @@ fn specializes_versioned_root_schema_to_the_document_version() {
         ]
     }));
 
-    let schema = specialize_format_version_schema(
-        &schema,
-        salp_json::JsonDocument::parse(json!({ "format_version": "1.21.0" }).to_string())
-            .root()
-            .unwrap(),
-    )
-    .to_value();
+    let schema = specialize_format_version_schema(schema, "1.21.0").to_value();
 
     let branches = schema["allOf"].as_array().unwrap();
     assert_eq!(branches.len(), 2);
@@ -1904,7 +1907,7 @@ fn embedded_languages_are_schema_annotations_without_placeholder_enums() {
         Some(&json!("text/x-molang"))
     );
     assert!(
-        collect_enum_values(&catalog, "bedrock/schema/molang/embedded.json", molang, 0).is_empty()
+        collect_enum_values(&catalog, "bedrock/schema/molang/embedded.json", molang).is_empty()
     );
 
     let definitions = BedrockDataHandle::current()
@@ -3880,12 +3883,7 @@ fn specialization_removes_empty_all_of_for_unmatched_versions() {
         "if":{"properties":{"format_version":{"const":"1.0.0"}}},
         "then":{"required":["payload"]}
     }]}));
-    let schema = specialize_format_version_schema(
-        &schema,
-        salp_json::JsonDocument::parse(json!({"format_version":"2.0.0"}).to_string())
-            .root()
-            .unwrap(),
-    );
+    let schema = specialize_format_version_schema(schema, "2.0.0");
     assert_eq!(schema.to_value(), json!({"type": "object"}));
 }
 
@@ -4257,7 +4255,7 @@ fn resolved_schema_reuses_definition_or_reference_selection_across_operations() 
     )]));
     // Keep this test's synthetic documents in the scoped fixture as well.
     let context = super::BedrockValidationContext {
-        schemas: super::ValidationSchemas::new(catalog.schemas.clone()),
+        schemas: Arc::new(catalog.schemas.clone()),
     };
     let path = [JsonPathSegment::Property("mode".into())];
     let instance = json!({"mode":"a"});
@@ -4968,7 +4966,7 @@ fn completion_keeps_distinct_values_with_the_same_display() {
 #[test]
 fn classifies_behavior_pack_scripts_as_script() {
     let catalog = BedrockCatalog::bundled().unwrap();
-    assert!(catalog.has_definition("script"));
+    assert!(catalog.resolve_schema("script", None).unwrap().definition);
     assert_eq!(catalog.lightning_cache_file("script"), Some("script.json"));
     assert_eq!(
         catalog.classify(
@@ -6864,4 +6862,75 @@ fn ui_texture_mojang_sidecars() {
         assert_eq!(kind, "uiTexture");
         valid(&catalog, kind, &parse_jsonc(&text).unwrap());
     }
+}
+
+#[test]
+fn specialization_keeps_else_and_unconditional_constraints() {
+    let mut catalog = catalog();
+    catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
+        "bedrock/schema/manifest/main.json".into(),
+        json!({"allOf":[
+            {"if":{"properties":{"format_version":{"const":"1.0"}}},
+             "then":{"required":["old"]}, "else":{"required":["other"]}},
+            {"if":{"properties":{"format_version":{"enum":["1.0"]}}},
+             "then":{"required":["old"]}, "required":["always"]}
+        ]}),
+    )]));
+    for (version, field) in [("2.0", "other"), ("1.0", "old"), ("2.0", "other")] {
+        let valid = json!({"format_version":version, field:true, "always":true});
+        assert!(catalog
+            .validate_value("manifest", &valid)
+            .unwrap()
+            .is_empty());
+        for missing in [field, "always"] {
+            let mut invalid = valid.clone();
+            invalid.as_object_mut().unwrap().remove(missing);
+            let findings = catalog.validate_value("manifest", &invalid).unwrap();
+            assert!(
+                findings.iter().any(|d| d.message.contains(missing)),
+                "{findings:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn specialization_keeps_guards_whose_reference_overrides_version_siblings() {
+    let mut catalog = catalog();
+    catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
+        "bedrock/schema/manifest/main.json".into(),
+        json!({"definitions":{"any":{}}, "allOf":[
+            {"if":{"$ref":"#/definitions/any","properties":{"format_version":{"const":"1.0"}}},
+             "then":{"required":["first"]}},
+            {"if":{"properties":{"format_version":{"$ref":"#/definitions/any","enum":["1.0"]}}},
+             "then":{"required":["second"]}}
+        ]}),
+    )]));
+    let findings = catalog
+        .validate_value("manifest", &json!({"format_version":"2.0"}))
+        .unwrap();
+    for field in ["first", "second"] {
+        assert!(
+            findings.iter().any(|d| d.message.contains(field)),
+            "{findings:?}"
+        );
+    }
+}
+
+#[test]
+fn schema_fragment_distinguishes_root_empty_key_and_missing_member() {
+    let mut catalog = catalog();
+    catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
+        "sample.json".into(),
+        json!({"enum":["root"], "":{"enum":["empty"]}}),
+    )]));
+    let values = |target| {
+        catalog
+            .resolve_schema(target, None)
+            .unwrap()
+            .string_values()
+    };
+    assert_eq!(values("file:///data/sample.json#").unwrap(), ["root"]);
+    assert_eq!(values("/data/sample.json#/").unwrap(), ["empty"]);
+    assert!(values("sample.json#missing").is_err());
 }

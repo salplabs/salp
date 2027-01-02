@@ -70,7 +70,12 @@ export class ResourceTransactions {
     const { members } = transaction
     members.delete(file)
     if (!members.size) return
-    if (direction === 'redo') for (const other of [...members]) other.dropTransaction(transaction)
+    if (direction === 'redo') {
+      const others = [...members]
+      // Each of them leaves, too, and must not tell the rest again.
+      members.clear()
+      for (const other of others) other.dropTransaction(transaction)
+    }
     if (this.active) this.events.left?.()
   }
 

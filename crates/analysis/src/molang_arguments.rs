@@ -1444,7 +1444,6 @@ impl Analysis {
                 // Reuse the project's JSON arena and token index. Building an
                 // editor document here would lex/parse the closed source again.
                 let snapshot = crate::documents::project_molang_navigation_snapshot(
-                    &uri,
                     &self.bedrock,
                     &self.db,
                     crate::documents::DocumentInput {

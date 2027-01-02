@@ -107,17 +107,14 @@ export type FileSteps = {
   /** The project that the steps change. It stops working once another project is open. */
   fs: ProjectFileSystem
   ensureParents(path: string): Promise<void>
-  /** Moves an entry to Trash. Returns what brings it back. */
-  trash(path: string): Promise<() => Promise<unknown>>
+  /** Records the undo step and returns the Trash entry ID. */
+  trash(path: string): Promise<string>
   /** Remembers how to take back a finished step. */
   done(takeBack: () => Promise<unknown>): void
 }
 
 /** What is at `to` belongs to a file that no longer exists, because `to` is the path of a new one. */
-export async function makeRoom(
-  { fs, trash, done, ensureParents }: FileSteps,
-  [from, to]: PathMove
-) {
-  if (!isSameEntry(from, to) && (await fs.exists(to))) done(await trash(to))
+export async function makeRoom({ fs, trash, ensureParents }: FileSteps, [from, to]: PathMove) {
+  if (!isSameEntry(from, to) && (await fs.exists(to))) await trash(to)
   await ensureParents(to)
 }

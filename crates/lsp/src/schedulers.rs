@@ -22,7 +22,7 @@ use crate::BackgroundWake;
 use lsp_types::Range;
 use salp_analysis::{
     run_diagnostics, run_index, run_semantic_tokens, Analysis, DiagnosticJob, DiagnosticResult,
-    IndexJob, IndexResult, JobStop, PublishDiagnostics, SemanticJob, SemanticResult,
+    IndexJob, IndexResult, JobStop, PublishDiagnostics, SemanticJob, SemanticResult, SweepInputs,
 };
 use salp_workspace::workspace_snapshot::{SnapshotFileDiagnostics, WorkspaceStartupSnapshot};
 use serde_json::Value;
@@ -478,8 +478,8 @@ fn cancel(in_flight: &mut Option<JobStop>) {
 pub(crate) const WORKSPACE_SWEEP_DEBOUNCE: Duration = Duration::from_millis(500);
 /// ...but never postpone it longer than this while changes keep arriving.
 const WORKSPACE_SWEEP_MAX_DELAY: Duration = Duration::from_secs(3);
-/// A due sweep waits this long at most for the index worker. Edits that keep
-/// cancelling its build then get the fold on the actor, as before the worker.
+/// After this wait the actor builds the index itself so a stalled worker
+/// cannot block diagnostics indefinitely.
 const WORKSPACE_INDEX_MAX_WAIT: Duration = Duration::from_secs(1);
 
 /// Whether saved diagnostics can replace the first sweep, or the results of
@@ -557,6 +557,53 @@ impl Slot for ClosedFile {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct PendingSweep {
+    first: Instant,
+    due: Instant,
+    /// Compare inputs once after open documents finish, before the deadline.
+    check_after_edit: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum SweepScope {
+    All,
+    Scripts,
+}
+
+/// Files checked between sweeps can see different inputs. An undo can restore
+/// the original inputs while leaving the results of those checks on screen.
+#[derive(Debug)]
+struct SweepBaseline {
+    inputs: SweepInputs,
+    compared: u64,
+    scripts_changed: bool,
+}
+
+impl SweepBaseline {
+    fn new(inputs: SweepInputs, revision: u64) -> Self {
+        Self {
+            inputs,
+            compared: revision,
+            scripts_changed: false,
+        }
+    }
+
+    fn covers(&self, inputs: &SweepInputs) -> bool {
+        !self.scripts_changed && self.inputs == *inputs
+    }
+
+    fn required(previous: Option<&Self>, inputs: Option<&SweepInputs>) -> Option<SweepScope> {
+        match previous.zip(inputs) {
+            Some((last, current)) if last.covers(current) => None,
+            Some((last, current)) if last.inputs.same_bedrock_inputs(current) => {
+                Some(SweepScope::Scripts)
+            }
+            _ => Some(SweepScope::All),
+        }
+    }
+}
+
 /// Diagnostics for project files that no editor has open, so clients can list
 /// problems across the whole project. Disabled until the client opts in.
 ///
@@ -584,8 +631,7 @@ pub(crate) struct WorkspaceDiagnosticScheduler {
     /// The last dispatch found all workers busy. Queued files then
     /// wait for a worker completion, which wakes the host, not a deadline.
     saturated: bool,
-    /// When the next sweep starts, and when it was first requested.
-    sweep: Option<(Instant, Instant)>,
+    sweep: Option<PendingSweep>,
     /// Builds a new revision's project index before a sweep reads it, so
     /// [`Analysis::sweep_inputs`] never folds every file on the actor.
     index: Option<Worker<IndexJob, IndexResult>>,
@@ -595,16 +641,7 @@ pub(crate) struct WorkspaceDiagnosticScheduler {
     indexed: Option<u64>,
     /// When the due sweep started waiting for the index worker.
     index_wait: Option<Instant>,
-    /// [`Analysis::sweep_inputs`] of the last planned sweep.
-    swept: Option<salp_analysis::SweepInputs>,
-    /// The last project revision whose inputs were compared with `swept`.
-    compared: Option<u64>,
-    /// Files were checked with other scripts than `swept` has, so all scripts
-    /// have to be checked again. For other inputs `swept` is empty instead.
-    scripts_strayed: bool,
-    /// Compare once after the open documents finish. A real sweep still
-    /// waits for its ordinary deadline.
-    check_after_edit: bool,
+    baseline: Option<SweepBaseline>,
     /// A sweep has started since the project was last replaced. Until then
     /// the project is already coherent and sweeps need no settle window.
     sweep_started: bool,
@@ -669,7 +706,7 @@ impl WorkspaceDiagnosticScheduler {
         let sweep = self
             .sweep
             .filter(|_| !self.files.has_queued() && self.in_flight.is_empty())
-            .map(|(due, _)| due.max(resume));
+            .map(|sweep| sweep.due.max(resume));
         let due = queued.into_iter().chain(sweep).min()?;
         // Work waiting for the index worker goes on anyway once the wait
         // expires; the worker's completion wakes it sooner.
@@ -712,7 +749,7 @@ impl WorkspaceDiagnosticScheduler {
     /// sweep analyzes all closed files whatever its inputs compare as.
     pub(crate) fn invalidate(&mut self) {
         self.cancel_jobs();
-        self.swept = None;
+        self.baseline = None;
         self.sweep_started = false;
         self.request_sweep();
     }
@@ -723,7 +760,7 @@ impl WorkspaceDiagnosticScheduler {
             return;
         }
         let now = Instant::now();
-        let first = self.sweep.map_or(now, |(_, first)| first);
+        let first = self.sweep.map_or(now, |sweep| sweep.first);
         // Complete snapshots and first enable already provide a coherent
         // project. Only subsequent edits need the settle window.
         let delay = if !self.sweep_started {
@@ -732,10 +769,13 @@ impl WorkspaceDiagnosticScheduler {
             WORKSPACE_SWEEP_DEBOUNCE
         };
         let due = (now + delay).min(first + WORKSPACE_SWEEP_MAX_DELAY);
-        self.sweep = Some((due, first));
         // Script projects collect every importable path for the comparison.
         // Leave that work on the debounced sweep instead of the typing path.
-        self.check_after_edit = self.swept.as_ref().is_some_and(|s| !s.has_script_inputs());
+        self.sweep = Some(PendingSweep {
+            first,
+            due,
+            check_after_edit: self.swept_inputs().is_some_and(|s| !s.has_script_inputs()),
+        });
     }
 
     #[cfg(test)]
@@ -743,8 +783,8 @@ impl WorkspaceDiagnosticScheduler {
         std::mem::take(&mut self.submitted)
     }
 
-    pub(crate) fn swept_inputs(&self) -> Option<&salp_analysis::SweepInputs> {
-        self.swept.as_ref()
+    pub(crate) fn swept_inputs(&self) -> Option<&SweepInputs> {
+        self.baseline.as_ref().map(|last| &last.inputs)
     }
 
     /// Replace the pool with one that holds each job until an edit stops it.
@@ -838,8 +878,8 @@ impl WorkspaceDiagnosticScheduler {
     /// inputs as a full sweep after open diagnostics have warmed the index.
     /// Never start closed-file jobs here or consume their debounce window.
     pub(crate) fn finish_unchanged_edit(&mut self, analysis: &Analysis, deadline: Option<Instant>) {
-        if !self.check_after_edit
-            || self.sweep.is_none()
+        let Some(mut sweep) = self.sweep else { return };
+        if !sweep.check_after_edit
             || self.files.has_queued()
             || !self.in_flight.is_empty()
             || !can_dispatch(deadline)
@@ -850,9 +890,14 @@ impl WorkspaceDiagnosticScheduler {
         // A speculative build must not extend the next actual sweep deadline.
         self.index_wait = None;
         if ready {
-            self.check_after_edit = false;
+            sweep.check_after_edit = false;
+            self.sweep = Some(sweep);
             if self.indexed == Some(analysis.project_revision())
-                && self.is_swept(analysis.sweep_inputs().as_ref())
+                && self.baseline.as_ref().is_some_and(|last| {
+                    analysis
+                        .sweep_inputs()
+                        .is_some_and(|inputs| last.covers(&inputs))
+                })
             {
                 self.sweep = None;
             }
@@ -873,7 +918,7 @@ impl WorkspaceDiagnosticScheduler {
         }
         let mut responses = Vec::new();
         let now = Instant::now();
-        let sweep_due = self.sweep.is_some_and(|(due, _)| force || due <= now);
+        let sweep_due = self.sweep.is_some_and(|sweep| force || sweep.due <= now);
         if dispatch
             && sweep_due
             && !self.files.has_queued()
@@ -883,17 +928,16 @@ impl WorkspaceDiagnosticScheduler {
             self.sweep = None;
             self.index_wait = None;
             let inputs = analysis.sweep_inputs();
-            if self.is_swept(inputs.as_ref()) {
+            let Some(scope) = SweepBaseline::required(self.baseline.as_ref(), inputs.as_ref())
+            else {
                 // Changed files were queued individually.
                 self.collect(analysis, &mut responses, encoding);
                 return responses;
-            }
-            let scripts_only = self.differs_in_scripts(inputs.as_ref());
-            self.swept = inputs;
-            self.scripts_strayed = false;
-            self.compared = Some(analysis.project_revision());
+            };
+            self.baseline =
+                inputs.map(|inputs| SweepBaseline::new(inputs, analysis.project_revision()));
             self.sweep_started = true;
-            self.plan_sweep(analysis, scripts_only, encoding, &mut responses);
+            self.plan_sweep(analysis, scope, encoding, &mut responses);
         }
         if dispatch && self.compare_inputs(analysis, now) {
             self.dispatch(analysis, deadline, encoding, &mut responses);
@@ -907,35 +951,28 @@ impl WorkspaceDiagnosticScheduler {
     /// even if an undo brings the old inputs back. `false` while the index for
     /// the comparison is being built, which those checks need as well.
     fn compare_inputs(&mut self, analysis: &Analysis, now: Instant) -> bool {
-        let revision = Some(analysis.project_revision());
-        if !self.files.has_queued() || self.swept.is_none() || self.compared == revision {
+        let revision = analysis.project_revision();
+        if !self.files.has_queued()
+            || self
+                .baseline
+                .as_ref()
+                .is_none_or(|last| last.compared == revision)
+        {
             return true;
         }
         if !self.index_ready(analysis, now) {
             return false;
         }
         self.index_wait = None;
-        self.compared = revision;
-        let inputs = analysis.sweep_inputs();
-        if !self.is_swept(inputs.as_ref()) {
-            self.scripts_strayed = self.differs_in_scripts(inputs.as_ref());
-            if !self.scripts_strayed {
-                self.swept = None;
+        if let Some(last) = &mut self.baseline {
+            last.compared = revision;
+            match SweepBaseline::required(Some(last), analysis.sweep_inputs().as_ref()) {
+                None => {}
+                Some(SweepScope::Scripts) => last.scripts_changed = true,
+                Some(SweepScope::All) => self.baseline = None,
             }
         }
         true
-    }
-
-    /// Whether all closed files were checked with `inputs`.
-    fn is_swept(&self, inputs: Option<&salp_analysis::SweepInputs>) -> bool {
-        inputs.is_some() && inputs == self.swept.as_ref() && !self.scripts_strayed
-    }
-
-    /// Whether only scripts have to be checked again with `inputs`.
-    fn differs_in_scripts(&self, inputs: Option<&salp_analysis::SweepInputs>) -> bool {
-        inputs
-            .zip(self.swept.as_ref())
-            .is_some_and(|(inputs, swept)| inputs.same_bedrock_inputs(swept))
     }
 
     /// Whether the sweep may plan: the current revision's project index is
@@ -995,7 +1032,7 @@ impl WorkspaceDiagnosticScheduler {
     fn plan_sweep(
         &mut self,
         analysis: &Analysis,
-        scripts_only: bool,
+        scope: SweepScope,
         encoding: Encoding,
         responses: &mut Vec<Outbound>,
     ) {
@@ -1019,9 +1056,9 @@ impl WorkspaceDiagnosticScheduler {
         // inputs too. Preserve those updates without re-running unrelated
         // Bedrock validation when declarations and settings stayed equal.
         self.files.queue_sorted(
-            closed
-                .into_iter()
-                .filter(|path| !scripts_only || salp_analysis::reads_script_inputs(path)),
+            closed.into_iter().filter(|path| {
+                scope == SweepScope::All || salp_analysis::reads_script_inputs(path)
+            }),
         );
     }
 
@@ -1082,7 +1119,7 @@ impl WorkspaceDiagnosticScheduler {
             // The next change of the file or the project gets another try.
             let Some(result) = finished.result else {
                 // A failed sweep cannot be persisted or reused on the next edit.
-                self.swept = None;
+                self.baseline = None;
                 // What it found before may be fixed by now.
                 self.clear(id, analysis, encoding, responses);
                 continue;
@@ -1806,14 +1843,14 @@ mod tests {
     fn complete_snapshots_start_promptly_but_later_edits_debounce() {
         let mut scheduler = WorkspaceDiagnosticScheduler::default();
         scheduler.enable_with_workers(1);
-        assert!(scheduler.sweep.unwrap().0 <= Instant::now());
+        assert!(scheduler.sweep.unwrap().due <= Instant::now());
         scheduler.sweep_started = true;
         scheduler.sweep = None;
         let before = Instant::now();
         scheduler.request_sweep();
-        assert!(scheduler.sweep.unwrap().0 >= before + WORKSPACE_SWEEP_DEBOUNCE);
+        assert!(scheduler.sweep.unwrap().due >= before + WORKSPACE_SWEEP_DEBOUNCE);
         scheduler.invalidate();
-        assert!(scheduler.sweep.unwrap().0 <= Instant::now());
+        assert!(scheduler.sweep.unwrap().due <= Instant::now());
     }
 
     #[test]
@@ -1821,11 +1858,11 @@ mod tests {
         let mut scheduler = WorkspaceDiagnosticScheduler::default();
         scheduler.enable_with_workers(1);
         scheduler.sweep_started = true;
-        assert!(scheduler.swept.is_none());
+        assert!(scheduler.swept_inputs().is_none());
         scheduler.sweep = None;
         let before = Instant::now();
         scheduler.request_sweep();
-        assert!(scheduler.sweep.unwrap().0 >= before + WORKSPACE_SWEEP_DEBOUNCE);
+        assert!(scheduler.sweep.unwrap().due >= before + WORKSPACE_SWEEP_DEBOUNCE);
     }
 
     #[test]
@@ -1837,7 +1874,9 @@ mod tests {
         scheduler.file_changed(pending);
         let job = analysis.prepare_project_file_diagnostics(running).unwrap();
         scheduler.track_in_flight(running, job.stop().clone());
-        scheduler.swept = analysis.sweep_inputs();
+        scheduler.baseline = analysis
+            .sweep_inputs()
+            .map(|inputs| SweepBaseline::new(inputs, analysis.project_revision()));
         redeclare(&mut analysis, &mut scheduler, "b");
         scheduler.inject(run_diagnostics(job));
         // The expired deadline prevents submission, making the partial sweep
@@ -1947,10 +1986,12 @@ mod tests {
             .unwrap();
         let mut scheduler = WorkspaceDiagnosticScheduler::default();
         scheduler.enable_with_workers(1);
-        scheduler.swept = analysis.sweep_inputs();
-        assert!(scheduler.swept.as_ref().unwrap().has_script_inputs());
+        scheduler.baseline = analysis
+            .sweep_inputs()
+            .map(|inputs| SweepBaseline::new(inputs, analysis.project_revision()));
+        assert!(scheduler.swept_inputs().unwrap().has_script_inputs());
         scheduler.request_sweep();
-        assert!(!scheduler.check_after_edit);
+        assert!(!scheduler.sweep.unwrap().check_after_edit);
         assert!(scheduler.sweep.is_some());
     }
 
@@ -1967,14 +2008,15 @@ mod tests {
         scheduler.finish_unchanged_edit(&analysis, None);
         assert!(!scheduler.has_work());
         redeclare(&mut analysis, &mut scheduler, "b");
-        let due = scheduler.sweep;
+        let sweep = scheduler.sweep.unwrap();
         let limit = Instant::now() + Duration::from_secs(10);
-        while scheduler.check_after_edit && Instant::now() < limit {
+        while scheduler.sweep.unwrap().check_after_edit && Instant::now() < limit {
             scheduler.finish_unchanged_edit(&analysis, None);
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert!(!scheduler.check_after_edit);
-        assert_eq!(scheduler.sweep, due);
+        assert!(!scheduler.sweep.unwrap().check_after_edit);
+        assert_eq!(scheduler.sweep.unwrap().due, sweep.due);
+        assert_eq!(scheduler.sweep.unwrap().first, sweep.first);
         assert!(scheduler.take_submitted().is_empty());
         drain(&mut scheduler, &analysis);
         assert_eq!(scheduler.take_submitted().len(), 1);
@@ -2284,7 +2326,13 @@ mod tests {
         drain(&mut scheduler, &analysis);
         assert_eq!(scheduler.take_submitted().len(), 1);
         assert!(!scheduler.has_work());
-        assert!(!scheduler.is_swept(analysis.sweep_inputs().as_ref()));
+        assert_eq!(
+            SweepBaseline::required(
+                scheduler.baseline.as_ref(),
+                analysis.sweep_inputs().as_ref()
+            ),
+            Some(SweepScope::All)
+        );
         assert!(scheduler.swept_inputs().is_none());
 
         scheduler.release_jobs();

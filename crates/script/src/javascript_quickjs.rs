@@ -12,10 +12,9 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use crate::module_prepare::prepare_module;
 use crate::{
-    module_key, script_url, GeneratedFile, GeneratorOutput, InvocationContext, InvocationInput,
-    PreparedModule, ScriptError, ScriptInteropError, ScriptValue, VirtualFile,
+    script_url, GeneratedFile, GeneratorOutput, InvocationContext, InvocationInput, PreparedModule,
+    ScriptError, ScriptInteropError, ScriptValue, VirtualFile,
 };
 
 const MAX_STACK_SIZE: usize = 256 * 1024;
@@ -37,13 +36,10 @@ fn enter<R>(context: &Context, callback: impl FnOnce(Ctx<'_>) -> R) -> R {
 pub struct JavaScriptHost {
     runtime: Runtime,
     context: Context,
-    module_paths: HashMap<String, String>,
-    prepared_modules: HashMap<String, PreparedModule>,
+    pub(super) modules: crate::Modules,
     /// Modules that evaluated code others share, which outlives them.
     sharing: std::collections::HashSet<String>,
     handles: HashMap<String, CachedModule>,
-    // Callers may reuse a source allocation with different bytes between calls.
-    fast_prepare: Option<(String, PreparedModule)>,
     helpers: Option<RuntimeHelpers>,
     /// Hooks (module key, export) that read too many members through
     /// document views; they receive `JSON.parse` output instead.
@@ -86,42 +82,12 @@ impl JavaScriptHost {
         Self {
             runtime,
             context,
-            module_paths: HashMap::new(),
-            prepared_modules: HashMap::new(),
+            modules: crate::Modules::default(),
             sharing: std::collections::HashSet::new(),
             handles: HashMap::new(),
-            fast_prepare: None,
             helpers: None,
             text_hooks: std::collections::HashSet::new(),
         }
-    }
-
-    #[allow(clippy::result_large_err)]
-    pub fn call_value(
-        &mut self,
-        path: &str,
-        source: &str,
-        export: &str,
-        args: &[ScriptValue],
-        context: &InvocationContext,
-    ) -> Result<(ScriptValue, InvocationContext), ScriptError> {
-        let module = self.prepare(path, source)?;
-        self.invoke_value(&module, export, args, context)
-    }
-
-    /// Invoke a hook whose ABI is explicitly context-free. These hooks do not
-    /// receive a trailing `ctx` argument and do not allocate or inspect the
-    /// invocation state bridge.
-    #[allow(clippy::result_large_err)]
-    pub fn call_value_without_context(
-        &mut self,
-        path: &str,
-        source: &str,
-        export: &str,
-        args: &[ScriptValue],
-    ) -> Result<ScriptValue, ScriptError> {
-        self.call_optional_value_without_context(path, source, export, args)
-            .map(|value| value.unwrap_or_else(|| ScriptValue::Json("null".into())))
     }
 
     /// Distinguish an undefined hook result from an explicit JSON null.
@@ -147,35 +113,24 @@ impl JavaScriptHost {
         self.invoke_generator(&module)
     }
 
+    pub(super) fn release_module(&mut self, previous: &str) {
+        if !self.sharing.contains(previous) {
+            self.modules.sources.remove(previous);
+        }
+        self.handles.remove(previous);
+        // The registry holds the old version's exports (a generator's
+        // whole Collection); left there, every rerun of a changed
+        // script grows the heap until it hits its limit.
+        let release = format!(
+            "if (globalThis.__salp_modules) delete globalThis.__salp_modules[{previous:?}];"
+        );
+        enter(&self.context, |ctx| {
+            let _ = ctx.eval::<(), _>(release.as_str());
+        });
+    }
+
     #[allow(clippy::result_large_err)]
-    pub fn prepare(&mut self, path: &str, source: &str) -> Result<PreparedModule, ScriptError> {
-        if let Some((cached_source, module)) = &self.fast_prepare {
-            if cached_source == source && module.path == path {
-                return Ok(module.clone());
-            }
-        }
-
-        let key = module_key(path, source);
-        if let Some(previous) = self.module_paths.insert(path.to_owned(), key.clone()) {
-            if previous != key {
-                // Its handles go below; restoring this source must load it again.
-                self.fast_prepare = None;
-                if !self.sharing.contains(&previous) {
-                    self.prepared_modules.remove(&previous);
-                }
-                self.handles.remove(&previous);
-                // The registry holds the old version's exports (a generator's
-                // whole Collection); left there, every rerun of a changed
-                // script grows the heap until it hits its limit.
-                let release = format!(
-                    "if (globalThis.__salp_modules) delete globalThis.__salp_modules[{previous:?}];"
-                );
-                enter(&self.context, |ctx| {
-                    let _ = ctx.eval::<(), _>(release.as_str());
-                });
-            }
-        }
-
+    pub(super) fn install_helpers(&mut self, path: &str, source: &str) -> Result<(), ScriptError> {
         if self.helpers.is_none() {
             let result = enter(&self.context, |ctx| {
                 Helpers::Runtime
@@ -190,44 +145,33 @@ impl JavaScriptHost {
                 })?);
         }
 
-        if !self.handles.contains_key(&key) {
-            let prepared = prepare_module(source, &key)
-                .map_err(|error| ScriptError::from_javascript(path, source, error.to_string()))?;
-            let module = PreparedModule {
-                key: key.clone(),
-                path: path.to_owned(),
-                source: prepared.into(),
-            };
-            self.prepared_modules.insert(key.clone(), module.clone());
-            let (result, shares) = enter(&self.context, |ctx| {
-                let before = shared_modules(&ctx);
-                let result = ctx
-                    .eval_with_options::<Value<'_>, _>(&*module.source, script_options(&key))
-                    .catch(&ctx)
-                    .map_err(|error| crate::ScriptInteropError::from(caught_message(&error)))
-                    .and_then(|value| cache_module_handles(&ctx, value));
-                (result, shared_modules(&ctx) > before)
-            });
-            if shares {
-                self.sharing.insert(key.clone());
-            }
-            let cached = match result {
-                Ok(cached) => cached,
-                Err(error) => {
-                    let error =
-                        ScriptError::in_module(&module, &self.prepared_modules, error.to_string());
-                    if !self.sharing.contains(&key) {
-                        self.prepared_modules.remove(&key);
-                    }
-                    return Err(error);
-                }
-            };
-            self.handles.insert(key.clone(), cached);
-        }
+        Ok(())
+    }
 
-        let module = self.prepared_modules[&key].clone();
-        self.fast_prepare = Some((source.to_owned(), module.clone()));
-        Ok(module)
+    #[allow(clippy::result_large_err)]
+    pub(super) fn evaluate_module(
+        &mut self,
+        module: &PreparedModule,
+        _source: &str,
+    ) -> Result<(), ScriptError> {
+        let key = &module.key;
+        let (result, shares) = enter(&self.context, |ctx| {
+            let before = shared_modules(&ctx);
+            let result = ctx
+                .eval_with_options::<Value<'_>, _>(&*module.source, script_options(key))
+                .catch(&ctx)
+                .map_err(|error| crate::ScriptInteropError::from(caught_message(&error)))
+                .and_then(|value| cache_module_handles(&ctx, value));
+            (result, shared_modules(&ctx) > before)
+        });
+        if shares {
+            self.sharing.insert(key.to_owned());
+        }
+        let cached = result.map_err(|error| {
+            ScriptError::in_module(module, &self.modules.sources, error.to_string())
+        })?;
+        self.handles.insert(key.clone(), cached);
+        Ok(())
     }
 
     #[allow(clippy::result_large_err)]
@@ -249,14 +193,14 @@ impl JavaScriptHost {
         let cached = self.handles.get(&module.key).ok_or_else(|| {
             ScriptError::in_module(
                 module,
-                &self.prepared_modules,
+                &self.modules.sources,
                 "prepared module handles are unavailable",
             )
         })?;
         let helpers = self.helpers.as_ref().ok_or_else(|| {
             ScriptError::in_module(
                 module,
-                &self.prepared_modules,
+                &self.modules.sources,
                 "runtime helpers are unavailable",
             )
         })?;
@@ -366,7 +310,7 @@ impl JavaScriptHost {
         });
 
         let (value, state) = result.map_err(|error| {
-            ScriptError::in_module(module, &self.prepared_modules, error.to_string())
+            ScriptError::in_module(module, &self.modules.sources, error.to_string())
         })?;
 
         Ok((value, state))
@@ -382,7 +326,7 @@ impl JavaScriptHost {
         let cached = self.handles.get(&module.key).ok_or_else(|| {
             ScriptError::in_module(
                 module,
-                &self.prepared_modules,
+                &self.modules.sources,
                 "prepared module handles are unavailable",
             )
         })?;
@@ -418,7 +362,7 @@ impl JavaScriptHost {
             }
         });
         result.map_err(|error| {
-            ScriptError::in_module(module, &self.prepared_modules, error.to_string())
+            ScriptError::in_module(module, &self.modules.sources, error.to_string())
         })
     }
 
@@ -435,7 +379,7 @@ impl JavaScriptHost {
             .ok_or_else(|| {
                 ScriptError::in_module(
                     module,
-                    &self.prepared_modules,
+                    &self.modules.sources,
                     "module has no default export",
                 )
             })?;
@@ -451,7 +395,7 @@ impl JavaScriptHost {
             script_value_from_js(&ctx, value)
         });
         let value = result.map_err(|error| {
-            ScriptError::in_module(module, &self.prepared_modules, error.to_string())
+            ScriptError::in_module(module, &self.modules.sources, error.to_string())
         })?;
         Ok((value, context.clone_without_dependencies()))
     }
@@ -468,7 +412,7 @@ impl JavaScriptHost {
             .ok_or_else(|| {
                 ScriptError::in_module(
                     module,
-                    &self.prepared_modules,
+                    &self.modules.sources,
                     "module has no default export",
                 )
             })?;
@@ -484,7 +428,7 @@ impl JavaScriptHost {
             generator_output_from_js(&ctx, value)
         });
         result.map_err(|error| {
-            ScriptError::in_module(module, &self.prepared_modules, error.to_string())
+            ScriptError::in_module(module, &self.modules.sources, error.to_string())
         })
     }
 }
@@ -766,7 +710,6 @@ impl Drop for JavaScriptHost {
         // Persistent links must be released before the QuickJS runtime. Clear
         // the global module cache as well so its function/object cycles do not
         // remain on QuickJS's cycle collector list during runtime teardown.
-        self.fast_prepare = None;
         self.helpers = None;
         self.handles.clear();
         enter(&self.context, |ctx| {

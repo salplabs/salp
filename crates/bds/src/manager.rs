@@ -109,6 +109,10 @@ impl Server {
         self.busy() && !matches!(self, Self::Stopping { queued: false })
     }
 
+    fn running(&self) -> bool {
+        matches!(self, Self::Running { .. } | Self::Restarting)
+    }
+
     fn process(&self) -> Option<&dyn ServerProcess> {
         match self {
             Self::Running { process, .. } => Some(process.as_ref()),
@@ -133,29 +137,28 @@ struct Inner {
     commands: Option<VecDeque<Command>>,
     project: Option<PathBuf>,
     server: Server,
-    /// The owner file belongs to this project until its last write finishes,
+    /// The owner file belongs to this instance until its last write finishes,
     /// even if a different project has already queued a start.
-    owned: Option<PathBuf>,
-    world: Option<String>,
-    /// The settings can already name the port of the next start.
-    port: Option<u16>,
-    /// Version the running or starting server uses.
-    version: Option<String>,
+    owned: Option<OwnedServer>,
     /// Bumped by stop requests so an in-flight start can notice cancellation.
     generation: u64,
     /// The build profile whose `server` section pins a project's server; `dev`
     /// for other projects.
     pin: Option<ServerPin>,
-    /// Edition the running or starting server uses.
-    edition: Option<MinecraftEdition>,
-    /// The version its start pinned; `None` when it ran the newest build.
-    pinned: Option<String>,
     monitor: bool,
-    /// The project whose server a start (not a build's own restart) just
-    /// launched: it may have raced the build meant to give it fresh packs, so
-    /// that build restarts it.
-    launched_before_build: Option<PathBuf>,
-    /// Builds wait for the user to restart the server.
+}
+
+/// Details of one instance, kept until the process finishes its last write.
+struct OwnedServer {
+    instance: Instance,
+    world: Option<String>,
+    port: Option<u16>,
+    version: Option<String>,
+    edition: Option<MinecraftEdition>,
+    /// None when the profile requested the latest build.
+    pinned: Option<String>,
+    /// The first build may have raced a user start and must restart it.
+    first_build: bool,
     needs_restart: bool,
 }
 
@@ -176,15 +179,56 @@ struct LogBuffer {
 
 impl Inner {
     fn is_for(&self, project: &Path) -> bool {
-        is_project(self.project.as_deref(), project)
+        self.project
+            .as_deref()
+            .is_some_and(|current| same_project(current, project))
     }
 
-    fn owns(&self, project: &Path) -> bool {
-        is_project(self.owned.as_deref(), project)
+    fn runs(&self, project: &Path) -> bool {
+        self.server.running() && self.is_for(project)
+    }
+
+    fn prepare(&mut self, project: &Path, instance: &Instance) -> Result<()> {
+        claim_owner(instance)?;
+        self.project = Some(project.to_owned());
+        self.owned = Some(OwnedServer {
+            instance: instance.clone(),
+            world: None,
+            port: None,
+            version: None,
+            edition: None,
+            pinned: None,
+            first_build: false,
+            needs_restart: false,
+        });
+        self.server = Server::Preparing("Preparing the server…".into());
+        Ok(())
+    }
+
+    fn release(&mut self) {
+        if let Some(server) = self.owned.take() {
+            release_owner(&server.instance);
+        }
+    }
+
+    /// A queued project can be visible during the previous server's final save.
+    fn current(&self) -> Option<&OwnedServer> {
+        match self.server {
+            Server::Preparing(_)
+            | Server::Launching { .. }
+            | Server::Running { .. }
+            | Server::Restarting
+            | Server::Stopping { queued: false } => self.owned.as_ref(),
+            _ => None,
+        }
     }
 
     fn active_version(&self) -> Option<&str> {
-        self.version.as_deref().filter(|_| self.server.busy())
+        self.owned
+            .as_ref()?
+            .version
+            .as_deref()
+            .filter(|_| self.server.busy())
     }
 
     fn set_running(&mut self, process: Box<dyn ServerProcess>, world: &str) {
@@ -192,8 +236,12 @@ impl Inner {
             process,
             restart_error: None,
         };
-        self.needs_restart = false;
-        self.world = Some(world.to_owned());
+        let owned = self
+            .owned
+            .as_mut()
+            .expect("a running server owns its instance");
+        owned.needs_restart = false;
+        owned.world = Some(world.to_owned());
     }
 
     /// Show that `project` starts next. A live process stays associated with
@@ -213,10 +261,6 @@ impl Inner {
 /// Whether two paths lead to the same project, as for their server instance.
 fn same_project(a: &Path, b: &Path) -> bool {
     a == b || salp_host::project_key(a) == salp_host::project_key(b)
-}
-
-fn is_project(current: Option<&Path>, project: &Path) -> bool {
-    current.is_some_and(|current| same_project(current, project))
 }
 
 static PROCESS: std::sync::OnceLock<BdsManager> = std::sync::OnceLock::new();
@@ -322,7 +366,7 @@ impl BdsManager {
             }
             // A start that isn't done can have read the old settings. Replace
             // it, so the server doesn't start twice.
-            let starting = !matches!(inner.server, Server::Running { .. } | Server::Restarting);
+            let starting = !inner.server.running();
             if starting && matches!(request, Request::HostSettings) {
                 Self::cancel(&mut inner);
                 inner.queue_start(project);
@@ -356,19 +400,6 @@ impl BdsManager {
             installed: installed_versions(&self.root, platform, edition),
             error,
         }
-    }
-
-    fn is_running_for(&self, project: &Path) -> bool {
-        self.running(project).0
-    }
-
-    /// Whether `project`'s server runs, and the generation in which it does or
-    /// doesn't.
-    fn running(&self, project: &Path) -> (bool, u64) {
-        let inner = self.inner();
-        let running = matches!(inner.server, Server::Running { .. } | Server::Restarting)
-            && inner.is_for(project);
-        (running, inner.generation)
     }
 
     /// Downloaded server versions, flagged when a preparing or running server uses one.
@@ -415,18 +446,15 @@ impl BdsManager {
         let (state, message) = inner.server.status();
         let down = matches!(state, BdsServerState::Stopped | BdsServerState::Failed);
         let external = (!ours || down).then(|| external_owner(&instance)).flatten();
-        let (state, message, world) = if let Some(pid) = external {
+        let current = inner.current().filter(|_| ours && external.is_none());
+        let active = current.filter(|_| !down);
+        let (state, message) = if let Some(pid) = external {
             (
                 BdsServerState::Running,
                 Some(format!("Running in another Salp process ({pid})")),
-                settings.world.clone(),
             )
         } else if ours {
-            (
-                state,
-                message.map(str::to_owned),
-                inner.world.clone().or(settings.world.clone()),
-            )
+            (state, message.map(str::to_owned))
         } else {
             let running = inner.server.process().is_some();
             let message = inner
@@ -437,10 +465,10 @@ impl BdsManager {
                     let does = if running { "running" } else { "starting" };
                     format!("The server is {does} for {}", other.display())
                 });
-            (BdsServerState::Stopped, message, settings.world.clone())
+            (BdsServerState::Stopped, message)
         };
         let cursor = self.shared.logs.lock().unwrap().next;
-        let active = ours && external.is_none() && !down;
+        let installed_version = instance.installed_version();
         BdsStatus {
             state,
             runtime,
@@ -451,27 +479,30 @@ impl BdsManager {
                     .server
                     .process()
                     .is_some_and(|process| process.local_network_blocked()),
-            needs_restart: active && inner.needs_restart,
+            needs_restart: active.is_some_and(|server| server.needs_restart),
             project_path: inner
                 .project
                 .as_ref()
                 .map(|path| path.to_string_lossy().into_owned()),
             instance_path: Some(instance.root.to_string_lossy().into_owned()),
-            installed_version: instance.installed_version(),
-            version: if active {
-                inner
-                    .version
-                    .clone()
-                    .or_else(|| instance.installed_version())
-            } else {
-                instance.installed_version()
-            },
+            version: active
+                .and_then(|server| server.version.clone())
+                .or_else(|| installed_version.clone()),
+            installed_version,
             // A profile may have started another edition than the settings name.
-            edition: inner.edition.filter(|_| active).unwrap_or(settings.edition),
+            edition: active
+                .and_then(|server| server.edition)
+                .unwrap_or(settings.edition),
             moving: false,
-            world,
+            world: current
+                .and_then(|server| server.world.clone())
+                .or(settings.world),
             addresses: if state == BdsServerState::Running {
-                lan_addresses(inner.port.filter(|_| active).unwrap_or(settings.port))
+                lan_addresses(
+                    active
+                        .and_then(|server| server.port)
+                        .unwrap_or(settings.port),
+                )
             } else {
                 Vec::new()
             },
@@ -571,7 +602,9 @@ impl BdsManager {
         let inner = self.inner();
         // A start without a pinned version runs the newest build; moving to or
         // from a pin, or between pins, is a change too.
-        inner.edition.is_some_and(|running| running != edition) || inner.pinned != version
+        inner.current().is_some_and(|server| {
+            server.edition.is_some_and(|running| running != edition) || server.pinned != version
+        })
     }
 
     /// Exactly one worker drains background commands. Stop interrupts the
@@ -668,36 +701,36 @@ impl BdsManager {
         let _applying = self.applying();
         let inner = self.wait_stopped();
         let current = inner.is_for(project);
+        let running = current && inner.server.running();
         let cancelled = inner.generation != generation;
         drop(inner);
         if cancelled || !current && !matches!(request, Request::Start | Request::Restart) {
             return Ok(self.status(project));
         }
-        let running = self.is_running_for(project);
-        match request {
-            Request::Start => {
-                if self.start_applying(project, generation)? && !running {
-                    self.inner().launched_before_build = Some(project.to_owned());
-                }
-            }
-            Request::HostSettings => {
-                if self.start_again(project, generation)? {
-                    self.inner().launched_before_build = Some(project.to_owned());
-                }
-            }
+        let may_have_missed_build = match request {
+            Request::Start => self.start_applying(project, generation)? && !running,
+            Request::HostSettings => self.start_again(project, generation)?,
             Request::Repin if running => {
                 if self.pin_changed(project, &self.settings(project)) {
                     self.log("The profile pins another server build; moving the server to it…");
                     self.start_again(project, generation)?;
                 }
+                false
             }
             Request::Restart | Request::Properties if running => {
                 self.restart_world(project, generation)?;
+                false
             }
             Request::Restart => {
                 self.start_applying(project, generation)?;
+                false
             }
-            Request::Properties | Request::Repin => {}
+            Request::Properties | Request::Repin => false,
+        };
+        if may_have_missed_build {
+            if let Some(server) = self.inner().owned.as_mut() {
+                server.first_build = true;
+            }
         }
         Ok(self.status(project))
     }
@@ -717,7 +750,7 @@ impl BdsManager {
         if let Some(pid) = external_owner(&instance) {
             return Err(BdsError::OwnedElsewhere(pid));
         }
-        if self.is_running_for(project) {
+        if self.runs(project) {
             return Ok(true);
         }
         if self.inner().server.process().is_some() {
@@ -732,12 +765,7 @@ impl BdsManager {
                 return Ok(false);
             }
             // Before anything is written, as another process may start it too.
-            claim_owner(&instance)?;
-            inner.owned = Some(project.to_path_buf());
-            inner.project = Some(project.to_path_buf());
-            inner.server = Server::Preparing("Preparing the server…".into());
-            inner.version = None;
-            inner.edition = None;
+            inner.prepare(project, &instance)?;
         }
         self.ensure_monitor();
         let error = match self.launch(project, &instance, generation) {
@@ -746,7 +774,7 @@ impl BdsManager {
             Err(error) => Some(error),
         };
         let mut inner = self.inner();
-        self.release(&mut inner);
+        inner.release();
         if inner.generation == generation {
             if let Some(error) = error {
                 inner.server = Server::Failed(error.to_string());
@@ -775,7 +803,9 @@ impl BdsManager {
         let progress = self.sink();
         let mut settings = settings::load(&instance.root);
         let (edition, pinned) = self.server_version(project, &settings);
-        self.inner().pinned = pinned.clone();
+        if let Some(server) = self.inner().owned.as_mut() {
+            server.pinned = pinned.clone();
+        }
         let (version, directory) = ensure_version(
             &self.root,
             ServerPlatform::host(),
@@ -784,8 +814,9 @@ impl BdsManager {
             &|version| {
                 let mut inner = self.inner();
                 if inner.is_for(project) && inner.generation == generation {
-                    inner.version = Some(version.to_owned());
-                    inner.edition = Some(edition);
+                    let server = inner.owned.as_mut().expect("preparing server");
+                    server.version = Some(version.to_owned());
+                    server.edition = Some(edition);
                     inner.server =
                         Server::Preparing(format!("Preparing {version} ({})…", edition.as_str()));
                 }
@@ -823,8 +854,9 @@ impl BdsManager {
                 native: host_runtime().0 == BdsRuntimeKind::Native,
                 message: format!("Starting {version} with world `{world}`…"),
             };
-            inner.world = Some(world.clone());
-            inner.port = Some(settings.port);
+            let server = inner.owned.as_mut().expect("launching server");
+            server.world = Some(world.clone());
+            server.port = Some(settings.port);
         }
         let launched = runtime::launch(Launch {
             data_root: &self.root,
@@ -867,7 +899,6 @@ impl BdsManager {
         match launched {
             Ok(process) => inner.set_running(process, world),
             Err(error) => {
-                inner.world = None;
                 inner.server = Server::Failed(error.to_string());
                 return Err(error);
             }
@@ -907,8 +938,6 @@ impl BdsManager {
             | Server::Stopping { .. } => None,
             _ => {
                 inner.server = Server::Stopped;
-                inner.world = None;
-                inner.version = None;
                 None
             }
         }
@@ -919,9 +948,7 @@ impl BdsManager {
         // Dropping it ends whatever is left, before others may use its files.
         let stopped = process.map_or(Ok(()), |mut process| process.stop(STOP_TIMEOUT));
         let mut inner = self.inner();
-        self.release(&mut inner);
-        inner.world = None;
-        inner.version = None;
+        inner.release();
         if let Server::Stopping { queued } = inner.server {
             inner.server = match (queued, &stopped) {
                 (true, _) => Server::Queued,
@@ -985,13 +1012,6 @@ impl BdsManager {
         Ok(true)
     }
 
-    /// Let other processes use the instance this one claimed.
-    fn release(&self, inner: &mut Inner) {
-        if let Some(project) = inner.owned.take() {
-            release_owner(&self.instance(&project));
-        }
-    }
-
     /// Ask whichever Salp process runs `project`'s server to stop it.
     pub fn stop_project(&self, project: &Path) -> Result<()> {
         let ours = self.inner().is_for(project);
@@ -1034,7 +1054,9 @@ impl BdsManager {
             .flatten()
             .map(|address| address.to_string());
         instance.write_properties(&settings, &world, advertised.as_deref())?;
-        self.inner().port = Some(settings.port);
+        if let Some(server) = self.inner().owned.as_mut() {
+            server.port = Some(settings.port);
+        }
         self.restart_process(&world)?;
         Ok(())
     }
@@ -1073,9 +1095,7 @@ impl BdsManager {
                 } else {
                     inner.server = Server::Failed(error.to_string());
                     // Nothing is left to watch, which would hide the reason.
-                    inner.world = None;
-                    inner.version = None;
-                    self.release(&mut inner);
+                    inner.release();
                 }
                 Err(error)
             }
@@ -1138,7 +1158,7 @@ impl BdsManager {
         let experiments_changed = worlds::experiments_need_update(&world_dir, &experiments)?;
         // A running server owns level.dat. Defer changes until it has stopped,
         // including under manual/reload-only policies.
-        if !self.is_running_for(project) && worlds::apply_experiments(&world_dir, &experiments)? {
+        if !self.runs(project) && worlds::apply_experiments(&world_dir, &experiments)? {
             self.log(format!(
                 "Enabled experiments in `{world}`: {}",
                 experiments.join(", ")
@@ -1178,7 +1198,7 @@ impl BdsManager {
 
     /// Whether this process runs the server of the project at `project`.
     pub fn runs(&self, project: &Path) -> bool {
-        self.is_running_for(project)
+        self.inner().runs(project)
     }
 
     /// Apply a build that wrote `written` and removed `removed` in this
@@ -1196,28 +1216,30 @@ impl BdsManager {
         self.require_local_owner(project)?;
         let instance = self.instance(project);
         let settings = settings::load(&instance.root);
-        let (running, generation) = self.running(project);
-        let world = self
-            .inner()
-            .world
-            .clone()
-            .filter(|_| running)
-            .or_else(|| settings.world.clone())
+        let (running, generation, world) = {
+            let inner = self.inner();
+            let running = inner.runs(project);
+            let world = inner
+                .owned
+                .as_ref()
+                .filter(|_| running)
+                .and_then(|server| server.world.clone());
+            (running, inner.generation, world)
+        };
+        let world = world
+            .or(settings.world)
             .unwrap_or_else(|| DEFAULT_WORLD.to_owned());
         let mut outcome = deploy::outcome(&instance, written, removed);
         let (references_changed, experiments_changed) =
             self.activate_world(project, &instance, &world)?;
         outcome.needs_restart |= references_changed || experiments_changed;
         // `reload` doesn't load packs the server started without.
-        // Only this project's own server, which another project's build can't clear.
-        let first_build = running && {
-            let mut inner = self.inner();
-            let ours = is_project(inner.launched_before_build.as_deref(), project);
-            if ours {
-                inner.launched_before_build = None;
-            }
-            ours
-        };
+        let first_build = running
+            && self
+                .inner()
+                .owned
+                .as_mut()
+                .is_some_and(|server| std::mem::take(&mut server.first_build));
         let fresh = first_build && outcome.files_changed > 0;
         outcome.needs_restart |= fresh;
         let action = if outcome.files_changed == 0 && !outcome.needs_restart {
@@ -1237,7 +1259,9 @@ impl BdsManager {
             };
             match policy.reload(need) {
                 None => {
-                    self.inner().needs_restart |= policy == ReloadPolicy::Ask;
+                    if let Some(server) = self.inner().owned.as_mut() {
+                        server.needs_restart |= policy == ReloadPolicy::Ask;
+                    }
                     BdsDeployAction::Copied
                 }
                 // `reload all` only runs `reload` on a server, so packs need a restart.
@@ -1358,7 +1382,7 @@ impl BdsManager {
             .world
             .as_deref()
             .is_some_and(|world| world != name && worlds::same(&instance, world, &name));
-        let active = self.uses_world(project, &instance, &name);
+        let active = self.uses_world(&instance, &name);
         if active {
             self.stop()?;
         }
@@ -1401,7 +1425,7 @@ impl BdsManager {
     pub fn delete_world(&self, project: &Path, name: &str) -> Result<BdsWorlds> {
         self.require_local_owner(project)?;
         let instance = self.instance(project);
-        if self.uses_world(project, &instance, name) {
+        if self.uses_world(&instance, name) {
             return Err(BdsError::InvalidInput(format!(
                 "`{name}` is the running server's world; switch worlds or stop the server first"
             )));
@@ -1421,13 +1445,17 @@ impl BdsManager {
     }
 
     /// Whether a server of this process has the world `name` open, or will.
-    fn uses_world(&self, project: &Path, instance: &Instance, name: &str) -> bool {
+    fn uses_world(&self, instance: &Instance, name: &str) -> bool {
         let world = {
             let inner = self.inner();
-            if !inner.owns(project) {
+            let Some(server) = inner
+                .owned
+                .as_ref()
+                .filter(|server| server.instance.root == instance.root)
+            else {
                 return false;
-            }
-            inner.world.clone()
+            };
+            server.world.clone()
         };
         // While it restarts onto another world, both are in use.
         [world, settings::load(&instance.root).world]
@@ -1500,19 +1528,18 @@ fn monitor(shared: Weak<Shared>, root: PathBuf) {
             shared,
         };
         let mut inner = manager.inner();
-        let Some(project) = inner.owned.clone() else {
+        let Inner { server, owned, .. } = &mut *inner;
+        let Some(owned) = owned else {
             continue;
         };
-        let instance = manager.instance(&project);
-        let exit = match &mut inner.server {
+        let instance = &owned.instance;
+        let exit = match server {
             Server::Running { process, .. } => process.exited(),
             _ => None,
         };
         if let Some(reason) = exit {
             inner.server = Server::Exited(format!("The server stopped: {reason}"));
-            inner.world = None;
-            inner.version = None;
-            manager.release(&mut inner);
+            inner.release();
             drop(inner);
             manager.log(format!("The server stopped: {reason}"));
             continue;
@@ -1520,8 +1547,7 @@ fn monitor(shared: Weak<Shared>, root: PathBuf) {
         let control = instance.state_dir().join(CONTROL_FILE);
         if control.is_file() {
             let _ = std::fs::remove_file(&control);
-            inner.generation = inner.generation.wrapping_add(1);
-            let process = BdsManager::begin_stop_transition(&mut inner);
+            let process = BdsManager::cancel(&mut inner);
             drop(inner);
             manager.log("Another Salp process asked this server to stop.");
             if process.is_some() {
@@ -1535,7 +1561,7 @@ fn monitor(shared: Weak<Shared>, root: PathBuf) {
             continue;
         }
         if ticks.is_multiple_of(4) {
-            let _ = write_owner(&instance);
+            let _ = write_owner(instance);
         }
     }
 }
@@ -1693,7 +1719,7 @@ mod tests {
         let (stopped, received) = std::sync::mpsc::channel();
         {
             let mut inner = manager.inner();
-            inner.project = Some(first.clone());
+            inner.prepare(&first, &manager.instance(&first)).unwrap();
             inner.set_running(
                 Box::new(StopProbe {
                     stopped,
@@ -1730,7 +1756,7 @@ mod tests {
         let (stopped, received) = std::sync::mpsc::channel();
         {
             let mut inner = manager.inner();
-            inner.project = Some(first.clone());
+            inner.prepare(&first, &manager.instance(&first)).unwrap();
             inner.set_running(
                 Box::new(StopProbe {
                     stopped,
@@ -1772,7 +1798,9 @@ mod tests {
         let (stopped, received) = std::sync::mpsc::channel();
         {
             let mut inner = manager.inner();
-            inner.project = Some(project.clone());
+            inner
+                .prepare(&project, &manager.instance(&project))
+                .unwrap();
             inner.set_running(
                 Box::new(StopProbe {
                     stopped,
@@ -1904,9 +1932,7 @@ mod tests {
         let applying = manager.applying();
         {
             let mut inner = manager.inner();
-            inner.project = Some(first.clone());
-            inner.owned = Some(first.clone());
-            inner.server = Server::Preparing(String::new());
+            inner.prepare(&first, &manager.instance(&first)).unwrap();
         }
         let status = manager.start_background(&next);
         assert_eq!(status.state, BdsServerState::Stopped);
@@ -1927,11 +1953,11 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let manager = BdsManager::new(dir.path().join("data"));
             let project = project(dir.path());
-            claim_owner(&manager.instance(&project)).unwrap();
             let generation = {
                 let mut inner = manager.inner();
-                inner.project = Some(project.clone());
-                inner.owned = Some(project.clone());
+                inner
+                    .prepare(&project, &manager.instance(&project))
+                    .unwrap();
                 inner.server = Server::Launching {
                     native,
                     message: String::new(),
@@ -1978,7 +2004,9 @@ mod tests {
         let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
         {
             let mut inner = manager.inner();
-            inner.project = Some(project.clone());
+            inner
+                .prepare(&project, &manager.instance(&project))
+                .unwrap();
             inner.set_running(
                 Box::new(RestartProcess {
                     entered: entered_tx,
@@ -2022,8 +2050,10 @@ mod tests {
         resume_tx.send(()).unwrap();
         {
             let mut inner = manager.inner();
-            inner.project = Some(project.clone());
-            inner.version = Some(VERSION.into());
+            inner
+                .prepare(&project, &manager.instance(&project))
+                .unwrap();
+            inner.owned.as_mut().unwrap().version = Some(VERSION.into());
             inner.set_running(
                 Box::new(RestartProcess {
                     entered,
@@ -2057,7 +2087,9 @@ mod tests {
         resume_tx.send(()).unwrap();
         {
             let mut inner = manager.inner();
-            inner.project = Some(project.clone());
+            inner
+                .prepare(&project, &manager.instance(&project))
+                .unwrap();
             inner.set_running(
                 Box::new(RestartProcess {
                     entered: entered_tx,
@@ -2109,11 +2141,9 @@ mod tests {
     ) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
         let (entered, entering) = std::sync::mpsc::channel();
         let (resuming, resume) = std::sync::mpsc::channel();
-        claim_owner(&manager.instance(project)).unwrap();
         {
             let mut inner = manager.inner();
-            inner.project = Some(project.to_path_buf());
-            inner.owned = Some(project.to_path_buf());
+            inner.prepare(project, &manager.instance(project)).unwrap();
         }
         manager.ensure_monitor();
         let generation = manager.inner().generation;
@@ -2183,6 +2213,73 @@ mod tests {
         wait.join().unwrap();
         assert!(!instance.state_dir().join(OWNER_FILE).exists());
         assert_eq!(manager.status(&project).state, BdsServerState::Stopped);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn queued_project_switch_releases_the_original_instance_after_a_link_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = BdsManager::new(dir.path().join("data"));
+        let first = project(dir.path());
+        let next = dir.path().join("next");
+        std::fs::create_dir_all(&next).unwrap();
+        let link = dir.path().join("active");
+        std::os::unix::fs::symlink(&first, &link).unwrap();
+        let (entered, resume) = run_slow_server(&manager, &link);
+        let stopping = manager.clone();
+        let stop = std::thread::spawn(move || stopping.stop());
+        entered.recv_timeout(Duration::from_secs(5)).unwrap();
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&next, &link).unwrap();
+        let applying = manager.applying();
+        manager.start_background(&next);
+        resume.send(()).unwrap();
+        stop.join().unwrap().unwrap();
+        manager.stop().unwrap();
+        drop(applying);
+        assert!(!manager
+            .instance(&first)
+            .state_dir()
+            .join(OWNER_FILE)
+            .exists());
+        assert!(!manager
+            .instance(&next)
+            .state_dir()
+            .join(OWNER_FILE)
+            .exists());
+    }
+
+    #[test]
+    fn queued_project_does_not_inherit_the_stopping_servers_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = BdsManager::new(dir.path().join("data"));
+        let first = project(dir.path());
+        let next = dir.path().join("next");
+        std::fs::create_dir_all(&next).unwrap();
+        let (entered, resume) = run_slow_server(&manager, &first);
+        {
+            let mut inner = manager.inner();
+            let server = inner.owned.as_mut().unwrap();
+            server.edition = Some(MinecraftEdition::Preview);
+            server.version = Some(VERSION.into());
+            server.needs_restart = true;
+        }
+        let stopping = manager.clone();
+        let stop = std::thread::spawn(move || stopping.stop());
+        entered.recv_timeout(Duration::from_secs(5)).unwrap();
+        let applying = manager.applying();
+        let status = manager.start_background(&next);
+        let protected = manager.inner().active_version() == Some(VERSION);
+        resume.send(()).unwrap();
+        stop.join().unwrap().unwrap();
+        manager.stop().unwrap();
+        drop(applying);
+        assert!(protected);
+        assert_eq!(status.state, BdsServerState::Installing);
+        assert_eq!(status.world, None);
+        assert_eq!(status.version, None);
+        assert_eq!(status.edition, MinecraftEdition::Stable);
+        assert!(!status.needs_restart);
     }
 
     #[test]
@@ -2403,7 +2500,7 @@ mod tests {
         let manager = BdsManager::new(dir.path().join("data"));
         let project = project(dir.path());
         let (_entered, resume) = run_slow_server(&manager, &project);
-        manager.inner().edition = Some(MinecraftEdition::Preview);
+        manager.inner().owned.as_mut().unwrap().edition = Some(MinecraftEdition::Preview);
         assert_eq!(manager.settings(&project).edition, MinecraftEdition::Stable);
         assert_eq!(manager.status(&project).edition, MinecraftEdition::Preview);
         resume.send(()).unwrap();
@@ -2464,8 +2561,10 @@ mod tests {
         let manager = BdsManager::new(dir.path().join("data"));
         let generation = {
             let mut inner = manager.inner();
-            inner.project = Some(project.clone());
-            inner.world = Some("old".into());
+            inner
+                .prepare(&project, &manager.instance(&project))
+                .unwrap();
+            inner.owned.as_mut().unwrap().world = Some("old".into());
             inner.generation
         };
         let failed = Err(BdsError::InvalidInput("test".into()));
@@ -2617,8 +2716,11 @@ mod tests {
         ] {
             {
                 let mut inner = manager.inner();
+                inner
+                    .prepare(dir.path(), &manager.instance(dir.path()))
+                    .unwrap();
                 inner.server = server;
-                inner.version = Some("1.21.120.4".into());
+                inner.owned.as_mut().unwrap().version = Some("1.21.120.4".into());
             }
             assert!(manager.downloads()[0].1);
             assert!(manager.remove_download(id).is_err());
@@ -2714,8 +2816,10 @@ mod tests {
         let (stopped, received) = std::sync::mpsc::channel();
         {
             let mut inner = manager.inner();
-            inner.project = Some(project.clone());
-            inner.edition = Some(MinecraftEdition::Stable);
+            inner
+                .prepare(&project, &manager.instance(&project))
+                .unwrap();
+            inner.owned.as_mut().unwrap().edition = Some(MinecraftEdition::Stable);
             inner.set_running(
                 Box::new(StopProbe {
                     stopped,
@@ -2724,7 +2828,7 @@ mod tests {
                 DEFAULT_WORLD,
             );
         }
-        manager.inner().port = Some(19140);
+        manager.inner().owned.as_mut().unwrap().port = Some(19140);
         let addresses = manager.status(&project).addresses;
         assert!(addresses.iter().all(|address| address.ends_with(":19140")));
         // It already runs the newest Stable build this profile pins.

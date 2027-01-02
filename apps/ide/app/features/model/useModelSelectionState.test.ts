@@ -1,4 +1,4 @@
-import { createEffect, createSignal as createCell, type Accessor } from '@solidjs/signals'
+import { type Accessor, createEffect, createSignal } from '@solidjs/signals'
 import { createLifetime } from '~/shared/owner'
 import { whenSettled } from '~/shared/settled'
 import { describe, expect, it, vi } from 'vitest'
@@ -30,7 +30,7 @@ describe('useModelSelectionState helpers', () => {
   })
 
   it('opens and switches geometry without selecting an outliner element', async () => {
-    const [document] = createCell<GeometryDocument | null>({
+    const [document] = createSignal<GeometryDocument | null>({
       formatVersion: '1.21.0',
       extras: {},
       legacy: false,
@@ -71,7 +71,7 @@ describe('useModelSelectionState helpers', () => {
   })
 
   it('guards an atomic restored selection through native observer settlement', async () => {
-    const [document] = createCell<GeometryDocument | null>({
+    const [document] = createSignal<GeometryDocument | null>({
       formatVersion: '1.21.0',
       geometries: [],
       extras: {},
@@ -123,7 +123,7 @@ const twoBones: GeometryDocument = {
 }
 
 it('restores the selected geometry and preview before the previous document has settled', async () => {
-  const [document, setDocument] = createCell<GeometryDocument | null>(null)
+  const [document, setDocument] = createSignal<GeometryDocument | null>(null)
   const selection = selectionState(document)
   const scope = createLifetime()
   try {

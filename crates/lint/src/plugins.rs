@@ -48,8 +48,11 @@ pub(crate) fn run(
     let check = |path: &str, source: &str| check(registry, rules, installed, path, source);
     for (path, hash, result) in check_all(check, misses) {
         match result {
-            Ok(diagnostics) => {
-                if let Some((memo, hash)) = memo.as_deref_mut().zip(hash) {
+            Ok(CheckedFile {
+                diagnostics,
+                complete,
+            }) => {
+                if let (true, Some(memo), Some(hash)) = (complete, memo.as_deref_mut(), hash) {
                     memo.set_plugin(&path, hash, diagnostics.clone());
                 }
                 found.extend(diagnostics);
@@ -79,7 +82,12 @@ pub(crate) fn drop_reported_ignores(found: &mut Vec<LintDiagnostic>, reported: &
     found.retain(|finding| place(finding).is_none_or(|place| !reported.contains(&place)));
 }
 
-type Checked = (String, Option<String>, Result<Vec<LintDiagnostic>, String>);
+struct CheckedFile {
+    diagnostics: Vec<LintDiagnostic>,
+    complete: bool,
+}
+
+type Checked = (String, Option<String>, Result<CheckedFile, String>);
 
 fn check(
     registry: &PluginRegistry,
@@ -87,15 +95,15 @@ fn check(
     installed: Option<&[String]>,
     path: &str,
     source: &str,
-) -> Result<Vec<LintDiagnostic>, String> {
+) -> Result<CheckedFile, String> {
     let mut findings = registry
         .lint(path, source)
         .map_err(|error| error.to_string())?;
+    // Even a suppressed failure makes both unused ignores and cache hits unreliable.
+    let complete = !findings.iter().any(|finding| finding.rule_id == RULE_ERROR);
     let map = TextMap::new(source);
     let mut unused = Vec::new();
     if let Some(mut ignores) = salp_language_analysis::ignores(path, source, None) {
-        // A rule that failed may have reported what a comment ignores.
-        let complete = !findings.iter().any(|finding| finding.rule_id == RULE_ERROR);
         findings.retain(|finding| {
             !ignores.silence(&finding.rule_id, finding.span.map(|(start, _)| start))
         });
@@ -116,7 +124,7 @@ fn check(
             fixes: Vec::new(),
         })
     });
-    Ok(findings
+    let diagnostics = findings
         .into_iter()
         .filter_map(|finding| {
             let default = RuleSeverity::parse_lenient(&finding.severity);
@@ -156,12 +164,16 @@ fn check(
             })
         })
         .chain(unused)
-        .collect())
+        .collect();
+    Ok(CheckedFile {
+        diagnostics,
+        complete,
+    })
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn check_all(
-    check: impl Fn(&str, &str) -> Result<Vec<LintDiagnostic>, String> + Sync,
+    check: impl Fn(&str, &str) -> Result<CheckedFile, String> + Sync,
     files: Vec<(String, Revision, Option<String>)>,
 ) -> Vec<Checked> {
     use std::sync::Mutex;
@@ -197,7 +209,7 @@ fn check_all(
 
 #[cfg(target_arch = "wasm32")]
 fn check_all(
-    check: impl Fn(&str, &str) -> Result<Vec<LintDiagnostic>, String>,
+    check: impl Fn(&str, &str) -> Result<CheckedFile, String>,
     files: Vec<(String, Revision, Option<String>)>,
 ) -> Vec<Checked> {
     files

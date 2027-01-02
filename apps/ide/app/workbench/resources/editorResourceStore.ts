@@ -76,7 +76,7 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
 
   constructor(services = noServices) {
     const lifetime = createLifetime()
-    const [read, publish] = lifetime.run(() => createSignal<readonly AnyEditorResource[]>([]))!
+    const [read, publish] = createSignal<readonly AnyEditorResource[]>([])
     let inventory: () => AnyEditorResource[] = () => []
     const changed = () => {
       const next = inventory()

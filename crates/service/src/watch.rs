@@ -34,7 +34,7 @@ fn one_save(paths: &mut Vec<PathBuf>) -> bool {
 /// A live project watcher. Keep this value alive for as long as events are read.
 pub struct ProjectWatcher {
     events: ProjectEvents,
-    watcher: Watching,
+    _watcher: Watching,
 }
 
 /// The running watcher. Its events end when this is dropped.
@@ -67,6 +67,7 @@ impl ProjectWatcher {
 
     /// Also report every change to `sources` as it happens, so searches need
     /// not look for changes themselves. `cwd` has to be a real path.
+    #[cfg(any(feature = "build", feature = "language"))]
     pub(crate) fn for_sources(
         cwd: PathBuf,
         sources: &Arc<WorkspaceSources>,
@@ -108,7 +109,7 @@ impl ProjectWatcher {
                 draft: None,
                 receiver,
             },
-            watcher: Watching {
+            _watcher: Watching {
                 _sources: registration,
                 _watcher: watcher,
             },
@@ -129,8 +130,9 @@ impl ProjectWatcher {
     }
 
     /// The watcher and its events, which end when the watcher is dropped.
+    #[cfg(any(feature = "build", feature = "language"))]
     pub(crate) fn split(self) -> (Watching, ProjectEvents) {
-        (self.watcher, self.events)
+        (self._watcher, self.events)
     }
 }
 
@@ -316,6 +318,7 @@ fn starts_with_folder(path: &Path, folder: &str) -> bool {
 
 /// Whether all changes in `folder` are made by this computer, which is what
 /// watchers see.
+#[cfg(any(feature = "build", feature = "language", test))]
 fn is_local(folder: &Path) -> bool {
     #[cfg(unix)]
     {

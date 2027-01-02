@@ -829,15 +829,15 @@ impl<'a, H: Host> CheckBuild<'a, H> {
     async fn run(
         &self,
         config_source: Arc<str>,
-        texts: BTreeMap<PathKey, salp_revision::Revision>,
+        inputs: BTreeMap<PathKey, SharedSource>,
     ) -> Result<salp_source::OutputList, HostError> {
         let config = salp_project_config::parse_project_config(&config_source)
             .map_err(salp_project::host_error_from_config)?;
-        let held = Arc::new(HeldTexts {
+        let held = Arc::new(HeldSources {
             inner: Arc::clone(&self.source_fs),
-            texts,
+            inputs,
         });
-        let source_fs: Arc<dyn ProjectFs> = Arc::<HeldTexts>::clone(&held);
+        let source_fs: Arc<dyn ProjectFs> = Arc::<HeldSources>::clone(&held);
         // Scripts of plugins and generators need a thread of their own.
         let (_, outputs) = Actor::<()>::spawn(self.host, "salp-check-build", move || {
             Box::pin(async move {
@@ -886,43 +886,59 @@ impl<H: Host> salp_lint::ProjectBuilder for CheckBuild<'_, H> {
         &'a self,
         config: &'a str,
         texts: &'a BTreeMap<String, Option<salp_revision::Revision>>,
+        binaries: &'a salp_lint::BinaryInputs,
     ) -> salp_lint::BoxFuture<'a, Result<salp_lint::BuildOutputs, HostError>> {
-        let texts = texts
+        let inputs = texts
             .iter()
-            .filter_map(|(path, text)| Some((PathKey::from(path.as_str()), text.clone()?)))
+            .filter_map(|(path, text)| {
+                Some((
+                    PathKey::from(path.as_str()),
+                    SharedSource::Text(text.clone()?),
+                ))
+            })
+            .chain(binaries.iter().filter_map(|(path, bytes)| {
+                Some((
+                    PathKey::from(path.as_str()),
+                    SharedSource::Binary(bytes.clone()?),
+                ))
+            }))
             .collect();
-        Box::pin(self.run(config.into(), texts))
+        Box::pin(self.run(config.into(), inputs))
     }
 }
 
-/// The project's folder with the text of files a check already read.
+/// The project's folder with the contents of files a check already read.
 #[cfg(feature = "lint")]
-struct HeldTexts {
+struct HeldSources {
     inner: Arc<dyn ProjectFs>,
-    texts: BTreeMap<PathKey, salp_revision::Revision>,
+    inputs: BTreeMap<PathKey, SharedSource>,
 }
 
 #[cfg(feature = "lint")]
-impl HeldTexts {
+impl HeldSources {
     fn text(&self, path: &Utf8Path) -> Option<salp_revision::Revision> {
-        self.texts.get_path(path).cloned()
+        self.inputs.get_path(path)?.revision().cloned()
     }
 
     fn held(&self, path: &Utf8Path) -> Option<(SharedSource, FsMetadata)> {
-        let text = self.text(path)?;
+        let input = self.inputs.get_path(path)?;
         let metadata = FsMetadata {
-            len: text.len() as u64,
+            len: match input {
+                SharedSource::Text(text) => text.len(),
+                SharedSource::Binary(bytes) => bytes.len(),
+            } as u64,
             ..FsMetadata::default()
         };
-        Some((SharedSource::Text(text), metadata))
+        Some((input.clone(), metadata))
     }
 }
 
 #[cfg(feature = "lint")]
-impl ProjectFs for HeldTexts {
+impl ProjectFs for HeldSources {
     fn read<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<u8>> {
-        match self.text(path) {
-            Some(text) => Box::pin(async move {
+        match self.inputs.get_path(path) {
+            Some(SharedSource::Binary(bytes)) => Box::pin(async move { Ok(bytes.to_vec()) }),
+            Some(SharedSource::Text(text)) => Box::pin(async move {
                 let mut bytes = Vec::with_capacity(text.len());
                 text.for_each_chunk(|chunk| bytes.extend_from_slice(chunk.as_bytes()));
                 Ok(bytes)
@@ -1070,6 +1086,43 @@ mod tests {
 
     use super::*;
     use crate::test_support::MemHost;
+
+    #[cfg(feature = "lint")]
+    #[tokio::test]
+    async fn lint_shares_structure_reads_with_build_finalizers() {
+        use std::sync::atomic::AtomicUsize;
+        const STRUCTURE: &str = "BP/structures/house.mcstructure";
+        struct Reads {
+            inner: salp_fs::MemFs,
+            structures: AtomicUsize,
+        }
+        impl ProjectFs for Reads {
+            salp_fs::delegate_project_fs!(inner; write, remove_file, create_dir_all, remove_dir_all, exists, is_dir, read_dir, metadata);
+            fn read<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<u8>> {
+                if path == STRUCTURE {
+                    self.structures.fetch_add(1, Ordering::Relaxed);
+                }
+                self.inner.read(path)
+            }
+        }
+        let fs = Arc::new(Reads {
+            inner: salp_fs::MemFs::with_files([
+                (
+                    "config.json",
+                    r#"{"name":"test","packs":{"behaviorPack":"BP"},"salp":{"build":{"finalizers":[{"name":"packContents"}]}}}"#,
+                ),
+                (STRUCTURE, "structure"),
+            ]),
+            structures: AtomicUsize::default(),
+        });
+        let host = crate::BrowserHost::new(|| 0);
+        host.register_root("project", fs.clone());
+        let service = crate::Service::new(host);
+        let mut request = salp_protocol::LintRunRequest::new("project");
+        request.categories = vec![salp_protocol::LintCategory::Language];
+        let report = service.lint_saved(request).await.unwrap();
+        assert_eq!(fs.structures.load(Ordering::Relaxed), 1, "{report:?}");
+    }
 
     const OWNER: &str = "editor";
     const ENTITY: &str = "BP/entities/pig.json";

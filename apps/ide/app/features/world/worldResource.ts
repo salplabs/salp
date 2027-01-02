@@ -204,7 +204,7 @@ export function createWorldPreviewResource(
     value: { ...resourceDraft.value },
     loading: opening !== null
   })
-  const [read, setPublication] = lifetime.run(() => createSignal(snapshot()))
+  const [read, setPublication] = createSignal(snapshot())
   const publish = () => {
     if (lifetime.active) runWithOwner(null, () => setPublication(snapshot()))
   }

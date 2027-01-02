@@ -191,7 +191,7 @@ describe('usePreviewServices', () => {
     const languageService = {
       connection: () => null,
       indexReady: () => true,
-      indexRevision: createSignal(3)[0]
+      indexRevision: () => 3
     }
     const services = owned(() =>
       provideProjectEditors({
@@ -729,7 +729,7 @@ it('never queues all-group queries without a current indexed project connection'
     setConnection,
     indexReady,
     setIndexReady,
-    indexRevision: createSignal(0)[0]
+    indexRevision: () => 0
   }
   const services = owned(() =>
     provideProjectEditors({
@@ -848,10 +848,11 @@ it('keeps the newest saved-build import status when same-index queries complete 
   const opened = { ...project('reverse-imports'), session: { dependencyGraph } }
   const workspace = createTestProjectWorkspace(opened)
   const documents = createWorkspaceDocuments()
+  const connection = {}
   const languageService = {
-    connection: createSignal<unknown>({})[0],
+    connection: () => connection,
     indexReady: () => true,
-    indexRevision: createSignal(7)[0]
+    indexRevision: () => 7
   }
   const services = owned(() =>
     provideProjectEditors({

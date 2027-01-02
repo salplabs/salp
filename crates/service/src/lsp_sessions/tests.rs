@@ -44,7 +44,9 @@ fn folded_session(uri: &str) -> (LspSessionState, Arc<salp_workspace::WorkspaceS
     let mut state = LspSessionState::new(Dispatcher::try_new().unwrap(), root.into());
     state.server.set_case_insensitive_paths(true);
     let sources = Arc::new(salp_workspace::WorkspaceSources::default());
-    state.bind_sources(Arc::clone(&sources), "editor".into());
+    state
+        .files
+        .bind_sources(Arc::clone(&sources), "editor".into());
     state
         .set_snapshot(test_snapshot(root, &[(path, "const saved = true;")]))
         .unwrap();
@@ -166,8 +168,8 @@ fn type_acquisition_rejects_stale_edits_and_publishes_current_results_on_poll() 
             &[("BP/scripts/main.ts", "export {};")],
         ))
         .unwrap();
-    assert!(state.reserve_type_acquisition());
-    let (captured, _) = state.capture_reserved_type_sources().unwrap();
+    assert!(state.types.reserve());
+    let (captured, _) = state.types.capture(&mut state.server).unwrap();
     assert!(state.poll(false).unwrap().pending);
     state
         .apply_file_change(salp_protocol::WorkspaceFileChange {
@@ -176,12 +178,9 @@ fn type_acquisition_rejects_stale_edits_and_publishes_current_results_on_poll() 
             revision: None,
         })
         .unwrap();
-    assert!(
-        !state.reserve_type_acquisition(),
-        "the same worker re-plans"
-    );
-    let (current, _) = state.capture_reserved_type_sources().unwrap();
-    assert_eq!(current, state.type_inputs_generation);
+    assert!(!state.types.reserve(), "the same worker re-plans");
+    let (current, _) = state.types.capture(&mut state.server).unwrap();
+    assert_eq!(current, state.types.generation);
     assert_ne!(current, captured);
     let declaration = "node_modules/example/index.d.ts";
     state.install_types(
@@ -211,7 +210,7 @@ fn type_acquisition_rejects_stale_edits_and_publishes_current_results_on_poll() 
         state.server.typescript_sources().unwrap().files[declaration].as_ref(),
         "export const current: true;"
     );
-    state.finish_type_acquisition();
+
     let batch = state.poll(false).unwrap();
     assert!(batch
         .messages
@@ -219,7 +218,7 @@ fn type_acquisition_rejects_stale_edits_and_publishes_current_results_on_poll() 
         .any(|message| String::from_utf8_lossy(message).contains("unavailable offline")));
     state.close();
     state.install_types(
-        state.type_inputs_generation,
+        state.types.generation,
         vec![(
             "node_modules/closed/index.d.ts".into(),
             Some("export {};".into()),
@@ -251,7 +250,7 @@ fn captured_alias_project() -> LspSessionState {
         ))
         .unwrap();
     initialize(&mut state, serde_json::json!({}));
-    let (_, sources) = state.capture_type_sources().unwrap();
+    let (_, sources) = state.types.capture_for_test(&mut state.server).unwrap();
     assert!(sources.files.contains_key("config/base.json"));
     assert!(sources.files.contains_key("src/lib.ts"));
     state
@@ -273,11 +272,11 @@ fn acquisition_plan_invalidates_fallback_on_restore() {
             revision: None,
         };
         state.apply_file_change(change(None)).unwrap();
-        let (generation, sources) = state.capture_type_sources().unwrap();
+        let (generation, sources) = state.types.capture_for_test(&mut state.server).unwrap();
         assert!(!sources.files.contains_key(path));
         state.apply_file_change(change(Some(text.into()))).unwrap();
-        assert_ne!(generation, state.type_inputs_generation, "{path}");
-        let (_, restored) = state.capture_type_sources().unwrap();
+        assert_ne!(generation, state.types.generation, "{path}");
+        let (_, restored) = state.types.capture_for_test(&mut state.server).unwrap();
         assert!(restored.files.contains_key(path));
     }
 }
@@ -295,7 +294,7 @@ fn acquisition_plan_review_ignores_content_edits_to_imported_json() {
         ))
         .unwrap();
     initialize(&mut state, serde_json::json!({}));
-    let (_, sources) = state.capture_type_sources().unwrap();
+    let (_, sources) = state.types.capture_for_test(&mut state.server).unwrap();
     assert!(sources.files.contains_key("data.json"));
     state
         .apply_file_change(WorkspaceFileChangeDto {
@@ -304,7 +303,7 @@ fn acquisition_plan_review_ignores_content_edits_to_imported_json() {
             revision: None,
         })
         .unwrap();
-    assert!(!state.reserve_type_acquisition());
+    assert!(!state.types.reserve());
 }
 
 #[test]
@@ -319,7 +318,7 @@ fn acquisition_plan_tracks_an_extended_config_with_an_ordinary_name() {
             revision: None,
         })
         .unwrap();
-    assert!(state.reserve_type_acquisition());
+    assert!(state.types.reserve());
 }
 
 #[test]
@@ -333,7 +332,7 @@ fn acquisition_plan_tracks_removal_of_alias_targets_without_imports() {
                 revision: None,
             })
             .unwrap();
-        assert_eq!(state.reserve_type_acquisition(), source.is_none());
+        assert_eq!(state.types.reserve(), source.is_none());
     }
 }
 
@@ -366,14 +365,14 @@ fn only_plan_changes_invalidate_type_acquisition() {
         revision: None,
     };
     assert!(
-        state.capture_type_sources().is_some(),
+        state.types.capture_for_test(&mut state.server).is_some(),
         "a new snapshot is planned"
     );
     assert!(
-        state.capture_type_sources().is_none(),
+        state.types.capture_for_test(&mut state.server).is_none(),
         "nothing changed since"
     );
-    let generation = state.type_inputs_generation;
+    let generation = state.types.generation;
     state
         .send_batch(vec![message(
             "textDocument/didOpen",
@@ -405,11 +404,8 @@ fn only_plan_changes_invalidate_type_acquisition() {
     state
         .apply_file_change(file("BP/scripts/plain.ts", "export const a = 1;"))
         .unwrap();
-    assert_eq!(
-        state.type_inputs_generation, generation,
-        "body and JSON edits"
-    );
-    assert!(state.capture_type_sources().is_none());
+    assert_eq!(state.types.generation, generation, "body and JSON edits");
+    assert!(state.types.capture_for_test(&mut state.server).is_none());
 
     state
         .send_batch(vec![change(
@@ -418,18 +414,21 @@ fn only_plan_changes_invalidate_type_acquisition() {
         )])
         .unwrap();
     assert_eq!(
-        state.type_inputs_generation, generation,
+        state.types.generation, generation,
         "editing only queues the script"
     );
-    assert!(state.check_script_imports());
-    assert_ne!(state.type_inputs_generation, generation, "a new import");
-    assert!(state.capture_type_sources().is_some());
+    assert!(state.types.check_script_imports(&mut state.server));
+    assert_ne!(state.types.generation, generation, "a new import");
+    assert!(state.types.capture_for_test(&mut state.server).is_some());
 
     let config = r#"{"name":"t","targetVersion":"1.21.90","packs":{"behaviorPack":"BP"}}"#;
     state
         .apply_file_change(file("config.json", config))
         .unwrap();
-    let (_, sources) = state.capture_type_sources().expect("a new target version");
+    let (_, sources) = state
+        .types
+        .capture_for_test(&mut state.server)
+        .expect("a new target version");
     assert_eq!(sources.files["config.json"].as_ref(), config);
 
     for change in [
@@ -438,10 +437,10 @@ fn only_plan_changes_invalidate_type_acquisition() {
         file("node_modules/lodash/package.json", "{}"),
         file("types/shim.d.ts", "declare module 'lodash';"),
     ] {
-        let generation = state.type_inputs_generation;
+        let generation = state.types.generation;
         state.apply_file_change(change).unwrap();
-        assert_ne!(state.type_inputs_generation, generation);
-        assert!(state.capture_type_sources().is_some());
+        assert_ne!(state.types.generation, generation);
+        assert!(state.types.capture_for_test(&mut state.server).is_some());
     }
     // Closing restores the saved text, which differs from the open buffer's imports.
     state
@@ -450,7 +449,7 @@ fn only_plan_changes_invalidate_type_acquisition() {
             serde_json::json!({"textDocument": {"uri": URI}}),
         )])
         .unwrap();
-    assert!(state.capture_type_sources().is_some());
+    assert!(state.types.capture_for_test(&mut state.server).is_some());
 }
 
 #[tokio::test]
@@ -535,7 +534,7 @@ async fn a_type_worker_that_cannot_start_keeps_the_batch_replies() {
                 .is_some_and(|text| text.contains("worker pool exhausted"))
     }));
     let running = actor
-        .call(|state| Box::pin(async move { state.type_acquisition_running() }))
+        .call(|state| Box::pin(async move { state.types.running() }))
         .await
         .unwrap();
     assert!(!running, "a failed start releases its reservation");
@@ -621,7 +620,7 @@ async fn dropped_workers_release_the_session_and_allow_a_retry() {
             actor
                 .call(|state| {
                     Box::pin(async move {
-                        assert!(state.capture_reserved_type_sources().is_some());
+                        assert!(state.types.capture(&mut state.server).is_some());
                     })
                 })
                 .await
@@ -634,9 +633,7 @@ async fn dropped_workers_release_the_session_and_allow_a_retry() {
         }
         assert!(installed.await.is_err());
         let reservations = actor
-            .call(|state| {
-                Box::pin(async move { (state.reloading(), state.type_acquisition_running()) })
-            })
+            .call(|state| Box::pin(async move { (state.reloading(), state.types.running()) }))
             .await
             .unwrap();
         assert_eq!(reservations, (false, false));
@@ -720,7 +717,7 @@ async fn paused_type_acquisition_coalesces_edits_without_blocking_document_sync(
             Box::pin(async move {
                 (
                     state.server.typescript_sources().unwrap(),
-                    state.type_acquisition_running(),
+                    state.types.running(),
                 )
             })
         })
@@ -742,7 +739,7 @@ async fn paused_type_acquisition_coalesces_edits_without_blocking_document_sync(
             Box::pin(async move {
                 (
                     state.server.typescript_sources().unwrap(),
-                    state.type_acquisition_running(),
+                    state.types.running(),
                 )
             })
         })
@@ -819,8 +816,8 @@ fn json_edits_without_scripts_keep_the_empty_type_capture() {
             "params": {"textDocument": {"uri": uri, "languageId": "json", "version": 1, "text": "{}"}}
         })])
         .unwrap();
-    assert!(state.capture_type_sources().is_none());
-    let generation = state.type_inputs_generation;
+    assert!(state.types.capture_for_test(&mut state.server).is_none());
+    let generation = state.types.generation;
     for version in 2..6 {
         state
             .send_batch(vec![serde_json::json!({
@@ -830,11 +827,11 @@ fn json_edits_without_scripts_keep_the_empty_type_capture() {
             })])
             .unwrap();
         assert!(
-            state.type_inputs_current(),
+            state.types.current(),
             "a JSON keystroke must not re-capture script sources"
         );
     }
-    assert_eq!(state.type_inputs_generation, generation);
+    assert_eq!(state.types.generation, generation);
 
     // The first script re-plans acquisition.
     state
@@ -845,8 +842,8 @@ fn json_edits_without_scripts_keep_the_empty_type_capture() {
             }}
         })])
         .unwrap();
-    assert_ne!(state.type_inputs_generation, generation);
-    assert!(state.capture_type_sources().is_some());
+    assert_ne!(state.types.generation, generation);
+    assert!(state.types.capture_for_test(&mut state.server).is_some());
 }
 
 #[test]
@@ -858,16 +855,16 @@ fn an_empty_recapture_releases_the_worker_after_the_last_script_disappears() {
             &[("BP/scripts/main.ts", "export {};")],
         ))
         .unwrap();
-    assert!(state.reserve_type_acquisition());
-    assert!(state.capture_reserved_type_sources().is_some());
+    assert!(state.types.reserve());
+    assert!(state.types.capture(&mut state.server).is_some());
     state
         .set_snapshot(test_snapshot("file:///salp/test", &[]))
         .unwrap();
-    assert!(!state.reserve_type_acquisition());
-    assert!(state.capture_reserved_type_sources().is_none());
-    assert!(!state.type_acquisition_running());
-    assert!(state.type_inputs_current());
-    assert!(!state.reserve_type_acquisition());
+    assert!(!state.types.reserve());
+    assert!(state.types.capture(&mut state.server).is_none());
+    assert!(!state.types.running());
+    assert!(state.types.current());
+    assert!(!state.types.reserve());
 }
 
 #[test]
@@ -880,7 +877,7 @@ fn package_installs_without_scripts_keep_the_empty_type_capture() {
         ))
         .unwrap();
     initialize(&mut state, serde_json::json!({}));
-    assert!(state.capture_type_sources().is_none());
+    assert!(state.types.capture_for_test(&mut state.server).is_none());
     state
         .apply_file_change(salp_protocol::WorkspaceFileChange {
             path: "node_modules/probe/index.d.ts".into(),
@@ -889,7 +886,7 @@ fn package_installs_without_scripts_keep_the_empty_type_capture() {
         })
         .unwrap();
     assert!(
-        !state.reserve_type_acquisition(),
+        !state.types.reserve(),
         "a package install in a project without scripts reserves no run"
     );
 }
@@ -904,7 +901,7 @@ fn explicit_snapshot_supersedes_late_initial_seed() {
     state
         .install_seed(stale, salp_lsp::Languages::bundled(), Default::default(), 1)
         .unwrap();
-    assert_eq!(state.root_uri, "file:///salp/reloaded");
+    assert_eq!(state.files.root_uri, "file:///salp/reloaded");
     assert_eq!(
         state.server.workspace_root_uri().as_deref(),
         Some("file:///salp/reloaded")
@@ -915,7 +912,7 @@ fn explicit_snapshot_supersedes_late_initial_seed() {
 fn deleting_a_directory_removes_its_children_from_the_shared_snapshot() {
     let mut state = test_state();
     let sources = Arc::new(salp_workspace::WorkspaceSources::default());
-    state.bind_sources(sources.clone(), "editor".into());
+    state.files.bind_sources(sources.clone(), "editor".into());
     let child = "BP/scripts/main.ts";
     let sibling = "BP/scripts-old/keep.ts";
     state
@@ -1177,7 +1174,7 @@ fn replacing_a_running_seed_ends_its_progress_once() {
     progress.record(1, 1);
     state.abandon_seed();
     assert!(progress_values(&state.poll(false).unwrap().messages).is_empty());
-    assert_eq!(state.root_uri, "file:///salp/replaced");
+    assert_eq!(state.files.root_uri, "file:///salp/replaced");
 }
 
 #[test]
@@ -1565,15 +1562,19 @@ async fn binary_changes_count_towards_the_limit_before_any_are_applied() {
         .apply_file_changes(&host, id.clone(), mixed)
         .await
         .is_err());
-    let phase = actor
-        .call(|state| Box::pin(async move { state.seed.clone() }))
+    let (phase, empty) = actor
+        .call(|state| {
+            Box::pin(async move {
+                (
+                    state.seed.clone(),
+                    state.files.journal.as_ref().unwrap().is_empty(),
+                )
+            })
+        })
         .await
         .unwrap();
     sessions.dispose_session(id).await.unwrap();
-    assert!(
-        matches!(phase, super::session::SeedPhase::Collecting { ref journal, .. } if journal.is_empty()),
-        "{phase:?}"
-    );
+    assert!(phase.is_collecting() && empty, "{phase:?}");
     assert!(oversized.is_err());
 }
 
@@ -3649,7 +3650,9 @@ async fn extension_reload_replays_live_edits_and_supersedes_the_seed() {
 
     let mut state = test_state();
     let sources = Arc::new(salp_workspace::WorkspaceSources::default());
-    state.bind_sources(Arc::clone(&sources), "editor".to_owned());
+    state
+        .files
+        .bind_sources(Arc::clone(&sources), "editor".to_owned());
     let change = |state: &mut LspSessionState, path: &str, text: &str| {
         state
             .apply_file_change(salp_protocol::WorkspaceFileChange {
@@ -3707,7 +3710,7 @@ fn extension_reload_completion_after_close_only_settles_the_job() {
         Ok(Some(test_snapshot("file:///closed", &[]))),
     );
     assert!(!state.reloading());
-    assert_eq!(state.root_uri, "file:///salp/test");
+    assert_eq!(state.files.root_uri, "file:///salp/test");
 }
 
 #[tokio::test]
@@ -3763,7 +3766,7 @@ fn retry_waits_for_older_reloads_and_survives_a_failed_worker_start() {
         Default::default(),
         Ok(Some(test_snapshot("file:///stale", &[]))),
     );
-    assert_eq!(state.root_uri, "file:///salp/test");
+    assert_eq!(state.files.root_uri, "file:///salp/test");
     assert!(state.should_retry_reload("BP/broken.json"));
     let _failed = state.begin_reload().unwrap();
     state.finish_reload();
@@ -4422,15 +4425,15 @@ fn folded_root_closing_an_alias_invalidates_imports() {
         "jsonrpc":"2.0","method":"textDocument/didChange",
         "params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":"import 'lodash';"}]}
     })]).unwrap();
-    let (generation, sources) = state.capture_type_sources().unwrap();
+    let (generation, sources) = state.types.capture_for_test(&mut state.server).unwrap();
     assert!(sources.files["BP/scripts/main.ts"].contains("lodash"));
     state
         .send_batch(vec![serde_json::json!({
             "jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}
         })])
         .unwrap();
-    assert!(state.check_script_imports());
-    assert_ne!(generation, state.type_inputs_generation);
+    assert!(state.types.check_script_imports(&mut state.server));
+    assert_ne!(generation, state.types.generation);
 }
 
 #[test]
@@ -4449,7 +4452,9 @@ fn check_folded_save(watcher: Option<&str>) {
     let mut state = LspSessionState::new(Dispatcher::try_new().unwrap(), root.into());
     state.server.set_case_insensitive_paths(true);
     let shared = Arc::new(salp_workspace::WorkspaceSources::default());
-    state.bind_sources(Arc::clone(&shared), "editor".into());
+    state
+        .files
+        .bind_sources(Arc::clone(&shared), "editor".into());
     let uri = "file:///work/Pack/BP/scripts/Main.ts";
     state.send_batch(vec![
         serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didOpen",
@@ -4561,7 +4566,9 @@ fn rejected_save_does_not_replace_the_seed_or_the_saved_source() {
     let uri = format!("{root}/{path}");
     let mut state = LspSessionState::new(Dispatcher::try_new().unwrap(), root.into());
     let sources = Arc::new(salp_workspace::WorkspaceSources::default());
-    state.bind_sources(Arc::clone(&sources), "editor".into());
+    state
+        .files
+        .bind_sources(Arc::clone(&sources), "editor".into());
     state.send_batch(vec![
         json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"typescript","version":1,"text":"export {};"}}}),
         json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":"draft"}]}}),
@@ -4589,7 +4596,9 @@ fn raw_unicode_document_uris_propagate_saves_to_the_session() {
     let uri = "file:///salp/test/BP/entities/bär.json";
     let mut state = test_state();
     let sources = Arc::new(salp_workspace::WorkspaceSources::default());
-    state.bind_sources(Arc::clone(&sources), "editor".into());
+    state
+        .files
+        .bind_sources(Arc::clone(&sources), "editor".into());
     state
         .send_batch(vec![
             serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didOpen",
@@ -4679,7 +4688,7 @@ fn shared_overlay_cost() {
         for tabs in [1, 128, 1024] {
             let mut state = test_state();
             let sources = Arc::new(salp_workspace::WorkspaceSources::default());
-            state.bind_sources(sources.clone(), "editor".into());
+            state.files.bind_sources(sources.clone(), "editor".into());
             let open = (0..tabs).map(|i| serde_json::json!({
             "method":"textDocument/didOpen",
             "params":{"textDocument":{"uri":format!("file:///salp/test/BP/{i}.json"),"languageId":"json","version":1,"text":"{\"a\":\"😀\"}\r\n"}}
@@ -4720,7 +4729,7 @@ fn shared_overlay_cost() {
 fn resolving_a_completion_leaves_shared_documents_alone() {
     let mut state = test_state();
     let sources = Arc::new(salp_workspace::WorkspaceSources::default());
-    state.bind_sources(sources.clone(), "editor".into());
+    state.files.bind_sources(sources.clone(), "editor".into());
     sources.set_overlays(
         "editor",
         std::collections::BTreeMap::from([(
@@ -4798,7 +4807,9 @@ fn single_changes_make_the_unsaved_text_that_all_open_documents_make() {
         let mut state = LspSessionState::new(Dispatcher::try_new().unwrap(), ROOT.into());
         state.server.set_case_insensitive_paths(folded);
         let sources = Arc::new(salp_workspace::WorkspaceSources::default());
-        state.bind_sources(Arc::clone(&sources), "editor".into());
+        state
+            .files
+            .bind_sources(Arc::clone(&sources), "editor".into());
         state.set_snapshot(test_snapshot(ROOT, &[])).unwrap();
         let mut open = BTreeSet::new();
         for round in 0..1500 {
@@ -4916,7 +4927,7 @@ fn build_snapshot_keeps_its_revision_as_two_sessions_edit_the_same_path() {
     let original = format!("{{\"a\":\"{}\"}}", "x".repeat(8192));
     let mut clients = ["first", "second"].map(|owner| {
         let mut state = test_state();
-        state.bind_sources(sources.clone(), owner.into());
+        state.files.bind_sources(sources.clone(), owner.into());
         state.send_batch(vec![json!({"method":"textDocument/didOpen",
             "params":{"textDocument":{"uri":uri,"languageId":"json","version":1,"text":original}}})]).unwrap();
         state
@@ -5087,15 +5098,15 @@ fn a_transient_import_in_one_batch_never_restarts_acquisition() {
             &[("BP/scripts/main.ts", "import 'a';")],
         ))
         .unwrap();
-    let (generation, _) = state.capture_type_sources().unwrap();
+    let (generation, _) = state.types.capture_for_test(&mut state.server).unwrap();
     state.send_batch(vec![
         json!({"method":"textDocument/didOpen","params":{"textDocument":{
             "uri":uri,"languageId":"typescript","version":1,"text":"import 'b';"}}}),
         json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},
             "contentChanges":[{"text":"import 'a'; function f() {}"}]}}),
     ]).unwrap();
-    assert_eq!(state.type_inputs_generation, generation);
-    assert!(state.capture_type_sources().is_none());
+    assert_eq!(state.types.generation, generation);
+    assert!(state.types.capture_for_test(&mut state.server).is_none());
 }
 
 #[test]
@@ -5159,7 +5170,7 @@ fn alias_order_save_keeps_the_pending_import() {
         "uri":second,"languageId":"typescript","version":1,"text":"const edited = true;"}}}),
         ])
         .unwrap();
-    state.capture_type_sources().unwrap();
+    state.types.capture_for_test(&mut state.server).unwrap();
     state
         .send_batch(vec![
             json!({"method":"textDocument/didChange","params":{
@@ -5167,6 +5178,203 @@ fn alias_order_save_keeps_the_pending_import() {
             json!({"method":"textDocument/didSave","params":{"textDocument":{"uri":first}}}),
         ])
         .unwrap();
-    assert!(state.check_script_imports());
-    assert!(state.capture_type_sources().unwrap().1.files["BP/scripts/main.ts"].contains("lodash"));
+    assert!(state.types.check_script_imports(&mut state.server));
+    assert!(state
+        .types
+        .capture_for_test(&mut state.server)
+        .unwrap()
+        .1
+        .files["BP/scripts/main.ts"]
+        .contains("lodash"));
+}
+
+#[test]
+fn acquisition_follows_the_open_script_until_it_closes() {
+    use serde_json::json;
+    let mut state = test_state();
+    let uri = "file:///salp/test/BP/scripts/main.ts";
+    state
+        .send_batch(vec![
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{
+        "uri":uri,"languageId":"typescript","version":1,"text":"import 'open';"}}}),
+        ])
+        .unwrap();
+    let (generation, _) = state.types.capture_for_test(&mut state.server).unwrap();
+    state
+        .apply_file_change(WorkspaceFileChangeDto {
+            path: "BP/scripts/main.ts".into(),
+            source: Some("import 'disk';".into()),
+            revision: None,
+        })
+        .unwrap();
+    assert!(state.types.capture_for_test(&mut state.server).is_none());
+    assert_eq!(generation, state.types.generation);
+    state
+        .send_batch(vec![json!({"method":"textDocument/didClose","params":{
+        "textDocument":{"uri":uri}}})])
+        .unwrap();
+    let (_, sources) = state.types.capture_for_test(&mut state.server).unwrap();
+    assert_eq!(
+        sources.files["BP/scripts/main.ts"].as_ref(),
+        "import 'disk';"
+    );
+}
+
+#[test]
+fn acquisition_drops_imports_of_deleted_folders() {
+    let mut state = test_state();
+    state
+        .set_snapshot(test_snapshot(
+            "file:///salp/test",
+            &[
+                ("BP/scripts/sub/main.ts", "import 'gone';"),
+                ("BP/scripts/keep.ts", "import 'keep';"),
+            ],
+        ))
+        .unwrap();
+    state.types.capture_for_test(&mut state.server).unwrap();
+    state
+        .apply_file_change(WorkspaceFileChangeDto {
+            path: "BP/scripts/sub".into(),
+            source: None,
+            revision: None,
+        })
+        .unwrap();
+    let (_, sources) = state
+        .types
+        .capture_for_test(&mut state.server)
+        .expect("deleted import");
+    assert!(!sources.files.contains_key("BP/scripts/sub/main.ts"));
+    assert!(sources.files.contains_key("BP/scripts/keep.ts"));
+}
+
+#[test]
+fn a_new_reload_after_a_host_snapshot_ignores_earlier_writes() {
+    let root = "file:///salp/test";
+    let path = "BP/scripts/main.ts";
+    let mut state = test_state();
+    let older = state.begin_recapture().unwrap();
+    state
+        .apply_file_change(WorkspaceFileChangeDto {
+            path: path.into(),
+            source: Some("old".into()),
+            revision: None,
+        })
+        .unwrap();
+    state
+        .set_snapshot(test_snapshot(root, &[(path, "host")]))
+        .unwrap();
+    let newer = state.begin_recapture().unwrap();
+    for ticket in [newer, older] {
+        state.install_reload(
+            ticket,
+            salp_lsp::Languages::bundled(),
+            Default::default(),
+            Ok(Some(test_snapshot(root, &[(path, "host")]))),
+        );
+    }
+    assert_eq!(
+        state
+            .server
+            .analysis()
+            .saved_project_source(path)
+            .as_deref(),
+        Some("host")
+    );
+}
+
+#[test]
+fn aliases_before_the_first_snapshot_publish_the_latest_edit() {
+    use serde_json::json;
+    let root = "file:///salp/test";
+    let path = camino::Utf8Path::new("BP/scripts/main.ts");
+    let mut state = LspSessionState::new(Dispatcher::try_new().unwrap(), root.into());
+    let sources = Arc::new(salp_workspace::WorkspaceSources::default());
+    state
+        .files
+        .bind_sources(Arc::clone(&sources), "editor".into());
+    let original = "file:///salp/test/BP/scripts/main.ts";
+    let escaped = "file:///salp/test/BP/scripts/%6Dain.ts";
+    let open = |uri, text| {
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{
+            "uri":uri,"languageId":"typescript","version":1,"text":text}}})
+    };
+    state
+        .send_batch(vec![open(original, "first"), open(escaped, "second")])
+        .unwrap();
+    let check = |text| assert_eq!(sources.snapshot(Some("editor")).source(path), Some(text));
+    check("second");
+    state
+        .set_snapshot(test_snapshot(root, &[(path.as_str(), "disk")]))
+        .unwrap();
+    check("second");
+    state
+        .send_batch(vec![json!({"method":"textDocument/didClose","params":{
+        "textDocument":{"uri":escaped}}})])
+        .unwrap();
+    check("first");
+}
+
+#[tokio::test]
+async fn seed_completion_during_reload_retires_only_earlier_writes() {
+    let root = "file:///salp/test";
+    let before = "BP/scripts/before.ts";
+    let during = "BP/scripts/during.ts";
+    let mut state = test_state();
+    let write = |state: &mut LspSessionState, path: &str| {
+        state
+            .apply_file_change(WorkspaceFileChangeDto {
+                path: path.into(),
+                source: Some("edit".into()),
+                revision: None,
+            })
+            .unwrap();
+    };
+    write(&mut state, before);
+    let reload = state.begin_recapture().unwrap();
+    write(&mut state, during);
+    state
+        .install_seed(
+            test_snapshot(root, &[]),
+            salp_lsp::Languages::bundled(),
+            Default::default(),
+            1,
+        )
+        .unwrap();
+    for path in [before, during] {
+        assert_eq!(
+            state
+                .server
+                .analysis()
+                .saved_project_source(path)
+                .as_deref(),
+            Some("edit")
+        );
+    }
+    let (languages, files) = reload_fixture("new").await;
+    state.install_reload(
+        reload,
+        languages,
+        files,
+        Ok(Some(test_snapshot(
+            root,
+            &[(before, "new"), (during, "stale")],
+        ))),
+    );
+    assert_eq!(
+        state
+            .server
+            .analysis()
+            .saved_project_source(before)
+            .as_deref(),
+        Some("new")
+    );
+    assert_eq!(
+        state
+            .server
+            .analysis()
+            .saved_project_source(during)
+            .as_deref(),
+        Some("edit")
+    );
 }

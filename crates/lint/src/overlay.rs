@@ -95,11 +95,11 @@ impl OverlayLint {
             files
                 .texts
                 .keys()
-                .chain(&files.binaries)
+                .chain(files.binaries.keys())
                 .map(String::as_str),
         )
         .await;
-        read_all(fs, &sources, &mut files.texts).await;
+        files.read(fs, &sources).await;
         files.texts.insert(
             crate::project::CONFIG_PATH.into(),
             Some(config_source.as_str().into()),

@@ -41,8 +41,12 @@ export function createParticleTransport(options: Options) {
    * Follows a value of the preview once it is ready, and keeps the last one without it. Restoring
    * a session writes it before there is a preview, and a seek before the preview gets there.
    */
-  const follow = <T>(initial: T, read: (state: PlaybackState) => T | undefined | null) =>
-    createSignal<T>((last = initial) => (ready() ? (read(state()!) ?? last) : last))
+  const follow = <T>(initial: T, read: (state: PlaybackState) => T | undefined | null) => {
+    const [value, write] = createSignal<T>((last = initial) =>
+      ready() ? (read(state()!) ?? last) : last
+    )
+    return [value, write] as const
+  }
   const [playing, writePlaying] = follow(options.initial.playing, state => state.playing)
   const [time, writeTime] = follow(options.initial.time, state => state.time)
   /** Seconds since the effect started, which keeps counting across loops. */

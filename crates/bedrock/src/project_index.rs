@@ -877,6 +877,18 @@ impl BedrockProjectIndex {
         symbol: &TypedSymbol,
         include_declarations: bool,
     ) -> Vec<(String, String)> {
+        self.typed_sites(symbol, include_declarations)
+            .into_iter()
+            .map(|(path, pointer)| (path.to_owned(), pointer.to_owned()))
+            .collect()
+    }
+
+    /// Borrow sites in path order so a page can skip files without copying them.
+    pub fn typed_sites(
+        &self,
+        symbol: &TypedSymbol,
+        include_declarations: bool,
+    ) -> BTreeSet<(&str, &str)> {
         let tables = group_tables();
         let mut occurrences = BTreeSet::new();
         for &node in tables.nodes_in_group(symbol.group) {
@@ -885,9 +897,6 @@ impl BedrockProjectIndex {
             }
         }
         occurrences
-            .into_iter()
-            .map(|(path, pointer)| (path.to_owned(), pointer.to_owned()))
-            .collect()
     }
 
     fn collect_symbol_sites<'a>(
@@ -1400,6 +1409,35 @@ pub(crate) fn definitions_through(
                     .as_deref()
                     .and_then(|prefix| value.strip_prefix(prefix))
                     .unwrap_or(value.as_str());
+                // A modern geometry file can declare several models. Bone
+                // parents belong to the model that contains the reference.
+                if query.kind == "geometry"
+                    && query.key == "bone"
+                    && source_entry.file_type == "geometry"
+                    && source_pointer.starts_with("/minecraft:geometry/")
+                    && source_pointer.ends_with("/parent")
+                {
+                    if let Some((model, _)) = source_pointer.rsplit_once("/bones/") {
+                        for &id in source_entry.rows_with_value("bone", value) {
+                            let Some(row) = source_entry.row(id as usize) else {
+                                continue;
+                            };
+                            if row
+                                .path
+                                .rsplit_once("/bones/")
+                                .is_some_and(|(owner, _)| owner == model)
+                            {
+                                targets.insert(DefinitionTargetPath {
+                                    path: source_path.to_owned(),
+                                    direct: false,
+                                    pointer: Some(row.path.to_owned()),
+                                    span: None,
+                                });
+                            }
+                        }
+                        continue;
+                    }
+                }
                 let matches = if query.transform.is_some() {
                     reader
                         .cache_values(&query.kind, &query.key)

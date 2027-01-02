@@ -3,10 +3,9 @@ use std::{cell::Cell, collections::HashMap};
 use wasm_bindgen::prelude::wasm_bindgen;
 use wasm_bindgen::{JsCast, JsValue};
 
-use crate::module_prepare::prepare_module;
 use crate::{
-    module_key, script_url, GeneratedFile, GeneratorOutput, InvocationContext, InvocationInput,
-    PreparedModule, ScriptError, ScriptInteropError, ScriptValue, VirtualFile,
+    script_url, GeneratedFile, GeneratorOutput, InvocationContext, InvocationInput, PreparedModule,
+    ScriptError, ScriptInteropError, ScriptValue, VirtualFile,
 };
 
 #[wasm_bindgen]
@@ -34,14 +33,10 @@ thread_local! {
 /// and export handles for the lifetime of this runtime.
 #[derive(Debug, Default)]
 pub struct JavaScriptHost {
-    modules: std::collections::HashSet<String>,
-    module_paths: HashMap<String, String>,
-    prepared_modules: HashMap<String, PreparedModule>,
+    pub(super) modules: crate::Modules,
     hooks: HashMap<(String, String), Function>,
     defaults: HashMap<String, JsValue>,
     args_array: Option<Array>,
-    // Callers may reuse a source allocation with different bytes between calls.
-    fast_prepare: Option<(String, PreparedModule)>,
 }
 
 impl JavaScriptHost {
@@ -55,19 +50,6 @@ impl JavaScriptHost {
     }
 
     #[allow(clippy::result_large_err)]
-    pub fn call_value(
-        &mut self,
-        path: &str,
-        source: &str,
-        export: &str,
-        args: &[ScriptValue],
-        context: &InvocationContext,
-    ) -> Result<(ScriptValue, InvocationContext), ScriptError> {
-        let module = self.prepare(path, source)?;
-        self.invoke_value(&module, export, args, context)
-    }
-
-    #[allow(clippy::result_large_err)]
     pub fn invoke_value(
         &mut self,
         module: &PreparedModule,
@@ -77,22 +59,9 @@ impl JavaScriptHost {
     ) -> Result<(ScriptValue, InvocationContext), ScriptError> {
         let (value, next) = self.invoke_raw(module, export, args, Some(context))?;
         let script_value = script_value_from_js(&value).map_err(|error| {
-            ScriptError::in_module(module, &self.prepared_modules, error.to_string())
+            ScriptError::in_module(module, &self.modules.sources, error.to_string())
         })?;
         Ok((script_value, next))
-    }
-
-    /// Invoke a hook without access to the build helper scope.
-    #[allow(clippy::result_large_err)]
-    pub fn call_value_without_context(
-        &mut self,
-        path: &str,
-        source: &str,
-        export: &str,
-        args: &[ScriptValue],
-    ) -> Result<ScriptValue, ScriptError> {
-        self.call_optional_value_without_context(path, source, export, args)
-            .map(|value| value.unwrap_or_else(|| ScriptValue::Json("null".into())))
     }
 
     /// Distinguish an undefined hook result from an explicit JSON null.
@@ -135,31 +104,21 @@ impl JavaScriptHost {
             .map_err(|error| ScriptError::from_javascript(path, &module.source, error.to_string()))
     }
 
+    pub(super) fn release_module(&mut self, previous: &str) {
+        self.modules.sources.remove(previous);
+        self.defaults.remove(previous);
+        self.hooks.retain(|(module, _), _| module != previous);
+        // The registry holds the old version's exports; drop them so
+        // reruns of a changed script do not accumulate.
+        if let Ok(modules) = Reflect::get(&js_sys::global(), &"__salp_modules".into()) {
+            if let Ok(modules) = modules.dyn_into::<js_sys::Object>() {
+                let _ = Reflect::delete_property(&modules, &previous.into());
+            }
+        }
+    }
+
     #[allow(clippy::result_large_err)]
-    pub fn prepare(&mut self, path: &str, source: &str) -> Result<PreparedModule, ScriptError> {
-        if let Some((cached_source, module)) = &self.fast_prepare {
-            if cached_source == source && module.path == path {
-                return Ok(module.clone());
-            }
-        }
-        let key = module_key(path, source);
-        if let Some(previous) = self.module_paths.insert(path.to_owned(), key.clone()) {
-            if previous != key {
-                // Its handles go below; restoring this source must load it again.
-                self.fast_prepare = None;
-                self.modules.remove(&previous);
-                self.prepared_modules.remove(&previous);
-                self.defaults.remove(&previous);
-                self.hooks.retain(|(module, _), _| module != &previous);
-                // The registry holds the old version's exports; drop them so
-                // reruns of a changed script do not accumulate.
-                if let Ok(modules) = Reflect::get(&js_sys::global(), &"__salp_modules".into()) {
-                    if let Ok(modules) = modules.dyn_into::<js_sys::Object>() {
-                        let _ = Reflect::delete_property(&modules, &previous.as_str().into());
-                    }
-                }
-            }
-        }
+    pub(super) fn install_helpers(&mut self, path: &str, source: &str) -> Result<(), ScriptError> {
         HELPERS_READY.with(|ready| {
             if !ready.get() {
                 evaluate(HELPER_SOURCE).map_err(|error| {
@@ -168,33 +127,24 @@ impl JavaScriptHost {
                 ready.set(true);
             }
             Ok(())
+        })
+    }
+
+    #[allow(clippy::result_large_err)]
+    pub(super) fn evaluate_module(
+        &mut self,
+        module: &PreparedModule,
+        source: &str,
+    ) -> Result<(), ScriptError> {
+        let named = format!(
+            "{}\n//# sourceURL={}",
+            module.source,
+            script_url(&module.key)
+        );
+        evaluate(&named).map_err(|error| {
+            ScriptError::in_module(module, &self.modules.sources, format_script_error(&error))
         })?;
-        if !self.modules.contains(&key) {
-            let prepared = prepare_module(source, &key)
-                .map_err(|error| ScriptError::from_javascript(path, source, error.to_string()))?;
-            let named = format!("{prepared}\n//# sourceURL={}", script_url(&key));
-            let module = PreparedModule {
-                key: key.clone(),
-                path: path.to_owned(),
-                source: prepared.into(),
-            };
-            self.prepared_modules.insert(key.clone(), module.clone());
-            if let Err(error) = evaluate(&named) {
-                let error = ScriptError::in_module(
-                    &module,
-                    &self.prepared_modules,
-                    format_script_error(&error),
-                );
-                self.prepared_modules.remove(&key);
-                return Err(error);
-            }
-            self.cache_exports(&key, path, source)?;
-            // Only a module that loaded: a failed one must fail again.
-            self.modules.insert(key.clone());
-        }
-        let module = self.prepared_modules[&key].clone();
-        self.fast_prepare = Some((source.to_owned(), module.clone()));
-        Ok(module)
+        self.cache_exports(&module.key, &module.path, source)
     }
 
     #[allow(clippy::result_large_err)]
@@ -244,7 +194,7 @@ impl JavaScriptHost {
         };
         for (index, argument) in args.iter().enumerate() {
             let value = script_value_to_js(argument).map_err(|error| {
-                ScriptError::in_module(module, &self.prepared_modules, error.to_string())
+                ScriptError::in_module(module, &self.modules.sources, error.to_string())
             })?;
             args_array.set((index + offset) as u32, value);
         }
@@ -255,25 +205,25 @@ impl JavaScriptHost {
                 finalize: context.finalize,
             };
             let context_value = invocation_input_to_js(&input_context).map_err(|error| {
-                ScriptError::in_module(module, &self.prepared_modules, error.to_string())
+                ScriptError::in_module(module, &self.modules.sources, error.to_string())
             })?;
             let make_ctx = get_function(&global, "__salp_make_ctx").ok_or_else(|| {
                 ScriptError::in_module(
                     module,
-                    &self.prepared_modules,
+                    &self.modules.sources,
                     "context bridge is unavailable",
                 )
             })?;
             let pair = make_ctx
                 .call1(&JsValue::UNDEFINED, &context_value)
                 .map_err(|error| {
-                    ScriptError::in_module(module, &self.prepared_modules, format_js_error(error))
+                    ScriptError::in_module(module, &self.modules.sources, format_js_error(error))
                 })?;
             let ctx = Reflect::get(&pair, &"ctx".into()).map_err(|error| {
-                ScriptError::in_module(module, &self.prepared_modules, format_js_error(error))
+                ScriptError::in_module(module, &self.modules.sources, format_js_error(error))
             })?;
             let state = Reflect::get(&pair, &"state".into()).map_err(|error| {
-                ScriptError::in_module(module, &self.prepared_modules, format_js_error(error))
+                ScriptError::in_module(module, &self.modules.sources, format_js_error(error))
             })?;
 
             Some((ctx, state))
@@ -284,7 +234,7 @@ impl JavaScriptHost {
             self.defaults.get(&module.key).cloned().ok_or_else(|| {
                 ScriptError::in_module(
                     module,
-                    &self.prepared_modules,
+                    &self.modules.sources,
                     "module has no default export",
                 )
             })?
@@ -295,7 +245,7 @@ impl JavaScriptHost {
                 .ok_or_else(|| {
                     ScriptError::in_module(
                         module,
-                        &self.prepared_modules,
+                        &self.modules.sources,
                         format!("missing JavaScript export `{export}`"),
                     )
                 })?;
@@ -305,7 +255,7 @@ impl JavaScriptHost {
                 get_function(&global, "__salp_run_build_hook").ok_or_else(|| {
                     ScriptError::in_module(
                         module,
-                        &self.prepared_modules,
+                        &self.modules.sources,
                         "build hook helper is unavailable",
                     )
                 })?
@@ -316,7 +266,7 @@ impl JavaScriptHost {
                 .map_err(|error| {
                     ScriptError::in_module(
                         module,
-                        &self.prepared_modules,
+                        &self.modules.sources,
                         format_script_error(&error),
                     )
                 })?
@@ -324,7 +274,7 @@ impl JavaScriptHost {
         if value.is_instance_of::<js_sys::Promise>() {
             return Err(ScriptError::in_module(
                 module,
-                &self.prepared_modules,
+                &self.modules.sources,
                 "JavaScript hooks must be synchronous",
             ));
         }
@@ -338,7 +288,7 @@ impl JavaScriptHost {
         // round-tripping through a JSON number array.
         let virtual_files_value =
             Reflect::get(&state, &"virtualFiles".into()).map_err(|error| {
-                ScriptError::in_module(module, &self.prepared_modules, format_js_error(error))
+                ScriptError::in_module(module, &self.modules.sources, format_js_error(error))
             })?;
         let virtual_files = Array::from(&virtual_files_value);
         for index in 0..virtual_files.length() {
@@ -349,13 +299,13 @@ impl JavaScriptHost {
                 .ok_or_else(|| {
                     ScriptError::in_module(
                         module,
-                        &self.prepared_modules,
+                        &self.modules.sources,
                         "virtual file is missing `path`",
                     )
                 })?;
             let content = Reflect::get(&entry, &"content".into()).unwrap_or(JsValue::UNDEFINED);
             let bytes = virtual_file_bytes(&content)
-                .map_err(|error| ScriptError::in_module(module, &self.prepared_modules, error))?;
+                .map_err(|error| ScriptError::in_module(module, &self.modules.sources, error))?;
             next.virtual_files.push(VirtualFile {
                 path,
                 content: bytes,

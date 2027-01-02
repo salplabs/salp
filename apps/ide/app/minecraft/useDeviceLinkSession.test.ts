@@ -40,8 +40,13 @@ const built = (filesWritten: number): BuildStats => ({
   ]
 })
 
-function mount(developmentExport: () => Promise<unknown>, followsBuilds = true) {
-  const [project] = createSignal({ origin: 'native', locationKey: '/p' } as OpenedProject)
+const opened = (locationKey: string) => ({ origin: 'native', locationKey }) as OpenedProject
+
+function mount(
+  developmentExport: () => Promise<unknown>,
+  followsBuilds = true,
+  project: () => OpenedProject = () => opened('/p')
+) {
   const owner = createLifetime()
   owners.push(owner)
   return owner.run(() =>
@@ -145,6 +150,29 @@ describe('useDeviceLink', () => {
     link.afterBuild(built(0), 'manual')
     await settle()
     expect(developmentExport).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not report the failed build of the project before', async () => {
+    native.deviceLinkStatus.mockResolvedValue(running)
+    native.startDeviceLink.mockResolvedValue(running)
+    native.listenDeviceRequests.mockResolvedValue(() => {})
+    native.reportDeviceBuild.mockResolvedValue(undefined)
+    native.publishToDevices.mockResolvedValue(exported(1))
+    const [project, setProject] = createSignal(opened('/a'))
+    const link = mount(
+      async () => ({ label: 'dev 1.0.1', version: '1.0.1', files: [] }),
+      true,
+      project
+    )
+    await settle()
+    link.beforeBuild()
+    link.afterFailure('broken manifest')
+    setProject(opened('/b'))
+    await settle()
+    await link.show()
+    expect(native.reportDeviceBuild).toHaveBeenLastCalledWith(
+      expect.objectContaining({ build: expect.objectContaining({ phase: 'succeeded' }) })
+    )
   })
 
   it('versions watch builds only once a device asks for them', async () => {

@@ -551,11 +551,6 @@ trait CellSource {
         false
     }
 
-    /// `true` only when all six face neighbors are known to occlude.
-    fn known_enclosed(&self, _cell: [i32; 3]) -> bool {
-        false
-    }
-
     fn occludes(&self, prepared: &PreparedVoxelPalette, cell: [i32; 3]) -> bool;
 
     /// Corner lights for a face whose front cell is `front`.
@@ -858,10 +853,6 @@ impl<'l, L: VoxelLookup> DenseCells<'l, L> {
             .all(|axis| local[axis] >= 1 && local[axis] + 1 < self.size[axis])
             .then(|| self.flat(local))
     }
-
-    fn strides(&self) -> [usize; 3] {
-        self.strides
-    }
 }
 
 impl<L: VoxelLookup> CellSource for DenseCells<'_, L> {
@@ -878,19 +869,6 @@ impl<L: VoxelLookup> CellSource for DenseCells<'_, L> {
     fn known_occluder(&self, cell: [i32; 3]) -> bool {
         self.local(cell)
             .is_some_and(|local| self.bit(self.flat(local)))
-    }
-
-    fn known_enclosed(&self, cell: [i32; 3]) -> bool {
-        let Some(local) = self.local(cell) else {
-            return false;
-        };
-        if (0..3).any(|axis| local[axis] == 0 || local[axis] + 1 >= self.size[axis]) {
-            return false;
-        }
-        let base = self.flat(local);
-        self.strides
-            .iter()
-            .all(|&stride| self.bit(base - stride) && self.bit(base + stride))
     }
 
     fn occludes(&self, prepared: &PreparedVoxelPalette, cell: [i32; 3]) -> bool {
@@ -1301,9 +1279,6 @@ impl<'a> VoxelMesher<'a> {
     }
 
     fn add_cube_in(&mut self, cells: &impl CellSource, cell: [i32; 3], palette_index: u32) -> bool {
-        if cells.known_enclosed(cell) {
-            return false;
-        }
         let mut visible = false;
         for direction in DIRECTIONS {
             if self.face_visible_in(cells, cell, palette_index, direction) {
@@ -1596,7 +1571,7 @@ impl<'a> VoxelMesher<'a> {
         flat: usize,
         palette_index: u32,
     ) -> bool {
-        let strides = cells.strides();
+        let strides = cells.strides;
         if strides
             .iter()
             .all(|&stride| cells.bit(flat - stride) && cells.bit(flat + stride))
@@ -2121,24 +2096,20 @@ impl<'a> VoxelMesher<'a> {
         let mut order: Vec<u32> = (0..self.quads.len() as u32).collect();
         order.sort_unstable_by_key(|&slot| self.quads[slot as usize]);
         // Counting sort by slot: each group's quads keep insertion order.
-        fn by_group<T: Copy>(
-            stored: &[(u32, T)],
-            order: &[u32],
-            slots: usize,
-        ) -> (Vec<T>, Vec<u32>) {
-            let mut counts = vec![0u32; slots];
+        fn by_group<T: Copy>(stored: &[(u32, T)], order: &[u32]) -> (Vec<T>, Vec<u32>) {
+            let mut counts = vec![0u32; order.len()];
+            let Some(&(_, any)) = stored.first() else {
+                return (Vec::new(), counts);
+            };
             for &(slot, _) in stored {
                 counts[slot as usize] += 1;
             }
-            let mut starts = vec![0u32; slots];
+            let mut starts = vec![0u32; order.len()];
             let mut next = 0;
             for &slot in order {
                 starts[slot as usize] = next;
                 next += counts[slot as usize];
             }
-            let Some(&(_, any)) = stored.first() else {
-                return (Vec::new(), counts);
-            };
             let mut sorted = vec![any; stored.len()];
             for &(slot, quad) in stored {
                 let start = &mut starts[slot as usize];
@@ -2147,9 +2118,8 @@ impl<'a> VoxelMesher<'a> {
             }
             (sorted, counts)
         }
-        let slots = self.quads.len();
-        let (rects, rect_counts) = by_group(&self.stored_rects, &order, slots);
-        let (crosses, cross_counts) = by_group(&self.stored_crosses, &order, slots);
+        let (rects, rect_counts) = by_group(&self.stored_rects, &order);
+        let (crosses, cross_counts) = by_group(&self.stored_crosses, &order);
         let mut mesh = VoxelMesh {
             rects,
             crosses,

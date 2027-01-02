@@ -4,6 +4,13 @@ import type { ParticleRuntime } from '@salplabs/particle-renderer'
 import type { PreviewBinding } from '~/workbench/studio/runtime/featureRuntime'
 import type { ParticlePreviewPanelProps } from './particlePreviewContracts'
 
+/** Whether anything that ends on its own is still visible. A looping part would never end. */
+export function hasPartsToFinish({ effects }: Pick<ParticleRuntime, 'effects'>): boolean {
+  for (const effect of effects)
+    if (effect.activeParticleCount && effect.definition.lifetimeMode !== 'looping') return true
+  return false
+}
+
 export function createParticlePreviewPlayback(
   props: Pick<ParticlePreviewPanelProps, 'initialPlaying' | 'effectDuration'>,
   runtimeSession: PreviewBinding<ParticleRuntime>,
@@ -147,8 +154,9 @@ export function createParticlePreviewPlayback(
     commands: {
       toggleParticlePlayback: () => {
         if (playing()) return pausePlayback()
-        const effects = runtime()?.effects
-        if (effects?.size && [...effects].every(effect => effect.finished)) return restart(true)
+        const active = runtime()
+        const effect = active?.effects.values().next().value
+        if (active && effect?.finished && !hasPartsToFinish(active)) return restart(true)
         return resumePlayback()
       },
       stopParticlePlayback: () => restart(false),

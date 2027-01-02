@@ -1,12 +1,7 @@
 import { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { savesWith } from '../../../test/savedFiles'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import {
-  createMemo as createDerived,
-  createStore as createShallowMutable,
-  createSignal as createCell,
-  createSignal as createShallowCell
-} from '@solidjs/signals'
+import { createMemo, createSignal, createStore } from '@solidjs/signals'
 import { createLifetime as createOwnerScope } from '~/shared/owner'
 import { whenSettled as settledTick } from '~/shared/settled'
 import type { Text } from '@salplabs/pegea/document'
@@ -113,36 +108,32 @@ async function setup(
     },
     { publish: false }
   )
-  const [modelResource, setModelResource] = createShallowCell<ModelResource | undefined>(
-    handle.resource
-  )
-  const [props, setProps] = createShallowMutable<ModelEditSessionProps>({
+  const [modelResource, setModelResource] = createSignal<ModelResource | undefined>(handle.resource)
+  const [props, setProps] = createStore<ModelEditSessionProps>({
     path: geometryPath,
     context: {
       readText: async path => texts[path],
       parseJsonc: async source => JSON.parse(source.replace(/^\s*\/\/.*$/gm, ''))
     } as ModelPreviewContext
   })
-  const [document, setDocument] = createShallowCell<GeometryDocument | null>(null)
-  const [animationDocument, setAnimationDocument] = createShallowCell<AnimationDocument | null>(
-    null
-  )
-  const [activeAnimationPath, setActiveAnimationPath] = createCell<string | null>(null)
-  const [selectedAnimation, setSelectedAnimation] = createCell<string | null>(null)
-  const [animateStatus, setAnimateStatus] = createCell<string | null>(null)
-  const [connectedAnimationPaths, setConnectedAnimationPaths] = createCell<string[]>([])
-  const [loading, setLoading] = createCell(false)
-  const [sidePanel, setSidePanel] = createCell<'none' | 'texture' | 'animate'>('none')
-  const [lockedElements, setLockedElements] = createCell<Record<string, boolean>>({})
+  const [document, setDocument] = createSignal<GeometryDocument | null>(null)
+  const [animationDocument, setAnimationDocument] = createSignal<AnimationDocument | null>(null)
+  const [activeAnimationPath, setActiveAnimationPath] = createSignal<string | null>(null)
+  const [selectedAnimation, setSelectedAnimation] = createSignal<string | null>(null)
+  const [animateStatus, setAnimateStatus] = createSignal<string | null>(null)
+  const [connectedAnimationPaths, setConnectedAnimationPaths] = createSignal<string[]>([])
+  const [loading, setLoading] = createSignal(false)
+  const [sidePanel, setSidePanel] = createSignal<'none' | 'texture' | 'animate'>('none')
+  const [lockedElements, setLockedElements] = createSignal<Record<string, boolean>>({})
   const applyPreviewChange = vi.fn()
   const emitError = vi.fn()
   const persistViewState = vi.fn()
   const scope = createOwnerScope()
   scopes.push(scope)
   let binding: ReturnType<typeof useModelAnimationBinding> | undefined
-  const [activeGeometryPath, setActiveGeometryPath] = createCell<string | null>(geometryPath)
-  const [texturePath, setTexturePath] = createCell<string | null>(null)
-  const [texturePaths, setTexturePaths] = createCell<string[]>([])
+  const [activeGeometryPath, setActiveGeometryPath] = createSignal<string | null>(geometryPath)
+  const [texturePath, setTexturePath] = createSignal<string | null>(null)
+  const [texturePaths, setTexturePaths] = createSignal<string[]>([])
   const session = scope.run(() =>
     useModelEditSession({
       props,
@@ -187,13 +178,13 @@ async function setup(
       getActiveGeometryIdentifier: () => document()?.geometries[0]?.description.identifier
     })
   )!
-  const activeGeometry = createDerived(() => document()?.geometries[0] ?? null)
+  const activeGeometry = createMemo(() => document()?.geometries[0] ?? null)
   const createBinding = (
     preview: ReturnType<ModelAnimationBindingOptions['getPreviewPanel']> = null
   ) => {
     const [tool, writeTool] =
-      createCell<import('./runtime/modelViewSettings').ModelEditTool>('select')
-    const [selectedBoneName, setSelectedBoneName] = createCell<string | null>('root')
+      createSignal<import('./runtime/modelViewSettings').ModelEditTool>('select')
+    const [selectedBoneName, setSelectedBoneName] = createSignal<string | null>('root')
     binding = scope.run(() =>
       useModelAnimationBinding({
         props,
@@ -215,7 +206,7 @@ async function setup(
         initialTime: 0,
         tool,
         writeTool,
-        bones: createDerived(() => activeGeometry()?.bones ?? []),
+        bones: createMemo(() => activeGeometry()?.bones ?? []),
         activeGeometry,
         selectedBoneName,
         currentElementLocked: () => false,

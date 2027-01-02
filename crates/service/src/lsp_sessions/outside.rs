@@ -365,19 +365,21 @@ impl LanguageSessions {
         if !everything && !reload && news.is_empty() {
             return Ok(None);
         }
-        let mut batch = self
+        let batch = self
             .call_session(session_id, "outside changes", |state| {
                 Box::pin(async move { state.outside_batch() })
             })
             .await?;
         #[cfg(feature = "build")]
-        {
+        let batch = {
+            let mut batch = batch;
             let saved = match everything {
                 true => SavedChanges::everything(),
                 false => SavedChanges::paths(news.iter().map(|(path, gone)| (&**path, *gone))),
             };
             self.note_saved(session_id, saved, &mut batch);
-        }
+            batch
+        };
         let changes = LspOutsideChanges {
             batch,
             paths: news.into_iter().map(|(path, _)| path).collect(),

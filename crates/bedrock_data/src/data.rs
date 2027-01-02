@@ -481,24 +481,30 @@ fn check_frame_header(stored: &[u8], length: u64) -> Result<(), BedrockDataError
     Ok(())
 }
 
-/// `payload` in a zstd frame of raw blocks, for bundles nobody ships: test
-/// fixtures and callers of [`BedrockData::encode`]. `cargo bedrock-data`
-/// compresses through [`BedrockData::encode_with`].
-fn store_uncompressed(payload: &[u8]) -> Vec<u8> {
-    const BLOCK: usize = 128 * 1024;
-    let size = u32::try_from(payload.len()).expect("a bundle section is far below 4 GiB");
-    // The magic number, a 4-byte content size, and a window of one block.
-    let mut frame = vec![0x28, 0xb5, 0x2f, 0xfd, 0b1000_0000, 7 << 3];
-    frame.extend(size.to_le_bytes());
-    let count = payload.len().div_ceil(BLOCK).max(1);
-    for index in 0..count {
-        let block = &payload[index * BLOCK..payload.len().min((index + 1) * BLOCK)];
-        // Bit 0 marks the last block, bits 1 and 2 its type (0: raw).
-        let header = (block.len() as u32) << 3 | u32::from(index + 1 == count);
+/// The largest block of a zstd frame, and the window that such blocks need.
+const RAW_BLOCK: usize = 128 * 1024;
+
+/// A raw zstd frame for development bundles and fixtures (RFC 8878 §3.1.1).
+#[inline]
+pub fn unpacked(payload: &[u8]) -> Vec<u8> {
+    let mut frame =
+        Vec::with_capacity(payload.len() + payload.len().div_ceil(RAW_BLOCK).max(1) * 3 + 14);
+    frame.extend(0xfd2f_b528_u32.to_le_bytes());
+    // A content size of 8 bytes; a window of 2^(10 + 7) bytes.
+    frame.extend([0b1100_0000, 7 << 3]);
+    frame.extend((payload.len() as u64).to_le_bytes());
+    let mut rest = payload;
+    loop {
+        let (block, after) = rest.split_at(rest.len().min(RAW_BLOCK));
+        // Bit 0 marks the last block; type 0 in the next two is a raw one.
+        let header = (block.len() as u32) << 3 | u32::from(after.is_empty());
         frame.extend(&header.to_le_bytes()[..3]);
         frame.extend(block);
+        rest = after;
+        if rest.is_empty() {
+            return frame;
+        }
     }
-    frame
 }
 
 /// Where the head ends, from a bundle's first [`PREFIX`] bytes and its size.
@@ -679,7 +685,7 @@ impl BedrockData {
     /// The bundle of these files for Salp `version`, uncompressed, in one
     /// section.
     pub fn encode(&self, version: &str) -> Vec<u8> {
-        self.encode_with(version, |_| None, store_uncompressed)
+        self.encode_with(version, |_| None, unpacked)
     }
     /// The bundle of these files for Salp `version`: magic, head length,
     /// SHA-256 of the body, then the body: the JSON head, the binary index's
@@ -1315,8 +1321,8 @@ mod tests {
                     .iter()
                     .map(|(path, entry)| (path.as_str(), entry)),
             );
-            let index_frame = store_uncompressed(&index);
-            let mut section = store_uncompressed(&self.payload);
+            let index_frame = unpacked(&index);
+            let mut section = unpacked(&self.payload);
             edit(&mut section);
             let mut head = self.head.clone();
             head["index"] = json!({"stored": index_frame.len(), "length": index.len()});
@@ -1378,7 +1384,7 @@ mod tests {
                     .find(|folder| crate::in_folder(path, &format!("{folder}/")))
                     .map(|folder| if folder == "studio" { "art" } else { "schemas" }.to_owned())
             },
-            store_uncompressed,
+            unpacked,
         )
     }
 
@@ -1494,7 +1500,7 @@ mod tests {
             // Nothing is left in the core.
             &|path: &str| Some(if path.starts_with("zz/") { "zz" } else { "all" }.to_owned()),
         ] {
-            let bytes = data.encode_with(env!("CARGO_PKG_VERSION"), section, store_uncompressed);
+            let bytes = data.encode_with(env!("CARGO_PKG_VERSION"), section, unpacked);
             let bundle = BedrockData::from_bundle(bytes.into()).unwrap();
             for path in data.files.keys() {
                 assert_eq!(

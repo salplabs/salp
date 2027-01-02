@@ -28,14 +28,9 @@ pub use link::LinkTemplate;
 pub use maps::SharedSourceMap;
 use oxc_sourcemap::{ConcatSourceMapBuilder, SourceMap};
 use salp_fs::{ProjectFs, SharedSource, SourceLookup};
-pub use script::{
-    bundle_script, bundle_script_with_program, RestrictedScriptPolicy, RestrictedScriptProgram,
-    ScriptBundle,
-};
+pub use script::{bundle_script, RestrictedScriptProgram, ScriptBundle};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    future::Future,
-    pin::Pin,
     sync::Arc,
 };
 pub use typescript::{transpile_typescript, SourceMapMode, TranspileResult, TypescriptError};
@@ -147,7 +142,6 @@ pub(crate) struct BundleContext<'a> {
     pub sources: Option<&'a dyn SourceLookup>,
     pub compiler: Option<&'a dyn Compiler>,
     pub entry: &'a Utf8Path,
-    pub restricted_program: Option<&'a RestrictedScriptProgram>,
 }
 
 impl BundleContext<'_> {
@@ -223,7 +217,6 @@ pub async fn bundle_with_compiler(
         sources,
         compiler,
         entry: path,
-        restricted_program: None,
     };
     let update = match compiler.and_then(|c| Some((c.entry_graph(path)?, c.changed_paths()?))) {
         Some((prev, changed)) => {
@@ -814,119 +807,6 @@ fn bundle_prefix(modules: &[ModuleInput]) -> String {
         prefix.push('_');
     }
     prefix
-}
-
-struct Graph {
-    policy: GraphPolicy,
-    resolver: resolve::Resolver,
-    modules: Vec<link::Module>,
-    ids: BTreeMap<Utf8PathBuf, usize>,
-    pending: BTreeSet<usize>,
-    order: Vec<usize>,
-    /// Every imported module with the source that was compiled.
-    imports: Vec<(Utf8PathBuf, SharedSource)>,
-    absent: BTreeSet<Utf8PathBuf>,
-    external: BTreeSet<String>,
-}
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum GraphPolicy {
-    RestrictedScript,
-}
-#[cfg(not(target_arch = "wasm32"))]
-type GraphFuture<'a> = Pin<Box<dyn Future<Output = Result<usize, BundleError>> + Send + 'a>>;
-#[cfg(target_arch = "wasm32")]
-type GraphFuture<'a> = Pin<Box<dyn Future<Output = Result<usize, BundleError>> + 'a>>;
-impl Graph {
-    fn visit<'a>(
-        &'a mut self,
-        fs: &'a dyn ProjectFs,
-        path: Utf8PathBuf,
-        entry: Option<&'a str>,
-        ctx: &'a BundleContext<'a>,
-    ) -> GraphFuture<'a> {
-        Box::pin(async move {
-            if let Some(id) = self.ids.get(&path) {
-                if self.policy == GraphPolicy::RestrictedScript && self.pending.contains(id) {
-                    return Err(script::import_error(
-                        &path,
-                        &self.modules[*id].code,
-                        "<cycle>",
-                        1,
-                        "cyclic JavaScript module import",
-                    ));
-                }
-                return Ok(*id);
-            }
-            let source = match entry {
-                Some(source) => source.into(),
-                None => {
-                    let (source, _) = graph::read_source_shared(fs, &path, None, ctx).await?;
-                    let read = SharedSource::Text(source.clone());
-                    self.imports.push((path.clone(), read));
-                    source
-                }
-            };
-            let compiled = match ctx.restricted_program {
-                Some(program) => program.compile(&path, &source, &self.external)?,
-                None => Arc::new(script::compile_restricted(&path, &source, &self.external)?),
-            };
-            let specifiers = compiled.dependencies.clone();
-            let id = self.modules.len();
-            self.ids.insert(path.clone(), id);
-            self.pending.insert(id);
-            self.modules.push(link::Module {
-                path: Arc::from(path.as_str()),
-                computed: compiled.computed,
-                has_default_export: compiled.has_default_export,
-                code: Arc::clone(&compiled.code),
-                map: compiled.map.clone(),
-                exports: compiled.exports.clone(),
-                link_template: compiled.link_template.clone(),
-                dependencies: Arc::new(BTreeMap::new()),
-            });
-            let mut deps = BTreeMap::new();
-            for specifier in specifiers.iter() {
-                let dep = if self.external.contains(specifier.as_ref()) {
-                    None
-                } else {
-                    if specifier.starts_with("@minecraft/") {
-                        return Err(BundleError::other(format!(
-                            "{path}: `{specifier}` must be configured as a runtime external"
-                        )));
-                    }
-                    // Hook-authored relatives keep resolve_script precedence.
-                    // Modules under node_modules use oxc_resolver so package
-                    // relative imports can follow exports and index files.
-                    let use_package_resolver = !script::is_relative_restricted_import(specifier)
-                        || path
-                            .components()
-                            .any(|component| component.as_str() == "node_modules");
-                    let resolved = if use_package_resolver {
-                        let (resolved, _) =
-                            self.resolver.resolve(fs, &path, specifier, ctx).await?;
-                        if !matches!(resolved.extension(), Some("js" | "mjs" | "ts" | "mts")) {
-                            return Err(script::import_error(
-                                &path,
-                                &self.modules[id].code,
-                                specifier,
-                                1,
-                                "only JavaScript/TypeScript hook modules are supported",
-                            ));
-                        }
-                        resolved
-                    } else {
-                        resolve::resolve_script(fs, &path, specifier, &mut self.absent, ctx).await?
-                    };
-                    Some(self.visit(fs, resolved, None, ctx).await?)
-                };
-                deps.insert(specifier.to_string(), dep);
-            }
-            self.modules[id].dependencies = Arc::new(deps);
-            self.pending.remove(&id);
-            self.order.push(id);
-            Ok(id)
-        })
-    }
 }
 
 #[cfg(test)]

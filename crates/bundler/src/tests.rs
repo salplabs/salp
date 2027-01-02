@@ -1351,7 +1351,6 @@ async fn unmapped_bundles_keep_code_and_skip_module_maps() {
                 entry,
                 compiler: None,
                 sources: None,
-                restricted_program: None,
                 mapped: false,
             };
             let graph = EntryGraph::build_cold(&fs, entry, source.as_bytes(), &options, &ctx).await.unwrap();

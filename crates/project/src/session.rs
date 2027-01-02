@@ -814,6 +814,11 @@ impl ProjectBuildHost {
         Ok(PreparedBuild { stats, permit })
     }
 
+    /// Refuse publication but keep the encoded changes for the next build.
+    pub fn abandon_prepared_build(&mut self) {
+        self.inner.record.revoke_permit();
+    }
+
     /// Drop a prepare's unpublished outputs (their encoded bytes), for a host
     /// that reads only the prepared graph and never commits, such as
     /// speculative evaluation. A permit for the dropped prepare no longer
@@ -2261,6 +2266,46 @@ mod mutation_order_tests {
         assert!(module.source_content.json_text().unwrap().same(&saved));
         assert_eq!(saved.as_ref(), "[3]");
         assert_eq!(first.source(path), Some("[1]"));
+    }
+
+    #[tokio::test]
+    async fn dropping_the_last_script_import_only_rechecks_the_helper() {
+        let config = salp_project_config::parse_project_config(
+            r#"{"name":"test","packs":{"behaviorPack":"BP","resourcePack":"RP"},"salp":{"build":{"loaders":["json","script"],"finalizers":[]}}}"#,
+        ).unwrap();
+        let entry = "BP/scripts/main.ts";
+        let disk = ReadTrackingFs::with_files(&[
+            (
+                "BP/manifest.json",
+                r#"{"modules":[{"type":"script","entry":"scripts/main.js"}]}"#,
+            ),
+            ("RP/manifest.json", r#"{"modules":[{"type":"resources"}]}"#),
+            ("RP/shared.ts", "console.log('shared');"),
+            (entry, "import '../../RP/shared.ts';"),
+            ("BP/other.json", "{}"),
+        ]);
+        let pipeline = salp_std::BuiltinPipeline::new();
+        let (_, mut session) = ProjectBuildHost::start(
+            disk.clone(),
+            Arc::new(MemFs::new()),
+            &config,
+            BuildOptions::default(),
+            &pipeline,
+        )
+        .await
+        .unwrap();
+        disk.take_reads();
+        disk.write(entry.into(), b"console.log('entry');")
+            .await
+            .unwrap();
+        let result = session.rebuild(&[entry.into()], &pipeline).await.unwrap();
+        assert!(result
+            .stats
+            .warnings
+            .iter()
+            .any(|w| w.contains("RP/shared.ts")));
+        assert!(result.delta.incremental);
+        assert!(!disk.take_reads().iter().any(|p| p == "BP/other.json"));
     }
 
     #[tokio::test]

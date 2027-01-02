@@ -22,17 +22,21 @@ use std::borrow::Cow;
 /// The standard command that asks the client to reopen completion.
 pub const TRIGGER_SUGGEST: &str = "editor.action.triggerSuggest";
 
-#[derive(Debug)]
-pub(crate) struct JsonCompletionResult {
+#[derive(Debug, Default)]
+pub(crate) struct CompletionResult {
     pub(crate) items: CompletionItems,
     pub(crate) is_incomplete: bool,
 }
 
-impl JsonCompletionResult {
+impl CompletionResult {
     pub(crate) fn complete(items: Vec<CompletionItem>) -> Self {
+        Self::new(items, false)
+    }
+
+    pub(crate) fn new(items: Vec<CompletionItem>, is_incomplete: bool) -> Self {
         Self {
             items: CompletionItems::Items(items),
-            is_incomplete: false,
+            is_incomplete,
         }
     }
 }
@@ -51,7 +55,7 @@ pub(crate) fn json_completions(
     snapshot: &DocumentSnapshot,
     position: Position,
     options: JsonCompletionOptions<'_>,
-) -> JsonCompletionResult {
+) -> CompletionResult {
     let JsonCompletionOptions {
         analysis,
         page_results,
@@ -62,7 +66,7 @@ pub(crate) fn json_completions(
     let source = &snapshot.source;
     let line_index = &snapshot.line_index;
     let Some(index) = snapshot.json_index() else {
-        return JsonCompletionResult::complete(Vec::new());
+        return CompletionResult::default();
     };
     let offset = line_index.offset(source.len(), position);
     if let Some(items) = crate::transformer::completions(
@@ -73,10 +77,10 @@ pub(crate) fn json_completions(
         include_documentation,
         catalog.map(|catalog| (catalog, validation_context)),
     ) {
-        return JsonCompletionResult::complete(items);
+        return CompletionResult::complete(items);
     }
     if index.in_comment_at_offset(source.len(), offset) {
-        return JsonCompletionResult::complete(Vec::new());
+        return CompletionResult::default();
     }
     let json_value = snapshot.json_instance_for_completion();
     let definition = snapshot.schema_context();
@@ -89,7 +93,7 @@ pub(crate) fn json_completions(
                 if !schema.items.is_empty() {
                     return schema;
                 }
-                JsonCompletionResult::complete(schema_less_property_completions(
+                CompletionResult::complete(schema_less_property_completions(
                     snapshot, text, key, json_value, index,
                 ))
             })
@@ -109,7 +113,7 @@ pub(crate) fn json_completions(
     if let Some(values) = schema_values {
         return values;
     }
-    JsonCompletionResult::complete(generic_value_completions(source, offset, line_index, index))
+    CompletionResult::complete(generic_value_completions(source, offset, line_index, index))
 }
 
 fn schema_less_property_completions(
@@ -385,7 +389,7 @@ fn schema_value_completions(
     validation_context: Option<&BedrockValidationContext>,
     index: &JsonSourceIndex,
     item_limit: Option<usize>,
-) -> Option<JsonCompletionResult> {
+) -> Option<CompletionResult> {
     let string_range = json_string_value_range(source, offset, index)
         .and_then(|range| string_completion_range(source, range, offset));
     let in_string = string_range.is_some();
@@ -451,7 +455,7 @@ fn schema_value_completions(
         }
     }
     let edit = ValueEdit::new(source, replace, in_string, line_index);
-    Some(JsonCompletionResult {
+    Some(CompletionResult {
         is_incomplete: completion.has_more,
         items: CompletionItems::Items(
             deduped
@@ -624,9 +628,9 @@ fn schema_completions(
     options: &JsonCompletionOptions<'_>,
     index: &JsonSourceIndex,
     json_value: Option<JsonInstance<'_>>,
-) -> JsonCompletionResult {
+) -> CompletionResult {
     let (Some(catalog), Some(definition)) = (options.catalog, snapshot.schema_context()) else {
-        return JsonCompletionResult::complete(Vec::new());
+        return CompletionResult::default();
     };
     let source = &snapshot.source;
     let line_index = &snapshot.line_index;
@@ -643,7 +647,7 @@ fn schema_completions(
         .and_then(|schema| schema.property_matches(&location, json_value, &prefix))
         .unwrap_or_default();
     if matched.is_empty() {
-        return JsonCompletionResult::complete(Vec::new());
+        return CompletionResult::default();
     }
     let current = salp_json::decode_string_literal(key);
     let current = current.as_deref();
@@ -657,7 +661,7 @@ fn schema_completions(
         current,
     );
     if matched.is_empty() {
-        return JsonCompletionResult::complete(Vec::new());
+        return CompletionResult::default();
     }
     // Stable sort preserves alphabetical order within each score.
     if !prefix.is_empty() {
@@ -691,7 +695,7 @@ fn schema_completions(
                 .collect(),
         )
     };
-    JsonCompletionResult {
+    CompletionResult {
         items,
         is_incomplete,
     }

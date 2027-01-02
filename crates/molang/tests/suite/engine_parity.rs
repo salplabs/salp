@@ -8,6 +8,9 @@ fn cached_engine_folds_static_expressions() {
     assert_eq!(first.number(), 7.0);
     let parsed = parse("1 + 2 * 3").expression;
     assert!(expression_is_static(&parsed));
+    for _ in 0..2 {
+        assert_eq!(engine.parse("1 + 2 * 3").records(), parsed.records());
+    }
     let second = engine.execute("1 + 2 * 3", &mut host);
     assert_eq!(second.number(), 7.0);
 }

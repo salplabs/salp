@@ -394,7 +394,9 @@ impl BuildHost {
             let scripts = self.record.inputs().script_checkpoint();
             let pending = self.record.pending.clone();
             let finalizers = self.finalizer_runs.clone();
-            let attempt = self.load_rebuild(plan, pipeline, &mut txn).await;
+            let attempt = self
+                .load_rebuild(plan, pipeline, &mut txn, &additional)
+                .await;
             let outcome = match attempt {
                 Ok(Reload::Ready(loaded)) => {
                     let result = self
@@ -716,6 +718,13 @@ mod pending_tests {
                     path.to_owned(),
                     true,
                 );
+                if path.starts_with("BP/conflict") {
+                    prepared
+                        .imports
+                        .insert("shared.js".into(), Some(bytes.to_vec().into()));
+                    prepared.loaded = Some(loaded);
+                    return Ok(prepared);
+                }
                 let generated = match path.as_str() {
                     "BP/root.read" => Some("BP/child.read"),
                     "BP/first.read" => Some("BP/middle.read"),
@@ -749,6 +758,35 @@ mod pending_tests {
                 Ok(prepared)
             })
         }
+    }
+
+    #[tokio::test]
+    async fn conflicting_imports_cannot_publish_outputs_from_different_sources() {
+        let config = salp_project_config::parse_project_config(
+            r#"{"name":"test","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":[{"name":"read","include":["**/*.read"]}]}}}"#,
+        ).unwrap();
+        let files = MemFs::with_files([
+            ("BP/conflict/a.read", "first"),
+            ("BP/conflict/b.read", "second"),
+        ]);
+        let output = Arc::new(MemFs::new());
+        let result = ProjectBuildHost::start(
+            Arc::new(files),
+            output.clone(),
+            &config,
+            BuildOptions {
+                targets: TargetPlan::folder("out"),
+                ..Default::default()
+            },
+            &ReadingLoader(salp_std::BuiltinPipeline::new()),
+        )
+        .await;
+        let error = result.err().expect("two versions of one import");
+        assert!(error.to_string().contains("shared.js"), "{error}");
+        assert!(!output
+            .exists("out/BP/conflict/a.read".into())
+            .await
+            .unwrap());
     }
 
     /// Returns whether the rebuild was incremental.

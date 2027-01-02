@@ -2,7 +2,6 @@ import { defineConfig } from 'vite-plus'
 import solidV2 from 'eslint-plugin-solid/configs/v2'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
-import exceptions from './lint/exceptions.mjs'
 
 const require = createRequire(import.meta.url)
 
@@ -253,8 +252,7 @@ export default defineConfig({
           'solid/components-return-once': 'error',
           'solid/no-unused-signal': 'error'
         }
-      },
-      ...Object.entries(exceptions).map(([rule, files]) => ({ files, rules: { [rule]: 'off' } }))
+      }
     ]
   },
   fmt: {

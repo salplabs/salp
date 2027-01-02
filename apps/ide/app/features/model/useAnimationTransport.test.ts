@@ -2,13 +2,13 @@ import { createSeeking } from './runtime/animation/seeking'
 import { createLifetime as createOwnerScope } from '~/shared/owner'
 import { whenSettled } from '~/shared/settled'
 import { describe, expect, it, vi } from 'vitest'
-import { createSignal as createCell, flush } from '@solidjs/signals'
+import { createSignal, flush } from '@solidjs/signals'
 import { useAnimationTransport } from './runtime/animation/useAnimationTransport'
 
 function createTransport(overrides: Partial<Parameters<typeof useAnimationTransport>[0]> = {}) {
-  const [selectedAnimation] = createCell<string | null>('animation.walk')
-  const [animateTime, setAnimateTime] = createCell(0)
-  const [animateLength, setAnimateLength] = createCell(2)
+  const [selectedAnimation] = createSignal<string | null>('animation.walk')
+  const [animateTime, setAnimateTime] = createSignal(0)
+  const [animateLength, setAnimateLength] = createSignal(2)
   const viewer = {
     playAnimation: vi.fn(() => true),
     pauseAnimation: vi.fn(),
