@@ -170,13 +170,15 @@ it('uninstalls after a confirmation', async () => {
 })
 
 it('shows the details of the newest version that works, and where it is installed', async () => {
-  const { model } = await setup()
+  const { model, installed } = await setup()
   const shown = async (key: string) => {
     model.open(key)
     for (let turn = 0; turn < 3; turn++) await whenSettled()
     const { version, inProject, forAllProjects } = model.details
     return [version(), inProject(), forAllProjects()]
   }
+  installed.details.mockRejectedValueOnce(new Error('offline'))
+  expect(await shown('project:listed')).toEqual([null, true, true])
   expect(await shown('project:listed')).toEqual(['1.0.0', true, false])
   model.details.selectVersion('0.9.0')
   await whenSettled()

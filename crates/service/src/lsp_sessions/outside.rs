@@ -290,8 +290,8 @@ impl LanguageSessions {
             return Ok(None);
         };
         if reload {
-            let everything = changes.everything;
-            let reloaded = self.reload_languages(host, session_id, &mut changes.batch, everything);
+            // A copy in the project can replace an installed extension, or stop to.
+            let reloaded = self.reload_languages(host, session_id, &mut changes.batch, true);
             // The answer means that the index is up to date.
             reloaded.await?.await.map_err(|_| closed_lsp_session())?;
         }

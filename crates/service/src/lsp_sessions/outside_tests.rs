@@ -489,6 +489,27 @@ async fn a_changed_extension_is_loaded_again() {
     assert!(project.next().await.paths.is_empty());
 }
 
+#[tokio::test]
+async fn a_copy_in_the_project_replaces_an_installed_manifest() {
+    let project = Project::open(&[]).await;
+    // The first change of an extension captures the project anyway.
+    project.write("salp/extensions/other/notes.txt", "one");
+    project.next().await;
+    let languages = &project.service.state.languages;
+    let installed = "salp/.local/extensions/demo/manifest.json";
+    let add = |analysis: &mut salp_analysis::Analysis| {
+        analysis.apply_workspace_file_change(installed, Some("{}"), None)
+    };
+    assert!(languages.with_analysis(&project.id, add).await.unwrap());
+    let manifest = r#"{"id":"demo","name":"Demo","version":"1.0.0","contributes":{}}"#;
+    project.write("salp/extensions/demo/manifest.json", manifest);
+    project.next().await;
+    let known = languages.with_analysis(&project.id, |analysis| {
+        analysis.saved_project_source(installed).is_some()
+    });
+    assert!(!known.await.unwrap());
+}
+
 /// Windows reports a folder when anything directly in it changes.
 #[tokio::test]
 async fn a_folder_event_reads_only_the_named_file_even_with_matching_stamps() {

@@ -231,7 +231,7 @@ fn closes_at_end(arguments: &str) -> bool {
 }
 
 /// A hex color, name or color function. Themes end up in a style sheet, so
-/// nothing that could end the declaration passes.
+/// nothing that could end the declaration passes, and no comments or text.
 fn valid_color(color: &str) -> bool {
     let color = color.trim();
     if let Some(hex) = color.strip_prefix('#') {
@@ -243,7 +243,8 @@ fn valid_color(color: &str) -> bool {
             .any(|function| function.eq_ignore_ascii_case(name))
             && arguments.len() > 1
             && closes_at_end(arguments)
-            && !arguments.contains(['{', '}', ';']);
+            && !arguments.contains(['{', '}', ';', '\\', '"', '\''])
+            && !arguments.contains("/*");
     }
     !color.is_empty() && color.bytes().all(|byte| byte.is_ascii_alphabetic())
 }
@@ -278,6 +279,11 @@ mod tests {
             (
                 "/ui/primary/500",
                 json!("rgb(1 2 3) url(https://example.com)"),
+                "ui.primary.500",
+            ),
+            (
+                "/ui/primary/500",
+                json!("rgb(1 2 3 /* ( */ ) url(https://example.com) /* )"),
                 "ui.primary.500",
             ),
             ("/ui/primary", json!({ "1": "red" }), "ui.primary.1"),

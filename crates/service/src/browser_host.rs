@@ -40,6 +40,7 @@ impl BrowserHost {
 
     /// What projects get. Without a store, as in some private windows, it is
     /// empty and the scripts of projects still need consent.
+    #[cfg(feature = "build")]
     pub fn project_extensions(&self) -> InstalledExtensions {
         self.installed_extensions()
             .unwrap_or_else(|| InstalledExtensions {

@@ -343,15 +343,15 @@ export function createExtensions(
     )
   }
 
-  /** The chosen version, or the newest one that this Salp can use. */
+  /** The chosen version, or the newest one that this Salp can use. The details have to tell. */
   const shownVersion = createMemo(
     () =>
       selectedVersion() ??
       shown.value?.details?.versions.find(({ size }) => size !== null)?.version ??
-      offers().get(shown.value?.id ?? '')?.version ??
       null
   )
-  const has = (item: ExtensionRow) => item.action !== 'install' && item.version === shownVersion()
+  const has = (item: ExtensionRow) =>
+    item.action !== 'install' && (shownVersion() ?? item.version) === item.version
 
   async function showDetails(id: string) {
     if (!untrack(offers).has(id)) return

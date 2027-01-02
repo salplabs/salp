@@ -59,7 +59,6 @@ struct Edit {
 
 pub async fn run(name: Option<String>, config: &str) -> Result<()> {
     let mut project = project_root(config)?;
-    super::extension::install_missing(&project).await?;
     let service = CliHost::service();
     let name = name.unwrap_or_else(|| {
         let seconds = std::time::SystemTime::now()
@@ -70,6 +69,7 @@ pub async fn run(name: Option<String>, config: &str) -> Result<()> {
     let id = draft::draft_id(&name)?;
     draft::refuse_part(&draft::list(&service, &project).await?, &id)?;
     project.draft = Some(id);
+    super::extension::install_missing(&project).await?;
     let server = Server {
         service,
         project,

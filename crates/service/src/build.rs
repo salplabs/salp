@@ -190,7 +190,7 @@ fn closed_session(session_id: &BuildSessionId) -> HostError {
 }
 
 /// The build pipeline with the extensions `source_fs` holds now.
-async fn load_pipeline(
+pub(crate) async fn load_pipeline(
     source_fs: &dyn salp_fs::ProjectFs,
     cancel: &Arc<AtomicBool>,
 ) -> Result<(BuiltinPipeline, ProjectExtensions), HostError> {

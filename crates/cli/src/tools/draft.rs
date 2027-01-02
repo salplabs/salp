@@ -148,7 +148,10 @@ pub async fn run(action: Command, config: &str, json: bool) -> Result<()> {
             take_folder_changes(&service, &project).await?;
             let changes = changes(&service, project.request_root(), diff || json).await?;
             let check = match check {
-                true => Some(check_draft(&service, &project).await?),
+                true => {
+                    super::extension::install_missing(&project).await?;
+                    Some(check_draft(&service, &project).await?)
+                }
                 false => None,
             };
             let errors = check.as_ref().map_or(0, errors);

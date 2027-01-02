@@ -7,6 +7,7 @@ import { memoryProject } from './support/memoryProject.mjs'
 
 test('script failures keep their message and location across builds', async () => {
   const { root, file } = memoryProject('script-errors')
+  const store = memoryProject('extensions')
   const loader = 'salp/extensions/fixture/loader.ts'
   const write = async (path, source) =>
     ((await file(path, true)).bytes = new TextEncoder().encode(source))
@@ -28,8 +29,14 @@ test('script failures keep their message and location across builds', async () =
     })
   )
   await write('BP/first.src', 'first')
+  // The user allowed the extension of this project.
+  await write('salp/.local/project-id', 'known')
+  ;(await store.file('index.json', true)).bytes = new TextEncoder().encode(
+    JSON.stringify({ projects: { known: { local: { fixture: true } } } })
+  )
 
   const build = await loadBuild()
+  build.setExtensionStore(store.root)
   build.registerProjectRoot('script-errors', root)
   const request = async request =>
     decodeFrame(await build.dispatch(encodeFrame({ domain: 'build', request })))

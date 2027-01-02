@@ -36,7 +36,12 @@ fn service() -> Rc<Service<BrowserHost>> {
 pub fn register_project_root(root_path: String, root: web_sys::FileSystemDirectoryHandle) {
     let service = service();
     let host = service.host();
-    let fs = FsaFs::new(root).with_extensions(Some(host.project_extensions()));
+    #[cfg(feature = "build")]
+    let extensions = Some(host.project_extensions());
+    // Nothing runs the scripts of a project.
+    #[cfg(not(feature = "build"))]
+    let extensions = None;
+    let fs = FsaFs::new(root).with_extensions(extensions);
     host.register_root(root_path, std::sync::Arc::new(fs));
 }
 
