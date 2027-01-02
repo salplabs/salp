@@ -1,0 +1,27 @@
+---
+import { javascript } from '@salplabs/pegea/languages'
+import { readLine } from '@salplabs/pegea/lexer'
+import { builtinTheme } from '../../../ide/app/extensions/theme'
+import '../../../ide/app/workbench/codeEditor/editorTheme.css'
+
+/** TypeScript in the colors of Salp's code editor. */
+interface Props {
+  code: string
+}
+
+const colors = Object.entries(builtinTheme('dark').editor.syntax)
+  .map(([role, color]) => `--salp-editor-${role}: ${color}`)
+  .join('; ')
+
+let state = 0
+let depth = 0
+const lines = Astro.props.code.split('\n').map(line => {
+  const parts: { text: string; color: string }[] = []
+  state = readLine(line, javascript, state, depth, (text, role) => {
+    if (role.startsWith('bracket')) depth += '([{'.includes(text) ? 1 : -1
+    parts.push({ text, color: `var(--pegea-${role === 'plain' ? 'punctuation' : role})` })
+  })
+  return parts
+})
+---
+<pre class="pegea-colors" style={colors}><code>{lines.map((parts, index) => <>{index > 0 && '\n'}{parts.map(({ text, color }) => text.trim() ? <span style={`color: ${color}`}>{text}</span> : text)}</>)}</code></pre>

@@ -65,7 +65,7 @@ export type Placement<Name extends string = string> = {
   alive: number
   /** Holds the clip at this second instead of playing it. */
   time?: number
-  /** From 0 to 1: parts joined, texture painted, candle or glow burning. */
+  /** From 0 to 1: parts joined, texture painted, glow burning. */
   built?: number
   painted?: number
   lit?: number
@@ -77,7 +77,6 @@ export type Placement<Name extends string = string> = {
 
 const VIEW_HEIGHT = 100
 const FIELD_OF_VIEW = 24
-const SPARKS = 26
 /** Width of a glowing part's light, in model units. */
 const GLOW_SIZE = 26
 const smooth = (value: number) => value * value * (3 - 2 * value)
@@ -106,58 +105,21 @@ class StageBody extends Model {
   }
 }
 
-/** Camera looks down -Z. Spark positions are transformed from their parent
- * once. The shared billboard pass handles expansion and scene depth. */
-function createLight(parent: Object3D, y: number, color: string, sparks: boolean) {
-  const values = new Float32Array((sparks ? SPARKS : 1) * BILLBOARD_STRIDE)
+/** Camera looks down -Z. The shared billboard pass handles expansion and scene depth. */
+function createLight(parent: Object3D, y: number, color: string) {
   const glow = new Float32Array(BILLBOARD_STRIDE)
   const tint = new Color(color).convertLinearToSRGB()
   glow.set([0, 0, 0, 0, 0, 0, 1, 1, 1, tint.r, tint.g, tint.b, 1, 0, 0, 1, 1])
-  const seeds = new Float32Array(sparks ? SPARKS * 5 : 0)
-  for (let i = 0; i < seeds.length; i += 5) {
-    seeds[i] = Math.random() * Math.PI * 2
-    seeds[i + 1] = 2 + Math.random() * 8
-    seeds[i + 2] = 8 + Math.random() * 14
-    seeds[i + 3] = 1.4 + Math.random() * 1.8
-    seeds[i + 4] = Math.random() * 3
-  }
   const point = new Vector3()
-  let halo: BillboardDraw | undefined, points: BillboardDraw | undefined
-  return (
-    surface: BillboardSurface,
-    clip: Float32Array<ArrayBuffer>,
-    time: number,
-    amount: number
-  ) => {
+  let halo: BillboardDraw | undefined
+  return (surface: BillboardSurface, clip: Float32Array<ArrayBuffer>, amount: number) => {
     if (amount <= 0) return
     const m = parent.matrixWorld
     const scale = point.setFromMatrixColumn(m, 0).length()
     point.set(0, y, 0).applyMatrix4(m).toArray(glow, 0)
-    glow[7] = glow[8] =
-      scale * amount * (sparks ? 52 + Math.sin(time * 7) + Math.sin(time * 11) : GLOW_SIZE) * 0.5
+    glow[7] = glow[8] = scale * amount * GLOW_SIZE * 0.5
     halo ??= surface.batch(WHITE, 1, 'glow')
     halo.draw(clip, glow, 1)
-    if (!sparks) return
-    const n = Math.min(SPARKS, Math.ceil(amount * SPARKS))
-    for (let i = 0; i < n; i++) {
-      const j = i * 5,
-        k = i * BILLBOARD_STRIDE
-      const age = ((time + seeds[j + 4]!) % seeds[j + 3]!) / seeds[j + 3]!
-      const angle = seeds[j]! + age,
-        r = seeds[j + 1]! * age
-      point
-        .set(Math.cos(angle) * r, 4 + seeds[j + 2]! * age, Math.sin(angle) * r)
-        .applyMatrix4(m)
-        .toArray(values, k)
-      values[k + 6] = 1
-      values[k + 7] = values[k + 8] = scale * 0.5
-      values[k + 9] = 1
-      values[k + 10] = 1.055 * (0.78 - age * 0.45) ** (1 / 2.4) - 0.055
-      values[k + 11] = 1.055 * (0.36 - age * 0.3) ** (1 / 2.4) - 0.055
-      values[k + 12] = (1 - age) * Math.min(1, age * 8)
-    }
-    points ??= surface.batch(WHITE, SPARKS, 'blend')
-    points.draw(clip, values, n)
   }
 }
 
@@ -179,10 +141,7 @@ async function createMob(source: StageModel) {
 
   const bones = model.getBoneMap()
   const paint = source.paintable ? model.paintOrder() : null
-  const candle = bones.get('tall')
-  const flame = bones.get('flame')
-  const burn = candle && createLight(candle, 3, '#ff8a2a', true)
-  const shine = glow && createLight(bones.get(glow.bone)!, glow.y, glow.color, false)
+  const shine = glow && createLight(bones.get(glow.bone)!, glow.y, glow.color)
   const effect =
     source.effect && (await (await import('./effect')).createEffect(source.effect, bones))
   const parts = Object.entries(source.parts ?? {}).map(([name, track]) => ({
@@ -203,8 +162,7 @@ async function createMob(source: StageModel) {
     if (!parent) return [part, new Vector3(0, 6, 0)] as const
     return [part, new Vector3(position.x * 0.8, -7, position.z * 0.45)] as const
   })
-  let time = 0,
-    lit = 1
+  let lit = 1
 
   return {
     body,
@@ -216,11 +174,9 @@ async function createMob(source: StageModel) {
       return list.collect(body, camera)
     },
     light(surface: BillboardSurface, clip: Float32Array<ArrayBuffer>) {
-      shine?.(surface, clip, time, lit)
-      burn?.(surface, clip, time, lit)
+      shine?.(surface, clip, lit)
     },
     pose(placement: Placement, delta: number, aspect: number, lag: number) {
-      time += delta
       if (placement.time === undefined) model.tick(delta * placement.alive)
       else model.animator.seek('clip', placement.time)
       const apart = 1 - smooth(placement.built ?? 1)
@@ -244,10 +200,6 @@ async function createMob(source: StageModel) {
       )
       body.rotation.set(placement.tilt, placement.turn, placement.roll ?? 0)
       lit = placement.lit ?? 1
-      if (burn && flame) {
-        flame.rotation.y = -placement.turn
-        flame.scale.setScalar(Math.max(0.001, Math.min(1, lit * 2)))
-      }
     }
   }
 }
@@ -268,9 +220,7 @@ export async function createMobStage<Name extends string>(
   camera.position.z = VIEW_HEIGHT / (2 * Math.tan(MathUtils.degToRad(FIELD_OF_VIEW / 2)))
   camera.updateMatrixWorld()
   const entries = Object.entries<StageModel>(models)
-  const sprites = entries.some(
-    ([, m]) => m.effect || m.glow || (m.geometry as Geometry).bones?.some(b => b.name === 'tall')
-  )
+  const sprites = entries.some(([, m]) => m.effect || m.glow)
   let lost = false
   const [renderer, bodies] = await Promise.all([
     openEntity(

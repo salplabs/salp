@@ -5,8 +5,6 @@ import lullBreath from '../../content/guides/custom-particles/pack/RP/particles/
 import sporeTexture from '../../content/guides/custom-particles/pack/RP/textures/particle/lull_breath_ember.png'
 import { mergePatch } from '../scenes/mergePatch'
 import type { StageModel } from '../scenes/modelStage'
-import buckle from './mobs/buckle.json'
-import buckleTexture from './mobs/buckle.png'
 import lull from './mobs/lull.json'
 import lullTexture from './mobs/lull.png'
 
@@ -19,6 +17,15 @@ const breath = mergePatch(lullBreath, {
     }
   }
 })
+
+/** The mob that the custom mob guide builds, from that guide's pack. */
+const overbite = {
+  geometry: overbiteModel['minecraft:geometry'][0]!,
+  texture: overbiteTexture.src,
+  anchor: 13
+}
+
+const walking = { ...overbite, clip: overbiteAnimations.animations['animation.overbite.walk'] }
 
 export const MOBS = {
   lull: {
@@ -33,14 +40,10 @@ export const MOBS = {
       bones.get('head')!.rotation.y += gaze * 0.35
     }
   },
-  /** The mob that the custom mob guide builds, from that guide's pack. */
-  overbite: {
-    geometry: overbiteModel['minecraft:geometry'][0]!,
-    clip: overbiteAnimations.animations['animation.overbite.bite'],
-    texture: overbiteTexture.src,
-    anchor: 13,
-    paintable: true
-  },
-  buckle: { ...buckle, texture: buckleTexture.src, anchor: 7 }
+  overbite: { ...overbite, clip: overbiteAnimations.animations['animation.overbite.bite'] },
+  // The scroll story's mobs. Each needs a body of its own.
+  first: walking,
+  second: walking,
+  third: walking
 } satisfies Record<string, StageModel>
 export type MobName = keyof typeof MOBS

@@ -237,6 +237,8 @@ const CONTEXTUAL = new Set(
 )
 const TYPES = new Set('any bigint boolean never number object string symbol unknown'.split(' '))
 
+const isQuote = (char: number): boolean => char === 34 || char === 39 || char === 96
+
 const DECLARES = /\b(?:const|let|var) $/
 
 function roleOfWord(text: string, from: number, end: number): number {
@@ -249,8 +251,15 @@ function roleOfWord(text: string, from: number, end: number): number {
     if (CONSTANTS.has(word)) return CONSTANT
     if (KEYWORDS.has(word) && after !== 58) {
       if (!CONTEXTUAL.has(word)) return KEYWORD
-      // `type Name`, but not `type = 1` or `type.name`.
-      if (isWordChar(after) || after === OPEN_BRACE || after === 91 || after === 42) return KEYWORD
+      // `type Name` and `from 'file'`, but not `type = 1` or `type.name`.
+      if (
+        isWordChar(after) ||
+        isQuote(after) ||
+        after === OPEN_BRACE ||
+        after === 91 ||
+        after === 42
+      )
+        return KEYWORD
     }
   }
   if (after === 40) return FUNCTION

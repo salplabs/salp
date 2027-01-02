@@ -78,15 +78,33 @@ ol[data-steps='linux'] {
 }
 .download-card {
   display: grid;
-  gap: 1.25rem;
   align-content: start;
   min-width: 0;
-  padding: 1.4rem 1.5rem;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--raised);
   font-size: 0.95rem;
   line-height: 1.5;
+}
+/* Both parts draw their half of the frame, so a card ends where its own content does when the one next to it opens. */
+.download-card > * {
+  padding-inline: 1.5rem;
+  border: 1px solid var(--line);
+  background: var(--raised);
+}
+.download-card > :first-child {
+  padding-block: 1.4rem 1.25rem;
+  border-bottom: 0;
+  border-radius: 14px 14px 0 0;
+}
+.download-card > :last-child {
+  position: relative;
+  align-self: start;
+  border-top: 0;
+  border-radius: 0 0 14px 14px;
+}
+.download-card > :last-child::before {
+  content: '';
+  position: absolute;
+  inset: 0 1.5rem auto;
+  border-top: 1px solid var(--line);
 }
 .download-card h3 {
   display: flex;
@@ -106,18 +124,12 @@ ol[data-steps='linux'] {
 .download-card .button:hover {
   background: #33363c;
 }
-/* Every card has something in its second row. A card that spans both rows would move the fold-out next to it. */
-.download-card > :is(details, .download-more) {
-  margin-bottom: -1.4rem;
-}
 /* Looks like the closed fold-out next to it. */
 .download-more {
   display: flex;
   align-items: center;
-  align-self: start;
   justify-content: space-between;
   padding-block: 0.85rem;
-  border-top: 1px solid var(--line);
   font-weight: 500;
 }
 .download-more:hover {
@@ -132,7 +144,6 @@ ol[data-steps='linux'] {
   .download-card {
     grid-row: span 2;
     grid-template-rows: subgrid;
-    row-gap: 1.25rem;
     margin-bottom: 1.25rem;
   }
 }
