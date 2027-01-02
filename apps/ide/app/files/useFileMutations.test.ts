@@ -255,6 +255,36 @@ describe('shared file mutations', () => {
     ])
   })
 
+  it.each([true, false])(
+    'keeps moved folder contents indexed after a rejected publication (open=%s)',
+    async open => {
+      const f = fixture()
+      const { session, fs } = f.project.projectNow()!
+      Object.assign(session, { build: vi.fn(async () => ({})) })
+      if (!open) f.live.path = 'unrelated.json'
+      const files = ['live.json', 'sub/closed.json', 'sub/image.png']
+      const all = ['BP/folder', 'BP/moved'].flatMap(folder =>
+        files.map(file => `${folder}/${file}`)
+      )
+      Object.assign(fs, { list: async (folder: string) => listFiles(all, folder) })
+      f.live.dirty = true
+      f.applyChanges.mockRejectedValueOnce(new Error('offline'))
+      await expect(
+        f.applyExplorerMutation({ kind: 'rename', path: 'BP/folder', to: 'BP/moved' })
+      ).rejects.toThrow(/offline/)
+      const changes = projectChanges(session)
+      await changes.session.build(undefined, { tracked: true })
+      await changes.session.build(undefined, { tracked: true })
+      const calls = f.notifyWorkspaceFileChange.mock.calls
+      expect(calls).toContainEqual(['BP/folder', null])
+      expect(calls).toContainEqual(['BP/moved/live.json', open ? 'unsaved source' : 'saved source'])
+      expect(calls).toContainEqual(['BP/moved/sub/closed.json', 'saved source'])
+      expect(calls).toContainEqual(['BP/moved/sub/image.png', ''])
+      expect(calls).toHaveLength(open ? 5 : 4)
+      if (!open) expect(session.build).toHaveBeenNthCalledWith(1, undefined, { tracked: false })
+    }
+  )
+
   it('does not read a world into the language index when it moves', async () => {
     const f = fixture()
     const readText = vi.fn(async () => '')

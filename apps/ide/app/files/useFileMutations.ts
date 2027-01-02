@@ -243,19 +243,25 @@ async function publishMove(
         { kind: 'rescan', path: to }
       ]
     : []
-  await publish([
-    ...scans,
-    ...open.map(({ path, to, document }): WorkspaceMutation => ({
-      kind: 'rename',
-      path,
-      to,
-      document
-    })),
-    ...studioChanges
-  ])
-  if (!directory) return
-  await index([{ path, source: null }])
-  await publishFolder(operation, documents, index, to, new Set(open.map(file => file.to)))
+  try {
+    await publish([
+      ...scans,
+      ...open.map(({ path, to, document }): WorkspaceMutation => ({
+        kind: 'rename',
+        path,
+        to,
+        document
+      })),
+      ...studioChanges
+    ])
+  } finally {
+    // These files are already on disk. A rejected session update only
+    // retries the live drafts and cannot rediscover closed files for the index.
+    if (directory && operation.isCurrent()) {
+      await index([{ path, source: null }])
+      await publishFolder(operation, documents, index, to, new Set(open.map(file => file.to)))
+    }
+  }
 }
 
 /** Index readable files first so a locked folder cannot hide its siblings. */

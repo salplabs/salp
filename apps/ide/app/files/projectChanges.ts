@@ -207,6 +207,10 @@ function createChanges(session: ProjectSession) {
       result = await apply(retry.length ? [...retry, ...changes] : changes, progress)
     } catch (error) {
       const move = publication?.mutations.some(m => 'to' in m)
+      // A folder without open drafts publishes only rescans. If rejected,
+      // the next tracked build also needs to rediscover its contents.
+      if (publication && !move && publication.mutations.some(m => m.kind === 'rescan'))
+        scanRequired = true
       if (publication && move) {
         const { sinks, assertCurrent, mutations } = publication
         const pending = (moved ??= {
