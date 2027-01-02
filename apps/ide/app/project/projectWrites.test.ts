@@ -279,3 +279,16 @@ it('shares a pending change across builds and exports and cancels both before pu
   await expect(exporting).rejects.toMatchObject({ name: 'AbortError' })
   expect(calls).toEqual([])
 })
+
+it('captures only the supplied view of binary changes at admission', async () => {
+  const { opened, calls } = setup()
+  const bytes = new Uint8Array([0, 3, 5, 6])
+  const applying = opened.session.applyChanges([
+    { kind: 'binary-overlay', path: 'a.png', bytes: bytes.subarray(1, 3) }
+  ])
+  bytes.fill(0)
+  await applying
+  expect(calls).toEqual([
+    [{ kind: 'binary-overlay', path: 'a.png', bytes: new Uint8Array([3, 5]) }]
+  ])
+})

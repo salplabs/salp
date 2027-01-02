@@ -429,3 +429,40 @@ it('drains queued child drafts before removing their folder from the index', asy
   await services.overlays.flush()
   expect(sent).toEqual(['first', 'second', 'removed'])
 })
+
+it.each(['text', 'bytes'])(
+  'delivers an accepted %s draft even when an older move cannot be indexed',
+  async kind => {
+    const applyChanges = vi
+      .fn(async () => ({ revision: 22 }))
+      .mockRejectedValueOnce(new Error('busy'))
+    const session = { applyChanges }
+    const owner = projectChanges(session as never)
+    const notify = vi.fn(async () => {})
+    const emitAssetChange = vi.fn()
+    const services = createProbedServices({
+      workspace: createTestProjectWorkspace({ id: 'p', session }) as never,
+      documents: useWorkspace() as never,
+      captureFileChangeNotifications: () => notify,
+      emitAssetChange
+    })
+    await expect(
+      owner.publish(
+        { fs: {} as never, notifyLsp: vi.fn().mockRejectedValue(new Error('index unavailable')) },
+        [{ kind: 'rename', path: 'old.json', to: 'new.json', content: '{}' }]
+      )
+    ).rejects.toThrow('busy')
+    const pending = services.overlays.publish(
+      kind === 'text'
+        ? { path: 'current.json', source: 'hello', dirty: true }
+        : { path: 'current.png', bytes: new Uint8Array([1]), dirty: true }
+    )
+    await expect(pending).rejects.toThrow('index unavailable')
+    if (kind === 'text')
+      expect(notify).toHaveBeenCalledWith('current.json', 'hello', { overlay: true })
+    else
+      expect(emitAssetChange).toHaveBeenCalledWith(
+        expect.objectContaining({ path: 'current.png', isOverlay: true })
+      )
+  }
+)

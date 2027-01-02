@@ -1,4 +1,5 @@
 import { SerialQueue, createLatestValueQueue, type LatestValueQueue } from '@salplabs/task-queue'
+import { captureSessionChanges } from '@salplabs/ide-runtime/protocol'
 import { sessionWrites } from './sessionWrites'
 import type {
   BuildChange,
@@ -161,8 +162,9 @@ function createChanges(session: ProjectSession) {
   async function send(
     changes: BuildChange[],
     progress?: Parameters<ProjectSession['applyChanges']>[1],
-    publication?: Publication & { mutations: WorkspaceMutation[] }
+    delivery?: (Publication & { mutations: WorkspaceMutation[] }) | (() => void)
   ) {
+    const publication = typeof delivery === 'function' ? undefined : delivery
     const retry: BuildChange[] = []
     if (retrying) {
       const replaced = new Set<string>()
@@ -232,16 +234,19 @@ function createChanges(session: ProjectSession) {
         { ...accepted, notifications: [...accepted.notifications.values()] },
         result?.revision
       )
-      if (!publication) await earlier
+      if (!delivery) await earlier
       else {
-        // Each publisher owns its notifications, even when the session took both at once.
+        // The retry and the newly accepted change have independent consumers.
         const outcomes = await Promise.allSettled([
           earlier,
-          announce(publication, result?.revision)
+          typeof delivery === 'function'
+            ? Promise.resolve().then(delivery)
+            : announce(delivery, result?.revision)
         ])
         for (const outcome of outcomes) if (outcome.status === 'rejected') throw outcome.reason
       }
-    } else if (publication) await announce(publication, result?.revision)
+    } else if (typeof delivery === 'function') delivery()
+    else if (publication) await announce(publication, result?.revision)
     return result
   }
 
@@ -277,7 +282,11 @@ function createChanges(session: ProjectSession) {
 
   const tracked: ProjectSession = {
     ...session,
-    applyChanges: (changes, progress) => turns.enqueue(() => send(changes, progress)),
+    applyChanges(changes, progress) {
+      // The public session borrows caller buffers only for the duration of this call.
+      const captured = captureSessionChanges(changes)
+      return turns.enqueue(() => send(captured, progress))
+    },
     build: (progress, options) =>
       afterChanges(options?.tracked ? 'tracked' : 'full', () => disk.build(progress, options)),
     ...(session.exportSession && {
@@ -409,10 +418,16 @@ function createChanges(session: ProjectSession) {
             : 'bytes' in latest
               ? { path, kind: 'binary-overlay', bytes: latest.bytes }
               : { path, kind: 'overlay', source: latest.source }
-          await send([change])
-          if (!latest.operation.isCurrent()) return
-          if ('bytes' in latest) showBytes(latest)
-          else notify(latest, failed)
+          function deliver() {
+            if (!latest.operation.isCurrent()) return
+            if ('bytes' in latest) showBytes(latest)
+            else notify(latest, failed)
+          }
+          if (retrying) await send([change], undefined, deliver)
+          else {
+            await disk.apply([change])
+            deliver()
+          }
         } catch (error) {
           for (const errors of flushing) errors.push(error)
           if (!edits.has(path)) failed(latest, error)
