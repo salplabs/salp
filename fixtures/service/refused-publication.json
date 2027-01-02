@@ -2,7 +2,7 @@
   "description": "Requests the browser build worker sends when a prepared build is refused because an edit arrived, followed by the edit and a granted build. packages/ide-runtime asserts the worker sends exactly this sequence; crates/service replays it against a real Service.",
   "requests": [
     { "domain": "build", "request": { "type": "prepareSession", "sessionId": "$SESSION" } },
-    { "domain": "build", "request": { "type": "abandonPrepared", "sessionId": "$SESSION" } },
+    { "domain": "build", "request": { "type": "abandonPrepared", "sessionId": "$SESSION", "permit": "$PERMIT" } },
     {
       "domain": "build",
       "request": {

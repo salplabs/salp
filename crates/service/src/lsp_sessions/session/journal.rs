@@ -1,13 +1,14 @@
 use std::collections::BTreeMap;
 
 use salp_lsp::Dispatcher;
+use salp_workspace::SourceContent;
 
 /// A file change kept for replay: its saved text or bytes, `None` once deleted.
-pub(crate) type Journaled = Option<salp_workspace::SourceContent>;
+pub(crate) type Journaled = Option<SourceContent>;
 
 #[derive(Debug)]
 struct Write {
-    source: Journaled,
+    source: SourceContent,
     seed_only: bool,
 }
 
@@ -16,7 +17,10 @@ struct Write {
 /// when it uses another spelling, but deleting the old spelling does not.
 #[derive(Debug, Default)]
 pub(crate) struct FileJournal {
-    changes: BTreeMap<salp_fs::PathKey, Write>,
+    // A replacement file can share its path with a deleted folder. Each
+    // deletion has its own seed_only flag, independent of later writes.
+    deletions: BTreeMap<salp_fs::PathKey, bool>,
+    writes: BTreeMap<salp_fs::PathKey, Write>,
     folded_saves: BTreeMap<String, (String, Write)>,
 }
 
@@ -24,8 +28,11 @@ impl FileJournal {
     /// A seed may already have writes when the first reload starts. Keep
     /// those only until the seed finishes or a recapture replaces it.
     pub(super) fn begin_reload(&mut self) {
+        for seed_only in self.deletions.values_mut() {
+            *seed_only = true;
+        }
         for write in self
-            .changes
+            .writes
             .values_mut()
             .chain(self.folded_saves.values_mut().map(|(_, write)| write))
         {
@@ -34,32 +41,23 @@ impl FileJournal {
     }
 
     pub(super) fn end_seed(&mut self) {
-        self.changes.retain(|_, write| !write.seed_only);
+        self.deletions.retain(|_, seed_only| !*seed_only);
+        self.writes.retain(|_, write| !write.seed_only);
         self.folded_saves.retain(|_, (_, write)| !write.seed_only);
     }
 
     pub(in crate::lsp_sessions) fn is_empty(&self) -> bool {
-        self.changes.is_empty() && self.folded_saves.is_empty()
+        self.deletions.is_empty() && self.writes.is_empty() && self.folded_saves.is_empty()
     }
 
     pub(super) fn save(&mut self, path: &str, text: &salp_revision::Revision) {
-        // The save replaces a previous write at this spelling. Retain
-        // tombstones in case a later save uses a different spelling.
-        let key = salp_fs::PathKey::new(path);
-        if self
-            .changes
-            .get(&key)
-            .is_some_and(|write| write.source.is_some())
-        {
-            self.changes.remove(&key);
-        }
-        let source = salp_workspace::SourceContent::Text(text.clone());
+        self.writes.remove(&salp_fs::PathKey::new(path));
         self.folded_saves.insert(
             path.to_ascii_lowercase(),
             (
                 path.to_owned(),
                 Write {
-                    source: Some(source),
+                    source: SourceContent::Text(text.clone()),
                     seed_only: false,
                 },
             ),
@@ -75,7 +73,8 @@ impl FileJournal {
             if matches!(path.as_str(), "" | ".") {
                 return None;
             }
-            salp_fs::remove_subtree(&mut self.changes, &path);
+            salp_fs::remove_subtree(&mut self.writes, &path);
+            salp_fs::remove_subtree(&mut self.deletions, &path);
         }
         if !self.folded_saves.is_empty() {
             let key = path.as_str().to_ascii_lowercase();
@@ -96,13 +95,17 @@ impl FileJournal {
                     .filter(|saved| saved != path.as_str());
             }
         }
-        self.changes.insert(
-            path,
-            Write {
-                source,
-                seed_only: false,
-            },
-        );
+        if let Some(source) = source {
+            self.writes.insert(
+                path,
+                Write {
+                    source,
+                    seed_only: false,
+                },
+            );
+        } else {
+            self.deletions.insert(path, false);
+        }
         superseded
     }
 }
@@ -114,7 +117,10 @@ impl FileJournal {
         sources: Option<&salp_workspace::WorkspaceSources>,
     ) {
         let mut batch = salp_analysis::WorkspaceChanges::default();
-        for (path, write) in &self.changes {
+        for path in self.deletions.keys() {
+            server.write_workspace_file(&mut batch, path.as_str(), None, None);
+        }
+        for (path, write) in &self.writes {
             let source = &write.source;
             Self::replay_file_change(server, &mut batch, path.as_str(), source);
         }
@@ -125,7 +131,7 @@ impl FileJournal {
             if live != *path {
                 if let Some(sources) = sources {
                     sources.set_saved(path.into(), None);
-                    sources.set_saved(live.clone().into(), source.clone());
+                    sources.set_saved(live.clone().into(), Some(source.clone()));
                 }
             }
             Self::replay_file_change(server, &mut batch, &live, source);
@@ -137,25 +143,15 @@ impl FileJournal {
         server: &mut Dispatcher,
         changes: &mut salp_analysis::WorkspaceChanges,
         path: &str,
-        source: &Journaled,
+        source: &SourceContent,
     ) {
-        if salp_analysis::WorkspaceInput::builtin(path.into())
-            == salp_analysis::WorkspaceInput::Bytes
-        {
-            let bytes = source
-                .as_ref()
-                .map(salp_workspace::SourceContent::shared_bytes);
-            server.write_workspace_binary(changes, path, bytes, None);
-            return;
+        match source {
+            SourceContent::Text(text) => {
+                server.write_workspace_file(changes, path, Some(text.clone()), None)
+            }
+            SourceContent::Binary(bytes) => {
+                server.write_workspace_binary(changes, path, Some(bytes.clone()), None)
+            }
         }
-        server.write_workspace_file(
-            changes,
-            path,
-            source
-                .as_ref()
-                .and_then(salp_workspace::SourceContent::revision)
-                .cloned(),
-            None,
-        );
     }
 }

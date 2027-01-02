@@ -125,7 +125,7 @@ function harness(
     captureFileChangeNotifications: () => vi.fn(async () => undefined),
     emitAssetChange: vi.fn(),
     scheduleWatchBuild: vi.fn(),
-    markProjectIndexDirty: vi.fn()
+    fileListChanged: vi.fn()
   }
   const planner = createLateFeaturePlanner({
     project: workspace.projectNow as never,

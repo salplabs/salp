@@ -40,6 +40,9 @@ function harness() {
     lifetime: createProjectLifetime(workspace, documents),
     documents,
     captureFileChangeNotifications: () => notify,
+    dropFile: vi.fn(),
+    fileListChanged: vi.fn(),
+    toast: { add: vi.fn() },
     rename: vi.fn(async () => {})
   })
   const owner = { project: first, isCurrent: () => workspace.projectNow() === first }

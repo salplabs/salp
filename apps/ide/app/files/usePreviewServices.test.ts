@@ -113,7 +113,7 @@ describe('usePreviewServices', () => {
     const services = previewServices(createTestProjectWorkspace(project('refresh')))
     requests.discover.mockClear().mockRejectedValueOnce(new Error('old discovery'))
     const previous = services.editors().listFiles()
-    services.publisher.markProjectIndexDirty()
+    services.publisher.fileListChanged()
     const refreshed = services.editors().listFiles()
     await expect(previous).rejects.toThrow('old discovery')
     expect(await refreshed).toEqual(['new.json'])
@@ -1154,7 +1154,7 @@ it('rejects an extension group after the index changes', async () => {
 it('discards the import status if the project file list changes during a graph read', async () => {
   const { services, documents } = indexedPreview(project('files'))
   const pending = services.requestFeatureGroups()
-  services.publisher.markProjectIndexDirty()
+  services.publisher.fileListChanged()
   await expect(pending).rejects.toThrow('stale')
   expect(services.featureImportsState()).toBe('not-built')
   await documents.dispose()

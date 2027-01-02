@@ -47,7 +47,7 @@ export function useFileMutations(options: {
     assertCurrent()
     const refresh = () => {
       assertCurrent()
-      publisher.markProjectIndexDirty()
+      publisher.fileListChanged()
       void publisher.refreshGitStatus?.()
     }
     const warn = (description: string) =>

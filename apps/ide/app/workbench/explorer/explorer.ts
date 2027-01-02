@@ -88,6 +88,7 @@ export function createExplorer(options: {
 
   const tree = useExplorerTree({
     fs: () => host.fs,
+    revisionNow: host.revisionNow,
     projectKey: () => host.projectKey,
     filterInput: () => draft.filter,
     setFilterInput: filter => updateDraft({ filter }),
@@ -280,10 +281,19 @@ export function createExplorer(options: {
     const sweep = setTimeout(() => void safely(actions.sweepTrash), 1500)
     return () => clearTimeout(sweep)
   })
+  // A command reads the folders it needs before selecting a row. Wait for it to finish,
+  // then refresh the other folders once for the whole batch.
+  let refreshed = untrack(() => host.refreshRevision)
   createEffect(
-    () => host.refreshRevision,
-    () => void safely(tree.refresh),
-    { defer: true }
+    () => [host.refreshRevision, actions.pending(), activation()] as const,
+    ([next, pending]) => {
+      if (pending || next === refreshed) return
+      const timer = setTimeout(() => {
+        refreshed = next
+        void safely(() => tree.refresh(next))
+      }, 40)
+      return () => clearTimeout(timer)
+    }
   )
   createEffect(
     () => host.createRequest,

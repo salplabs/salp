@@ -228,7 +228,7 @@ async fn service_open_apply_prepare_commit_round_trip() {
 
     let committed = service
         .handle(Request::Build(salp_protocol::BuildRequest::CommitSession(
-            salp_protocol::BuildCommitRequest {
+            salp_protocol::BuildPermitRequest {
                 session_id: session_id.clone(),
                 permit,
             },
@@ -541,7 +541,7 @@ async fn saved_only_sessions_ignore_drafts_and_reread_saved_files_and_config_bef
         .unwrap();
     service
         .handle(Request::Build(BuildRequest::CommitSession(
-            salp_protocol::BuildCommitRequest {
+            salp_protocol::BuildPermitRequest {
                 session_id: id.clone(),
                 permit,
             },
@@ -1478,8 +1478,12 @@ async fn abandoning_a_prepare_accepts_edits_again_and_keeps_unpublished_output()
     let refused = sessions.apply_changes(&id, edit("math.cos(1)")).await;
     assert_code(refused.unwrap_err(), ErrorCode::InvalidInput);
 
-    sessions.abandon_prepared(&id).await.unwrap();
-    sessions.abandon_prepared(&id).await.unwrap(); // idempotent
+    for _ in 0..2 {
+        sessions
+            .abandon_prepared(&id, abandoned.clone())
+            .await
+            .unwrap();
+    }
     assert!(!sessions
         .lookup(&id)
         .unwrap()
@@ -1498,6 +1502,10 @@ async fn abandoning_a_prepare_accepts_edits_again_and_keeps_unpublished_output()
         .unwrap();
     let (_, permit) = sessions.prepare_session(&id).await.unwrap();
     // An old permit leaves the current one valid.
+    sessions
+        .abandon_prepared(&id, abandoned.clone())
+        .await
+        .unwrap();
     let stale = sessions.commit_session(&id, abandoned).await.unwrap_err();
     assert_code(stale, ErrorCode::StaleRevision);
     let stats = sessions.commit_session(&id, permit).await.unwrap();

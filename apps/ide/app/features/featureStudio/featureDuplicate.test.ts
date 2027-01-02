@@ -36,7 +36,6 @@ function fixture(
       },
       openFile,
       toast,
-      created: vi.fn(),
       // The language service's classification; only some kinds can be duplicated.
       fileType: (path: string) =>
         path.startsWith('packs/BP/entities/')

@@ -57,7 +57,7 @@ export function createFileWorkspace(
     options
   const { documents, lifetime, openedFiles, config, workspace } = project
   const status = trackFiles(project)
-  const { activeFilePath, refreshExplorer } = status
+  const { activeFilePath } = status
   const git = useGitStatus({
     project: workspace.project,
     projectNow: workspace.projectNow,
@@ -93,8 +93,7 @@ export function createFileWorkspace(
     languageService,
     editorPrefs,
     appPrefs,
-    toast,
-    refreshExplorer
+    toast
   })
 
   // Previews, and opening files
@@ -108,8 +107,7 @@ export function createFileWorkspace(
     refreshGitStatus: refreshGitStatusQuietly,
     packRoots: config.packRoots,
     settleEdits: projectDocuments.flushOverlays,
-    projectNamespace: config.projectNamespace,
-    fileCreated: refreshExplorer
+    projectNamespace: config.projectNamespace
   })
   /** What the studios read, if there is a file to open. */
   const contextsNow = () =>
@@ -137,11 +135,14 @@ export function createFileWorkspace(
     fileOpeners,
     panels,
     toast,
+    fileListChanged: publisher.fileListChanged,
     scheduleWatchBuild: build.scheduleWatchBuild
   })
   const { restart: restartLanguageServer } = connectLanguageService(project, languageService, {
     openFileLocation: fileOpeners.openFileLocation,
     captureFileChangeNotifications: publisher.captureFileChangeNotifications,
+    toast,
+    fileListChanged: publisher.fileListChanged,
     rename: mutations.applyExplorerMutation
   })
 
@@ -163,11 +164,10 @@ export function createFileWorkspace(
   const projectSearch = useProjectSearch({
     lifetime,
     documents,
-    toast,
-    markProjectIndexDirty: publisher.markProjectIndexDirty
+    toast
   })
   const { packRoots, refreshProjectContext } = config
-  const { captureFileChangeNotifications, markProjectIndexDirty } = publisher
+  const { captureFileChangeNotifications, fileListChanged } = publisher
   const fileIntake = useFileIntake({
     workspace: selected,
     lifetime,
@@ -187,8 +187,7 @@ export function createFileWorkspace(
       }),
     captureFileChangeNotifications,
     async refresh() {
-      markProjectIndexDirty()
-      refreshExplorer()
+      fileListChanged()
       await refreshProjectContext()
       void refreshGitStatusQuietly()
     }

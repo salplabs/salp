@@ -48,7 +48,7 @@ function fixture() {
     captureFileChangeNotifications: () => vi.fn(async () => undefined),
     emitAssetChange,
     scheduleWatchBuild: vi.fn(),
-    markProjectIndexDirty: vi.fn()
+    fileListChanged: vi.fn()
   }
   const operation = captureProjectOperation(project, documents)!
   return {

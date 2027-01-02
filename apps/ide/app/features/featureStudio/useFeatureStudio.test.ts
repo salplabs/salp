@@ -56,7 +56,7 @@ function harness(existing: Record<string, string> = {}) {
       scheduleWatchBuild: vi.fn(),
       captureFileChangeNotifications: () => vi.fn(async () => undefined),
       emitAssetChange: vi.fn(),
-      markProjectIndexDirty: vi.fn()
+      fileListChanged: vi.fn()
     },
     packRoots: () => ({ behaviorPack: 'BP', resourcePack: 'RP' }),
     projectNamespace: () => 'demo',

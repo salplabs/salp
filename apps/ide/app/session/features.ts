@@ -23,10 +23,7 @@ export type Features = ReturnType<typeof createFeatures>
 
 export function createFeatures(
   project: ProjectScope & Pick<ProjectServices, 'config' | 'configEditor'>,
-  access: Pick<
-    FileWorkspace,
-    'previewServices' | 'projectFiles' | 'fileOpeners' | 'commandBar' | 'status'
-  >,
+  access: Pick<FileWorkspace, 'previewServices' | 'projectFiles' | 'fileOpeners' | 'commandBar'>,
   layout: Pick<Layout, 'panels' | 'requests'>,
   options: {
     languageService: Pick<ReturnType<typeof useLanguageService>, 'onOutsideChanges'>
@@ -37,7 +34,6 @@ export function createFeatures(
   const { workspace, documents, lifetime, config, configEditor } = project
   const { previewServices, projectFiles, fileOpeners, commandBar } = access
   const { languageService, toast } = options
-  const { refreshExplorer } = access.status
   const showEditor = () => layout.panels.showPanel('editor')
   const featureTabs = createFeatureTabs({
     project,
@@ -90,7 +86,7 @@ export function createFeatures(
           .filter(path => !isOpenedFilePath(path)),
       readText: operation.fs.readText,
       emitAssetChange: publisher.emitAssetChange,
-      markProjectIndexDirty: publisher.markProjectIndexDirty
+      fileListChanged: publisher.fileListChanged
     })
   }
   onCleanup(languageService.onOutsideChanges(publishOutside))
@@ -111,8 +107,7 @@ export function createFeatures(
     thumbnails: featureThumbnails,
     generators: featureGenerators,
     preview: { context, drawers: featureThumbnailDrawers },
-    indexRevision: previewServices.queries.studioRevision,
-    created: refreshExplorer
+    indexRevision: previewServices.queries.studioRevision
   })
   const vanillaImport = createLatePart(async () => {
     const { useVanillaImport } = await import('~/vanillaPacks/useVanillaImport')
@@ -124,7 +119,6 @@ export function createFeatures(
         ...publisher,
         toast,
         imported: paths => {
-          refreshExplorer()
           if (paths[0]) layout.requests.revealInExplorer(paths[0])
         }
       })
@@ -137,8 +131,7 @@ export function createFeatures(
     ...publisher,
     toast,
     open: (path, signal) =>
-      fileOpeners.openExplorerFile(path, { preview: false, isCurrent: () => !signal?.aborted }),
-    imported: refreshExplorer
+      fileOpeners.openExplorerFile(path, { preview: false, isCurrent: () => !signal?.aborted })
   })
   const worldFolders = createWorldFolders(project, toast)
   const creation = createCreation({
@@ -149,7 +142,6 @@ export function createFeatures(
     publisher,
     fileOpeners,
     toast,
-    refreshExplorer,
     refreshServer: options.refreshServer
   })
   return {

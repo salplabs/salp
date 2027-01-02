@@ -86,6 +86,25 @@ it('reports failure for the batch and accepts subsequent work', async () => {
   expect(queue.idle).toBe(true)
 })
 
+it('goes on with the newest waiting value after a failure', async () => {
+  let fail: (() => void) | undefined
+  const seen: number[] = []
+  const queue = createLatestValueQueue(async (value: number) => {
+    seen.push(value)
+    if (value === 1)
+      await new Promise<void>((_, reject) => {
+        fail = () => reject(new Error('failed'))
+      })
+  })
+  const first = queue.push(1)
+  await vi.waitFor(() => expect(seen).toEqual([1]))
+  const waiting = queue.push(2)
+  fail?.()
+  await Promise.all([first, waiting])
+  expect(seen).toEqual([1, 2])
+  expect(queue.idle).toBe(true)
+})
+
 it('accepts undefined as the newest waiting value', async () => {
   const seen: (number | undefined)[] = []
   const queue = createLatestValueQueue((value: number | undefined) => {

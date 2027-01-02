@@ -254,7 +254,7 @@ impl BuildSessions {
                 Ok(BuildResponse::Prepared { stats, permit })
             }
             BuildRequest::AbandonPrepared(req) => {
-                self.abandon_prepared(&req.session_id).await?;
+                self.abandon_prepared(&req.session_id, req.permit).await?;
                 Ok(BuildResponse::Empty)
             }
             BuildRequest::SetMode(req) => {

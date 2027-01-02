@@ -14,7 +14,7 @@ function readers() {
     openTextPaths: () => ['BP/a.json'],
     readText: vi.fn(async (_path: string) => 'new'),
     emitAssetChange: vi.fn(),
-    markProjectIndexDirty: vi.fn()
+    fileListChanged: vi.fn()
   }
 }
 
@@ -57,7 +57,7 @@ describe('changes of other programs', () => {
     expect(all.sources.invalidate.mock.invocationCallOrder[1]).toBeLessThan(
       all.emitAssetChange.mock.invocationCallOrder[0]!
     )
-    expect(all.markProjectIndexDirty).toHaveBeenCalledOnce()
+    expect(all.fileListChanged).toHaveBeenCalledOnce()
     expect(all.assets.invalidateAsset).not.toHaveBeenCalled()
   })
 
@@ -67,7 +67,7 @@ describe('changes of other programs', () => {
     expect(all.sources.invalidate).toHaveBeenCalledExactlyOnceWith('')
     expect(all.assets.invalidateAsset).toHaveBeenCalledExactlyOnceWith()
     expect(all.thumbnails.invalidate).toHaveBeenCalledExactlyOnceWith()
-    expect(all.markProjectIndexDirty).toHaveBeenCalledOnce()
+    expect(all.fileListChanged).toHaveBeenCalledOnce()
     expect(all.emitAssetChange).not.toHaveBeenCalled()
   })
 

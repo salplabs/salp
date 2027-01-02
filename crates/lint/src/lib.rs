@@ -388,10 +388,20 @@ async fn run_once(
     let mut diagnostics = Vec::new();
 
     let mut originals = fix::Originals::new();
-    if request.runs(LintCategory::Project) {
+    let mut check_project = async |extensions: Option<&ExtensionFiles>| {
+        if !request.runs(LintCategory::Project) {
+            return;
+        }
         let phase = Instant::now();
-        for finding in
-            project::project_rules(fs, &sources, &config_source, &config, &mut originals).await
+        for finding in project::project_rules(
+            fs,
+            &sources,
+            &config_source,
+            &config,
+            extensions,
+            &mut originals,
+        )
+        .await
         {
             let severity = rules.severity(finding.rule, finding.default);
             if let Some(severity) = lint_severity(severity) {
@@ -402,13 +412,14 @@ async fn run_once(
             }
         }
         profile.project_ms = elapsed_ms(phase);
-    }
+    };
 
     let run_language =
         request.runs(LintCategory::Language) && available(request, LintCategory::Language)?;
     let run_plugins =
         request.runs(LintCategory::Plugin) && available(request, LintCategory::Plugin)?;
     if !run_language && !run_plugins {
+        check_project(None).await;
         return finish_fixes(fs, &sources, &originals, request, diagnostics, 0, profile).await;
     }
 
@@ -468,6 +479,7 @@ async fn run_once(
     #[cfg(not(feature = "plugins"))]
     let (manifests, mut cache, setup_ms) = setup_result;
     profile.setup_ms = setup_ms;
+    check_project(Some(&manifests.files)).await;
     // Files no plugin rule checks are not read or run for plugin rules; a
     // registry that failed to load reports its error once instead.
     #[cfg(feature = "plugins")]
@@ -861,7 +873,7 @@ mod tests {
         assert_eq!(texts["BP/missing.json"], None);
 
         // 2. Filesystem exposing `read_shared_sources` (Text + Binary + NotFound).
-        let shared_fs = SharedFs(fs);
+        let shared_fs = SharedFs::new(fs);
         let mut texts = make_texts();
         read_all(&shared_fs, &sources, &mut texts).await;
         assert_eq!(texts["BP/a.json"].as_deref(), Some("overlay-a"));
@@ -870,37 +882,54 @@ mod tests {
         assert_eq!(texts["BP/missing.json"], None);
     }
 
-    struct SharedFs(MemFs);
+    struct SharedFs {
+        files: MemFs,
+        manifest_reads: std::sync::atomic::AtomicUsize,
+    }
+
+    impl SharedFs {
+        fn new(files: MemFs) -> Self {
+            Self {
+                files,
+                manifest_reads: Default::default(),
+            }
+        }
+    }
+
     impl ProjectFs for SharedFs {
         fn read<'a>(&'a self, path: &'a Utf8Path) -> salp_fs::FsFuture<'a, Vec<u8>> {
-            self.0.read(path)
+            if path == "salp/extensions/demo/manifest.json" {
+                self.manifest_reads
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            self.files.read(path)
         }
         fn write<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> salp_fs::FsFuture<'a, ()> {
-            self.0.write(path, bytes)
+            self.files.write(path, bytes)
         }
         fn save<'a>(&'a self, _: &'a Utf8Path, _: &'a [u8]) -> salp_fs::FsFuture<'a, ()> {
             Box::pin(async { Err(salp_fs::FsError::Other("sync failed".into())) })
         }
         fn remove_file<'a>(&'a self, path: &'a Utf8Path) -> salp_fs::FsFuture<'a, ()> {
-            self.0.remove_file(path)
+            self.files.remove_file(path)
         }
         fn create_dir_all<'a>(&'a self, path: &'a Utf8Path) -> salp_fs::FsFuture<'a, ()> {
-            self.0.create_dir_all(path)
+            self.files.create_dir_all(path)
         }
         fn remove_dir_all<'a>(&'a self, path: &'a Utf8Path) -> salp_fs::FsFuture<'a, ()> {
-            self.0.remove_dir_all(path)
+            self.files.remove_dir_all(path)
         }
         fn exists<'a>(&'a self, path: &'a Utf8Path) -> salp_fs::FsFuture<'a, bool> {
-            self.0.exists(path)
+            self.files.exists(path)
         }
         fn is_dir<'a>(&'a self, path: &'a Utf8Path) -> salp_fs::FsFuture<'a, bool> {
-            self.0.is_dir(path)
+            self.files.is_dir(path)
         }
         fn read_dir<'a>(
             &'a self,
             path: &'a Utf8Path,
         ) -> salp_fs::FsFuture<'a, Vec<salp_fs::DirEntry>> {
-            self.0.read_dir(path)
+            self.files.read_dir(path)
         }
 
         fn read_shared_sources<'a>(
@@ -910,7 +939,7 @@ mod tests {
             Box::pin(async move {
                 let mut out = Vec::with_capacity(paths.len());
                 for path in paths {
-                    match self.0.read(path).await {
+                    match self.files.read(path).await {
                         Ok(bytes) => {
                             let source = match String::from_utf8(bytes) {
                                 Ok(text) => SharedSource::Text(text.into()),
@@ -926,9 +955,34 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "language")]
+    #[tokio::test]
+    async fn doctor_and_language_share_extension_manifests() {
+        let fs = SharedFs::new(MemFs::with_files([
+            ("config.json", br#"{"name":"test","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":["script"]}}}"#.as_slice()),
+            ("BP/manifest.json", br#"{"modules":[{"type":"data"}]}"#),
+            ("BP/scripts/main.js", b"export {}"),
+            ("salp/extensions/demo/manifest.json", br#"{"id":"demo","name":"Demo","version":"1.0.0"}"#),
+        ]));
+        let mut request = LintRunRequest::new(".");
+        request.categories = vec![LintCategory::Project, LintCategory::Language];
+        request.no_cache = true;
+        let report = run(&fs, &request, &LintEnvironment::default(), None, None)
+            .await
+            .unwrap();
+        assert!(report
+            .diagnostics
+            .iter()
+            .any(|d| d.rule == "std/doctor/missing-script-module"));
+        assert_eq!(
+            fs.manifest_reads.load(std::sync::atomic::Ordering::Relaxed),
+            1
+        );
+    }
+
     #[tokio::test]
     async fn fix_reports_failed_save_and_preserves_original() {
-        let fs = SharedFs(MemFs::with_files([
+        let fs = SharedFs::new(MemFs::with_files([
             ("config.json", br#"{"name":"test","packs":{}}"#.as_slice()),
             (".gitignore", b"private/".as_slice()),
         ]));

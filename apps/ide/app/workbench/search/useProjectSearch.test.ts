@@ -49,9 +49,7 @@ function setup() {
   const toast = { add: vi.fn() }
   const scope = createLifetime()
   const lifetime = createProjectLifetime(opened as never, documents)
-  const commands = scope.run(() =>
-    useProjectSearch({ lifetime, documents, toast, markProjectIndexDirty: vi.fn() })
-  )
+  const commands = scope.run(() => useProjectSearch({ lifetime, documents, toast }))
   return { documents, commands, readText, writeText, search, scope, opened, toast }
 }
 

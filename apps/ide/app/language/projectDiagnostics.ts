@@ -28,13 +28,21 @@ export function connectLanguageService(
     ...changes
   }: Pick<
     Parameters<typeof createProjectLanguageOperations>[0],
-    'captureFileChangeNotifications' | 'rename'
+    'captureFileChangeNotifications' | 'rename' | 'toast' | 'fileListChanged'
   > & {
     openFileLocation: ReturnType<typeof useFileOpeners>['openFileLocation']
   }
 ) {
   return languageService.activate({
-    ...createProjectLanguageOperations({ lifetime, documents, ...changes }),
+    ...createProjectLanguageOperations({
+      lifetime,
+      documents,
+      ...changes,
+      dropFile(path) {
+        const current = languageService.connectionNow()
+        if (current) current.client.dropFile(current.connection.toFileUri(path))
+      }
+    }),
     openLocation: (path, position, _owner, inTab) =>
       openFileLocation(
         path,

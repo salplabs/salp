@@ -1,3 +1,7 @@
+import { EditorModel, Text } from '@salplabs/pegea'
+import { closeEditors, connectProject, uriOf } from '../../test/codeEditor'
+import { createProjectLanguageOperations } from '~/language/projectLanguageOperations'
+import type { WorkspaceFiles } from '~/language/client/workspaceEdits'
 import { editorServices } from '../../test/editorServices'
 import type { DraftSource, OpenedProject, ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -87,7 +91,7 @@ function fixture(saved: Record<string, string>) {
       notify(path, source?.toString() ?? null),
     emitAssetChange: () => {},
     scheduleWatchBuild: () => {},
-    markProjectIndexDirty: () => {}
+    fileListChanged: () => {}
   }
   const { overlays, saves } = lifetime.run(() =>
     createDocumentServices({
@@ -163,6 +167,8 @@ function fixture(saved: Record<string, string>) {
     editJson,
     slowWrite,
     notify,
+    projectLifetime,
+    publisher,
     apply: applyExplorerMutation
   }
 }
@@ -912,4 +918,169 @@ it('reserves and releases every destination together when a move fails', async (
     'Locked'
   )
   for (const path of paths) open(path).release()
+})
+
+async function renameFunction(callers: string[], duringMove?: () => void) {
+  const from = 'old.mcfunction',
+    to = 'new.mcfunction'
+  const f = fixture(Object.fromEntries([...callers, from].map(path => [path, 'function old'])))
+  const { client, project } = await connectProject()
+  const warn = vi.fn()
+  const dropFile = vi.fn((path: string) => client.dropFile(uriOf(path)))
+  const owner = { project: f.project.projectNow(), isCurrent: () => true }
+  const callbacks = createProjectLanguageOperations({
+    lifetime: f.projectLifetime,
+    documents: f.documents,
+    captureFileChangeNotifications: f.publisher.captureFileChangeNotifications,
+    rename: async change => {
+      await f.apply(change)
+      duringMove?.()
+    },
+    dropFile,
+    fileListChanged: f.publisher.fileListChanged,
+    toast: { add: warn }
+  })
+  Object.assign(project, {
+    documentOf: callbacks.documentOf,
+    workspaceDocuments: callbacks.workspaceDocuments,
+    applyTextEdits: (edits, move) => callbacks.applyTextEdits!(edits, owner, move),
+    renameFile: (from, to, content) =>
+      Promise.resolve(callbacks.renameFile!(from, to, content, owner))
+  } satisfies Partial<WorkspaceFiles>)
+  for (const path of callers) {
+    f.documents.open({ path, content: 'function old', preview: false })
+    client.hold(uriOf(path), 'mcfunction', callbacks.documentOf(path)!)
+  }
+  const apply = () =>
+    client.edits.apply(
+      {
+        documentChanges: [
+          ...callers.map(path => ({
+            textDocument: { uri: uriOf(path), version: null },
+            edits: [
+              {
+                range: { start: { line: 0, character: 9 }, end: { line: 0, character: 12 } },
+                newText: 'new'
+              }
+            ]
+          })),
+          { kind: 'rename', oldUri: uriOf(from), newUri: uriOf(to) }
+        ]
+      },
+      client.edits.texts()
+    )
+  return {
+    ...f,
+    from,
+    to,
+    owner,
+    warn,
+    dropFile,
+    apply,
+    source: (path: string) => callbacks.documentOf(path)?.text.toString()
+  }
+}
+
+it.each(
+  [['main.mcfunction'], ['main.mcfunction', 'other.mcfunction', 'old.mcfunction']].map(callers => ({
+    callers
+  }))
+)('undoes a file rename and its callers together ($callers)', async ({ callers }) => {
+  try {
+    const f = await renameFunction(callers)
+    if (callers.includes(f.from))
+      await f.documents.getResource(f.from)!.commit('function old # draft')
+    expect(await f.apply()).toBe(true)
+    f.owner.isCurrent = () => false
+    expect(f.source(callers[0]!)).toBe('function new')
+    await f.documents.controller.undo()
+    expect(f.files.has(f.from)).toBe(true)
+    expect(f.files.has(f.to)).toBe(false)
+    for (const path of callers)
+      expect(f.source(path)).toBe(path === f.from ? 'function old # draft' : 'function old')
+    await f.documents.controller.redo()
+    expect(f.files.has(f.to)).toBe(true)
+    expect(f.source(callers[0]!)).toBe('function new')
+    if (callers.includes(f.from)) expect(f.source(f.to)).toBe('function new # draft')
+    expect(f.dropFile.mock.calls.flat()).toEqual([f.from, f.to, f.from])
+  } finally {
+    closeEditors()
+  }
+})
+
+it('keeps new files in the old location and reports a failed undo move', async () => {
+  try {
+    const f = await renameFunction(['main.mcfunction'])
+    expect(await f.apply()).toBe(true)
+    f.files.set(f.from, 'other')
+    await f.documents.controller.undo()
+    expect(f.source('main.mcfunction')).toBe('function old')
+    expect(f.files.get(f.from)).toBe('other')
+    expect(f.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ description: expect.stringContaining(f.to) })
+    )
+  } finally {
+    closeEditors()
+  }
+})
+
+it('takes the move back if the connection ends during the rename', async () => {
+  try {
+    const f = await renameFunction(['main.mcfunction'], () => {
+      f.owner.isCurrent = () => false
+    })
+    expect(await f.apply()).toBe(false)
+    expect(f.files.has(f.from)).toBe(true)
+    expect(f.files.has(f.to)).toBe(false)
+    expect(f.source('main.mcfunction')).toBe('function old')
+  } finally {
+    closeEditors()
+  }
+})
+
+it('undoes from one editor and leaves a caller with newer edits alone', async () => {
+  try {
+    const f = await renameFunction(['main.mcfunction', 'other.mcfunction'])
+    expect(await f.apply()).toBe(true)
+    await f.documents.getResource('other.mcfunction')!.commit('function new # edited')
+    const view = new EditorModel(f.documents.getResource('main.mcfunction')!.document)
+    view.undo()
+    await vi.waitFor(() => expect(f.files.has(f.from)).toBe(true))
+    expect(f.source('main.mcfunction')).toBe('function old')
+    expect(f.source('other.mcfunction')).toBe('function new # edited')
+  } finally {
+    closeEditors()
+  }
+})
+
+it('keeps a changed caller and rolls the file back before applying the text plan', async () => {
+  try {
+    const f = await renameFunction(['main.mcfunction', 'other.mcfunction'], () => {
+      if (f.files.has(f.to))
+        f.documents
+          .getResource('other.mcfunction')!
+          .document.edit({ changes: [{ from: 0, to: 0, insert: Text.of('# ') }] })
+    })
+    expect(await f.apply()).toBe(false)
+    expect(f.files.has(f.from)).toBe(true)
+    expect(f.source('main.mcfunction')).toBe('function old')
+    expect(f.source('other.mcfunction')).toBe('# function old')
+  } finally {
+    closeEditors()
+  }
+})
+
+it('reports a renamed file that disappeared before undo', async () => {
+  try {
+    const f = await renameFunction(['main.mcfunction'])
+    expect(await f.apply()).toBe(true)
+    f.files.delete(f.to)
+    await f.documents.controller.undo()
+    expect(f.source('main.mcfunction')).toBe('function old')
+    expect(f.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ description: expect.stringContaining(f.to) })
+    )
+  } finally {
+    closeEditors()
+  }
 })

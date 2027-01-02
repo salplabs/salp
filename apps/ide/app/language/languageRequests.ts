@@ -1,3 +1,4 @@
+import type { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import type { LanguageServerConnection, OpenedProject } from '@salplabs/ide-runtime/browser'
 import { isProjectTypesPath } from '@salplabs/ide-runtime/protocol'
 import { parseVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
@@ -33,7 +34,11 @@ export type LanguageRequests = {
     text: string,
     owner: LanguageOperationOwner
   ) => Promise<EditorDocument | null>
-  applyTextEdits?(edits: WorkspaceTextEdits, owner: LanguageOperationOwner): Promise<boolean>
+  applyTextEdits?(
+    edits: WorkspaceTextEdits,
+    owner: LanguageOperationOwner,
+    rename?: WorkspaceMove
+  ): Promise<boolean>
   /** Shows a file through the shell's file openers. */
   openLocation: (
     path: string,
@@ -104,7 +109,8 @@ export function clientRequests(
       const document = owner.isCurrent() ? await answers.openDocument(path, text, owner) : null
       return owner.isCurrent() ? document : null
     },
-    applyTextEdits: answers.applyTextEdits && (edits => answers.applyTextEdits!(edits, owner)),
+    applyTextEdits:
+      answers.applyTextEdits && ((edits, rename) => answers.applyTextEdits!(edits, owner, rename)),
     openLocation: (path, position, inTab) => {
       if (owner.isCurrent()) return answers.openLocation(path, position, owner, inTab)
     },

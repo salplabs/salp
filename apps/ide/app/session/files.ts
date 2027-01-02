@@ -33,7 +33,6 @@ export function trackFiles({
   documents,
   openedFiles
 }: Pick<ProjectServices, 'workspace' | 'documents' | 'openedFiles'>) {
-  const [explorerRevision, setExplorerRevision] = createSignal(0)
   const [cursor, setCursor] = createSignal<{ line: number; column: number } | null>(null)
   const [hints, setHints] = createSignal<FooterHint[]>([])
   const [rememberedFilePath, remember] = createSignal<string | null>(null)
@@ -57,8 +56,6 @@ export function trackFiles({
     hasEditor,
     shownLooseFiles,
     dirtyCount: documents.dirtyCount,
-    explorerRevision,
-    refreshExplorer: () => setExplorerRevision(previous => previous + 1),
     forgetFile,
     get cursor() {
       return cursor()
@@ -98,9 +95,8 @@ export function createExtensionFiles({
   publisher,
   files,
   fileOpeners,
-  remove,
-  imported
-}: Pick<ExtensionFileOptions, 'icon' | 'remove' | 'imported'> & {
+  remove
+}: Pick<ExtensionFileOptions, 'icon' | 'remove'> & {
   project: Pick<ProjectServices, 'documents' | 'lifetime'>
   publisher: ProjectFiles['publisher']
   files: ReturnType<typeof createFileCommands>
@@ -116,8 +112,7 @@ export function createExtensionFiles({
       if (opener) await files.openSidebarFileWith(opener, path)
       else if (at) await fileOpeners.openFileLocation(path, at.line + 1, at.character + 1)
       else await fileOpeners.openExplorerFile(path, { preview: false })
-    },
-    imported
+    }
   })
 }
 
@@ -125,6 +120,7 @@ export function createFileCommands(options: {
   project: EditorProject
   fileOpeners: ReturnType<typeof useFileOpeners>
   panels: ReturnType<typeof useShellPanels>
+  fileListChanged(): void
   scheduleWatchBuild(): void
   toast: NotificationSink
 }) {
@@ -188,6 +184,7 @@ export function createFileCommands(options: {
   async function onGitWorktreeChanged() {
     const operation = lifetime.capture()
     if (!operation) return
+    options.fileListChanged()
     try {
       await operation.run(() =>
         operation.controller.rescan('', {

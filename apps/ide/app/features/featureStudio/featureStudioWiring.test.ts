@@ -47,7 +47,7 @@ function harness() {
         scheduleWatchBuild: vi.fn(),
         captureFileChangeNotifications: () => vi.fn(async () => undefined),
         emitAssetChange: vi.fn(),
-        markProjectIndexDirty: vi.fn()
+        fileListChanged: vi.fn()
       },
       packRoots: () => ({ behaviorPack: 'BP', resourcePack: 'RP' }),
       projectNamespace: () => 'demo',
@@ -57,8 +57,7 @@ function harness() {
       projectFeatureCatalog: vi.fn(async () => []),
       listFiles: async () => [],
       fileType: () => null,
-      openExplorerFileFromEditor: vi.fn(),
-      created: vi.fn()
+      openExplorerFileFromEditor: vi.fn()
     })
   )
   return {

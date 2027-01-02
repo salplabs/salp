@@ -433,3 +433,32 @@ it.each([
   await services.saves.saveBytes({ path }, new Uint8Array([1]))
   expect(emitAssetChange).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ path, kind }))
 })
+
+it.each([
+  ['a.txt', 'old', 0],
+  ['.gitignore', 'old', 1],
+  ['new.txt', null, 1]
+] as const)('updates the file list when needed for %s', async (path, disk, expected) => {
+  const documents = useWorkspace()
+  const fileListChanged = vi.fn()
+  const services = createProbedServices({
+    workspace: createTestProjectWorkspace({
+      id: 'files',
+      session: { applyChanges: async () => ({ revision: 1 }) },
+      fs: {
+        readText: async () => {
+          if (disk === null) throw Object.assign(new Error('missing'), { code: 'not-found' })
+          return disk
+        },
+        writeText: async () => {}
+      }
+    }) as never,
+    documents: documents as never,
+    fileListChanged
+  })
+  await services.saves.saveText(
+    { path, authorizeWrite: () => true, snapshot: () => ({ source: 'new' }) },
+    'new'
+  ).published
+  expect(fileListChanged).toHaveBeenCalledTimes(expected)
+})

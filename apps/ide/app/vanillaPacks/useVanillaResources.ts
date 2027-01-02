@@ -12,7 +12,7 @@ import type { SidebarVanillaImport } from './vanillaImport'
 import type { VanillaImportOptions } from './useVanillaImport'
 
 export function useVanillaResources(
-  options: VanillaImportOptions & {
+  options: Omit<VanillaImportOptions, 'imported'> & {
     loadReview?(): Promise<Pick<SidebarVanillaImport, 'reviewFiles'>>
     open(path: string, signal?: AbortSignal): Promise<void>
     /** The selected release's status; the shared vanilla packs by default. */
@@ -65,7 +65,6 @@ export function useVanillaResources(
     ])
     owner.assertCurrent()
     options.documents.adoptExternalPath(resource, path)
-    options.imported?.([path])
   }
   const host: Omit<ReadonlyResourceHost, 'packsStatus' | 'PacksNotice'> = {
     /** Only the release the settings select, as the service resolves it. */

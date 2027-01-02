@@ -102,7 +102,7 @@ function harness(
     captureFileChangeNotifications: () => vi.fn(async () => undefined),
     emitAssetChange: vi.fn(),
     scheduleWatchBuild: vi.fn(),
-    markProjectIndexDirty: vi.fn(),
+    fileListChanged: vi.fn(),
     toast: { add: vi.fn() },
     imported: vi.fn(),
     source
@@ -183,7 +183,7 @@ describe('useVanillaImport', () => {
       '{"pools":[1]}'
     )
     expect(test.project.session.applyChanges).toHaveBeenCalled()
-    expect(test.options.markProjectIndexDirty).toHaveBeenCalled()
+    expect(test.options.fileListChanged).toHaveBeenCalled()
     expect(test.options.imported).toHaveBeenCalledWith([
       'BP/entities/pig.json',
       'RP/entity/pig.entity.json',

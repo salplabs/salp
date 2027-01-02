@@ -31,7 +31,7 @@ function harness(existing: Record<string, string> = {}) {
     captureFileChangeNotifications: () => vi.fn(async () => undefined),
     emitAssetChange: vi.fn(),
     scheduleWatchBuild: vi.fn(),
-    markProjectIndexDirty: vi.fn()
+    fileListChanged: vi.fn()
   }
 }
 type Harness = ReturnType<typeof harness>
@@ -176,7 +176,7 @@ describe('authored feature plan publication', () => {
     expect(resource.dirty.value).toBe(false)
     expect(resource.history.canUndo).toBe(true)
     expect(test.scheduleWatchBuild).toHaveBeenCalledOnce()
-    expect(test.markProjectIndexDirty).toHaveBeenCalledOnce()
+    expect(test.fileListChanged).toHaveBeenCalledOnce()
   })
 
   it('creates a directory shared by concurrent writes once and removes it on failure', async () => {
@@ -472,4 +472,11 @@ it('publishes a file plan after earlier session changes have settled', async () 
     await Promise.all([earlier, applying])
   }
   expect(session.applyChanges).toHaveBeenCalledOnce()
+})
+
+it('keeps the file list when a plan only replaces existing files', async () => {
+  const test = harness({ [LANG]: 'existing=value\n', [ENTITY]: '{}' })
+  const plan = await planned(test)
+  await plan.apply()
+  expect(test.fileListChanged).not.toHaveBeenCalled()
 })

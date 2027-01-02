@@ -25,6 +25,7 @@ function fixture(initial: Record<string, Listing>, files: Record<string, string>
   const tree = createRoot(() =>
     useExplorerTree({
       fs: () => fs,
+      revisionNow: () => 1,
       projectKey: () => undefined,
       filterInput,
       setFilterInput,
@@ -220,4 +221,23 @@ it('keeps the newer directory listing when an older refresh finishes last', asyn
   } finally {
     tree.dispose()
   }
+})
+
+it('skips folders read by a command only for the same file list revision', async () => {
+  const { tree, listed, visible, listings } = fixture({
+    '': [{ name: 'BP', path: 'BP', kind: 'directory' }],
+    BP: []
+  })
+  await tree.initialize()
+  await tree.expand('BP')
+  listed.length = 0
+  listings.set('BP', [{ name: 'added', path: 'BP/added', kind: 'file' }])
+  await tree.refreshDirectories(['BP'])
+  await tree.refresh(1)
+  expect(listed).toEqual(['BP', ''])
+  expect(visible()).toEqual(['BP', 'BP/added'])
+  await tree.refreshDirectories(['BP'])
+  listings.set('BP', [])
+  await tree.refresh(2)
+  expect(visible()).toEqual(['BP'])
 })

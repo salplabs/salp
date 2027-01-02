@@ -42,7 +42,6 @@ export function createCreation(options: {
   worldFolders: ReturnType<typeof createWorldFolders>
   editProjectConfig: Parameters<typeof createProjectWorld>[1]['editProjectConfig']
   toast: NotificationSink
-  refreshExplorer(): void
   refreshServer(): Promise<unknown>
 }) {
   const { publisher, fileOpeners, worldFolders, toast } = options
@@ -51,8 +50,7 @@ export function createCreation(options: {
   const shared = {
     project: workspace.project,
     capture: lifetime.capture,
-    toast,
-    created: options.refreshExplorer
+    toast
   }
   const target = { documents, publisher }
   const packName = () => namespace()?.trim() || workspace.project()?.name.trim() || null

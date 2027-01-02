@@ -21,8 +21,6 @@ export type ProjectFileDependencies = {
   saves: ProjectSaves
   packRoots(): Readonly<Record<string, string>>
   deleteFile: FileServices['deleteFile']
-  /** An editor wrote a file that was not there, so the explorer lists it. */
-  fileCreated(): void
 }
 
 export type ProjectReader = Pick<
@@ -65,7 +63,6 @@ export function createProjectFileServices(
       () => [write],
       () => `${write.path} already exists.`
     )
-    options.fileCreated()
   }
 
   return {

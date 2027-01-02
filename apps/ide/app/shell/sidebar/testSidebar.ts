@@ -7,9 +7,9 @@ import { useSidebarRequests } from './useSidebarRequests'
 export function testSidebar(
   documents: WorkspaceDocuments,
   workspace: ProjectSelection,
-  projectSearch = {}
+  projectSearch = {},
+  revision = () => 0
 ) {
-  const revision = () => 0
   const hosts = [
     {
       documents,
@@ -28,8 +28,8 @@ export function testSidebar(
     },
     {
       previewServices: { unusedRevision: revision, requestUnusedFiles: async () => [] },
-      projectFiles: { revision, listShown: () => ['config.json'] },
-      status: { activeFilePath: () => null, explorerRevision: revision },
+      projectFiles: { revision, revisionNow: revision, listShown: () => ['config.json'] },
+      status: { activeFilePath: () => null },
       git: { gitStatus: () => null },
       projectSearch,
       projectDocuments: { closing: {} },

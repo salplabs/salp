@@ -859,7 +859,7 @@ impl LoadGraph<'_> {
                     .prepare_load(self.source_fs, &loader.name, &path, &work.bytes, &context)
                     .await?;
                 if let Some(session) = session {
-                    session.finish(&path);
+                    session.publish_entry(&path);
                 }
                 prepared
             };

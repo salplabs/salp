@@ -24,7 +24,7 @@ use crate::host::Host;
 use crate::runtime::{Actor, Turn};
 use crate::session_registry::SessionRegistry;
 
-use super::session::LspSessionState;
+use super::session::{LspSessionState, WorkspaceChange};
 #[cfg(not(target_arch = "wasm32"))]
 use super::LSP_SESSION_REPLY_TIMEOUT;
 use super::{closed_lsp_session, LspMessageBatch, LSP_AWAIT_LIMIT_MILLIS};
@@ -1154,15 +1154,21 @@ impl LanguageSessions {
         let saved = crate::speculation::SavedChanges::files(&changes);
         #[cfg(feature = "build")]
         self.outdate_outputs(&session_id, &saved);
-        let (changes, binaries) = self.load_binary_changes(&session_id, changes).await?;
+        let changes = self.load_workspace_changes(&session_id, changes).await?;
         #[cfg(not(target_arch = "wasm32"))]
         self.note_own_saves(&session_id, &changes).await;
-        let reload = changes.iter().any(|change| is_extension_path(&change.path));
+        let reload = changes
+            .iter()
+            .filter_map(WorkspaceChange::text)
+            .any(|change| is_extension_path(&change.path));
         let (mut batch, retry) = self
             .call_session(&session_id, "workspace batch update", move |state| {
                 Box::pin(async move {
-                    let retry = changes.iter().any(|change| state.needs_reload(change));
-                    let batch = state.apply_workspace_changes(changes, binaries)?;
+                    let retry = changes
+                        .iter()
+                        .filter_map(WorkspaceChange::text)
+                        .any(|change| state.needs_reload(change));
+                    let batch = state.apply_workspace_changes(changes)?;
                     Ok::<_, HostError>((batch, retry))
                 })
             })
@@ -1176,28 +1182,21 @@ impl LanguageSessions {
         Ok(batch)
     }
 
-    /// Split off changes to binary files the index reads and load their
-    /// bytes from the session's project files: hosts report only that such
-    /// a file changed. A file that cannot be read counts as deleted.
-    async fn load_binary_changes(
+    /// Hosts report binary changes without their contents. Load them in
+    /// place so a folder deletion stays on the correct side of each write.
+    /// A file that cannot be read counts as deleted.
+    async fn load_workspace_changes(
         &self,
         session_id: &str,
         changes: Vec<WorkspaceFileChangeDto>,
-    ) -> Result<
-        (
-            Vec<WorkspaceFileChangeDto>,
-            Vec<super::session::BinaryChange>,
-        ),
-        HostError,
-    > {
+    ) -> Result<Vec<WorkspaceChange>, HostError> {
         let is_binary = |change: &WorkspaceFileChangeDto| {
             salp_analysis::WorkspaceInput::builtin(change.path.as_str().into())
                 == salp_analysis::WorkspaceInput::Bytes
         };
         if !changes.iter().any(is_binary) {
-            return Ok((changes, Vec::new()));
+            return Ok(changes.into_iter().map(WorkspaceChange::Text).collect());
         }
-        let (binary, text): (Vec<_>, Vec<_>) = changes.into_iter().partition(is_binary);
         let fs = {
             let handles = self
                 .sessions
@@ -1205,8 +1204,12 @@ impl LanguageSessions {
                 .ok_or_else(closed_lsp_session)?;
             Arc::clone(&handles.fs)
         };
-        let mut loaded = Vec::with_capacity(binary.len());
-        for change in binary {
+        let mut loaded = Vec::with_capacity(changes.len());
+        for change in changes {
+            if !is_binary(&change) {
+                loaded.push(WorkspaceChange::Text(change));
+                continue;
+            }
             let path = salp_fs::normalize_slashes(change.path.trim_start_matches('/'));
             let bytes = match change.source {
                 None => None,
@@ -1216,9 +1219,13 @@ impl LanguageSessions {
                     .ok()
                     .map(Arc::<[u8]>::from),
             };
-            loaded.push((path, bytes, change.revision));
+            loaded.push(WorkspaceChange::Binary {
+                path,
+                bytes,
+                revision: change.revision,
+            });
         }
-        Ok((text, loaded))
+        Ok(loaded)
     }
 
     #[cfg(test)]

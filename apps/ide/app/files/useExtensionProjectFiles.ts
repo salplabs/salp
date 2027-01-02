@@ -12,7 +12,7 @@ const normalize = (path: string) => {
 
 /** Project file access for UI extensions, through the same publication as feature creation. */
 export function useExtensionProjectFiles(
-  options: Omit<VanillaImportOptions, 'packRoots' | 'toast' | 'source'> & {
+  options: Omit<VanillaImportOptions, 'packRoots' | 'toast' | 'source' | 'imported'> & {
     icon: ProjectFileHost['icon']
     remove(path: string, isCurrent: () => boolean): Promise<void>
     open(path: string, options: ProjectFileOpenOptions): Promise<void>
@@ -62,7 +62,6 @@ export function useExtensionProjectFiles(
       }
       await capture.apply(writes)
       owner.assertCurrent()
-      options.imported?.(writes.map(write => write.path))
     },
     async editText(path, change, signal) {
       path = normalize(path)
@@ -76,14 +75,12 @@ export function useExtensionProjectFiles(
       if (text === null || text === current) return false
       await plan.apply([{ path, bytes: new TextEncoder().encode(text), text }])
       owner.assertCurrent()
-      options.imported?.([path])
       return true
     },
     async remove(path, signal) {
       path = normalize(path)
       const owner = operation(signal)
       await options.remove(path, () => owner.isCurrent())
-      options.imported?.([])
     },
     async open(path, openOptions, signal) {
       path = normalize(path)

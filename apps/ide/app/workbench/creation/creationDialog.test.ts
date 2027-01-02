@@ -20,7 +20,6 @@ function fixture() {
   }
   const code = Promise.withResolvers<string>()
   const toast = { add: vi.fn() }
-  const created = vi.fn()
   const dialog = createRoot(dispose => {
     onTestFinished(dispose)
     return createCreationDialog<{ path: string }, string>({
@@ -28,8 +27,7 @@ function fixture() {
       project,
       capture: () => capture() as never,
       failure: ({ path }) => ({ title: `Could not create ${path}` }),
-      toast,
-      created
+      toast
     })
   })
   function openProject(next: OpenedProject) {
@@ -37,11 +35,11 @@ function fixture() {
     setProject(next)
   }
   const leaveProject = () => openProject({ id: 'other' } as OpenedProject)
-  return { dialog, code, toast, created, leaveProject, returnToProject: () => openProject(opened) }
+  return { dialog, code, toast, leaveProject, returnToProject: () => openProject(opened) }
 }
 
 it('creates once, closes, then shows the files', async () => {
-  const { dialog, code, created, toast } = fixture()
+  const { dialog, code, toast } = fixture()
   const show = vi.fn(() => {
     flush()
     expect(dialog.isOpen()).toBe(false)
@@ -64,7 +62,6 @@ it('creates once, closes, then shows the files', async () => {
     'code',
     expect.objectContaining({ request: first })
   )
-  expect(created).toHaveBeenCalledOnce()
   expect(show).toHaveBeenCalledOnce()
   expect(toast.add).not.toHaveBeenCalled()
   expect(dialog.busy()).toBe(false)
@@ -77,7 +74,7 @@ it('creates once, closes, then shows the files', async () => {
 })
 
 it('stays open with the reason when creating fails, and forgets it for the next try', async () => {
-  const { dialog, code, created, toast } = fixture()
+  const { dialog, code, toast } = fixture()
   code.resolve('code')
   dialog.show({ path: 'stone' })
   await dialog.submit(async () => {
@@ -91,14 +88,13 @@ it('stays open with the reason when creating fails, and forgets it for the next 
     description: 'Disk full',
     color: 'error'
   })
-  expect(created).not.toHaveBeenCalled()
   dialog.show({ path: 'stone' })
   flush()
   expect(dialog.error()).toBeNull()
 })
 
 it('reports nothing for a project that is gone', async () => {
-  const { dialog, code, created, toast, leaveProject } = fixture()
+  const { dialog, code, toast, leaveProject } = fixture()
   code.resolve('code')
   dialog.show({ path: 'stone' })
   const show = vi.fn()
@@ -107,14 +103,13 @@ it('reports nothing for a project that is gone', async () => {
     return show
   })
   flush()
-  expect(created).not.toHaveBeenCalled()
   expect(show).not.toHaveBeenCalled()
   expect(toast.add).not.toHaveBeenCalled()
   expect(dialog.busy()).toBe(false)
 })
 
 it.each(['load', 'create'])('keeps the next request while waiting for %s', async phase => {
-  const { dialog, code, created } = fixture()
+  const { dialog, code } = fixture()
   const written = Promise.withResolvers<() => unknown>()
   const create = vi.fn(() => written.promise)
   if (phase === 'create') code.resolve('code')
@@ -124,12 +119,12 @@ it.each(['load', 'create'])('keeps the next request while waiting for %s', async
   dialog.close()
   dialog.show({ path: 'water' })
   code.resolve('code')
-  written.resolve(() => {})
+  const show = vi.fn()
+  written.resolve(show)
   await pending
   flush()
+  expect(show).toHaveBeenCalledTimes(phase === 'load' ? 0 : 1)
   expect(create).toHaveBeenCalledTimes(phase === 'load' ? 0 : 1)
-  // The Explorer refreshes for written files even if the dialog has been opened for something else.
-  expect(created).toHaveBeenCalledTimes(phase === 'load' ? 0 : 1)
   expect(dialog.isOpen()).toBe(true)
   expect(dialog.request()).toEqual({ path: 'water' })
 })

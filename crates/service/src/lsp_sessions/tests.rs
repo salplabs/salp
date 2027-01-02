@@ -944,6 +944,32 @@ fn deleting_a_directory_removes_its_children_from_the_shared_snapshot() {
 }
 
 #[test]
+fn replacing_a_folder_with_a_file_during_seed_removes_old_children() {
+    let mut state = test_state();
+    let path = "BP/scripts/helpers.ts";
+    let child = "BP/scripts/helpers.ts/old.ts";
+    for source in [None, Some("export const value = 1;".into())] {
+        state
+            .apply_file_change(WorkspaceFileChangeDto {
+                path: path.into(),
+                source,
+                revision: None,
+            })
+            .unwrap();
+    }
+    let stale = test_snapshot("file:///salp/test", &[(child, "export const old = 1;")]);
+    state
+        .install_seed(stale, salp_lsp::Languages::bundled(), Default::default(), 1)
+        .unwrap();
+    let analysis = state.server.analysis();
+    assert!(analysis.saved_project_source(child).is_none());
+    assert_eq!(
+        analysis.saved_project_source(path).as_deref(),
+        Some("export const value = 1;")
+    );
+}
+
+#[test]
 fn deleting_a_folder_during_a_scan_supersedes_child_writes_and_saves() {
     let root = "file:///salp/test";
     for reload in [false, true] {
@@ -3086,6 +3112,53 @@ async fn feature_groups_exclude_dash_builds_and_gitignored_outputs() {
     sessions.dispose_session(session_id).await.unwrap();
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[tokio::test]
+async fn mixed_batches_apply_folder_deletions_and_structure_writes_in_order() {
+    let root = "file:///salp/test";
+    let path = "BP/structures/demo/root.mcstructure";
+    let config = test_snapshot(root, &[]).config_source;
+    let host = MemHost::new(&[("config.json", &config), (path, "bytes")]);
+    let sessions = LanguageSessions::default();
+    let (id, _) = sessions
+        .open_session(&host, "/project".into(), Some(root.into()))
+        .await
+        .unwrap();
+    sessions.await_seed(id.clone()).await.unwrap();
+    let mut results = Vec::new();
+    for reverse in [false, true] {
+        let mut changes = vec![
+            WorkspaceFileChangeDto {
+                path: "BP/structures/demo".into(),
+                source: None,
+                revision: None,
+            },
+            WorkspaceFileChangeDto {
+                path: path.into(),
+                source: Some(String::new()),
+                revision: None,
+            },
+        ];
+        if reverse {
+            changes.reverse();
+        }
+        sessions
+            .apply_file_changes(&host, id.clone(), changes)
+            .await
+            .unwrap();
+        results.push(
+            sessions
+                .with_analysis(&id, move |analysis| {
+                    analysis.contains_project_file(&join_workspace_uri(root, path))
+                })
+                .await
+                .unwrap(),
+        );
+    }
+    sessions.dispose_session(id).await.unwrap();
+    assert_eq!(results, [true, false]);
+}
+
 #[test]
 fn editor_writes_follow_workspace_discovery() {
     let mut state = test_state();
@@ -3111,10 +3184,11 @@ fn editor_writes_follow_workspace_discovery() {
         .unwrap();
     let binary = "BP/.git/a.mcstructure";
     state
-        .apply_workspace_changes(
-            Vec::new(),
-            vec![(binary.into(), Some(Arc::from([1u8])), None)],
-        )
+        .apply_workspace_changes(vec![super::session::WorkspaceChange::Binary {
+            path: binary.into(),
+            bytes: Some(Arc::from([1u8])),
+            revision: None,
+        }])
         .unwrap();
     let analysis = state.server.analysis();
     assert!(analysis.saved_project_source(kept).is_some());

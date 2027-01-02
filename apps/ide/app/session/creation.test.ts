@@ -22,8 +22,7 @@ it('creates a structure in the pack that was open when the user submitted', asyn
       project: { workspace, documents, lifetime: createProjectLifetime(workspace, documents) },
       config: { packRoots: () => ({ behaviorPack }), projectNamespace: () => null },
       fileOpeners: { openWith },
-      toast: { add: vi.fn() },
-      refreshExplorer: vi.fn()
+      toast: { add: vi.fn() }
     } as never)
   )
   structure.show('structures', 'house')

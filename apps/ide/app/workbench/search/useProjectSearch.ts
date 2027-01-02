@@ -17,9 +17,8 @@ export function useProjectSearch(options: {
   lifetime: ProjectLifetime
   documents: WorkspaceDocuments
   toast: NotificationSink
-  markProjectIndexDirty: () => void
 }) {
-  const { lifetime, documents, toast, markProjectIndexDirty } = options
+  const { lifetime, documents, toast } = options
 
   const searchRead = createProjectSearchRead({
     capture: lifetime.capture,
@@ -133,7 +132,6 @@ export function useProjectSearch(options: {
         }
       )
       if (!isCurrent()) return
-      if (count > 0) markProjectIndexDirty()
       toast.add({
         title: `Replaced in ${count} file${count === 1 ? '' : 's'}`,
         description: 'Changes are unsaved — review them in the editor and save.',

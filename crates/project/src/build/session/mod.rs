@@ -37,7 +37,7 @@ use super::types::{
 
 /// Whether this API call prepares a transaction or also publishes it.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Publication {
+pub(crate) enum Publication {
     Prepare,
     Commit,
 }
@@ -236,34 +236,11 @@ impl BuildHost {
         &self.graph
     }
 
-    pub async fn build(&mut self, pipeline: &dyn BuildPipeline) -> Result<BuildStats, BuildError> {
-        self.full_rebuild(pipeline, Publication::Commit, None).await
-    }
-
     /// The contents of every built file. `None` unless the last build was
     /// complete and committed, and no source changed since.
     pub(crate) fn built_files(&self) -> Option<&BTreeMap<PathKey, salp_fs::SharedSource>> {
         let files = self.record.published_files()?;
         self.output_registry.all_outputs_in(files).then_some(files)
-    }
-
-    /// Prepare a cold build of only `scope`'s sources; see [`crate::build::partial`].
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) async fn prepare_scoped(
-        &mut self,
-        pipeline: &dyn BuildPipeline,
-        scope: &crate::build::partial::ColdScope,
-    ) -> Result<BuildStats, BuildError> {
-        self.full_rebuild(pipeline, Publication::Prepare, Some(scope))
-            .await
-    }
-
-    pub async fn prepare(
-        &mut self,
-        pipeline: &dyn BuildPipeline,
-    ) -> Result<BuildStats, BuildError> {
-        self.full_rebuild(pipeline, Publication::Prepare, None)
-            .await
     }
 
     pub async fn update_config(
@@ -359,25 +336,6 @@ impl BuildHost {
         &mut self,
         changed: &[Utf8PathBuf],
         pipeline: &dyn BuildPipeline,
-    ) -> Result<RebuildResult, BuildError> {
-        self.rebuild_with_publication(changed, pipeline, Publication::Commit)
-            .await
-    }
-
-    /// Like [`Self::rebuild`], but doesn't write the output.
-    pub(crate) async fn prepare_rebuild(
-        &mut self,
-        changed: &[Utf8PathBuf],
-        pipeline: &dyn BuildPipeline,
-    ) -> Result<RebuildResult, BuildError> {
-        self.rebuild_with_publication(changed, pipeline, Publication::Prepare)
-            .await
-    }
-
-    async fn rebuild_with_publication(
-        &mut self,
-        changed: &[Utf8PathBuf],
-        pipeline: &dyn BuildPipeline,
         publication: Publication,
     ) -> Result<RebuildResult, BuildError> {
         use rebuild::Reload;
@@ -453,7 +411,7 @@ impl BuildHost {
         Ok(result)
     }
 
-    async fn full_rebuild(
+    pub(crate) async fn full_rebuild(
         &mut self,
         pipeline: &dyn BuildPipeline,
         publication: Publication,
@@ -1031,7 +989,11 @@ mod pending_tests {
         .await
         .unwrap();
         session
-            .prepare(&salp_std::BuiltinPipeline::new())
+            .full_rebuild(
+                &salp_std::BuiltinPipeline::new(),
+                Publication::Prepare,
+                None,
+            )
             .await
             .unwrap();
         session
@@ -1085,7 +1047,9 @@ mod pending_tests {
             .unwrap();
             let pipeline = salp_std::BuiltinPipeline::new();
             let path = Utf8Path::new("out/BP/a.json");
-            host.prepare(&pipeline).await.unwrap();
+            host.full_rebuild(&pipeline, Publication::Prepare, None)
+                .await
+                .unwrap();
             assert!(!output.exists(path).await.unwrap());
             assert!(host
                 .cache
@@ -1107,7 +1071,7 @@ mod pending_tests {
                 .change_inputs()
                 .save("BP/a.json", r#"{"value":2}"#);
             let prepared = host
-                .prepare_rebuild(&["BP/a.json".into()], &pipeline)
+                .rebuild(&["BP/a.json".into()], &pipeline, Publication::Prepare)
                 .await
                 .unwrap();
             assert_eq!(output.read(path).await.unwrap(), br#"{"value":1}"#);

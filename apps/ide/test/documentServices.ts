@@ -23,7 +23,7 @@ export function createDocumentServices(options: DocumentServicesOptions) {
     captureFileChangeNotifications: () => async () => {},
     emitAssetChange: () => {},
     scheduleWatchBuild: () => {},
-    markProjectIndexDirty: () => {},
+    fileListChanged: () => {},
     refreshProjectContext: async () => {},
     ...options
   }

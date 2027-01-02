@@ -25,7 +25,6 @@ export function createCreationDialog<Request extends object, Code>(options: {
   capture(): ProjectOperation | null
   failure(request: Request): { title: string; icon?: string }
   toast: NotificationSink
-  created(): void
 }) {
   const request = new Cell<Request | null>(null)
   /** Set while the dialog is open. */
@@ -77,7 +76,6 @@ export function createCreationDialog<Request extends object, Code>(options: {
         if (!isShown()) return
         const show = await create(code, { request: submitted, operation })
         operation.assertCurrent()
-        options.created()
         if (isShown()) close()
         await operation.run(show)
       } catch (cause) {

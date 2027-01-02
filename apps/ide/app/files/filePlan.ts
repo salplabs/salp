@@ -8,7 +8,7 @@ import { createWorld } from '@salplabs/ide-runtime/browser/world-creation'
 import type { BuildChange } from '@salplabs/ide-runtime/protocol'
 import type { WorkspaceDocuments } from './useWorkspaceDocuments'
 import { captureFileInputs } from './fileInputs'
-import { writeProjectAsset } from './projectAssetWriter'
+import { changesFileList, writeProjectAsset } from './projectAssetWriter'
 import { fileEvents, readForEdit, type ProjectFilePublisher } from './projectFiles'
 import type { ProjectOperation } from '~/project/projectOperation'
 
@@ -42,15 +42,14 @@ export async function writeWorld(
       { kind: 'add', path: metadata, content: null }
     ])
     operation.assertCurrent()
-    publisher.markProjectIndexDirty()
+    publisher.fileListChanged()
     void publisher.refreshGitStatus?.()
     return path
   })
 }
 
 /**
- * Creates or replaces a file for a studio. Throws if an editor has unsaved changes to it. Returns
- * whether the file is new.
+ * Creates or replaces a file for a studio. Throws if an editor has unsaved changes to it.
  */
 export async function writeStudioFile(
   operation: ProjectOperation,
@@ -78,7 +77,6 @@ export async function writeStudioFile(
     )
       throw new FileChangedError(path)
   }
-  let created = false
   let follow: (() => Promise<unknown>) | undefined
   const owned = typeof content === 'string' ? content : content.slice()
   await operation.controller.write(path, async () => {
@@ -94,8 +92,7 @@ export async function writeStudioFile(
       notifyWorkspaceFileChange: publisher.captureFileChangeNotifications(operation),
       isCurrent: operation.isCurrent,
       beforeWrite: check,
-      written(saved, isNew) {
-        created = isNew
+      written(saved) {
         const open = typeof saved === 'string' ? documents.getResource(path) : undefined
         if (!open || typeof saved !== 'string') return
         const { source, revision, dirty } = open.snapshot()
@@ -107,7 +104,6 @@ export async function writeStudioFile(
     })
   })
   await follow?.()
-  return created && operation.isCurrent()
 }
 
 type Draft = {
@@ -344,7 +340,8 @@ export function createFilePlan(
           })
         }
         assertCurrent()
-        publisher.markProjectIndexDirty()
+        if (changes.some(({ path, before }) => changesFileList(path, before === null)))
+          publisher.fileListChanged()
         assertCurrent()
         publisher.scheduleWatchBuild()
         assertCurrent()
@@ -382,7 +379,8 @@ export function createFilePlan(
           await run(() => notify(path, source))
         }
         assertCurrent()
-        publisher.markProjectIndexDirty()
+        if (changes.some(({ path, before }) => changesFileList(path, before === null)))
+          publisher.fileListChanged()
         publisher.scheduleWatchBuild()
       }
     })

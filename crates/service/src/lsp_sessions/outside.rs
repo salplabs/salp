@@ -9,14 +9,14 @@ use futures_util::FutureExt;
 use salp_analysis::WorkspaceInput;
 use salp_fs::{FsMetadata, PathKey, ProjectFs};
 use salp_project_config::extension::EXTENSION_ROOT;
-use salp_protocol::{HostError, LspOutsideChanges, WorkspaceFileChange};
+use salp_protocol::{HostError, LspOutsideChanges};
 use salp_workspace::{
     ExtensionFiles, ProjectLoaders, SourceContent, SourceExclusions, WorkspaceSources,
 };
 
 use super::closed_lsp_session;
 use super::registry::{is_extension_path, LanguageSessions};
-use super::session::LspSessionState;
+use super::session::{LspSessionState, WorkspaceChange};
 use crate::follow::{excluded_roots, Follower};
 use crate::host::Host;
 #[cfg(feature = "build")]
@@ -418,9 +418,10 @@ impl LanguageSessions {
 
     /// Remember how the editors saved files the index cannot compare, so that
     /// the watcher's word of them is no news.
-    pub(super) async fn note_own_saves(&self, session_id: &str, changes: &[WorkspaceFileChange]) {
+    pub(super) async fn note_own_saves(&self, session_id: &str, changes: &[WorkspaceChange]) {
         let saved = changes
             .iter()
+            .filter_map(WorkspaceChange::text)
             .filter(|change| change.source.is_some())
             .map(|change| salp_fs::normalize_slashes(change.path.trim_start_matches('/')))
             .filter(|path| {

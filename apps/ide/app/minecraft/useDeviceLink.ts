@@ -115,25 +115,21 @@ export function useDeviceLink(options: {
         throw cause
       })
 
-    // Keep draining after a failure. Only the last attempt decides the result.
-    let failure: unknown
     const exports = createLatestValueQueue<number>(async build => {
-      failure = undefined
-      try {
-        const latest = await options.developmentExport()
-        if (!current()) return
-        const next = await desktop.publishToDevices(latest.label, latest.files, {
-          version: latest.version,
-          build
-        })
-        if (current()) status.set(next)
-      } catch (cause) {
-        failure = cause
-      }
+      const latest = await options.developmentExport()
+      if (!current()) return
+      const next = await desktop.publishToDevices(latest.label, latest.files, {
+        version: latest.version,
+        build
+      })
+      if (current()) status.set(next)
     })
     async function publish() {
-      await exports.push(changedBuild)
-      if (current() && failure !== undefined) throw failure
+      try {
+        await exports.push(changedBuild)
+      } catch (cause) {
+        if (current()) throw cause
+      }
     }
     const self = {
       ready,

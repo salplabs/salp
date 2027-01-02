@@ -19,7 +19,6 @@ export type FeatureStudioDependencies = {
     /** Show a project or `__vanilla__` file beside the tab. */
     openFile(path: string): Promise<unknown> | unknown
     readonly studio: FeatureStudioServices
-    created(): void
     readonly preview?: {
       context(): ThumbnailContext | null
       drawers: ThumbnailDrawers

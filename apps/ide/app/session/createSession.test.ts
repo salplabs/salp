@@ -375,3 +375,20 @@ it.each(['blur', 'leave'])(
     }
   }
 )
+
+it('refreshes both file panels after the agent keeps changes in the worktree', async () => {
+  const { scope, session, documents } = await settingsProject()
+  try {
+    const { host, explorer, worlds } = session.sidebar
+    const before = explorer.refreshRevision
+    await session.agent.load()
+    await host.worktreeChanged()
+    await whenSettled()
+    expect(explorer.refreshRevision).toBe(before + 1)
+    expect(worlds.refreshRevision).toBe(before + 1)
+  } finally {
+    vi.mocked(session.library.workspace.projectNow).mockRestore()
+    scope.dispose()
+    await documents.dispose()
+  }
+})

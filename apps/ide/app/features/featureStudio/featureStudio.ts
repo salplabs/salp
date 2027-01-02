@@ -109,7 +109,6 @@ export function createFeatureStudioModel(page: FeatureStudioDependencies) {
     /** Writes a plan; `overwrite` replaces files that exist. Rejects with why nothing was written. */
     async create(plan: FeaturePlan, overwrite?: boolean) {
       const created = await studio.write(plan, { overwrite: overwrite === true })
-      featureStudio.created()
       // Its own files changed; their thumbnails render again.
       studio.forgetProjectPreviews()
       return created

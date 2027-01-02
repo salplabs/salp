@@ -48,6 +48,7 @@ const FILTER_DEBOUNCE_MS = 120
  */
 export function useExplorerTree(options: {
   fs: () => ProjectFileSystem | null
+  revisionNow?: () => number
   projectKey: () => string | undefined
   /** Its owner remembers it for each project. */
   filterInput: Accessor<string>
@@ -58,7 +59,7 @@ export function useExplorerTree(options: {
   const children = new Cell(new Map<string, FileTreeEntry[]>())
   const expanded = new Cell(new Set<string>())
   const listings = new Cell(new Map<string, Promise<FileTreeEntry[]>>())
-  const refreshRequest = new Cell<object | null>(null)
+  const refreshRequest = new Cell<{ manual: boolean } | null>(null)
   /** Pending inline "new file/folder" row. */
   const [pendingCreate, setPendingCreate] = createSignal<{
     parent: string
@@ -258,16 +259,20 @@ export function useExplorerTree(options: {
     await Promise.all(ancestors.filter(ancestor => !children.now.has(ancestor)).map(loadDirectory))
   }
 
+  let justRead: { revision: number; paths: Set<string> } | undefined
+
   /** Reload the root plus every expanded folder (in parallel), keeping expansion state. */
-  async function refresh() {
+  async function refresh(revision?: number) {
+    const skip = justRead && justRead.revision === revision ? justRead.paths : undefined
+    justRead = undefined
     if (!options.fs()) {
       children.set(new Map())
       return
     }
-    const request = {}
+    const request = { manual: revision === undefined }
     refreshRequest.set(request)
     try {
-      const targets = ['', ...expanded.now]
+      const targets = ['', ...expanded.now].filter(path => !skip?.has(path))
       // Drop cached folders that are collapsed: they reload on next expand.
       let kept: Map<string, FileTreeEntry[]> | undefined
       for (const cached of children.now.keys()) {
@@ -285,7 +290,7 @@ export function useExplorerTree(options: {
         for (const path of missing) next.delete(path)
         saveExpanded(next)
       }
-      if (filterQuery()) await runFilter(filterQuery())
+      if (!skip && filterQuery()) await runFilter(filterQuery())
     } finally {
       if (request === refreshRequest.now) refreshRequest.set(null)
     }
@@ -295,6 +300,11 @@ export function useExplorerTree(options: {
   async function refreshDirectories(paths: Iterable<string>) {
     const activation = options.fs()
     const unique = [...new Set(paths)].filter(path => path === '' || children.now.has(path))
+    const revision = options.revisionNow?.()
+    if (revision !== undefined) {
+      if (justRead?.revision !== revision) justRead = { revision, paths: new Set() }
+      for (const path of unique) justRead.paths.add(path)
+    }
     await Promise.all(unique.map(loadDirectory))
     if (activation === options.fs() && filterQuery()) await runFilter(filterQuery())
   }
@@ -409,7 +419,7 @@ export function useExplorerTree(options: {
         const entry = entries[index]!
         const isFolder = entry.kind === 'directory'
         const isOpen = isFolder && open.has(entry.path)
-        const loading = isFolder && busy.has(entry.path)
+        const loading = isFolder && busy.has(entry.path) && !map.has(entry.path)
         const ignored = matches(entry)
         let row = rows[index]
         if (
@@ -447,6 +457,7 @@ export function useExplorerTree(options: {
   }
 
   async function initialize() {
+    justRead = undefined
     listings.set(new Map())
     refreshRequest.set(null)
     children.set(new Map())
@@ -471,7 +482,7 @@ export function useExplorerTree(options: {
     rows,
     children: () => children.value,
     expanded: () => expanded.value,
-    loading: () => refreshRequest.value !== null,
+    loading: () => refreshRequest.value?.manual ?? false,
     pendingCreate,
     setPendingCreate,
     renamingPath,

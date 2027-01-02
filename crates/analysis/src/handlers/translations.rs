@@ -82,8 +82,7 @@ impl Analysis {
             .collect()
     }
 
-    /// Edit the identifier inside each matching resource-pack key. The
-    /// translation index selects locales, including those with no open editor.
+    /// Rename each matching resource-pack key and its explicit JSON uses.
     pub(super) fn rename_identifier_keys(
         &self,
         uri: &str,
@@ -134,6 +133,16 @@ impl Analysis {
                     return None;
                 }
                 matched = true;
+                for location in self.translation_reference_locations(uri, &key) {
+                    // Locale definitions get narrower edits below, including duplicates.
+                    if crate::Language::detect(location.uri.as_str(), "") == crate::Language::Json {
+                        edit.changes
+                            .as_mut()?
+                            .entry(location.uri)
+                            .or_default()
+                            .push(lsp_types::TextEdit::new(location.range, target.clone()));
+                    }
+                }
                 for entry in matches {
                     let document = index.language_document(entry.path)?;
                     let file = self.project_file_uri(entry.path)?.parse().ok()?;

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use salp_protocol::{
     ErrorCode, LanguageQuery, LanguageQueryResult, LanguageRequest, LanguageResponse,
-    LspFileChangeRequest, LspOpenRequest, Request, Response, SessionIdRequest,
+    LspFileChangeRequest, LspOpenRequest, Request, Response, SessionIdRequest, WorkspaceFileChange,
 };
 
 use super::*;

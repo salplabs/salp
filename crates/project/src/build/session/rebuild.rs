@@ -451,9 +451,11 @@ impl BuildHost {
                 &self.config,
             );
         } else {
+            let owned = self.record.inputs().script_owned_sources();
+            let owned = owned.collect::<Vec<_>>();
             let reloaded = changed
                 .keys()
-                .filter(|path| self.record.inputs().is_script_bundled_source(path))
+                .filter(|path| owned.iter().any(|sources| sources.contains(*path)))
                 .cloned()
                 .collect::<BTreeSet<_>>();
             if !reloaded.is_empty() {
@@ -739,7 +741,7 @@ impl LoadGraph<'_> {
                         .with_compiler(&script_session),
                 )
                 .await?;
-            let topology_changed = script_session.finish(path);
+            let topology_changed = script_session.publish_entry(path);
             drop(script_session);
             if let Some(manifest) = prepared.no_script_module.clone() {
                 left_out

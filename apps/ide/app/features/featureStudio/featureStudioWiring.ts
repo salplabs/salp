@@ -26,8 +26,6 @@ export function useFeatureStudioWiring(
     }): Promise<unknown> | unknown
     /** Brings the editors to the front, in place of the Library or a mobile panel. */
     showEditor(): void
-    /** Files were created; the explorer lists them. */
-    created(): void
     /** The layered preview context and drawers the live draft preview uses. */
     preview?: { context(): ThumbnailContext | null; drawers: ThumbnailDrawers }
     /** The project index revision; project base lists are valid for one. */
@@ -133,8 +131,7 @@ export function useFeatureStudioWiring(
     planner: studio.planner,
     duplicate: studio.duplicate,
     openFile: options.openExplorerFile,
-    toast: options.toast,
-    created: options.created
+    toast: options.toast
   })
 
   return {
@@ -149,7 +146,6 @@ export function useFeatureStudioWiring(
         return studio.creating()
       },
       studio,
-      created: options.created,
       preview: options.preview,
       indexRevision: options.indexRevision ?? (() => 0),
       listFiles: options.listFiles,

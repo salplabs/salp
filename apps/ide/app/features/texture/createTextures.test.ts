@@ -54,7 +54,7 @@ function harness(existing: Record<string, string> = {}) {
       captureFileChangeNotifications: () => notify,
       emitAssetChange,
       scheduleWatchBuild: vi.fn(),
-      markProjectIndexDirty: vi.fn()
+      fileListChanged: vi.fn()
     }
   }
   return {

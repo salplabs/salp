@@ -1234,10 +1234,6 @@ impl Compiler for CountingCompiler {
             .collect()
     }
 
-    fn emit(&self, input: &BundleInput) -> Result<Bundle, BundleError> {
-        emit_bundle(input)
-    }
-
     fn observe(&self, entry: &Utf8Path, path: &Utf8Path, subtree: bool) {
         self.observations
             .lock()
@@ -1251,12 +1247,13 @@ impl Compiler for CountingCompiler {
         self.graphs.lock().unwrap().get(entry).cloned()
     }
 
-    fn commit_entry_graph(
+    fn stage_entry(
         &self,
         entry: &Utf8Path,
         graph: Arc<EntryGraph>,
         observations_changed: bool,
-    ) {
+        output: EntryEmission<'_>,
+    ) -> Result<Bundle, BundleError> {
         if observations_changed {
             self.observations
                 .lock()
@@ -1264,6 +1261,10 @@ impl Compiler for CountingCompiler {
                 .insert(entry.to_owned(), graph.observations());
         }
         self.graphs.lock().unwrap().insert(entry.to_owned(), graph);
+        match output {
+            EntryEmission::Emit(input) => emit_bundle(input),
+            EntryEmission::Flat(bundle, _) | EntryEmission::Skipped(bundle) => Ok(bundle),
+        }
     }
 }
 
@@ -1281,10 +1282,6 @@ impl Compiler for ScopedCompiler<'_> {
         options: ModuleOptions,
     ) -> CompiledBatch {
         self.inner.compile_batch(items, external, options)
-    }
-
-    fn emit(&self, input: &BundleInput) -> Result<Bundle, BundleError> {
-        self.inner.emit(input)
     }
 
     fn observe(&self, entry: &Utf8Path, path: &Utf8Path, subtree: bool) {
@@ -1317,14 +1314,15 @@ impl Compiler for ScopedCompiler<'_> {
         self.changed
     }
 
-    fn commit_entry_graph(
+    fn stage_entry(
         &self,
         entry: &Utf8Path,
         graph: Arc<EntryGraph>,
         observations_changed: bool,
-    ) {
+        output: EntryEmission<'_>,
+    ) -> Result<Bundle, BundleError> {
         self.inner
-            .commit_entry_graph(entry, graph, observations_changed);
+            .stage_entry(entry, graph, observations_changed, output)
     }
 }
 
@@ -1757,9 +1755,6 @@ async fn flat_link_cache_relinks_only_edited_module_and_revalidates_exports() {
             self.compiler.inner.compile_batch(items, external, options)
         }
 
-        fn emit(&self, input: &BundleInput) -> Result<Bundle, BundleError> {
-            self.compiler.inner.emit(input)
-        }
         fn observe(&self, entry: &Utf8Path, path: &Utf8Path, subtree: bool) {
             self.compiler.inner.observe(entry, path, subtree);
         }
@@ -1777,32 +1772,28 @@ async fn flat_link_cache_relinks_only_edited_module_and_revalidates_exports() {
         fn changed_paths(&self) -> Option<&[Utf8PathBuf]> {
             self.changed
         }
-        fn commit_entry_graph(
+        fn stage_entry(
             &self,
             entry: &Utf8Path,
             graph: Arc<EntryGraph>,
             observations_changed: bool,
-        ) {
+            output: EntryEmission<'_>,
+        ) -> Result<Bundle, BundleError> {
+            let mut links = self.compiler.flat.lock().unwrap();
+            if let EntryEmission::Flat(_, cache) = &output {
+                links.insert(entry.to_owned(), Arc::clone(cache));
+            } else {
+                links.remove(entry);
+            }
             self.compiler
                 .inner
-                .commit_entry_graph(entry, graph, observations_changed);
+                .stage_entry(entry, graph, observations_changed, output)
         }
         fn supports_flat_link_cache(&self) -> bool {
             true
         }
         fn flat_link(&self, entry: &Utf8Path) -> Option<Arc<crate::FlatLinkCache>> {
             self.compiler.flat.lock().unwrap().get(entry).cloned()
-        }
-        fn commit_flat_link(&self, entry: &Utf8Path, cache: Option<Arc<crate::FlatLinkCache>>) {
-            let mut guard = self.compiler.flat.lock().unwrap();
-            match cache {
-                Some(c) => {
-                    guard.insert(entry.to_owned(), c);
-                }
-                None => {
-                    guard.remove(entry);
-                }
-            }
         }
         fn link_many_scoped(
             &self,

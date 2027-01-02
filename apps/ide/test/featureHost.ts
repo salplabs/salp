@@ -63,7 +63,7 @@ export function testFeatureHost(
       captureFileChangeNotifications: () => async () => {},
       emitAssetChange() {},
       scheduleWatchBuild() {},
-      markProjectIndexDirty() {}
+      fileListChanged() {}
     },
     generators: options.generators
   })

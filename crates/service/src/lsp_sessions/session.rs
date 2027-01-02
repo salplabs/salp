@@ -67,9 +67,23 @@ impl SeedProgress {
 /// Progress reports per scan; finer steps only add messages.
 const PROGRESS_STEPS: usize = 50;
 
-/// A binary file the index reads: its path, its saved bytes (`None` once
-/// deleted) and the host revision of the change.
-pub(crate) type BinaryChange = (String, Option<Arc<[u8]>>, Option<u64>);
+pub(super) enum WorkspaceChange {
+    Text(WorkspaceFileChangeDto),
+    Binary {
+        path: String,
+        bytes: Option<Arc<[u8]>>,
+        revision: Option<u64>,
+    },
+}
+
+impl WorkspaceChange {
+    pub(super) fn text(&self) -> Option<&WorkspaceFileChangeDto> {
+        match self {
+            Self::Text(change) => Some(change),
+            Self::Binary { .. } => None,
+        }
+    }
+}
 
 pub(super) fn validate_change_count(count: usize) -> Result<(), HostError> {
     if count > 256 {
@@ -483,23 +497,30 @@ impl LspSessionState {
         &mut self,
         changes: Vec<WorkspaceFileChangeDto>,
     ) -> Result<LspMessageBatch, HostError> {
-        self.apply_workspace_changes(changes, Vec::new())
+        self.apply_workspace_changes(changes.into_iter().map(WorkspaceChange::Text).collect())
     }
 
     pub(super) fn apply_workspace_changes(
         &mut self,
-        changes: Vec<WorkspaceFileChangeDto>,
-        binaries: Vec<BinaryChange>,
+        changes: Vec<WorkspaceChange>,
     ) -> Result<LspMessageBatch, HostError> {
         self.ensure_open()?;
-        validate_change_count(changes.len() + binaries.len())?;
+        validate_change_count(changes.len())?;
         let mut batch = salp_analysis::WorkspaceChanges::default();
-        for (path, bytes, revision) in binaries {
-            self.update_saved_binary(&mut batch, &path, bytes, revision);
-        }
         for change in changes {
-            let text = change.source.as_deref().map(Into::into);
-            self.update_saved_file(&mut batch, &change.path, text, change.revision, false);
+            match change {
+                WorkspaceChange::Text(change) => {
+                    let text = change.source.as_deref().map(Into::into);
+                    self.update_saved_file(&mut batch, &change.path, text, change.revision, false);
+                }
+                WorkspaceChange::Binary {
+                    path,
+                    bytes,
+                    revision,
+                } => {
+                    self.update_saved_binary(&mut batch, &path, bytes, revision);
+                }
+            }
         }
         self.server.commit_workspace_changes(batch);
         self.server.background_wake().notify();

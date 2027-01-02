@@ -343,6 +343,20 @@ async fn doctor_rules_point_into_config() {
 }
 
 #[tokio::test]
+async fn doctor_warns_when_bytes_loader_copies_a_script_without_an_entry() {
+    let dir =
+        project(r#", "salp":{"build":{"loaders":[{"name":"bytes","include":["BP/scripts/**"]}]}}"#);
+    let root = dir.path();
+    write(root, "BP/scripts/main.js", "export {}");
+    let mut req = request(root);
+    req.categories = vec![LintCategory::Project];
+    let report = lint(root, req).await;
+    assert!(find(&report, "std/doctor/missing-script-module")
+        .message
+        .starts_with("`BP/scripts/main.js` never runs"));
+}
+
+#[tokio::test]
 async fn explicit_entry_imports_bundled_scripts() {
     let dir = project(
         r#", "salp":{"build":{"loaders":["script",

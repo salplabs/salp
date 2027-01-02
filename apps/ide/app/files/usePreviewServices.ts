@@ -32,8 +32,6 @@ type PreviewServicesOptions = {
   settleEdits(): Promise<void>
   /** The project's namespace from its config. */
   projectNamespace(): string | null
-  /** An editor wrote a file that was not there, so the explorer lists it. */
-  fileCreated(): void
 }
 
 export type PreviewInputs = ReturnType<PreviewServices['createInputs']>
@@ -55,8 +53,7 @@ export function usePreviewServices(options: PreviewServicesOptions) {
           return files.saveBytes({ path }, bytes)
         }
         const { writeStudioFile } = await import('./filePlan')
-        if (await writeStudioFile(operation, documents, publisher, path, content))
-          options.fileCreated()
+        await writeStudioFile(operation, documents, publisher, path, content)
       })
     const shared = {
       revision: queries.revision,

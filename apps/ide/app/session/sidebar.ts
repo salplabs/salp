@@ -149,8 +149,9 @@ export function createSidebar(
       return options.worldRoots()
     }
     get refreshRevision() {
-      return status.explorerRevision()
+      return projectFiles.revision()
     }
+    revisionNow = projectFiles.revisionNow
     async listProjectFiles() {
       const operation = lifetime.capture()
       return operation ? operation.run(() => projectFiles.listShown()) : []
@@ -286,7 +287,7 @@ export function createSidebar(
       return options.worldRoots()
     }
     get refreshRevision() {
-      return status.explorerRevision()
+      return projectFiles.revision()
     }
     get runtimeKind() {
       return workspace.runtimeKind()

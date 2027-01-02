@@ -7,7 +7,10 @@ export type LatestValueQueue<T> = {
 
 const empty = Symbol()
 
-/** Each push shares the drain promise. Only the newest waiting value runs. */
+/**
+ * Each push shares the drain promise. Only the newest waiting value runs, also after a failure. The
+ * last run decides the result.
+ */
 export function createLatestValueQueue<T>(
   consume: (value: T) => void | Promise<void>
 ): LatestValueQueue<T> {
@@ -20,17 +23,20 @@ export function createLatestValueQueue<T>(
       if (disposed) return Promise.resolve()
       latest = value
       return (running ??= Promise.resolve().then(async () => {
-        try {
-          while (latest !== empty) {
-            const next = latest
-            latest = empty
-            await consume(next)
-          }
-        } finally {
-          // A push in the next microtask must start a fresh drain, even after failure.
+        let failure: { error: unknown } | undefined
+        while (latest !== empty) {
+          const next = latest
           latest = empty
-          running = null
+          failure = undefined
+          try {
+            await consume(next)
+          } catch (error) {
+            failure = { error }
+          }
         }
+        // A push in the next microtask must start a fresh drain, even after failure.
+        running = null
+        if (failure) throw failure.error
       }))
     },
     async flush() {

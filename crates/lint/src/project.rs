@@ -65,6 +65,7 @@ pub(crate) async fn project_rules(
     sources: &Sources,
     config_source: &str,
     config: &ProjectConfig,
+    extensions: Option<&ExtensionFiles>,
     originals: &mut crate::fix::Originals,
 ) -> Vec<ProjectFinding> {
     let config_map = TextMap::new(config_source);
@@ -106,7 +107,7 @@ pub(crate) async fn project_rules(
         }
     }
 
-    scripts_without_module(fs, sources, config, &mut findings).await;
+    scripts_without_module(fs, sources, config, extensions, &mut findings).await;
 
     if config.namespace.is_none() {
         findings.push(finding(
@@ -239,9 +240,9 @@ fn mentions_script(source: &str, script: &Utf8Path) -> bool {
     })
 }
 
-/// The first matching loader decides whether this script needs a manifest.
-/// A script with no loader still needs a script module to run in game.
-fn needs_script_module(
+/// Only the first matching loader runs. Copying a script leaves it dependent
+/// on the manifest, even when the copy uses an explicit include pattern.
+fn script_entries(
     config: &ProjectConfig,
     extensions: &ExtensionFiles,
 ) -> impl Fn(&Utf8Path) -> bool {
@@ -255,18 +256,17 @@ fn needs_script_module(
                 .options
                 .as_ref()
                 .and_then(|options| options.get("entry"));
-            let needs_module = loader.name == "script"
+            let supplies_entry = loader.name == "script"
                 && extensions.loaders.get("script").is_none()
-                && loader.bundles()
-                && entry != Some(&serde_json::Value::Bool(true));
-            Some((include, exclude, needs_module))
+                && (!loader.bundles() || entry == Some(&serde_json::Value::Bool(true)));
+            Some((include, exclude, supplies_entry))
         })
         .collect::<Vec<_>>();
     move |path| {
         loaders
             .iter()
             .find(|(include, exclude, _)| include.is_match(path) && !exclude.is_match(path))
-            .is_none_or(|(_, _, needs_module)| *needs_module)
+            .is_some_and(|(_, _, supplies_entry)| *supplies_entry)
     }
 }
 
@@ -277,6 +277,7 @@ async fn scripts_without_module(
     fs: &dyn ProjectFs,
     sources: &Sources,
     config: &ProjectConfig,
+    extensions: Option<&ExtensionFiles>,
     findings: &mut Vec<ProjectFinding>,
 ) {
     let mut packs = Vec::new();
@@ -317,10 +318,18 @@ async fn scripts_without_module(
         .as_ref()
         .is_some_and(|list| !list.is_empty())
     {
-        let extensions = ExtensionFiles::load(fs).await;
-        let needs_module = needs_script_module(config, &extensions);
+        // Standalone doctor only needs extension manifests for these candidates.
+        let standalone;
+        let extensions = match extensions {
+            Some(files) => files,
+            None => {
+                standalone = ExtensionFiles::load(fs).await;
+                &standalone
+            }
+        };
+        let is_entry = script_entries(config, extensions);
         for (_, _, _, scripts) in &mut packs {
-            importers.extend(scripts.extract_if(.., |script| !needs_module(script)));
+            importers.extend(scripts.extract_if(.., |script| is_entry(script)));
         }
     }
     while let Some(importer) = importers.pop() {

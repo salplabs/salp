@@ -327,7 +327,8 @@ export class WorkspaceController<
     plan: (
       documents: WorkspaceSourceDocument[]
     ) => Promise<WorkspaceSourceReplacement[]> | WorkspaceSourceReplacement[],
-    onProgress?: (progress: WorkspacePlanProgress) => void
+    onProgress?: (progress: WorkspacePlanProgress) => void,
+    onStaged?: (transaction: ResourceTransaction) => void
   ): Promise<number> {
     this.assertOpen()
     const targets = [...new Set(paths)]
@@ -366,14 +367,15 @@ export class WorkspaceController<
       return { ...edit, revision: snapshot.revision, document: snapshot.document }
     })
     if (edits.length === 0) return 0
-    this.stage(edits)
+    const transaction = this.stage(edits)
+    onStaged?.(transaction)
     for (const edit of edits) this.historyScope.add(edit.document)
     this.ports.historyChanged?.()
     await this.publish(edits, onProgress)
     return edits.length
   }
 
-  private stage(edits: Edit[]): void {
+  private stage(edits: Edit[]): ResourceTransaction {
     const transaction = edits[0]!.document.createTransaction(this.historyScope)
     const entries = edits.map(edit => {
       const document = this.ports.getDocument(edit.path)
@@ -396,6 +398,7 @@ export class WorkspaceController<
       if (!document.stageSource(next, revision, transaction))
         throw new Error('Workspace staging invariant failed')
     }
+    return transaction
   }
 
   private async publish(

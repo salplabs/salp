@@ -1,6 +1,6 @@
 import { editorServices } from '../../../test/editorServices'
 import { savesText } from '../../../test/savedFiles'
-import { createEffect, createMemo, flush } from '@solidjs/signals'
+import { createSignal, createEffect, createMemo, flush } from '@solidjs/signals'
 import { whenSettled as settled } from '~/shared/settled'
 import { expect, it, vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
@@ -99,6 +99,38 @@ it('tells whoever reads the project files that a project opened', async () => {
     workspace.select({ id: 'depths', name: 'Depths', fs: {} } as unknown as OpenedProject)
     flush()
     expect([seen.open(), seen.key()]).toEqual([true, 'depths'])
+  } finally {
+    owner.dispose()
+    await documents.dispose()
+  }
+})
+
+it('shows a burst of file list changes from outside the Explorer in one read', async () => {
+  const owner = createLifetime()
+  const documents = owner.run(createWorkspaceDocuments)
+  const [revision, setRevision] = createSignal(0)
+  const list = vi.fn(async () => [{ name: 'old', path: 'old', kind: 'file' as const }])
+  const workspace = createTestProjectWorkspace({
+    id: 'project',
+    fs: { list }
+  } as unknown as OpenedProject)
+  const explorer = owner.run(() =>
+    createExplorer({
+      host: testSidebar(documents, workspace, {}, revision).explorer,
+      toast: { add: vi.fn() },
+      subscribeMoves: documents.subscribeMoves,
+      clipboardStore: documents.explorerClipboard,
+      ownerRevision: documents.activationRevision
+    })
+  )
+  try {
+    await vi.waitFor(() => expect(explorer.rows().map(row => row.key)).toEqual(['old']))
+    list.mockResolvedValue([{ name: 'new', path: 'new', kind: 'file' }])
+    setRevision(1)
+    await settled()
+    setRevision(2)
+    await vi.waitFor(() => expect(explorer.rows().map(row => row.key)).toEqual(['new']))
+    expect(list).toHaveBeenCalledTimes(2)
   } finally {
     owner.dispose()
     await documents.dispose()

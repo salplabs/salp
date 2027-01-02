@@ -58,7 +58,6 @@ impl BuildSession {
         }
         #[cfg(not(target_arch = "wasm32"))]
         super::after_commit(_root_path, &committed);
-        self.session.flush_cache().await;
         Ok(self.with_dash_warnings(committed.report()))
     }
 }
@@ -121,6 +120,7 @@ impl BuildSessions {
     pub(crate) async fn abandon_prepared(
         &self,
         session_id: &BuildSessionId,
+        permit: CommitPermit,
     ) -> Result<(), HostError> {
         let handles = self.lookup(session_id)?;
         let session_id = session_id.to_owned();
@@ -132,7 +132,7 @@ impl BuildSessions {
                     if entry.closed {
                         return Err(closed_session(&session_id));
                     }
-                    entry.session.abandon_prepared_build();
+                    entry.session.abandon_permit(&permit);
                     Ok(())
                 })
             })

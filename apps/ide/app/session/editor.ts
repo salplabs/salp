@@ -77,7 +77,6 @@ export function createEditorServices(options: {
   projectDocuments: ReturnType<typeof useProjectDocumentServices>
   previewServices: PreviewServices
   deleteFile: FileServices['deleteFile']
-  fileCreated(): void
   importExternalFile(path: string): Promise<void>
   webProjectRoot: EditorServices['webProjectRoot']
   requestSetup(payload: TextureSetupRequest): void
@@ -102,8 +101,7 @@ export function createEditorServices(options: {
         publish: projectDocuments.publish,
         saves: projectDocuments.saves,
         packRoots: options.config.packRoots,
-        deleteFile: options.deleteFile,
-        fileCreated: options.fileCreated
+        deleteFile: options.deleteFile
       }),
       listFiles: () => run(() => (project ? projectFiles.list(project) : []))
     }
@@ -184,7 +182,7 @@ function provideEditorPreviews(
 
 export function createEditor(
   project: EditorProject & Pick<ProjectServices, 'config'>,
-  access: EditingFiles & Pick<FileWorkspace, 'git' | 'status'>,
+  access: EditingFiles & Pick<FileWorkspace, 'git'>,
   { vanillaResources, creation }: Pick<Features, 'vanillaResources' | 'creation'>,
   options: {
     editorPrefs: ReturnType<typeof useEditorPrefs>
@@ -195,10 +193,7 @@ export function createEditor(
 ) {
   const { config } = project
   const { extensions, languageService } = options
-  const {
-    git,
-    status: { refreshExplorer }
-  } = access
+  const { git } = access
   const {
     projectFiles,
     projectDocuments,
@@ -218,8 +213,7 @@ export function createEditor(
     publisher,
     files,
     fileOpeners,
-    remove: (path, isCurrent) => applyExplorerMutation({ kind: 'delete', path, isCurrent }),
-    imported: refreshExplorer
+    remove: (path, isCurrent) => applyExplorerMutation({ kind: 'delete', path, isCurrent })
   })
 
   provideEditorPreviews(project, git, config)
@@ -231,7 +225,6 @@ export function createEditor(
     previewServices,
     refreshGitStatusQuietly,
     deleteFile: (path, discarded) => applyExplorerMutation({ kind: 'delete', path, discarded }),
-    fileCreated: refreshExplorer,
     webProjectRoot: files.webProjectRoot,
     importExternalFile: path =>
       isOpenedFilePath(path) ? fileIntake.importOpened(path) : vanillaResources.importFile(path),

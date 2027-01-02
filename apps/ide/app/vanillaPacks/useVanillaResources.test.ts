@@ -54,7 +54,7 @@ function fixture(extra: Partial<Parameters<typeof useVanillaResources>[0]> = {})
   }
   const workspace = createTestProjectWorkspace(project as never)
   const documents = createWorkspaceDocuments()
-  const imported = vi.fn()
+  const fileListChanged = vi.fn()
   const resources = useVanillaResources({
     lifetime: createProjectLifetime(workspace, documents),
     documents,
@@ -62,13 +62,12 @@ function fixture(extra: Partial<Parameters<typeof useVanillaResources>[0]> = {})
     captureFileChangeNotifications: () => vi.fn(async () => {}),
     emitAssetChange: vi.fn(),
     scheduleWatchBuild: vi.fn(),
-    markProjectIndexDirty: vi.fn(),
+    fileListChanged,
     toast: { add: vi.fn() },
     open: vi.fn(async () => {}),
-    imported,
     ...extra
   })
-  return { fs, files, documents, resources, imported }
+  return { fs, files, documents, resources, fileListChanged }
 }
 
 it('imports into the owning pack and preserves tab, session and view state while enabling edits', async () => {
@@ -118,7 +117,7 @@ it('refuses an existing destination and keeps the vanilla tab readonly', async (
     await expect(f.resources.importFile(path)).rejects.toThrow('already exists')
     expect(tab.path).toBe(path)
     expect(f.fs.writeBytes).not.toHaveBeenCalled()
-    expect(f.imported).not.toHaveBeenCalled()
+    expect(f.fileListChanged).not.toHaveBeenCalled()
   } finally {
     await f.documents.dispose()
   }

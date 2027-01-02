@@ -388,7 +388,7 @@ pub enum SearchResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
-pub struct BuildCommitRequest {
+pub struct BuildPermitRequest {
     pub session_id: BuildSessionId,
     pub permit: CommitPermit,
 }
@@ -797,9 +797,10 @@ routes!(enum BuildRequest => BuildResponse {
     CancelSession(BuildSessionRequest) => Empty,
     BuildSession(BuildRunRequest) => Stats,
     PrepareSession(BuildRunRequest) => Prepared,
-    CommitSession(BuildCommitRequest) => Stats,
-    // Abandon publication while carrying unpublished outputs into the next prepare.
-    AbandonPrepared(BuildSessionRequest) => Empty,
+    CommitSession(BuildPermitRequest) => Stats,
+    // Abandon publication while carrying unpublished outputs into the next prepare. The permit of
+    // an earlier prepare changes nothing.
+    AbandonPrepared(BuildPermitRequest) => Empty,
     // Switch debug/production in place; the next build runs in the new mode.
     SetMode(BuildSessionModeRequest) => Empty,
     // Switch profile or targets in place; the next build publishes to the new destinations.

@@ -74,20 +74,24 @@ export function createKeptStudios(limit = LIMIT) {
             flushing = false
           }
         }
-        if (active && evict && !untrack(isShown) && !pending()) close()
+        if (!active || !evict || untrack(isShown) || pending()) return
+        active = false
+        close()
       }
       // A loading pane can connect while hidden. Eviction shares the handoff started here.
       if (evict || pending()) void transfer()
-      const remove = evict
-        ? undefined
-        : hide((view ? viewBytes(view) : 0) + untrack(() => handle?.park?.() ?? 0), () => {
-            evict = true
-            void transfer()
-          })
+      // A studio that isn't kept is over every limit, so it is asked again while it can't save.
+      const bytes = evict
+        ? Infinity
+        : (view ? viewBytes(view) : 0) + untrack(() => handle?.park?.() ?? 0)
+      const remove = hide(bytes, () => {
+        evict = true
+        void transfer()
+      })
       return () => {
         active = false
         clearTimeout(retry)
-        remove?.()
+        remove()
       }
     })
     return (element: HTMLElement) => void (view = element)

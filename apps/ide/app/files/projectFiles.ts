@@ -30,7 +30,7 @@ export type ProjectFilePublisher = {
   captureFileChangeNotifications: CaptureFileChangeNotifications
   emitAssetChange(change: { path: string; kind: AssetKind; content?: Uint8Array }): void
   scheduleWatchBuild(path?: string): void
-  markProjectIndexDirty(): void
+  fileListChanged(): void
   refreshGitStatus?: () => Promise<unknown>
 }
 

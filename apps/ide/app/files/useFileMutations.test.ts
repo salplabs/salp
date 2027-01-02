@@ -99,7 +99,7 @@ function fixture() {
     )
   } as unknown as WorkspaceDocuments
   const notifyWorkspaceFileChange = vi.fn(async (_path: string, _source: string | null) => {})
-  const markProjectIndexDirty = vi.fn()
+  const fileListChanged = vi.fn()
   const updateReferences = vi.fn(async () => true)
   const updateFileReferences = vi.fn(async (_from: string, _to: string) => updateReferences)
   const toast = { add: vi.fn() }
@@ -110,7 +110,7 @@ function fixture() {
       scheduleWatchBuild: vi.fn(),
       captureFileChangeNotifications: () => (path, source) =>
         notifyWorkspaceFileChange(path, source?.toString() ?? null),
-      markProjectIndexDirty
+      fileListChanged
     },
     updateFileReferences,
     toast
@@ -131,7 +131,7 @@ function fixture() {
     updateFileReferences,
     updateReferences,
     toast,
-    markProjectIndexDirty
+    fileListChanged
   }
 }
 
@@ -166,7 +166,7 @@ describe('shared file mutations', () => {
     const f = fixture()
     f.readText.mockRejectedValue(new Error('The file is not UTF-8'))
     await f.applyExplorerMutation({ kind: 'copy', path: 'BP/old.json', to: 'BP/copy.json' })
-    expect(f.markProjectIndexDirty).toHaveBeenCalledOnce()
+    expect(f.fileListChanged).toHaveBeenCalledOnce()
     expect(f.toast.add).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ description: expect.stringContaining('not UTF-8') })
     )
@@ -390,7 +390,7 @@ describe('shared file mutations', () => {
     ).rejects.toThrow(/workspace update failed/)
     expect(f.remove).toHaveBeenCalledOnce()
     expect(f.close).not.toHaveBeenCalled()
-    expect(f.markProjectIndexDirty).not.toHaveBeenCalled()
+    expect(f.fileListChanged).not.toHaveBeenCalled()
   })
 })
 
@@ -399,7 +399,7 @@ it('publishes the text already supplied by a create without reading it back', as
   await f.applyExplorerMutation({ kind: 'create', path: 'BP/a.json', content: '{}' })
   expect(f.readText).not.toHaveBeenCalled()
   expect(f.notifyWorkspaceFileChange).toHaveBeenCalledExactlyOnceWith('BP/a.json', '{}')
-  expect(f.markProjectIndexDirty).toHaveBeenCalledOnce()
+  expect(f.fileListChanged).toHaveBeenCalledOnce()
 })
 
 it('rejects a move across activations of the same project while checking references', async () => {
@@ -424,7 +424,7 @@ it('drops delayed create IO after switching projects, without invoking the old b
   await expect(pending).rejects.toThrow(/stale/)
   expect(f.applyChanges).not.toHaveBeenCalled()
   expect(f.notifyWorkspaceFileChange).not.toHaveBeenCalled()
-  expect(f.markProjectIndexDirty).not.toHaveBeenCalled()
+  expect(f.fileListChanged).not.toHaveBeenCalled()
 })
 
 it('drops late build publication during a project switch', async () => {
@@ -442,7 +442,7 @@ it('drops late build publication during a project switch', async () => {
   complete()
   await expect(pending).rejects.toThrow(/stale/)
   expect(f.notifyWorkspaceFileChange).not.toHaveBeenCalled()
-  expect(f.markProjectIndexDirty).not.toHaveBeenCalled()
+  expect(f.fileListChanged).not.toHaveBeenCalled()
 })
 
 it('acknowledges restored files only after canonical rescan and analysis publication', async () => {
@@ -453,7 +453,7 @@ it('acknowledges restored files only after canonical rescan and analysis publica
   })
   expect(f.applyChanges).toHaveBeenCalledOnce()
   expect(f.notifyWorkspaceFileChange).toHaveBeenCalledWith('restored.json', 'saved source')
-  expect(f.markProjectIndexDirty).toHaveBeenCalledOnce()
+  expect(f.fileListChanged).toHaveBeenCalledOnce()
   expect(f.close).not.toHaveBeenCalled()
   expect(f.remapPath).not.toHaveBeenCalled()
 })
@@ -468,7 +468,7 @@ it('propagates failed restore publication so the verified Trash copy remains rec
     })
   ).rejects.toThrow('restore index unavailable')
   expect(f.notifyWorkspaceFileChange).not.toHaveBeenCalled()
-  expect(f.markProjectIndexDirty).not.toHaveBeenCalled()
+  expect(f.fileListChanged).not.toHaveBeenCalled()
   expect(f.close).not.toHaveBeenCalled()
 })
 
@@ -586,7 +586,7 @@ it('refreshes the explorer and reports a locked subtree after a committed cut', 
     }
   })
   await f.applyUserMutation({ kind: 'rename', path: 'BP/folder', to: 'BP/moved' })
-  expect(f.markProjectIndexDirty).toHaveBeenCalledOnce()
+  expect(f.fileListChanged).toHaveBeenCalledOnce()
   expect(f.toast.add).toHaveBeenCalledWith(
     expect.objectContaining({ description: expect.stringContaining('Locked') })
   )
@@ -655,7 +655,7 @@ it('finishes the explorer and references if a remap observer throws after commit
   })
   await f.applyUserMutation({ kind: 'rename', path: 'BP/folder', to: 'BP/moved' })
   expect(f.rename).toHaveBeenCalledOnce()
-  expect(f.markProjectIndexDirty).toHaveBeenCalledOnce()
+  expect(f.fileListChanged).toHaveBeenCalledOnce()
   expect(f.updateReferences).toHaveBeenCalledOnce()
   expect(f.toast.add).toHaveBeenCalledWith(
     expect.objectContaining({ description: expect.stringContaining('Observer failed') })

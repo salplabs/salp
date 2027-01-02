@@ -199,6 +199,7 @@ function fixture() {
     runtimeKind: 'web',
     packRoots: { behaviorPack: 'BP' },
     worldRoots: [],
+    revisionNow: refresh,
     get refreshRevision() {
       return refresh()
     },

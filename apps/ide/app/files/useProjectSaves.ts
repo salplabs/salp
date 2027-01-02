@@ -10,6 +10,7 @@ import {
 import { nullIfMissing } from './notFound'
 import {
   assetKindOf,
+  changesFileList,
   ensureProjectParentDirectories,
   writeProjectAsset
 } from './projectAssetWriter'
@@ -26,7 +27,7 @@ export type ProjectSavesOptions = {
   emitAssetChange: (change: Omit<AssetChange, 'revision'>) => void
   scheduleWatchBuild: (path?: string) => void
   refreshGitStatus?: (options?: { fresh?: boolean }) => Promise<unknown>
-  markProjectIndexDirty: () => void
+  fileListChanged: () => void
   refreshProjectContext: (source?: string) => Promise<void>
 }
 
@@ -53,6 +54,7 @@ export function useProjectSaves(options: ProjectSavesOptions) {
     const { operation, notify } = capture()
     const { controller, fs, project } = operation
 
+    let created = false
     async function publish(path: string): Promise<void> {
       await projectChanges(project.session).publish(
         {
@@ -69,12 +71,16 @@ export function useProjectSaves(options: ProjectSavesOptions) {
       void options.refreshGitStatus?.({ fresh: true })
       if (path === 'config.json') await options.refreshProjectContext(text)
       operation.assertCurrent()
-      options.markProjectIndexDirty()
+      if (changesFileList(path, created)) options.fileListChanged()
     }
 
     return saveDocument(document, text, {
       controller,
-      read: path => whileOpen(operation, () => nullIfMissing(() => fs.readText(path))),
+      async read(path) {
+        const disk = await whileOpen(operation, () => nullIfMissing(() => fs.readText(path)))
+        created = disk === null
+        return disk
+      },
       write: (path, text) =>
         whileOpen(operation, async () => {
           // A first save may target a folder that does not exist yet.
@@ -104,7 +110,7 @@ export function useProjectSaves(options: ProjectSavesOptions) {
           notifyWorkspaceFileChange: notify,
           emitAssetChange: options.emitAssetChange,
           scheduleWatchBuild: options.scheduleWatchBuild,
-          markProjectIndexDirty: options.markProjectIndexDirty,
+          fileListChanged: options.fileListChanged,
           refreshGitStatus: options.refreshGitStatus
         })
         await projectChanges(project.session).apply(() =>

@@ -73,8 +73,7 @@ export function createProjectDocuments({
   languageService,
   editorPrefs,
   appPrefs,
-  toast,
-  refreshExplorer
+  toast
 }: {
   languageService: ReturnType<typeof useLanguageService>
   editorPrefs: ReturnType<typeof useEditorPrefs>
@@ -83,7 +82,6 @@ export function createProjectDocuments({
   config: ProjectConfig
   publisher: ProjectFiles['publisher']
   toast: NotificationSink
-  refreshExplorer(): void
 }) {
   const editorFiles = createEditorFiles({
     documents,
@@ -118,11 +116,7 @@ export function createProjectDocuments({
     editor: editorFiles,
     ...publisher,
     refreshProjectContext: config.refreshProjectContext,
-    toast,
-    scheduleWatchBuild(path) {
-      if (path === '.gitignore' || path?.endsWith('/.gitignore')) refreshExplorer()
-      publisher.scheduleWatchBuild(path)
-    }
+    toast
   })
   return { projectDocuments, editorFiles }
 }

@@ -112,7 +112,7 @@ export function useProjectFiles(options: {
   const revision = new Cell(0)
   let listing: { project: OpenedProject; files: Promise<string[]> } | undefined
 
-  function markProjectIndexDirty() {
+  function fileListChanged() {
     listing = undefined
     revision.set(revision.now + 1)
   }
@@ -131,7 +131,7 @@ export function useProjectFiles(options: {
     captureFileChangeNotifications,
     emitAssetChange,
     scheduleWatchBuild: options.scheduleWatchBuild,
-    markProjectIndexDirty,
+    fileListChanged,
     refreshGitStatus: options.refreshGitStatus
   }
 

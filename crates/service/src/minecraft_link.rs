@@ -408,6 +408,7 @@ impl MinecraftLink {
     }
 
     /// Leave worlds for good through `close`.
+    #[cfg(any(feature = "device", test))]
     pub(crate) fn leave_with(&self, close: CloseWorld) {
         let _ = self.close_world.set(close);
     }
@@ -419,6 +420,7 @@ impl MinecraftLink {
     }
 
     /// Wait for Minecraft from now on. Does nothing when it already waits.
+    #[cfg(any(feature = "device", test))]
     pub(crate) fn start(self: &Arc<Self>) {
         lock(&self.state).wanted = true;
         self.update_need();
@@ -426,6 +428,7 @@ impl MinecraftLink {
 
     /// Nothing here reloads Minecraft any more. Connected games stay, but
     /// other apps can have the port.
+    #[cfg(any(feature = "device", test))]
     pub(crate) fn stop(self: &Arc<Self>) {
         lock(&self.state).wanted = false;
         self.update_need();
@@ -476,6 +479,7 @@ impl MinecraftLink {
         }
     }
 
+    #[cfg(any(feature = "device", test))]
     pub(crate) fn on_change(&self, on_change: OnLinkChange) {
         lock(&self.reported).on_change = Some(on_change);
     }
@@ -537,6 +541,7 @@ impl MinecraftLink {
     }
 
     /// Whether a game is connected that `wanted` can't tell yet.
+    #[cfg(any(feature = "device", test))]
     pub(crate) fn asks(&self, wanted: &Wanted) -> bool {
         let games = Self::games(&lock(&self.state));
         games.iter().any(|game| game.asks(wanted))
@@ -977,6 +982,7 @@ impl MinecraftLink {
     }
 
     /// Use `passcode` for Minecraft on this computer until this process ends.
+    #[cfg(any(feature = "device", test))]
     pub(crate) async fn unlock(&self, passcode: String) {
         self.pass_on(Ask::Unlock {
             passcode: passcode.clone(),
@@ -986,6 +992,7 @@ impl MinecraftLink {
 
     /// A build needs `need` loaded again. Returns what `policy` makes the games
     /// it is tested in run, now or once their scripts continue.
+    #[cfg(any(all(feature = "device", feature = "build"), test))]
     pub(crate) fn built(
         &self,
         wanted: Wanted,
@@ -1012,6 +1019,7 @@ impl MinecraftLink {
     /// the way `policy` says, because the user asked. Without a game known to test the project, that
     /// confirms the open ones do. Returns what runs, and whether it waits for a
     /// paused debugger.
+    #[cfg(any(feature = "device", test))]
     pub(crate) fn reload(
         &self,
         wanted: Wanted,
@@ -1034,6 +1042,7 @@ impl MinecraftLink {
 
     /// Close the open world, for good: Minecraft goes back to its menu. Returns
     /// whether it did, as far as this process can tell.
+    #[cfg(any(feature = "device", test))]
     pub(crate) async fn leave_world(&self) -> bool {
         if let Some(session) = self.only_game() {
             return session.leave().await;
@@ -1076,6 +1085,7 @@ impl MinecraftLink {
         None
     }
     /// Keep the performance of games that connect from now on.
+    #[cfg(any(feature = "device", test))]
     pub(crate) fn record_performance(&self) {
         self.records.store(true, Ordering::Release);
     }
@@ -1138,6 +1148,7 @@ impl MinecraftLink {
         games.next().is_none().then(|| game.session.clone())
     }
 
+    #[cfg(any(feature = "device", test))]
     fn pass_on(&self, ask: Ask) {
         if let Some(holder) = &lock(&self.state).holder {
             let _ = holder.ask.send(ask);
@@ -1262,7 +1273,7 @@ impl MinecraftLink {
     }
 
     /// The Dedicated Server reloaded its scripts, so its debugger must refresh.
-    #[cfg(feature = "bds")]
+    #[cfg(all(feature = "bds", feature = "build"))]
     pub(crate) fn server_reloaded(&self) {
         for client in &lock(&self.state).clients {
             if client.origin == Origin::Server {

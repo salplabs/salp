@@ -89,7 +89,7 @@ pub const NATIVE_CLOSE_REQUESTED_EVENT: &str = "salp:close-requested";
 // Version 77 tells what other programs changed in the project.
 // Version 78 drops the empty vertex section of world and structure meshes
 // (`SWRA`, `VSS8`, `VSP9`).
-pub const PROTOCOL_VERSION: u32 = 78;
+pub const PROTOCOL_VERSION: u32 = 79;
 
 macro_rules! wire_enum {
     ($(#[$attribute:meta])* pub enum $name:ident { $($(#[$variant_attribute:meta])* $variant:ident),* $(,)? }) => {

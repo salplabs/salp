@@ -31,8 +31,7 @@ export function provideProjectEditors({
     Object.assign(async () => {}, { batch: async () => {} }) as FileChangeNotifications,
   scheduleWatchBuild = () => {},
   refreshGitStatus,
-  deleteFile = async () => {},
-  fileCreated = () => {}
+  deleteFile = async () => {}
 }: {
   workspace?: Workspace
   documents?: ReturnType<typeof createWorkspaceDocuments>
@@ -43,7 +42,6 @@ export function provideProjectEditors({
   scheduleWatchBuild?(path?: string): void
   refreshGitStatus?(): Promise<unknown>
   deleteFile?: Options['deleteFile']
-  fileCreated?(): void
 } = {}) {
   const start = (project: unknown) => {
     if (documents.controller.project !== project) documents.startProject(project as never)
@@ -89,8 +87,7 @@ export function provideProjectEditors({
     refreshGitStatus,
     packRoots: () => ({}),
     settleEdits: overlays.flush,
-    projectNamespace: () => null,
-    fileCreated
+    projectNamespace: () => null
   })
   createEditorServices({
     project,
@@ -102,7 +99,6 @@ export function provideProjectEditors({
     },
     previewServices: previews,
     deleteFile,
-    fileCreated,
     importExternalFile: async () => {},
     webProjectRoot: async () => null,
     requestSetup() {},
