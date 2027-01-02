@@ -222,7 +222,12 @@ async fn check(dir: &Path) -> Result<()> {
                 .map(|error| format!("{}: {error}", theme.path)),
         );
     }
-    for path in contributes.files() {
+    let themes: Vec<_> = contributes
+        .themes
+        .iter()
+        .map(|it| it.path.as_str())
+        .collect();
+    for path in contributes.files().filter(|path| !themes.contains(path)) {
         match fs.read(Utf8Path::new(path)).await {
             Ok(bytes) if path.ends_with(".wasm") => {
                 if let Err(error) = salp_extension_host::ExtensionModule::wasm(&bytes) {

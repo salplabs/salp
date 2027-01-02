@@ -96,19 +96,65 @@ fn insert(config: &str, owner: JsonNode<'_>, name: &str, value: &str) -> String 
     format!("{}{separator}{text}{}", &config[..end], &config[end..])
 }
 
-/// Remove `member` from `owner` with the comma that separated it.
+/// Remove `member` from `owner` with the comma that separated it. Comments
+/// around it stay.
 fn cut(config: &str, owner: JsonNode<'_>, member: JsonMember<'_>) -> String {
     let members = members(owner);
     let at = members
         .iter()
         .position(|other| other.key.id() == member.key.id())
         .expect("a member of its owner");
-    let (start, end) = match (at.checked_sub(1), members.get(at + 1)) {
-        (Some(previous), _) => (members[previous].span().end, member.span().end),
-        (None, Some(next)) => (member.span().start, next.span().start),
-        (None, None) => (owner.span().start + 1, owner.span().end - 1),
+    let text = |start: u32, end: u32| &config[start as usize..end as usize];
+    let (start, end) = (member.span().start, member.span().end);
+    let (from, to, kept) = match (at.checked_sub(1), members.get(at + 1)) {
+        (Some(previous), _) => {
+            let from = members[previous].span().end;
+            let kept = without_comma(text(from, start));
+            // The line break after a comment that now ends its line is there already.
+            let rest = config[end as usize..].trim_start_matches([' ', '\t']);
+            let kept = match rest.starts_with(['\r', '\n']) {
+                true => kept.trim_end().to_owned(),
+                false => kept,
+            };
+            (from, end, kept)
+        }
+        (None, Some(next)) => {
+            let to = next.span().start;
+            (
+                start,
+                to,
+                without_comma(text(end, to)).trim_start().to_owned(),
+            )
+        }
+        (None, None) => {
+            let (from, to) = (owner.span().start + 1, owner.span().end - 1);
+            let after = without_comma(text(end, to));
+            (from, to, format!("{}{after}", text(from, start)))
+        }
     };
-    format!("{}{}", &config[..start as usize], &config[end as usize..])
+    let kept = if kept.trim().is_empty() { "" } else { &kept };
+    format!(
+        "{}{kept}{}",
+        &config[..from as usize],
+        &config[to as usize..]
+    )
+}
+
+/// The text between two members without its comma, which comments can hide.
+fn without_comma(gap: &str) -> String {
+    let mut at = 0;
+    while let Some(next) = gap[at..].find([',', '/']).map(|found| at + found) {
+        let rest = &gap[next..];
+        if let Some(after) = rest.strip_prefix(',') {
+            return format!("{}{}", &gap[..next], after);
+        }
+        let end = if rest.starts_with("/*") { "*/" } else { "\n" };
+        at = match rest.find(end) {
+            Some(found) => next + found + end.len(),
+            None => gap.len(),
+        };
+    }
+    gap.to_owned()
 }
 
 #[cfg(test)]
@@ -159,6 +205,22 @@ mod tests {
             (
                 r#"{"salp":{"build":{},"extensions":{"yaml":"1.0.0"}}}"#,
                 r#"{"salp":{"build":{}}}"#,
+            ),
+            (
+                "{\"salp\":{\n  \"build\":{}, // one, two\n  \"extensions\":{\"yaml\":\"1.0.0\"}\n}}",
+                "{\"salp\":{\n  \"build\":{} // one, two\n}}",
+            ),
+            (
+                "{\"salp\":{\"build\":{} /* a, b */, // c\n\"extensions\":{\"yaml\":\"1.0.0\"}}}",
+                "{\"salp\":{\"build\":{} /* a, b */ // c\n}}",
+            ),
+            (
+                "{\"salp\":{\"extensions\":{\n  \"yaml\":\"1.0.0\",\n  // about z\n  \"z\":\"1.0.0\"\n}}}",
+                "{\"salp\":{\"extensions\":{\n  // about z\n  \"z\":\"1.0.0\"\n}}}",
+            ),
+            (
+                "{\"salp\":{\n  // mine\n  \"extensions\":{\"yaml\":\"1.0.0\"},\n}}",
+                "{\"salp\":{\n  // mine\n  \n}}",
             ),
         ] {
             assert_eq!(remove(config, "yaml").unwrap(), expected);

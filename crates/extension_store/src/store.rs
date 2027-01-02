@@ -52,6 +52,7 @@ impl Store<'_> {
             }
         };
         let (_lock, mut index) = self.change().await?;
+        let mut replaced = None;
         // Another window may have installed it meanwhile.
         if let Some((build, files)) = download.filter(|_| index.folder(id, &version).is_none()) {
             let folder = package_folder(id, &version, build.build);
@@ -67,7 +68,8 @@ impl Store<'_> {
                 written.map_err(fs_error)?;
             }
             let package = index.packages.entry(id.to_owned()).or_default();
-            package.versions.insert(version.clone(), build);
+            let old = package.versions.insert(version.clone(), build);
+            replaced = old.map(|old| package_folder(id, &version, old.build));
         } else if index.folder(id, &version).is_none() {
             return Err(internal(format!(
                 "`{id}` was uninstalled meanwhile: try again"
@@ -82,6 +84,9 @@ impl Store<'_> {
             trust.listed.insert(id.to_owned(), true);
         }
         self.write(&index).await?;
+        if let Some(folder) = replaced {
+            self.fs.remove_dir_all(&folder).await.map_err(fs_error)?;
+        }
         Ok(version)
     }
 
@@ -139,7 +144,7 @@ impl Store<'_> {
         let path = Utf8Path::new(LOCK);
         let mut result = self.fs.lock_file(path).await;
         for _ in 1..TRIES {
-            if result.is_ok() {
+            if matches!(result, Ok(_) | Err(FsError::PermissionDenied { .. })) {
                 break;
             }
             self.host.sleep(Duration::from_millis(100)).await;

@@ -228,6 +228,26 @@ async fn installs_the_newest_version_this_salp_can_use() {
 }
 
 #[tokio::test]
+async fn a_build_for_another_salp_is_replaced() {
+    let host = host(&[]);
+    let index = json!({ "packages": { "demo": { "versions": {
+        "1.0.0": { "build": 1, "uiApi": UI_API + 1 }
+    } } } });
+    let old = "demo/1.0.0-1/manifest.json";
+    for (path, text) in [("index.json", index.to_string()), (old, manifest("1.0.0"))] {
+        host.store
+            .write(path.into(), text.as_bytes())
+            .await
+            .unwrap();
+    }
+    let install = json!({ "type": "install", "id": "demo", "version": "1.0.0" });
+    host.send(install).await.unwrap();
+    assert!(!host.store.exists(old.into()).await.unwrap());
+    let new = "demo/1.0.0-2/manifest.json";
+    assert!(host.store.exists(new.into()).await.unwrap());
+}
+
+#[tokio::test]
 async fn a_package_other_than_the_reviewed_one_is_refused() {
     let host = host(&[]);
     let (url, _, _) = built("1.0.0", 2);
