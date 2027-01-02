@@ -13,7 +13,8 @@ import type { ContributedFileOpenOptions } from '@salplabs/ide-core'
 import type { GitDiff } from '@salplabs/ide-runtime/browser/shell'
 import { resolveWebProjectDirectoryHandle } from '@salplabs/ide-runtime/browser/hub'
 import type { useFileOpeners } from '~/files/useFileOpeners'
-import type { useShellPanels } from '~/shell/useShellPanels'
+import { useGitStatus } from '~/workbench/sourceControl/useGitStatus'
+import type { Layout } from './layout'
 import type { NotificationSink } from '~/shell/notifications/notifications'
 import { formatBundledNotices, loadBundledNotices } from '~/shell/notifications/bundledNotices'
 import type { FooterHint } from '~/workbench/editorPanels/footerHints'
@@ -72,20 +73,25 @@ export function trackFiles({
   }
 }
 
-export function watchGit(
+export function createGit(
   workspace: ProjectServices['workspace'],
-  panels: ReturnType<typeof useShellPanels>,
-  startupSettled: () => boolean,
-  refreshGitStatusQuietly: () => Promise<void>
+  { panels, gitStatusPanelVisible }: Pick<Layout, 'panels' | 'gitStatusPanelVisible'>,
+  startupSettled: () => boolean
 ) {
+  const git = useGitStatus({
+    project: workspace.project,
+    projectNow: workspace.projectNow,
+    panelVisible: gitStatusPanelVisible
+  })
   createEffect(
     () =>
       [startupSettled() || panels.isPaneVisible('sourceControl'), workspace.project()?.id] as const,
     ([allowed, projectId]) => {
       if (!allowed || !projectId) return
-      untrack(refreshGitStatusQuietly)
+      untrack(git.refreshGitStatusQuietly)
     }
   )
+  return git
 }
 
 /** Gives interface extensions access to the project files. */
@@ -119,7 +125,7 @@ export function createExtensionFiles({
 export function createFileCommands(options: {
   project: EditorProject
   fileOpeners: ReturnType<typeof useFileOpeners>
-  panels: ReturnType<typeof useShellPanels>
+  showEditor(): void
   fileListChanged(): void
   scheduleWatchBuild(): void
   toast: NotificationSink
@@ -127,7 +133,7 @@ export function createFileCommands(options: {
   const {
     project: { workspace, documents, openedFiles, lifetime },
     fileOpeners,
-    panels,
+    showEditor,
     toast
   } = options
   const { openExplorerFileAsText } = fileOpeners
@@ -170,7 +176,7 @@ export function createFileCommands(options: {
   }
   function openGitDiff(diff: GitDiff, originalPath?: string | null) {
     if (!diff.path) return
-    panels.showPanel('editor')
+    showEditor()
     fileOpeners.openDiff({
       path: diff.path,
       originalPath: diff.originalPath ?? originalPath,

@@ -15,6 +15,21 @@ pub enum FileClassification<'a> {
     Unknown,
 }
 
+impl ControllerReference {
+    /// Resolve file types only after pack and content classification.
+    pub fn animation(definition: &str) -> Option<&'static Self> {
+        ANIMATION_CONTROLLERS
+            .iter()
+            .find(|reference| reference.definition == definition)
+    }
+
+    pub fn animation_owner(definition: &str) -> Option<&'static Self> {
+        ANIMATION_CONTROLLERS
+            .iter()
+            .find(|reference| reference.owners.iter().any(|(kind, _)| *kind == definition))
+    }
+}
+
 /// The file type of an extension's manifest.
 const EXTENSION_MANIFEST: &str = "salpExtensionManifest";
 

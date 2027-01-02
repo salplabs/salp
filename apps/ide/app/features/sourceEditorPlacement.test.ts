@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createWorkspaceDocuments } from '../../test/workspace'
 import { useFileOpeners } from '~/files/useFileOpeners'
 import { openingEditor, replaceEditors } from '../../test/editors'
-import { jsonFormFileOpeners } from '~/features/json-form/jsonFormFileOpeners'
+import { jsonFormEditor } from '~/features/json-form/ui/definition'
 
 vi.mock('~/files/bedrockFileTypes', () => ({
   bedrockFileType: () => 'probe',
@@ -29,12 +29,13 @@ function routingFixture() {
   const openers = useFileOpeners({
     workspace: project as never,
     documents,
-    panels: { showPanel: vi.fn() } as never,
-    languageService: { connection: () => null } as never,
+    showEditor: vi.fn(),
+    waitForIndex: vi.fn(async () => {}),
+    toast: { add: vi.fn() },
     modelPreviewContext: createMemo(() => null),
     textureContext: createMemo(() => null),
     requestFeatureGroup: async () => ({}),
-    editor: () => null
+    editor: {}
   })
   return { documents, openers, readText }
 }
@@ -59,7 +60,7 @@ it.each(['target', 'independent'] as const)(
       openingEditor(
         openerId,
         {
-          ...jsonFormFileOpeners[0]!,
+          ...jsonFormEditor.openers![0]!,
           id: openerId,
           supports: () => true,
           opensByDefault: target => target.path === path

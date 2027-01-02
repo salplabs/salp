@@ -62,6 +62,6 @@ pub use scaffold::{
 };
 #[cfg(feature = "build")]
 pub use session::{
-    BuildChange, BuildDelta, CommittedBuild, DiskChange, FileChange, PlannedChanges, PreparedBuild,
-    ProjectBuildHost,
+    BuildChange, BuildDelta, BuildRun, CommittedBuild, DiskChange, FileChange, PlannedChanges,
+    PreparedBuild, ProjectBuildHost,
 };

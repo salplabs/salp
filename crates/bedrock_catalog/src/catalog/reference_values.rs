@@ -1,6 +1,89 @@
 //! Command schema values, validation lists and navigation targets.
 use super::*;
 
+/// A short name is local to the files that use a controller. Each owner
+/// pairs the catalog definition with its JSON root. The index key points
+/// from its description to the controllers it uses.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ControllerReference {
+    pub definition: &'static str,
+    pub owners: &'static [(&'static str, &'static str)],
+    pub owner_key: &'static str,
+}
+
+const CLIENTS: &[(&str, &str)] = &[
+    ("clientEntity", "minecraft:client_entity"),
+    ("attachable", "minecraft:attachable"),
+];
+
+pub const RENDER_CONTROLLER: ControllerReference = ControllerReference {
+    definition: "renderController",
+    owners: CLIENTS,
+    owner_key: "renderControllerIdentifier",
+};
+
+/// Animation lists have the same syntax in both packs. Their owners and
+/// index entries are separate, even when the controller IDs are identical.
+pub(super) const ANIMATION_CONTROLLERS: &[ControllerReference] = &[
+    ControllerReference {
+        definition: "clientAnimationController",
+        owners: CLIENTS,
+        owner_key: "animationIdentifier",
+    },
+    ControllerReference {
+        definition: "animationController",
+        owners: &[("entity", "minecraft:entity")],
+        owner_key: "animationIdentifier",
+    },
+];
+
+/// A render controller resource, from its declaration in the owner's
+/// description to its index key, Molang spelling and array group.
+#[derive(Debug, PartialEq, Eq)]
+pub struct RenderResource {
+    pub field: &'static str,
+    pub key: &'static str,
+    pub namespace: &'static str,
+    pub label: &'static str,
+    pub group: &'static str,
+}
+
+pub const RENDER_RESOURCES: &[RenderResource] = &[
+    RenderResource {
+        field: "textures",
+        key: "textureReference",
+        namespace: "texture.",
+        label: "Texture",
+        group: "textures",
+    },
+    RenderResource {
+        field: "geometry",
+        key: "geometryReference",
+        namespace: "geometry.",
+        label: "Geometry",
+        group: "geometries",
+    },
+    RenderResource {
+        field: "materials",
+        key: "materialReference",
+        namespace: "material.",
+        label: "Material",
+        group: "materials",
+    },
+];
+
+impl RenderResource {
+    pub fn noun(&self) -> &'static str {
+        self.namespace.trim_end_matches('.')
+    }
+
+    pub fn picked_by(field: &str) -> Option<&'static Self> {
+        RENDER_RESOURCES
+            .iter()
+            .find(|resource| resource.field == field)
+    }
+}
+
 impl BedrockCatalog {
     /// Completion choices from an inline schema, using the active workspace's existing keywords.
     pub fn inline_schema_values(

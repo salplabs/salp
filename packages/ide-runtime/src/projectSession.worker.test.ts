@@ -421,3 +421,26 @@ it('rejects edits for another session without revoking a valid publication', asy
   expect(commitBuild).toHaveBeenCalledOnce()
   expect(replies.some(reply => reply.type === 'built')).toBe(true)
 })
+
+it('releases the permit on cancellation without waiting for a browser reply', async () => {
+  const { send, replies, requests, commitBuild } = await setup()
+  send({ type: 'build', requestId: 2, session: 's1', revision: 0 })
+  await vi.waitFor(() => expect(replies.some(message => message.type === 'prepared')).toBe(true))
+  send({ type: 'cancel', requestId: 3, session: 's1' })
+  await vi.waitFor(() =>
+    expect(replies.find(message => message.type === 'error')).toMatchObject({
+      requestId: 2,
+      error: { code: 'cancelled' }
+    })
+  )
+  expect(requests.filter(({ request }) => request.type === 'abandonPrepared')).toEqual([
+    expect.objectContaining({
+      request: {
+        type: 'abandonPrepared',
+        sessionId: 's1',
+        permit: { session: 's1:attempt', revision: 4 }
+      }
+    })
+  ])
+  expect(commitBuild).not.toHaveBeenCalled()
+})

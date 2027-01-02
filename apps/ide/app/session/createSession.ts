@@ -5,9 +5,13 @@ import { useAppPrefs } from '~/settings/useAppPrefs'
 import { useExtensions } from '~/extensions/useExtensions'
 import { useLanguageService } from '~/language/useLanguageService'
 import { browserStorage } from '~/shared/persistentStorage'
-import { createFileWorkspace } from '~/files/fileWorkspace'
+import { useProjectSearch } from '~/workbench/search/useProjectSearch'
+import { useCommandBarSearch } from '~/shell/commandBar/useCommandBarSearch'
+import { createEditorCommands } from '~/workbench/editor/editorCommands'
+import { trackFiles, createGit } from './files'
+import { createFileWorkspace, activateWorkspace } from './fileWorkspace'
 import { createLibrary } from '~/project/library/createLibrary'
-import { createProject } from './project'
+import { createProject, watchProject } from './project'
 import { createLayout, createNavigation } from './layout'
 import { createActions, connectAgent } from './actions'
 import { createBuilds, createExportDialog } from '~/builds/projectBuild'
@@ -50,16 +54,42 @@ export function createSession(definitions: readonly EditorDefinition[]) {
     toast,
     enabled: () => startupSettled() || (bottomPanel.open() && bottomPanel.activeTab() === 'server')
   })
-  const services = { languageService, startupSettled, appPrefs, toast }
-  const access = createFileWorkspace(project, layout, builds.build, {
+
+  const { documents, lifetime } = project
+  const status = trackFiles(project)
+  const { activeFilePath, dirtyCount, hasEditor } = status
+  const git = createGit(workspace, layout, startupSettled)
+  const editorGroups = createEditorCommands(documents)
+  const services = { languageService, toast, refreshGitStatus: git.refreshGitStatusQuietly }
+  const access = createFileWorkspace(project, builds.build, {
     ...services,
+    appPrefs,
     editorPrefs,
-    persistentStorage
+    editor: editorGroups.commands,
+    showEditor: () => panels.showPanel('editor')
   })
-  const { git, status, projectDocuments, fileIntake, files, setEditor, activation } = access
-  const { dirtyCount, hasEditor } = status
+  const { projectDocuments, files, fileOpeners, previewServices, projectFiles } = access
+  const active = activateWorkspace(project, access, services)
+  const { activation, fileIntake, restartLanguageServer } = active
   const { closing } = projectDocuments
-  const tools = createProjectTools(project, layout, access, builds, services)
+  const commandBar = useCommandBarSearch({
+    lifetime,
+    queries: previewServices.queries,
+    revealPath: editorGroups.commands.revealPath,
+    commandBarOpen: dialogs.commandBarOpen,
+    activeFilePath,
+    openExplorerFile: fileOpeners.openExplorerFile,
+    listProjectFiles: projectFiles.list
+  })
+  const projectSearch = useProjectSearch({ lifetime, documents, toast })
+  watchProject({ workspace, panels, persistentStorage, toast, git, status })
+  const tools = createProjectTools(project, layout, access, builds, {
+    languageService,
+    startupSettled,
+    appPrefs,
+    toast,
+    restartLanguageServer
+  })
   const { projectExport } = builds
   const {
     targets,
@@ -68,27 +98,44 @@ export function createSession(definitions: readonly EditorDefinition[]) {
   } = tools
 
   // Creating and importing content
-  const library = createLibrary(layout, access)
+  const library = createLibrary({
+    workspace: active.workspace,
+    recovery: projectDocuments.recovery,
+    assetChanges: projectFiles.assetChanges,
+    visible: () => !activation.pending() && (!hasEditor() || panels.activePanel() === 'library'),
+    showLibrary: panelLayout.showLibrary,
+    showCurrentProject: panelLayout.showCurrentProject
+  })
   const features = createFeatures(project, access, layout, {
     languageService,
     toast,
+    commandBar,
     refreshServer: builds.server.bdsServer.refreshDetails
   })
   const { featureStudio, creation } = features
   const editors = createEditor(project, access, features, {
     editorPrefs,
+    git,
+    fileIntake,
     extensions,
     languageService,
     revealPath: sidebarRequests.revealInExplorer
   })
   const sidebar = createSidebar(project, layout, access, {
     projectExport,
+    git,
+    activeFilePath,
+    fileIntake,
+    projectSearch,
+    revealPath: editorGroups.commands.revealPath,
     ...features.sidebar,
     problems: projectDiagnostics.summary,
     extensionHost: extensions
   })
   const { agent, actions: agentActions } = connectAgent(project, access, {
     panels,
+    findProjectMatches: projectSearch.findProjectMatches,
+    pending: activation.pending,
     draftTests: targets.draftTests,
     featureStudio,
     sidebarHost: sidebar.host
@@ -98,7 +145,7 @@ export function createSession(definitions: readonly EditorDefinition[]) {
     layout,
     access,
     { ...tools, builds, worlds },
-    { library, features, toast, agentActions }
+    { library, features, toast, agentActions, active, status, editorGroups, commandBar }
   )
   connectDesktop({
     workspace,
@@ -157,7 +204,7 @@ export function createSession(definitions: readonly EditorDefinition[]) {
     },
     library,
     sidebar,
-    setEditor,
+    editorGroups,
     editor: editors,
     command,
     featureStudio: featureStudio.pane,

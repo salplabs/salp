@@ -1,15 +1,16 @@
 import type { WorkerMessage, WorkerRequest } from './buildWorkerProtocol'
 import { deliverBedrockDataToWorker } from './bedrockDataShare'
-import {
-  captureSessionChanges,
-  newInChange,
-  trackDrafts,
-  wholeChange,
-  type CapturedChange
-} from './sessionChanges'
+import { newInChange, trackDrafts, wholeChange } from './sessionChanges'
 import { HostFailure, hostErrorFromUnknown } from './protocol'
 import { workerPanicMessage } from './workerPanic'
-import type { BuildOptions, BuildStats, LintReport, ProjectSession, SourceDelta } from './contracts'
+import type {
+  BuildChange,
+  BuildOptions,
+  BuildStats,
+  LintReport,
+  ProjectSession,
+  SourceDelta
+} from './contracts'
 import { ownProjectSession } from './sessionLifecycle'
 import { createBuildWorker, takePrefetchedBuildWorker } from './buildWasmPrefetch'
 import { toWorkerRoot, type WorkerRoot } from './workerRoots'
@@ -34,7 +35,7 @@ export async function openWorkerProjectSession(
   let worker: Worker | null = null
   const pending = new Map<number, Pending>()
   /** The drafts that the worker has, or gets first if there is none now. */
-  const overlays = new Map<string, CapturedChange>()
+  const overlays = new Map<string, BuildChange>()
   let nextId = 1
   let sessionId = ''
   let revision = 0
@@ -246,8 +247,7 @@ export async function openWorkerProjectSession(
         await ensureWorker()
         return call<LintReport>({ type: 'lint', lint: options })
       },
-      async applyChanges(changes, progress) {
-        const captured = captureSessionChanges(changes)
+      async applyChanges(captured, progress) {
         if (!worker) {
           if (disposed) throw failure('closed', 'Project session is closed')
           trackDrafts(overlays, captured)

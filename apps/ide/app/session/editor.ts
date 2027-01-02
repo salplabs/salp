@@ -1,5 +1,5 @@
 import { isOpenedFilePath } from '~/files/openedFiles'
-import type { EditingFiles, FileWorkspace } from '~/files/fileWorkspace'
+import type { FileWorkspace, ActiveWorkspace } from './fileWorkspace'
 import { createExtensionFiles } from './files'
 import type { useEditorPrefs } from '~/settings/useEditorPrefs'
 import type { useExtensions } from '~/extensions/useExtensions'
@@ -182,9 +182,11 @@ function provideEditorPreviews(
 
 export function createEditor(
   project: EditorProject & Pick<ProjectServices, 'config'>,
-  access: EditingFiles & Pick<FileWorkspace, 'git'>,
+  access: Omit<FileWorkspace, 'editorFiles' | 'savedTabGroups'>,
   { vanillaResources, creation }: Pick<Features, 'vanillaResources' | 'creation'>,
   options: {
+    git: ReturnType<typeof useGitStatus>
+    fileIntake: ActiveWorkspace['fileIntake']
     editorPrefs: ReturnType<typeof useEditorPrefs>
     extensions: ReturnType<typeof useExtensions>
     languageService: ReturnType<typeof useLanguageService>
@@ -193,16 +195,8 @@ export function createEditor(
 ) {
   const { config } = project
   const { extensions, languageService } = options
-  const { git } = access
-  const {
-    projectFiles,
-    projectDocuments,
-    previewServices,
-    fileOpeners,
-    files,
-    fileIntake,
-    mutations
-  } = access
+  const { git, fileIntake } = options
+  const { projectFiles, projectDocuments, previewServices, fileOpeners, files, mutations } = access
   const { refreshGitStatusQuietly } = git
   const { publisher } = projectFiles
   const { applyExplorerMutation } = mutations

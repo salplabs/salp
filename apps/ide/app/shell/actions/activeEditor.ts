@@ -1,7 +1,7 @@
 import type { EditorFiles } from '~/files/editorFiles'
 import type { Accessor } from '@solidjs/signals'
 import type { ActionContext } from './actions'
-import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
+import type { EditorCommands } from '~/workbench/editor/editorCommands'
 
 /** The focused editor, which most commands act on. */
 export interface ActiveEditorOptions {

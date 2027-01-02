@@ -127,7 +127,10 @@ impl TryFrom<salp_protocol::SessionChange> for BuildChange {
                 },
                 ChangeKind::BinaryOverlay => Self::SharedOverlay {
                     path: path.into(),
-                    source: bytes.ok_or("Binary overlay requires bytes")?.into(),
+                    source: bytes
+                        .ok_or("Binary overlay requires bytes")?
+                        .into_vec()
+                        .into(),
                 },
                 ChangeKind::OverlayRemove => Self::EditorOverlayRemoval(path.into()),
             },
@@ -146,6 +149,26 @@ impl From<BuildDelta> for salp_protocol::SourceDelta {
         Self {
             revision: delta.revision,
             changed: delta.changed.into_iter().map(String::from).collect(),
+        }
+    }
+}
+
+/// A run starts before the host reads configuration. Its permit also
+/// identifies the revision discovered during evaluation.
+#[derive(Debug)]
+pub struct BuildRun(u64);
+
+impl BuildRun {
+    pub(crate) fn new() -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+
+    pub(crate) fn permit(self, owner: &str, revision: u64) -> CommitPermit {
+        CommitPermit {
+            session: format!("{owner}:{:x}", self.0),
+            revision,
         }
     }
 }
@@ -207,6 +230,7 @@ enum Evaluation {
 /// the snapshot, runs the builds and commits their output.
 pub struct ProjectBuildHost {
     pub(crate) inner: BuildHost,
+    refreshing: Option<u64>,
     pending_changes: BTreeSet<PathKey>,
     /// A successful full saved-source read certifies this revision once.
     verified_saved_revision: Option<u64>,
@@ -235,6 +259,7 @@ impl ProjectBuildHost {
         let inner = BuildHost::open(source_fs, output_fs, config, options).await?;
         Ok(Self {
             inner,
+            refreshing: None,
             pending_changes: BTreeSet::new(),
             verified_saved_revision: None,
             warning_free: false,
@@ -256,6 +281,7 @@ impl ProjectBuildHost {
             stats.clone(),
             Self {
                 inner,
+                refreshing: None,
                 pending_changes: BTreeSet::new(),
                 verified_saved_revision: None,
                 warning_free: stats.warnings.is_empty(),
@@ -484,6 +510,7 @@ impl ProjectBuildHost {
 
     /// Bind the host session id used by output commit permits.
     pub fn set_output_session_id(&mut self, session_id: impl Into<String>) {
+        self.refreshing = None;
         self.inner.set_output_session_id(session_id);
     }
 
@@ -694,26 +721,54 @@ impl ProjectBuildHost {
         &mut self,
         pipeline: &dyn BuildPipeline,
     ) -> Result<PreparedBuild, BuildError> {
-        self.checking_sources();
-        let stats = self.evaluate(pipeline, Publication::Prepare).await?;
-        self.prepared(stats)
+        let run = self.begin_run();
+        self.prepare_run(run, pipeline, false).await
     }
 
-    /// [`Self::prepare_build`] as one `no_cache` build that also writes outputs
-    /// whose files are identical. Start it from [`Self::reopen_saved_sources`],
-    /// which drops everything earlier builds retained.
-    pub async fn prepare_uncached_build(
+    /// Supersede any earlier refresh or preparation, retaining unwritten bytes.
+    pub fn begin_run(&mut self) -> BuildRun {
+        self.checking_sources();
+        self.inner.record.revoke_permit();
+        let run = BuildRun::new();
+        self.refreshing = Some(run.0);
+        run
+    }
+
+    /// Discard an outstanding refresh when a host-managed input changes.
+    pub fn invalidate_refresh(&mut self) {
+        self.refreshing = None;
+    }
+
+    /// Check before installing inputs read outside the session.
+    pub fn check_run(&self, run: &BuildRun) -> Result<(), BuildError> {
+        if self.refreshing != Some(run.0) {
+            return Err(BuildError::StaleRevision {
+                session: self.output_session_id().to_owned(),
+                revision: self.revision(),
+            });
+        }
+        Ok(())
+    }
+
+    /// A full refresh also rewrites unchanged outputs once.
+    pub async fn prepare_run(
         &mut self,
+        run: BuildRun,
         pipeline: &dyn BuildPipeline,
+        uncached: bool,
     ) -> Result<PreparedBuild, BuildError> {
-        let no_cache = std::mem::replace(&mut self.inner.options.no_cache, true);
-        let prepared = self.prepare_build(pipeline).await;
+        self.check_run(&run)?;
+        let no_cache = self.inner.options.no_cache;
+        self.inner.options.no_cache |= uncached;
+        let result = self.evaluate(pipeline, Publication::Prepare).await;
         // A full build hands its options on to the host that replaces this one.
         self.inner.options.no_cache = no_cache;
-        if let (Ok(_), Some(pending)) = (&prepared, self.inner.record.pending_mut()) {
-            pending.rewrite = true;
-        }
-        prepared
+        let stats = result?;
+        let permit = self
+            .inner
+            .record
+            .issue(run, &self.inner.output_session_id, uncached)?;
+        Ok(PreparedBuild { stats, permit })
     }
 
     /// Immediate builds publish during evaluation unless the result needs
@@ -723,6 +778,7 @@ impl ProjectBuildHost {
         pipeline: &dyn BuildPipeline,
         requested: Publication,
     ) -> Result<BuildStats, BuildError> {
+        self.refreshing = None;
         let plan = self.evaluation(pipeline);
         self.verified_saved_revision = None;
         let was_clean = std::mem::take(&mut self.warning_free);
@@ -764,7 +820,10 @@ impl ProjectBuildHost {
         if requested == Publication::Commit
             && !matches!(plan, Evaluation::Full | Evaluation::Incremental)
         {
-            let permit = self.prepared(stats)?.into_permit();
+            let permit =
+                self.inner
+                    .record
+                    .issue(BuildRun::new(), &self.inner.output_session_id, false)?;
             return Ok(self.commit_build(permit, pipeline).await?.stats);
         }
         Ok(stats)
@@ -809,22 +868,10 @@ impl ProjectBuildHost {
         self.inner.record.permit().is_some()
     }
 
-    fn prepared(&self, stats: BuildStats) -> Result<PreparedBuild, BuildError> {
-        let permit = self.inner.record.permit().cloned().ok_or_else(|| {
-            BuildError::Other("Prepare finished without a pending output commit".into())
-        })?;
-        Ok(PreparedBuild { stats, permit })
-    }
-
-    /// Refuse publication but keep the encoded changes for the next build.
-    pub fn abandon_prepared_build(&mut self) {
-        self.inner.record.revoke_permit();
-    }
-
-    /// Like [`Self::abandon_prepared_build`], unless a later build was prepared since.
+    /// Refuse this publication and retain the encoded changes for the next run.
     pub fn abandon_permit(&mut self, permit: &CommitPermit) {
         if self.inner.record.permit() == Some(permit) {
-            self.abandon_prepared_build();
+            self.inner.record.revoke_permit();
         }
     }
 
@@ -1006,6 +1053,7 @@ impl ProjectBuildHost {
         config: &ProjectConfig,
         pipeline: &dyn BuildPipeline,
     ) -> Result<BuildStats, BuildError> {
+        self.refreshing = None;
         // Stage configuration changes transactionally: on failure restore
         // authored sources while BuildHost restores its prior configuration.
         // Language indexes are owned by language consumers, not build sessions.
@@ -1035,6 +1083,7 @@ impl ProjectBuildHost {
         if self.inner.options.mode == mode {
             return;
         }
+        self.refreshing = None;
         self.inner.set_mode(mode, output_fs).await;
         self.verified_saved_revision = None;
         self.warning_free = false;
@@ -1063,6 +1112,7 @@ impl ProjectBuildHost {
         targets: salp_project_config::TargetPlan,
         output_fs: Arc<dyn ProjectFs>,
     ) {
+        self.refreshing = None;
         self.inner.set_targets(targets);
         self.inner.set_output_fs(output_fs);
     }
@@ -1070,6 +1120,7 @@ impl ProjectBuildHost {
     /// Fail builds with warnings from the next build, or stop failing them.
     pub fn set_strict(&mut self, strict: bool) {
         if self.inner.options.strict != strict {
+            self.refreshing = None;
             self.inner.set_strict(strict);
             self.warning_free = false;
         }
@@ -1077,6 +1128,7 @@ impl ProjectBuildHost {
 
     /// Let the next publication replace these foreign packs.
     pub fn set_overwrite(&mut self, overwrite: Vec<salp_project_config::OverwriteRule>) {
+        self.refreshing = None;
         self.inner.options.overwrite = overwrite;
     }
 
@@ -1188,6 +1240,7 @@ impl ProjectBuildHost {
         changed: &[Utf8PathBuf],
         pipeline: &dyn BuildPipeline,
     ) -> Result<RebuildResult, BuildError> {
+        self.refreshing = None;
         let mut changes = Vec::with_capacity(changed.len());
         for path in changed {
             if self.has_overlay(path) {
@@ -2681,6 +2734,26 @@ mod mutation_order_tests {
     }
 
     #[tokio::test]
+    async fn an_immediate_build_supersedes_an_outstanding_refresh() {
+        let pipeline = salp_std::BuiltinPipeline::new();
+        let mut session = ProjectBuildHost::open(
+            Arc::new(MemFs::with_files([("BP/a.json", "[1]")])),
+            Arc::new(MemFs::new()),
+            &test_config(),
+            BuildOptions::default(),
+        )
+        .await
+        .unwrap();
+        let earlier = session.begin_run();
+        session.build(&pipeline).await.unwrap();
+        assert!(matches!(
+            session.prepare_run(earlier, &pipeline, false).await,
+            Err(BuildError::StaleRevision { .. })
+        ));
+        assert!(session.built_files().is_some());
+    }
+
+    #[tokio::test]
     async fn a_permit_names_one_prepare_even_without_an_edit() {
         let pipeline = salp_std::BuiltinPipeline::new();
         let mut session = ProjectBuildHost::open(
@@ -2807,7 +2880,7 @@ mod transport_tests {
                 path: "a".into(),
                 kind: Some(ChangeKind::BinaryOverlay),
                 source: None,
-                bytes: Some(vec![]),
+                bytes: Some(vec![].into()),
             })
             .unwrap(),
             BuildChange::SharedOverlay {

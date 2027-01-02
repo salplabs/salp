@@ -2461,7 +2461,7 @@ mod tests {
                         path: "BP/texture.png".into(),
                         kind: Some(ChangeKind::BinaryOverlay),
                         source: None,
-                        bytes: Some(vec![8, 9]),
+                        bytes: Some(vec![8, 9].into()),
                     },
                     SessionChange::Entry {
                         path: "config.json".into(),

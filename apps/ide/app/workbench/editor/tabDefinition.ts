@@ -59,7 +59,7 @@ export type TabDefinition<Tab extends EditorTab = any> = {
 
 /** A pinned visual tab on a source document, also used to restore a saved tab. */
 export function sourceTab<Kind extends EditorTabBase['kind']>(kind: Kind, title: string) {
-  return (input: {
+  const create = (input: {
     path: string
     id?: string
     title?: string
@@ -76,4 +76,5 @@ export function sourceTab<Kind extends EditorTabBase['kind']>(kind: Kind, title:
     title: input.title ?? `${title} · ${titleFromPath(input.path)}`,
     preview: input.preview ?? false
   })
+  return Object.assign(create, { kind, title })
 }

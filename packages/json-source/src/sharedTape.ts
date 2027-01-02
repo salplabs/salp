@@ -68,7 +68,6 @@ export class SharedTape {
 
   leave(reader: TapeReader): void {
     this.readers = this.readers.filter(other => other !== reader)
-    this.tape.removeTags(reader.tags)
     this.rest()
   }
 
@@ -151,7 +150,7 @@ function differenceOf(before: Text, after: Text): Span[] {
 /** One view of a {@link SharedTape}, with numbers of its own for the entries. */
 export class TapeReader {
   readonly shared: SharedTape
-  readonly tags: Tags
+  private numbers?: Tags | null
   isPaused = false
   /** The last update that the listener has heard of. */
   private heard: number
@@ -168,9 +167,14 @@ export class TapeReader {
   ) {
     const shared = (this.shared = SharedTape.of(document))
     shared.wake()
-    this.tags = shared.tape.addTags()
     this.heard = shared.update
     shared.join(this)
+  }
+
+  /** Layout and other observers only need notifications. A tag column follows every splice. */
+  get tags(): Tags {
+    if (this.numbers === null) throw new Error('Tape reader is disposed')
+    return (this.numbers ??= this.shared.tape.addTags())
   }
 
   /** Lets edits wait. The numbers still stay with their entries. */
@@ -181,7 +185,7 @@ export class TapeReader {
 
   /** Hears of everything that has happened in the meantime at once. */
   resume(): void {
-    if (!this.isPaused) return
+    if (!this.isPaused || this.numbers === null) return
     this.isPaused = false
     this.shared.wake()
     this.hear()
@@ -189,6 +193,8 @@ export class TapeReader {
 
   dispose(): void {
     this.isPaused = true
+    if (this.numbers) this.shared.tape.removeTags(this.numbers)
+    this.numbers = null
     this.shared.leave(this)
   }
 

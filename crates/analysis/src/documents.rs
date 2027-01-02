@@ -495,25 +495,6 @@ impl<'a> JsonInstance<'a> {
         }
     }
 
-    /// The path to the object enclosing `offset`, from this instance's own
-    /// document when that is the parse of `source`: the path then always
-    /// walks this instance, also in malformed input. `None` for an instance
-    /// of another version of the text, whose offsets differ.
-    pub(crate) fn object_path_at(
-        self,
-        source: &str,
-        offset: usize,
-    ) -> Option<Vec<salp_json::JsonPathSegment>> {
-        Some(self.document_of(source)?.object_path_at(offset))
-    }
-
-    /// This instance's document when it is the parse of `source` (the same
-    /// text); `None` for an instance of another version of the text.
-    pub(crate) fn document_of(self, source: &str) -> Option<&'a JsonDocument> {
-        let document = self.node().document();
-        same_text(document.source(), source).then_some(document)
-    }
-
     /// Wrap a child, dropping it when it is a value still being typed.
     fn child(self, node: JsonNode<'a>) -> Option<Self> {
         match self {
@@ -2071,7 +2052,7 @@ pub(crate) fn translation_key_at(
     offset: usize,
 ) -> Option<(String, std::ops::Range<usize>)> {
     let source = snapshot.source.as_ref();
-    let range = json_string_value_range(source, offset, snapshot.json_index()?)?;
+    let range = json_string_value_range(&snapshot.source, offset, snapshot.json_index()?)?;
     let raw_range = range.start.saturating_sub(1)..(range.end + 1).min(source.len());
     let key = salp_json::decode_string_literal(source.get(raw_range)?)
         .map(std::borrow::Cow::into_owned)?;
@@ -2561,6 +2542,31 @@ mod payload_tests {
 
     fn completion_value(snapshot: &DocumentSnapshot) -> Value {
         snapshot.json_instance_for_completion().unwrap().to_value()
+    }
+
+    #[test]
+    fn deferred_json_hover_scans_only_at_an_embedded_value() {
+        let mut analysis = crate::Analysis::try_new().unwrap();
+        let uri = "file:///workspace/RP/animations/demo.animation.json";
+        let source = r#"{"format_version":"1.8.0","animations":{"animation.demo":{"start_delay":"math.sin(1)"}}}"#;
+        analysis.open_document(uri.into(), "json".into(), 1, source.into(), true);
+        let snapshot = analysis.document(uri).unwrap().effective_snapshot();
+        let pending = &snapshot.json().unwrap().embedded_mcfunction.pending;
+        let hover = |needle: &str| {
+            let at = source.find(needle).unwrap() + 4;
+            analysis.hover(
+                serde_json::from_value(serde_json::json!({
+                    "textDocument": {"uri": uri},
+                    "position": {"line": 0, "character": at},
+                }))
+                .unwrap(),
+            )
+        };
+        assert!(pending.get().is_none());
+        let _ = hover("1.8.0");
+        assert!(pending.get().is_none());
+        assert!(hover("math.sin").is_some());
+        assert_eq!(pending.get().unwrap().molang.len(), 1);
     }
 
     #[test]

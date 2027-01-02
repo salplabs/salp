@@ -5,7 +5,7 @@ import { createLifetime } from '~/shared/owner'
 import { heldWhileHidden } from '@salplabs/ui/view-shown'
 import { documentPathSuffix } from '~/workbench/editor/documentIdentity'
 import { isReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
-import { MAX_WORLD_EDITS_PER_REQUEST } from '@salplabs/protocol'
+import { MAX_WORLD_EDITS_PER_REQUEST, type WorldRegionOccupancy } from '@salplabs/protocol'
 import type {
   WorldBlockEditInput,
   WorldBlockReadResult,
@@ -30,43 +30,64 @@ import {
 
 export type WorldLoadEpoch = { readonly owner: symbol; readonly generation: number }
 
-/** Numeric two-level index avoids allocating/parsing `"x,z"` keys while flying. */
+/** One square page of 16-bit column masks. Omitted regions inside the page are empty. */
 class WorldRegionOccupancyIndex {
-  private readonly rows = new Map<number, Map<number, number>>()
-
-  page?: { key: string; centerX: number; centerZ: number; radius: number }
+  private masks = new Uint16Array(0)
+  private left = 0
+  private top = 0
+  private width = 0
+  private dimension: WorldDimension | undefined
+  private request = 0
 
   get(x: number, z: number): number | undefined {
-    const mask = this.rows.get(z)?.get(x)
-    if (mask !== undefined) return mask
-    // The service omits empty regions. Only a completed page confirms empty space.
-    const page = this.page
-    return page &&
-      Math.abs(x - page.centerX) <= page.radius &&
-      Math.abs(z - page.centerZ) <= page.radius
-      ? 0
-      : undefined
+    const column = x - this.left
+    const row = z - this.top
+    if (column < 0 || column >= this.width || row < 0 || row >= this.width) return undefined
+    return this.masks[row * this.width + column]
   }
 
-  set(x: number, z: number, mask: number): void {
-    let row = this.rows.get(z)
-    if (!row) {
-      row = new Map()
-      this.rows.set(z, row)
-    }
-    row.set(x, mask)
+  begin(x: number, z: number, radius: number, dimension: WorldDimension): number | undefined {
+    // Returning to the loaded page also supersedes a pending read elsewhere.
+    this.request++
+    if (
+      this.dimension === dimension &&
+      this.left === x - radius &&
+      this.top === z - radius &&
+      this.width === 2 * radius + 1
+    )
+      return
+    return this.request
   }
 
-  delete(x: number, z: number): void {
-    const row = this.rows.get(z)
-    if (!row) return
-    row.delete(x)
-    if (row.size === 0) this.rows.delete(z)
+  install(
+    request: number,
+    x: number,
+    z: number,
+    radius: number,
+    dimension: WorldDimension,
+    entries: readonly WorldRegionOccupancy[]
+  ): boolean {
+    if (request !== this.request) return false
+    const width = 2 * radius + 1
+    if (this.masks.length < width * width) this.masks = new Uint16Array(width * width)
+    else this.masks.fill(0, 0, width * width)
+    this.width = width
+    this.left = x - radius
+    this.top = z - radius
+    this.dimension = dimension
+    for (const { regionX, regionZ, columnMask } of entries)
+      this.masks[(regionZ - this.top) * width + (regionX - this.left)] = columnMask
+    return true
+  }
+
+  invalidate(): void {
+    this.request++
+    this.dimension = undefined
   }
 
   clear(): void {
-    this.page = undefined
-    this.rows.clear()
+    this.invalidate()
+    this.width = 0
   }
 }
 
@@ -330,8 +351,7 @@ export function createWorldPreviewResource(
         resourceDraft.revision++
         publish()
       }
-      const page = resourceDraft.value.occupancy.page
-      if (page) page.key = ''
+      resourceDraft.value.occupancy.invalidate()
       // Later batches of an old edit can finish after the view switched dimensions.
       if (viewedDimension && viewedDimension !== (dimension ?? 'overworld')) return summary
       const request = ++summaryRequest
@@ -421,22 +441,15 @@ export function createWorldPreviewResource(
       }
     },
     loadRegionOccupancy: async (centerX, centerZ, radius, dimension) => {
-      const requestKey = `${dimension ?? 'overworld'}:${centerX},${centerZ}:${radius}`
       const occupancy = resourceDraft.value.occupancy
-      if (requestKey === occupancy.page?.key) return
+      const target = dimension ?? 'overworld'
+      const request = occupancy.begin(centerX, centerZ, radius, target)
+      if (request === undefined) return
       const opened = await ensureSession()
       const entries = await opened.listRegionOccupancy(centerX, centerZ, radius, dimension)
       if (isClosed()) throw closedError()
-      if (viewedDimension && viewedDimension !== (dimension ?? 'overworld')) return
-      for (let regionZ = centerZ - radius; regionZ <= centerZ + radius; regionZ++) {
-        for (let regionX = centerX - radius; regionX <= centerX + radius; regionX++) {
-          occupancy.delete(regionX, regionZ)
-        }
-      }
-      for (const entry of entries) {
-        occupancy.set(entry.regionX, entry.regionZ, entry.columnMask)
-      }
-      occupancy.page = { key: requestKey, centerX, centerZ, radius }
+      if (viewedDimension && viewedDimension !== target) return
+      if (!occupancy.install(request, centerX, centerZ, radius, target, entries)) return
       resourceDraft.revision++
       publish()
     },

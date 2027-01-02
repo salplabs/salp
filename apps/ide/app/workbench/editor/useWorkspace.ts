@@ -301,8 +301,9 @@ export function createEditorWorkspace(tabHost: TabHost, releaseFiles?: (opening:
     groups.remapPath(move)
     tabHost.refreshSessionIdentities(adoptReadonly)
     tabState.movePlaces(move)
-    activeProject.controller.sources.remap(move)
+    const drafts = activeProject.controller.sources.remap(move)
     for (const listener of moveListeners) listener(move)
+    return drafts
   }
 
   /**

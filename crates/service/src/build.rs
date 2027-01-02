@@ -39,6 +39,7 @@ pub use export::{
     resolve_exports, version_groups, ExportBuild, ExportContents, ExportFiles, ExportPack,
     ExportPlan,
 };
+use session::BuildPlan;
 
 /// Disposal interrupts preparation, but an admitted commit must finish.
 /// Explicit cancellation also applies while the browser decides.
@@ -47,14 +48,6 @@ struct Cancellation {
     requested: Arc<AtomicBool>,
     preparing: AtomicBool,
     disposing: AtomicBool,
-}
-
-#[derive(Default)]
-struct NextBuild {
-    /// Taken before rereading any sources, for publishing editor outputs.
-    ticket: Option<u64>,
-    /// A full refresh writes every output again, for one build only.
-    uncached: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -82,10 +75,9 @@ struct BuildSession {
     /// The root's parse store; prepared outputs are published to it.
     artifacts: Arc<salp_source::ArtifactStore>,
     config_source: Arc<str>,
-    editor_config: bool,
+    config_path: salp_fs::PathKey,
     options: Arc<BuildOptionsDto>,
     refresh: Refresh,
-    next_build: NextBuild,
     /// What the session was told about its files, while it is being watched.
     #[cfg(not(target_arch = "wasm32"))]
     reported: Option<watch::Reported>,
@@ -249,8 +241,7 @@ impl BuildSessions {
             }
             BuildRequest::BuildSession(req) => self.run(host, req).await.map(BuildResponse::Stats),
             BuildRequest::PrepareSession(req) => {
-                self.refresh_for_run(host, &req).await?;
-                let (stats, permit) = self.prepare_session(&req.session_id).await?;
+                let (stats, permit) = self.prepare_session(host, req).await?;
                 Ok(BuildResponse::Prepared { stats, permit })
             }
             BuildRequest::AbandonPrepared(req) => {
@@ -281,8 +272,7 @@ impl BuildSessions {
     }
 
     async fn run<H: Host>(&self, host: &H, req: BuildRunRequest) -> Result<BuildStats, HostError> {
-        self.refresh_for_run(host, &req).await?;
-        self.build_session(&req.session_id).await
+        self.refresh_for_run(host, req).await?.build().await
     }
 
     fn lookup(

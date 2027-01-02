@@ -202,7 +202,7 @@ impl FileInput<'_> {
             entry.extend_distinct(&self.catalog.schema_index_values(self.kind, value));
             let transformed = match self.kind {
                 "ui" => salp_bedrock_catalog::is_transformed_ui(source),
-                _ => salp_bedrock_catalog::is_transformed(source),
+                _ => salp_bedrock_catalog::is_transformed_revision(source),
             };
             if transformed {
                 entry.mark(salp_bedrock_catalog::TRANSFORMED_KEY);

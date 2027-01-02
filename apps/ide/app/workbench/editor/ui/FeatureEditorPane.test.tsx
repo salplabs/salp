@@ -41,11 +41,13 @@ it('keeps the elements of a studio that waits behind another tab', () => {
   show('model')
   flush()
   expect(isParked()).toBe(true)
+  expect(texture.parentElement!.hasAttribute('inert')).toBe(true)
   expect(texture.textContent).toBe('false')
   show('texture')
   flush()
   expect(target.querySelector('[data-name=texture]')).toBe(texture)
   expect(isParked()).toBe(false)
+  expect(texture.parentElement!.hasAttribute('inert')).toBe(false)
   expect(texture.textContent).toBe('true')
 })
 

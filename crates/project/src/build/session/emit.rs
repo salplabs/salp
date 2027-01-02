@@ -116,7 +116,7 @@ impl BuildHost {
             .retain(|path| self.cache.was_published(path));
         stats.files_written = pending.writes.len();
         pending.stats = stats.clone();
-        self.record.prepare(&self.output_session_id, pending);
+        self.record.stage(pending);
         Ok(stats)
     }
 
@@ -766,9 +766,11 @@ impl BuildHost {
         &mut self,
         pipeline: &dyn BuildPipeline,
     ) -> Result<BuildStats, BuildError> {
-        let identity = self.record.permit().cloned().ok_or_else(|| {
-            BuildError::Other("No prepared build is waiting for publication".into())
-        })?;
+        let identity = self.record.issue(
+            crate::session::BuildRun::new(),
+            &self.output_session_id,
+            false,
+        )?;
         let gate = OutputCommitPermit::for_build(identity, pipeline);
         Ok(self.commit_pending_output(&gate).await?.stats)
     }
@@ -905,14 +907,13 @@ impl BuildHost {
         .await
     }
 
-    /// Make sure that there is a pending output and a permit to commit it, even
+    /// Make sure that there is a pending output even
     /// if a rebuild had nothing to encode. Outputs that aren't committed yet
     /// are kept.
     pub(crate) fn ensure_pending_output(&mut self, stats: &mut BuildStats) {
         stats.input_revision = self.record.inputs().revision();
-        if self.record.permit().is_none() {
-            let pending = self.record.pending.take().unwrap_or_default();
-            self.record.prepare(&self.output_session_id, pending);
+        if self.record.pending().is_none() {
+            self.record.stage(Default::default());
         }
         let pending = self.record.pending_mut().expect("prepared batch");
         stats.files_written = pending.writes.len();

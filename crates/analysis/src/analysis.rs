@@ -183,7 +183,14 @@ impl Analysis {
     ) -> DocumentInput {
         let db = self.db.write();
         if let Some(project) = self.project.as_mut() {
-            if let Some(path) = project.editor_path(uri).filter(|path| !path.is_empty()) {
+            let path = self
+                .documents
+                .get(uri)
+                .and_then(|document| document.input)
+                .filter(|input| input.workspace.is_some())
+                .map(|input| input.file.path(db).clone())
+                .or_else(|| project.editor_path(uri));
+            if let Some(path) = path.filter(|path| !path.is_empty()) {
                 Self::promote_document(db, &mut self.detached, uri);
                 return DocumentInput {
                     file: project
@@ -449,23 +456,20 @@ impl Analysis {
         let Some(document) = self.documents.get(uri) else {
             return false;
         };
-        let Some(project) = self.project.as_mut() else {
+        let Some(input) = document.input.filter(|input| input.workspace.is_some()) else {
             return false;
         };
-        match project.editor_path(uri).as_deref() {
-            Some("config.json") => {
-                let text = document.text.clone();
-                self.apply_workspace_file_revision("config.json", Some(text), None)
-            }
-            Some(path) if !path.is_empty() => {
-                let text = document.text.clone();
-                let path = path.to_owned();
-                // Saving can clear the input's unsaved flag: a write.
-                project.set_saved(self.db.write(), path, text);
-                false
-            }
-            _ => false,
+        let path = input.file.path(&self.db);
+        let text = document.text.clone();
+        if path == "config.json" {
+            return self.apply_workspace_file_revision("config.json", Some(text), None);
         }
+        let path = path.clone();
+        self.project
+            .as_mut()
+            .expect("project input")
+            .set_saved(self.db.write(), path, text);
+        false
     }
 
     /// Keep a surviving editor's overlay until the last view closes.
@@ -476,7 +480,7 @@ impl Analysis {
         };
         let path = input.file.path(&self.db);
         let project = self.project.as_mut().expect("project input");
-        if !project.has_overlay(path) {
+        if project.overlay(path).is_none() {
             return false;
         }
         let surviving = self
@@ -728,11 +732,11 @@ impl Analysis {
         uri: &str,
         path: &str,
         pointer: &str,
-    ) -> Vec<salp_bedrock::DefinitionTargetPath> {
+    ) -> salp_bedrock::index_queries::DefinitionTargets {
         let Some(input) = self.project_input(uri) else {
-            return Vec::new();
+            return Default::default();
         };
-        salp_bedrock::index_queries::definition_targets(&self.db, input, path, pointer).targets
+        salp_bedrock::index_queries::definition_targets(&self.db, input, path, pointer)
     }
     pub fn lightning_paths(
         &self,
@@ -892,7 +896,7 @@ impl Analysis {
         relative_path_in(root, uri, self.case_insensitive_paths)
     }
 
-    pub fn case_insensitive_paths(&self) -> bool {
+    pub(crate) fn case_insensitive_paths(&self) -> bool {
         self.case_insensitive_paths
     }
 
@@ -906,8 +910,6 @@ impl Analysis {
         let input = self.documents.get(uri)?.input?;
         input.workspace?;
         let path = input.file.path(&self.db);
-        // A case-only rename can retire the input of an open editor.
-        self.project.as_ref()?.file(path)?;
         Some((path, input.file.revision(&self.db)))
     }
 
@@ -1142,16 +1144,11 @@ impl Analysis {
             for path in &removed {
                 project.set_disk(db, path.clone(), None);
             }
-            // A document that spells the path in another case was reopened for
-            // a rename, and only its new file is to hold its text.
             if source.is_none() && self.case_insensitive_paths {
-                let respelled = self.documents.keys().any(|uri| {
-                    relative_path_in(project.root_uri(), uri, true).is_some_and(|path| {
-                        path != relative && path.eq_ignore_ascii_case(&relative)
-                    })
-                });
-                if respelled {
-                    project.remove_overlay(db, relative.clone());
+                if let Some(path) =
+                    Self::respell_editors(project, db, &mut self.documents, &relative)
+                {
+                    changes.files.push(path);
                 }
             }
         }
@@ -1167,6 +1164,45 @@ impl Analysis {
                 .iter()
                 .any(|path| salp_project_config::extension::is_manifest_path(path));
         }
+    }
+
+    /// A client can open the new URI before reporting a case-only rename.
+    /// Move every alias to the new input, including the old URI until it closes.
+    fn respell_editors(
+        project: &mut Project,
+        db: &mut IndexInputs,
+        documents: &mut BTreeMap<String, Document>,
+        old: &str,
+    ) -> Option<String> {
+        let from = project
+            .file(old)
+            .filter(|_| project.overlay(old).is_some())?;
+        let (_, path) = documents
+            .values()
+            .filter(|doc| doc.input.is_some_and(|input| input.file == from))
+            .filter_map(|doc| {
+                let path = relative_path_in(project.root_uri(), &doc.uri, true)?;
+                (path != old && path.eq_ignore_ascii_case(old)).then_some((doc.edited, path))
+            })
+            .max_by_key(|(edited, _)| *edited)?;
+        let destination = project.file(&path);
+        let winner = documents
+            .values()
+            .filter(|doc| {
+                doc.input
+                    .is_some_and(|input| input.file == from || Some(input.file) == destination)
+            })
+            .max_by_key(|doc| doc.edited)?;
+        project.remove_overlay(db, old.to_owned());
+        let file = project
+            .set_overlay(db, path.clone(), winner.text.clone(), None, Instant::now())
+            .expect("an overlay keeps its input");
+        for input in documents.values_mut().filter_map(|doc| doc.input.as_mut()) {
+            if input.file == from {
+                input.file = file;
+            }
+        }
+        Some(path)
     }
 
     /// Write one binary file the index reads

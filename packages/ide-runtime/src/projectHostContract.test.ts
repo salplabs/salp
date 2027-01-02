@@ -134,7 +134,7 @@ beforeEach(() => {
           response = { type: 'sessionOpened', sessionId: 'contract' }
           break
         case 'applyChanges':
-          changes = JSON.parse(JSON.stringify(request)).changes
+          changes = request.changes
           response = { type: 'sourceDelta', revision: 7, changed: ['BP/a.json'] }
           break
         case 'buildSession': {
@@ -210,7 +210,9 @@ for (const [name, open] of Object.entries<() => Promise<ProjectSession>>({
   describe(`${name} project host contract`, () => {
     it('preserves mutations/revisions and rejects operations after one close', async () => {
       const session = await open()
-      const input = [{ path: 'BP/a.json', kind: 'binary-overlay' as const, bytes: [1, 2, 255] }]
+      const input = [
+        { path: 'BP/a.json', kind: 'binary-overlay' as const, bytes: new Uint8Array([1, 2, 255]) }
+      ]
       expect(await session.applyChanges(input)).toEqual({ revision: 7, changed: ['BP/a.json'] })
       expect(changes).toEqual(input)
       expect(await session.build()).toEqual(stats)
@@ -219,14 +221,19 @@ for (const [name, open] of Object.entries<() => Promise<ProjectSession>>({
       await expect(session.applyChanges(input)).rejects.toThrow(/closed/)
       await expect(session.build()).rejects.toThrow(/closed/)
     })
-    it('transports only the visible binary view as JSON-safe bytes', async () => {
+    it('transports only the visible binary view in a frame blob', async () => {
       const session = await open()
       const bytes = new Uint8Array([9, 1, 2, 8])
-      await session.applyChanges([
+      const pending = session.applyChanges([
         { path: 'RP/a.bin', kind: 'binary-overlay', bytes: bytes.subarray(1, 3) }
       ])
-      expect(changes).toEqual([{ path: 'RP/a.bin', kind: 'binary-overlay', bytes: [1, 2] }])
       expect(Array.from(bytes)).toEqual([9, 1, 2, 8])
+      bytes[1] = 7
+      await pending
+      expect(changes).toEqual([
+        { path: 'RP/a.bin', kind: 'binary-overlay', bytes: new Uint8Array([1, 2]) }
+      ])
+      expect(Array.from(bytes)).toEqual([9, 7, 2, 8])
       await session.dispose()
     })
 

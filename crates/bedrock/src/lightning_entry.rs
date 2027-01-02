@@ -198,11 +198,11 @@ impl<'e> IntoIterator for Values<'e> {
 }
 
 /// `span`'s text: in `text`, or in `source` when it is marked.
-fn resolve<'a>(text: &'a str, source: Option<&'a str>, span: Span) -> &'a str {
+fn resolve<'a>(text: &'a str, source: Option<&'a Revision>, span: Span) -> &'a str {
     if span.start & IN_SOURCE != 0 {
         let start = (span.start & !IN_SOURCE) as usize;
         source
-            .and_then(|source| source.get(start..span.end as usize))
+            .map(|source| source.slice(start..span.end as usize))
             .unwrap_or_default()
     } else {
         &text[span.start as usize..span.end as usize]
@@ -210,7 +210,7 @@ fn resolve<'a>(text: &'a str, source: Option<&'a str>, span: Span) -> &'a str {
 }
 
 /// Order equal texts by row so duplicate paths and values retain source order.
-fn sort_by_text(order: &mut [u32], spans: &[Span], text: &str, source: Option<&str>) {
+fn sort_by_text(order: &mut [u32], spans: &[Span], text: &str, source: Option<&Revision>) {
     let value = |row: u32| resolve(text, source, spans[row as usize]);
     order.sort_unstable_by(|&a, &b| value(a).cmp(value(b)).then(a.cmp(&b)));
 }
@@ -287,7 +287,7 @@ impl LightningFileEntry {
     }
 
     fn text(&self, span: Span) -> &str {
-        resolve(&self.text, self.source.as_deref(), span)
+        resolve(&self.text, self.source.as_ref(), span)
     }
 
     fn row_keys(&self) -> &[u32] {
@@ -498,7 +498,7 @@ impl LightningFileEntry {
             }
             let mut by_value = grouped.clone();
             let mut by_path = grouped;
-            let source = self.source.as_deref();
+            let source = self.source.as_ref();
             for key in 0..self.keys as usize {
                 let range = starts[key] as usize..starts[key + 1] as usize;
                 sort_by_text(
@@ -670,7 +670,7 @@ impl LightningFileEntry {
                     .filter(|(row, _)| **row == key)
                     .map(|(_, value)| *value)
                     .collect();
-                let slice = |span: &Span| resolve(&text, self.source.as_deref(), *span);
+                let slice = |span: &Span| resolve(&text, self.source.as_ref(), *span);
                 values.sort_unstable_by(|a, b| slice(a).cmp(slice(b)));
                 values.dedup_by(|b, a| slice(a) == slice(b));
                 if values.is_empty() {
@@ -775,7 +775,7 @@ impl EntryBuilder {
     }
 
     fn slice(&self, span: Span) -> &str {
-        resolve(&self.text, self.source.as_deref(), span)
+        resolve(&self.text, self.source.as_ref(), span)
     }
 
     /// The file's source, which rows with a range may point into.
@@ -787,11 +787,16 @@ impl EntryBuilder {
     /// `range`, else written.
     fn value(&mut self, value: &str, range: Option<&Range<usize>>) -> Span {
         if let Some(range) = range {
-            let spans_source = self
-                .source
-                .as_deref()
-                .and_then(|source| source.get(range.clone()))
-                .is_some_and(|text| text == value);
+            // Only keep a span if it can be borrowed from one piece. A
+            // value crossing the edit is cheaper to copy than the whole file.
+            let spans_source = self.source.as_ref().is_some_and(|source| {
+                if let Some(text) = source.contiguous() {
+                    return text.get(range.clone()) == Some(value);
+                }
+                source.with_chunks_in(range.clone(), |chunks| {
+                    chunks.next() == Some(value) && chunks.next().is_none()
+                }) == Some(true)
+            });
             if spans_source && range.end < IN_SOURCE as usize {
                 self.uses_source = true;
                 return Span::new(range.start as u32 | IN_SOURCE, range.end as u32);
@@ -864,12 +869,7 @@ impl EntryBuilder {
     /// Add those of the distinct `rows` that are not already present.
     pub(crate) fn extend_distinct(&mut self, rows: &[SchemaIndexValue]) {
         let mut held: Vec<u32> = (0..self.row_keys.len() as u32).collect();
-        sort_by_text(
-            &mut held,
-            &self.row_paths,
-            &self.text,
-            self.source.as_deref(),
-        );
+        sort_by_text(&mut held, &self.row_paths, &self.text, self.source.as_ref());
         for row in rows {
             let range = row
                 .range
@@ -897,7 +897,7 @@ impl EntryBuilder {
         file_type: impl Into<Cow<'static, str>>,
         schemas: ValueSchemas,
     ) -> LightningFileEntry {
-        let (text, source) = (&self.text, self.source.as_deref());
+        let (text, source) = (&self.text, self.source.as_ref());
         let keys = &self.keys;
         let slice = |span: Span| resolve(text, source, span);
         // Keys in name order; rows and data refer to them by that order.
@@ -1053,6 +1053,20 @@ mod tests {
         builder.push("key", "", "greeting", Some(0..8));
         builder.push("key", "", "GREETING", Some(0..8));
         assert_eq!(builder.finish("lang", BTreeMap::new()), first);
+    }
+
+    #[test]
+    fn only_a_value_crossing_an_edit_is_copied() {
+        let source = Revision::editable_from_parts(&["greetng=Hello", &" ".repeat(65536)]);
+        let edited = source.replace(5..5, "i").unwrap();
+        let mut builder = EntryBuilder::default();
+        builder.with_source(&edited);
+        builder.push("key", "", "greeting", Some(0..8));
+        builder.push("key", "", "Hello", Some(9..14));
+        let entry = builder.finish("lang", BTreeMap::new());
+        assert_eq!(entry.owned_text_len(), "keygreeting".len());
+        assert_eq!(entry.data("key").unwrap().to_vec(), ["Hello", "greeting"]);
+        assert!(edited.contiguous().is_none());
     }
 
     #[test]

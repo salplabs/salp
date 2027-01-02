@@ -1,4 +1,5 @@
-import { mapArray, onCleanup, runWithOwner } from '@solidjs/signals'
+import type { createEditorCommands } from '~/workbench/editor/editorCommands'
+import { mapArray, onCleanup } from '@solidjs/signals'
 import {
   useSalpEditorWorkspace,
   type SalpEditorWorkspaceInput
@@ -7,18 +8,15 @@ import type { EditorGroupActions, EditorGroupInput } from '~/workbench/editor/gr
 import { createKeptStudios } from '~/workbench/editor/keptStudios'
 import { createEditorGroup, type EditorWorkspace } from '~/workbench/editor/group'
 import type { SourcePosition } from '~/workbench/editor/editorRegistry'
-import type { Accessor, Setter } from '@solidjs/signals'
+import type { Accessor } from '@solidjs/signals'
 import type { WorkspaceDocuments } from '~/files/useWorkspaceDocuments'
 import type { useLanguageService } from '~/language/useLanguageService'
 import type { useEditorPrefs } from '~/settings/useEditorPrefs'
 import type { FooterHint } from '~/workbench/editorPanels/footerHints'
-import type {
-  EditorCommands,
-  EditorWorkspaceActions
-} from '~/workbench/editor/useSalpEditorWorkspace'
+import type { EditorWorkspaceActions } from '~/workbench/editor/useSalpEditorWorkspace'
 
 export type EditorWorkspaceDependencies = {
-  readonly setEditor: Setter<EditorCommands | null>
+  readonly editorGroups: ReturnType<typeof createEditorCommands>
   editor: {
     readonly documents: WorkspaceDocuments
     readonly prefs: Pick<ReturnType<typeof useEditorPrefs>, 'fontSize' | 'tabSize'> & {
@@ -46,7 +44,7 @@ export type EditorWorkspaceDependencies = {
 
 /** Getter inputs retain one canonical controller while preferences and services change. */
 export function createWorkbenchWorkspace(session: EditorWorkspaceDependencies): EditorWorkspace {
-  const { editor, command, status, setEditor } = session
+  const { editor, command, status, editorGroups } = session
   const input = {
     documents: editor.documents,
     get fontSize() {
@@ -75,11 +73,8 @@ export function createWorkbenchWorkspace(session: EditorWorkspaceDependencies): 
       status.cursor = cursor
     },
     openPath: editor.openPath,
+    getFooterHints: editorGroups.commands.getFooterHints,
     setHints: status.setHints
-  })
-  runWithOwner(null, () => setEditor(api.commands))
-  onCleanup(() => {
-    runWithOwner(null, () => setEditor(previous => (previous === api.commands ? null : previous)))
   })
   const keptStudios = createKeptStudios()
   const createGroup = (id: string) => {
@@ -155,7 +150,7 @@ export function createWorkbenchWorkspace(session: EditorWorkspaceDependencies): 
       setHints: hints => api.onGroupFooterHintsChange(id, hints)
     }
     const group = createEditorGroup(props, actions, keptStudios)
-    onCleanup(api.bindGroup(id, group.commands))
+    onCleanup(editorGroups.bindGroup(id, group.commands))
     return group.view
   }
   const groups = mapArray(() => api.groups().flatMap(group => group?.id ?? []), createGroup)

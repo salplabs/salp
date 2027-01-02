@@ -14,9 +14,10 @@ pub use catalog::{
     BedrockCatalog, BedrockCompletionDocumentation, BedrockCompletionTarget, BedrockResolvedSchema,
     BedrockSchemaDiagnostic, BedrockSchemaError, BedrockSchemaFix, BedrockSchemaFixTarget,
     BedrockSchemaProperty, BedrockSchemaValue, BedrockValidationContext, BedrockValueCompletion,
-    CachedValidationResult, EmbeddedLanguages, EmbeddedMcfunctionLeadingSlash, EmbeddedRule,
-    MissingName, PropertyMatch, PropertyMatches, SchemaReferenceValues, UndeclaredName, ValuePage,
-    MENU_PAGE, UNDECLARED_HELP,
+    CachedValidationResult, ControllerReference, EmbeddedLanguages, EmbeddedMcfunctionLeadingSlash,
+    EmbeddedRule, MissingName, NameRequest, PropertyMatch, PropertyMatches, RenderResource,
+    SchemaReferenceValues, UndeclaredName, ValuePage, MENU_PAGE, RENDER_CONTROLLER,
+    RENDER_RESOURCES, UNDECLARED_HELP,
 };
 pub use names::Names;
 pub use projection::{

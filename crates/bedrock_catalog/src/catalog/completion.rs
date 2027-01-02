@@ -5,20 +5,15 @@ use super::*;
 use crate::schema_keywords::DefinitionUsers;
 
 impl BedrockCatalog {
-    /// The best `limit` names that fit `typed`, among those the schema at
-    /// `reference` lists, those `queries` find in the project, and `others`.
-    /// `None` when all of these are empty, whatever is typed.
+    /// Names from the schema and project, or `None` if neither offers any.
     pub fn name_page(
         &self,
         reference: Option<&str>,
         queries: &[crate::IndexQuery],
-        mut others: Vec<String>,
         context: &Arc<crate::BedrockSchemaContext>,
-        typed: &str,
-        limit: usize,
+        request: NameRequest<'_>,
     ) -> Option<ValuePage> {
         let catalog = self.with_schemas(self.schemas.with_context(Arc::clone(context)));
-        others.sort_unstable();
         let mut menu = ValueMenu::default();
         if let Some((path, schema)) =
             reference.and_then(|reference| catalog.referenced_schema(reference))
@@ -30,8 +25,18 @@ impl BedrockCatalog {
             let values = context.recorded_reference_set(query);
             menu.record_value_set(values, catalog.describe_names(query));
         }
-        menu.add_names(&others);
-        (!menu.is_empty()).then(|| menu.page(typed, limit))
+        match request {
+            NameRequest::Exact(name) => (!menu.is_empty()).then(|| menu.exact(name)),
+            NameRequest::Page {
+                typed,
+                limit,
+                mut others,
+            } => {
+                others.sort_unstable();
+                menu.add_names(&others);
+                (!menu.is_empty()).then(|| menu.page(typed, limit))
+            }
+        }
     }
 
     /// Root object properties advertised by a file definition's schema.

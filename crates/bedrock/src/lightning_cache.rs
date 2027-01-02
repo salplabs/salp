@@ -702,7 +702,7 @@ pub(crate) fn extract_compiled_lightning_data_with_provenance(
         roots: pack_roots,
         known_files,
     }
-    .extract(document.root(), None, "", None, &mut entry);
+    .extract(document.root(), None, document.revision(), None, &mut entry);
     let entry = entry.finish("", BTreeMap::new());
     (
         entry.data_map(),
@@ -727,7 +727,7 @@ impl Rules<'_> {
         &self,
         json: Option<JsonNode<'_>>,
         lang: Option<&crate::LangDocument>,
-        source: &str,
+        source: &salp_revision::Revision,
         bytes: Option<&[u8]>,
         entry: &mut EntryBuilder,
     ) -> BTreeMap<String, BTreeMap<String, Value>> {
@@ -773,13 +773,9 @@ impl<'doc> Place<'doc> {
     }
 
     fn copy_segments(&self) -> Vec<(PointerSegment<'doc>, usize)> {
-        let copy = |segment: &PointerSegment<'doc>| match segment {
-            PointerSegment::Key(key) => PointerSegment::Key(key),
-            PointerSegment::Index(index) => PointerSegment::Index(*index),
-        };
         self.segments
             .iter()
-            .map(|(segment, _)| (copy(segment), 0))
+            .map(|(segment, _)| (*segment, 0))
             .collect()
     }
 
@@ -797,7 +793,7 @@ fn extract_place<'doc>(
     rules: &Rules<'_>,
     place: Option<Place<'doc>>,
     lang: Option<&crate::LangDocument>,
-    source: &str,
+    source: &salp_revision::Revision,
     entry: &mut EntryBuilder,
 ) -> BTreeMap<String, BTreeMap<String, Value>> {
     let Rules {
@@ -1762,13 +1758,13 @@ fn walk_paths_and_embedded<'doc>(
     }
     if let Some(map) = value.as_object() {
         for member in map.members() {
-            let key = member.key.as_str();
-            let next_path = path_aut.key(path_state, key);
-            let next_emb = emb_aut.key(emb_state, key);
+            let (next_path, next_emb) = member
+                .key
+                .read(|key| (path_aut.key(path_state, key), emb_aut.key(emb_state, key)));
             if next_path.is_dead() && next_emb.is_dead() {
                 continue;
             }
-            source_path.push(PointerSegment::Key(key));
+            source_path.push(PointerSegment::Json(member.key));
             walk_paths_and_embedded(
                 path_aut,
                 emb_aut,
@@ -1876,12 +1872,11 @@ fn walk_embedded_only<'doc>(
     }
     if let Some(map) = value.as_object() {
         for member in map.members() {
-            let key = member.key.as_str();
-            let next = emb_aut.key(emb_state, key);
+            let next = member.key.read(|key| emb_aut.key(emb_state, key));
             if next.is_dead() {
                 continue;
             }
-            source_path.push(PointerSegment::Key(key));
+            source_path.push(PointerSegment::Json(member.key));
             walk_embedded_only(
                 emb_aut,
                 embedded,
@@ -1924,12 +1919,11 @@ fn walk_paths<'doc>(
     }
     if let Some(map) = value.as_object() {
         for member in map.members() {
-            let key = member.key.as_str();
-            let next = automaton.key(state, key);
+            let next = member.key.read(|key| automaton.key(state, key));
             if next.is_dead() {
                 continue;
             }
-            source_path.push(PointerSegment::Key(key));
+            source_path.push(PointerSegment::Json(member.key));
             walk_paths(automaton, member.value, next, source_path, on_match);
             source_path.pop();
         }
@@ -1972,9 +1966,8 @@ fn visit_values<'doc>(
         }
         JsonKind::Object => {
             for member in value.as_object().into_iter().flat_map(|map| map.members()) {
-                let key = member.key.as_str();
-                path.push(PointerSegment::Key(key));
-                visit(path, member.key.id(), key);
+                path.push(PointerSegment::Json(member.key));
+                member.key.read(|key| visit(path, member.key.id(), key));
                 path.pop();
             }
         }
@@ -2037,7 +2030,10 @@ fn number_text<'a>(value: JsonNode<'_>, text: &'a str) -> std::borrow::Cow<'a, s
     )
 }
 
+#[derive(Clone, Copy)]
 enum PointerSegment<'a> {
+    // Hold a key split by an edit without joining its document.
+    Json(salp_json::JsonKey<'a>),
     Key(&'a str),
     Index(usize),
 }
@@ -2072,6 +2068,9 @@ impl<'a> PointerPath<'a> {
                 *start = self.rendered.len();
                 self.rendered.push('/');
                 match segment {
+                    PointerSegment::Json(key) => {
+                        key.read(|key| append_escaped_key(&mut self.rendered, key))
+                    }
                     PointerSegment::Key(key) => append_escaped_key(&mut self.rendered, key),
                     PointerSegment::Index(index) => append_index(&mut self.rendered, *index),
                 }
@@ -2242,7 +2241,13 @@ mod tests {
             roots: pack_roots,
             known_files,
         }
-        .extract(json, lang, source, None, &mut entry);
+        .extract(
+            json,
+            lang,
+            &salp_revision::Revision::from(source),
+            None,
+            &mut entry,
+        );
         let entry = entry.finish("", BTreeMap::new());
         (
             entry.data_map(),
@@ -2905,7 +2910,7 @@ mod tests {
             roots: &PackRoots::default(),
             known_files: &BTreeSet::new(),
         }
-        .extract(document.root(), None, "", None, &mut entry);
+        .extract(document.root(), None, document.revision(), None, &mut entry);
         let entry = entry.finish("", BTreeMap::new());
         let rows: Vec<_> = entry.rows().map(|row| row.to_index_value()).collect();
         let (_, fresh, _) = extract_lightning_data_at(
@@ -3284,7 +3289,7 @@ mod tests {
             roots: &roots,
             known_files: &BTreeSet::new(),
         }
-        .extract(document.root(), None, "", None, &mut entry);
+        .extract(document.root(), None, document.revision(), None, &mut entry);
         let entry = entry.finish("", BTreeMap::new());
         assert_eq!(
             entry.data("functionPath").unwrap().to_vec(),

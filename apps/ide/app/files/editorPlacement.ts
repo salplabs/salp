@@ -1,4 +1,3 @@
-import type { Accessor } from '@solidjs/signals'
 import type { WorkspaceDocuments } from './useWorkspaceDocuments'
 import { whenSettled } from '~/shared/settled'
 import type { EditorPlacement } from './fileOpeners'
@@ -15,7 +14,7 @@ import {
 export function createEditorPlacement(
   documents: WorkspaceDocuments,
   requests: OpenRequests,
-  editor: Accessor<{ focusEditor?: () => void } | null>,
+  editor: { focusEditor?: () => void },
   fail: (title: string, error: unknown) => void
 ) {
   function placeEditor({ beside, split }: EditorPlacement) {
@@ -102,7 +101,7 @@ export function createEditorPlacement(
   ): Promise<string | null> {
     await whenSettled()
     if (!isCurrent()) return null
-    if (!openOptions.preserveFocus && !requests.preservesFocus()) editor()?.focusEditor?.()
+    if (!openOptions.preserveFocus && !requests.preservesFocus()) editor.focusEditor?.()
     return id
   }
 
@@ -235,7 +234,7 @@ export function createEditorPlacement(
             !started.preserveFocus &&
             !requests.preservesFocus()
           )
-            editor()?.focusEditor?.()
+            editor.focusEditor?.()
         }
       }
     } catch (error) {

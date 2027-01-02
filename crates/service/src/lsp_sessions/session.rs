@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use super::{closed_lsp_session, LspMessageBatch, LSP_DEFERRED_POLL_BUDGET};
-use files::{Change, SessionFiles};
+use files::SessionFiles;
 use journal::FileJournal;
 use types::TypeAcquisition;
 
@@ -385,8 +385,12 @@ impl LspSessionState {
             .collect();
         let edited = !events.is_empty();
         if edited {
+            let changes = self
+                .server
+                .analysis()
+                .document_changes(&self.files.root_uri, events);
             self.files
-                .apply(&mut self.server, &mut self.types, Change::Editors(events));
+                .publish(&mut self.server, &mut self.types, changes);
         }
         if reschedule {
             self.server.background_wake().notify();
@@ -438,25 +442,20 @@ impl LspSessionState {
         {
             return;
         }
-        // The index, the sources and the journal share one allocation.
-        let text = text.map(|text| {
-            let held = self.server.analysis().saved_project_source(&path);
-            held.filter(|held| held.equals(&text)).unwrap_or(text)
-        });
-        let first = changes.files().len();
-        self.server
-            .write_workspace_file(changes, &path, text.clone(), revision);
-        self.files.apply(
-            &mut self.server,
-            &mut self.types,
-            Change::Saved {
-                path: &path,
-                text: text.as_ref(),
-                installed,
-                affected: &changes.files()[first..],
-            },
-        );
-        let content = text.map(salp_workspace::SourceContent::Text);
+        let change = self
+            .server
+            .write_watched_file(changes, path, text, revision);
+        if installed {
+            self.types.installed_package_changed();
+        } else {
+            for (path, text) in change.visible() {
+                self.types.saved(self.server.analysis(), path, text);
+            }
+        }
+        self.files
+            .publish(&mut self.server, &mut self.types, change.documents);
+        let path = change.path;
+        let content = change.saved.map(salp_workspace::SourceContent::Text);
         if let Some(sources) = self.files.sources() {
             if content.is_some() {
                 // A disk read already stored the source with its timestamp.
@@ -576,7 +575,7 @@ impl LspSessionState {
             return Ok(());
         }
         let files = snapshot.files.len();
-        if let Err(error) = self.install(snapshot) {
+        if let Err(error) = self.install(snapshot, true) {
             self.abandon_seed();
             return Err(error);
         }
@@ -584,7 +583,7 @@ impl LspSessionState {
         self.set_languages(languages, ticket);
         self.finish_seed(Some(files));
         let reloading = self.reloading();
-        self.files.replay(&mut self.server, reloading);
+        self.files.end_seed(reloading);
         self.finish_verified_startup();
         Ok(())
     }
@@ -773,10 +772,10 @@ impl LspSessionState {
             let Some(snapshot) = snapshot else {
                 return Ok(());
             };
-            self.install(snapshot)?;
+            self.install(snapshot, true)?;
             // A recapture supersedes the seed. Replay their common changes once.
             self.finish_seed(None);
-            self.files.replay(&mut self.server, true);
+            self.files.end_seed(true);
         }
         self.extension_files = Some(files);
         self.set_languages(languages, ticket);
@@ -812,7 +811,7 @@ impl LspSessionState {
     ) -> Result<LspMessageBatch, HostError> {
         self.ensure_open()?;
         let captured = snapshot.clone();
-        self.install(snapshot)?;
+        self.install(snapshot, false)?;
         self.invalidate_startup_snapshot();
         self.finish_seed(None);
         self.snapshot_epoch += 1;
@@ -847,20 +846,35 @@ impl LspSessionState {
         Ok(self.batch(Vec::new()))
     }
 
-    fn install(&mut self, snapshot: salp_lsp::WorkspaceSnapshot) -> Result<(), HostError> {
+    fn install(
+        &mut self,
+        snapshot: salp_lsp::WorkspaceSnapshot,
+        replay: bool,
+    ) -> Result<(), HostError> {
         if self.is_closed() {
             return Ok(());
         }
         self.types.invalidate();
+        let previous = self
+            .server
+            .analysis()
+            .document_paths(&self.files.root_uri)
+            .collect();
         let root_uri = snapshot.root_uri.clone();
         self.server
             .set_workspace_snapshot(snapshot)
             .map_err(crate::error::lsp)?;
-        self.files.apply(
-            &mut self.server,
-            &mut self.types,
-            Change::Snapshot(root_uri),
-        );
+        // Replay can change which spelling owns an open editor.
+        if replay {
+            self.files.replay(&mut self.server);
+        }
+        self.files.root_uri = root_uri;
+        let changes = self
+            .server
+            .analysis()
+            .replaced_documents(&self.files.root_uri, previous);
+        self.files
+            .publish(&mut self.server, &mut self.types, changes);
         Ok(())
     }
 }

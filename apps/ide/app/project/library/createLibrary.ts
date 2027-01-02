@@ -1,36 +1,30 @@
 import { createSignal, createMemo } from '@solidjs/signals'
-import type { Layout } from '~/session/layout'
-import type { FileWorkspace } from '~/files/fileWorkspace'
+import type { ProjectWorkspace } from '../useProjectWorkspace'
+import type { AssetChangeBus } from '@salplabs/asset-source'
+import type { useWorkspaceRecovery } from '~/workbench/recovery/useWorkspaceRecovery'
 import { useProjectPackIcons } from './useProjectPackIcons'
 import type { CreateProjectResult, LibraryCreateRequest } from './libraryTypes'
 
-export function createLibrary(
-  { panels, panelLayout }: Pick<Layout, 'panels' | 'panelLayout'>,
-  {
-    workspace,
-    activation,
-    projectFiles,
-    projectDocuments,
-    status
-  }: Pick<
-    FileWorkspace,
-    'workspace' | 'activation' | 'projectFiles' | 'projectDocuments' | 'status'
-  >
-) {
-  const { recovery } = projectDocuments
-  const visible = createMemo(
-    () => !activation.pending() && (!status.hasEditor() || panels.activePanel() === 'library')
-  )
+export function createLibrary(options: {
+  workspace: ProjectWorkspace
+  recovery: ReturnType<typeof useWorkspaceRecovery>
+  assetChanges: AssetChangeBus
+  visible(): boolean
+  showLibrary(): void
+  showCurrentProject(): void
+}) {
+  const { workspace, recovery, assetChanges } = options
+  const visible = createMemo(options.visible)
   const [createRequest, setCreateRequest] = createSignal(0)
   const icons = useProjectPackIcons({
     projects: workspace.catalogProjects,
     catalogBusy: workspace.catalogBusy,
     current: workspace.project,
-    assetChanges: projectFiles.assetChanges,
+    assetChanges,
     fileSystem: workspace.catalogProjectFileSystem
   })
   function openProjectCreation() {
-    panelLayout.showLibrary()
+    options.showLibrary()
     setCreateRequest(previous => previous + 1)
   }
   /**
@@ -46,7 +40,7 @@ export function createLibrary(
   }
   function openRecent(id: string) {
     if (workspace.projectNow()?.id === id) {
-      panelLayout.showCurrentProject()
+      options.showCurrentProject()
       return
     }
     void workspace.openProject(id)

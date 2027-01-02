@@ -404,8 +404,13 @@ export class FormDocument {
   /** How bad the worst problem of a row is, or null if it has none. */
   severityOf(row: number): FormIssueSeverity | null {
     if (!this.problems.length) return null
-    const found = this.problemsOf(row).map(problem => this.problems[problem]!.issue.severity)
-    return SEVERITIES.find(severity => found.includes(severity)) ?? null
+    let worst: FormIssueSeverity | null = null
+    for (const problem of this.problemsOf(row)) {
+      const severity = this.problems[problem]!.issue.severity
+      if (severity === 'error') return severity
+      if (worst !== 'warning') worst = severity
+    }
+    return worst
   }
 
   /** The fixes for a problem, by its number. */
@@ -1267,9 +1272,7 @@ export class FormDocument {
     if (items) return starterValue(items)
     // Without a schema, it is of the same kind as the last one.
     const last = tape.lastOf(list)
-    if (last === NONE) return ''
-    const type = typeOf(tape, last)
-    return { object: {}, array: [], string: '', number: 0, boolean: false, null: null }[type]
+    return last === NONE ? '' : starterValue(null, typeOf(tape, last))
   }
 
   remove(entries = this.targets()): boolean {
@@ -1421,8 +1424,6 @@ export class FormDocument {
     return control === GROUP || control === LIST
   }
 }
-
-const SEVERITIES = ['error', 'warning', 'info'] as const
 
 const isWithin = (tape: Tape, entry: number, group: number) =>
   entry > group && entry < tape.after(group)

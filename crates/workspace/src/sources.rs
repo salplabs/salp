@@ -165,7 +165,17 @@ impl WorkspaceSources {
     }
 
     pub fn set_saved(&self, path: Utf8PathBuf, source: Option<SourceContent>) {
+        Self::write_saved(&mut self.lock(), path, source);
+    }
+
+    /// A scan identified the spelling of a provisional editor save.
+    pub fn respell_saved(&self, old: Utf8PathBuf, path: Utf8PathBuf, source: SourceContent) {
         let mut state = self.lock();
+        Self::write_saved(&mut state, old, None);
+        Self::write_saved(&mut state, path, Some(source));
+    }
+
+    fn write_saved(state: &mut Sources, path: Utf8PathBuf, source: Option<SourceContent>) {
         let refresh = state.config_path.as_deref() == Some(&path);
         let excluded = SourceExclusions::excludes_save(
             state.exclusions.as_deref(),
@@ -187,7 +197,7 @@ impl WorkspaceSources {
         };
         state.revision += u64::from(changed);
         if refresh {
-            Self::refresh_config(&mut state);
+            Self::refresh_config(state);
         }
     }
 
@@ -198,7 +208,33 @@ impl WorkspaceSources {
         owner: &str,
         edits: impl IntoIterator<Item = (PathKey, Option<SourceContent>)>,
     ) {
+        Self::write_overlays(&mut self.lock(), owner, edits);
+    }
+
+    /// A build snapshot sees a whole editor batch, including any saves made
+    /// before the last edit or close of a document.
+    pub fn publish_documents(
+        &self,
+        owner: &str,
+        saves: impl Iterator<Item = (Utf8PathBuf, Option<Revision>)>,
+        edits: impl Iterator<Item = (PathKey, Option<Revision>)>,
+    ) {
         let mut state = self.lock();
+        for (path, text) in saves {
+            Self::write_saved(&mut state, path, text.map(SourceContent::Text));
+        }
+        Self::write_overlays(
+            &mut state,
+            owner,
+            edits.map(|(path, text)| (path, text.map(SourceContent::Text))),
+        );
+    }
+
+    fn write_overlays(
+        state: &mut Sources,
+        owner: &str,
+        edits: impl IntoIterator<Item = (PathKey, Option<SourceContent>)>,
+    ) {
         let lane = state.overlays.entry(owner.to_owned()).or_default();
         let mut changed = false;
         for (path, content) in edits {

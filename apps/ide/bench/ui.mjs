@@ -290,7 +290,10 @@ async function measure(browser, url, progress) {
       300,
       async () => {
         await press('"', 222, '"')
-        await wait(`${visible('.pegea-completion')}.length`, 'the suggestions')
+        await wait(
+          `document.getElementById(document.querySelector('.pegea [aria-activedescendant]')?.getAttribute('aria-controls'))?.getClientRects().length`,
+          'the suggestions'
+        )
       },
       async () => {
         await escape()

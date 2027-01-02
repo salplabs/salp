@@ -61,12 +61,13 @@ function fixture(source: string, modelContext: ModelPreviewContext | null = null
     workspace: createTestProjectWorkspace(null) as never,
     documents,
     openedFiles: files,
-    panels: { showPanel: vi.fn() } as never,
-    languageService: { connection: () => null, waitForIndex } as never,
+    showEditor: vi.fn(),
+    waitForIndex,
+    toast: { add: vi.fn() },
     modelPreviewContext: createMemo(() => modelContext),
     textureContext: createMemo(() => null),
     requestFeatureGroup: async () => ({}),
-    editor: () => null
+    editor: {}
   })
   return { documents, files, path, read, waitForIndex, openers }
 }

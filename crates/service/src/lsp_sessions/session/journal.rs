@@ -12,6 +12,13 @@ struct Write {
     seed_only: bool,
 }
 
+#[derive(Debug)]
+struct PendingSave {
+    editor: String,
+    published: String,
+    write: Write,
+}
+
 /// Watcher changes keep exact spellings, including both sides of a
 /// case-only rename. A later write supersedes a pending editor save even
 /// when it uses another spelling, but deleting the old spelling does not.
@@ -21,7 +28,7 @@ pub(crate) struct FileJournal {
     // deletion has its own seed_only flag, independent of later writes.
     deletions: BTreeMap<salp_fs::PathKey, bool>,
     writes: BTreeMap<salp_fs::PathKey, Write>,
-    folded_saves: BTreeMap<String, (String, Write)>,
+    folded_saves: BTreeMap<String, PendingSave>,
 }
 
 impl FileJournal {
@@ -34,7 +41,7 @@ impl FileJournal {
         for write in self
             .writes
             .values_mut()
-            .chain(self.folded_saves.values_mut().map(|(_, write)| write))
+            .chain(self.folded_saves.values_mut().map(|save| &mut save.write))
         {
             write.seed_only = true;
         }
@@ -43,25 +50,33 @@ impl FileJournal {
     pub(super) fn end_seed(&mut self) {
         self.deletions.retain(|_, seed_only| !*seed_only);
         self.writes.retain(|_, write| !write.seed_only);
-        self.folded_saves.retain(|_, (_, write)| !write.seed_only);
+        self.folded_saves.retain(|_, save| !save.write.seed_only);
     }
 
     pub(in crate::lsp_sessions) fn is_empty(&self) -> bool {
         self.deletions.is_empty() && self.writes.is_empty() && self.folded_saves.is_empty()
     }
 
-    pub(super) fn save(&mut self, path: &str, text: &salp_revision::Revision) {
-        self.writes.remove(&salp_fs::PathKey::new(path));
-        self.folded_saves.insert(
-            path.to_ascii_lowercase(),
-            (
-                path.to_owned(),
-                Write {
-                    source: SourceContent::Text(text.clone()),
-                    seed_only: false,
-                },
-            ),
-        );
+    /// Return the exact path to retire alongside this save in the build snapshot.
+    pub(super) fn save(&mut self, save: &salp_analysis::DocumentSave) -> Option<String> {
+        let write = Write {
+            source: SourceContent::Text(save.text.clone()),
+            seed_only: false,
+        };
+        let Some(editor) = &save.editor_spelling else {
+            self.writes.insert(salp_fs::PathKey::new(&save.path), write);
+            return None;
+        };
+        self.writes.remove(&salp_fs::PathKey::new(editor));
+        let previous = self.folded_saves.insert(
+            editor.to_ascii_lowercase(),
+            PendingSave {
+                editor: editor.clone(),
+                published: save.path.clone(),
+                write,
+            },
+        )?;
+        (previous.published != save.path).then_some(previous.published)
     }
 
     /// Returns the other spelling of a save that this change supersedes.
@@ -80,18 +95,18 @@ impl FileJournal {
             let key = path.as_str().to_ascii_lowercase();
             if source.is_none() {
                 self.folded_saves
-                    .retain(|saved, _| !salp_fs::is_below(saved, &key));
+                    .retain(|_, save| !salp_fs::is_below(&save.editor, path.as_str()));
             }
             if source.is_some()
                 || self
                     .folded_saves
                     .get(&key)
-                    .is_some_and(|(saved, _)| saved == path.as_str())
+                    .is_some_and(|save| save.editor == path.as_str())
             {
                 superseded = self
                     .folded_saves
                     .remove(&key)
-                    .map(|(saved, _)| saved)
+                    .map(|save| save.published)
                     .filter(|saved| saved != path.as_str());
             }
         }
@@ -112,7 +127,7 @@ impl FileJournal {
 
 impl FileJournal {
     pub(super) fn replay(
-        &self,
+        &mut self,
         server: &mut Dispatcher,
         sources: Option<&salp_workspace::WorkspaceSources>,
     ) {
@@ -124,14 +139,14 @@ impl FileJournal {
             let source = &write.source;
             Self::replay_file_change(server, &mut batch, path.as_str(), source);
         }
-        for (path, write) in self.folded_saves.values() {
-            let source = &write.source;
+        for save in self.folded_saves.values_mut() {
+            let source = &save.write.source;
             // The editor saved before the scan knew the file's own spelling.
-            let live = server.analysis().project_spelling(path);
-            if live != *path {
+            let live = server.analysis().project_spelling(&save.editor);
+            if live != save.published {
                 if let Some(sources) = sources {
-                    sources.set_saved(path.into(), None);
-                    sources.set_saved(live.clone().into(), Some(source.clone()));
+                    let old = std::mem::replace(&mut save.published, live.clone());
+                    sources.respell_saved(old.into(), live.clone().into(), source.clone());
                 }
             }
             Self::replay_file_change(server, &mut batch, &live, source);

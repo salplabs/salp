@@ -1158,8 +1158,8 @@ impl Project {
         join_workspace_uri(&self.root_uri, relative_path)
     }
 
-    pub(crate) fn has_overlay(&self, path: &str) -> bool {
-        self.sources.overlay(path).is_some()
+    pub(crate) fn overlay(&self, path: &str) -> Option<&Revision> {
+        self.sources.overlay(path)
     }
 
     /// Write an editor buffer as the overlay of its input. The project view

@@ -40,6 +40,7 @@ fn definition_targets(
         index.pack_roots(),
         index.known_files.as_ref(),
     )
+    .targets
 }
 
 #[test]
@@ -2769,25 +2770,41 @@ fn vanilla_properties_recover_after_installing_data() {
 }
 
 #[test]
+fn reference_location_distinguishes_escaped_properties_and_array_indices() {
+    let document = salp_json::JsonDocument::parse(r#"{"":{"a/b~1":[{"0":"target"}]}}"#);
+    let root = document.root().unwrap();
+    let (value, path) = reference_location(root, "//a~1b~01/0/0").unwrap();
+    assert_eq!(value.as_str(), Some("target"));
+    assert_eq!(
+        path,
+        [
+            JsonPathSegment::Property(String::new()),
+            JsonPathSegment::Property("a/b~1".into()),
+            JsonPathSegment::ArrayIndex(0),
+            JsonPathSegment::Property("0".into()),
+        ]
+    );
+    for invalid in ["//a~1b~01/00", "//a~1b~01/+0", "//a~1b~01/1"] {
+        assert!(reference_location(root, invalid).is_none());
+    }
+}
+
+#[test]
 fn bone_parent_resolves_only_in_its_own_geometry() {
     let path = "RP/models/entity/pair.geo.json";
     let instance = json!({"format_version":"1.21.0","minecraft:geometry":[
         {"description":{"identifier":"geometry.one"},"bones":[{"name":"root"}]},
         {"description":{"identifier":"geometry.two"},"bones":[{"name":"root"},{"name":"child","parent":"root"}]}
     ]});
-    let index = BedrockProjectIndex::build(
+    let index = crate::ProjectIndexSession::from_files(
         BedrockProjectSettings::default(),
         vec![BedrockProjectFile {
             path: path.into(),
             source: instance.to_string().into(),
         }],
+        pack_roots(),
     );
-    let targets = definition_targets(
-        &index,
-        &instance,
-        path,
-        "/minecraft:geometry/1/bones/1/parent",
-    );
+    let targets = index.definition_paths_for(path, "/minecraft:geometry/1/bones/1/parent");
     assert_eq!(
         targets,
         vec![DefinitionTargetPath {

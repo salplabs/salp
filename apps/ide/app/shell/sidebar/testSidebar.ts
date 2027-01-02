@@ -29,17 +29,17 @@ export function testSidebar(
     {
       previewServices: { unusedRevision: revision, requestUnusedFiles: async () => [] },
       projectFiles: { revision, revisionNow: revision, listShown: () => ['config.json'] },
-      status: { activeFilePath: () => null },
-      git: { gitStatus: () => null },
-      projectSearch,
       projectDocuments: { closing: {} },
       mutations: {},
       fileOpeners: {},
-      fileIntake: {},
-      editor: () => null,
       files: {}
     },
     {
+      activeFilePath: () => null,
+      git: { gitStatus: () => null },
+      projectSearch,
+      fileIntake: {},
+      revealPath: async () => {},
       projectExport: {},
       worldRoots: () => [],
       problems: () => new Map(),

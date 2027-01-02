@@ -6,6 +6,7 @@ import { opfsEntry } from '../../test/projectCatalog'
 import { createLifetime } from '~/shared/owner'
 import { whenSettled } from '~/shared/settled'
 import { useToast } from '~/shell/notifications/useToast'
+import { createWorkbenchWorkspace } from './workbench/workspace'
 import { createSession } from './createSession'
 
 const projects = vi.hoisted(() => new Map<string, unknown>())
@@ -377,6 +378,24 @@ it.each(['file.save', 'file.saveAll', 'file.saveWithoutFormatting', 'guard'])(
     expect(notes.snapshot().dirty).toBe(false)
   }
 )
+
+it('saves edits after the editor view is removed', async () => {
+  const f = await openFirst()
+  const notes = await f.openNotes()
+  const view = createLifetime()
+  try {
+    view.run(() => createWorkbenchWorkspace(f.session).groups())
+    await whenSettled()
+    await notes.commit('keep on unmount')
+  } finally {
+    view.dispose()
+  }
+  await whenSettled()
+  expect(notes.snapshot().dirty).toBe(true)
+  await f.session.shell.appActions.run('file.save')
+  await vi.waitFor(() => expect(f.one.files.get(PATH)).toBe('keep on unmount'))
+  expect(notes.snapshot().dirty).toBe(false)
+})
 
 it('formats an open document before an editor mounts and keeps the edit undoable', async () => {
   const f = await openFirst()

@@ -1,11 +1,5 @@
-import {
-  createMemo,
-  createSignal,
-  getOwner,
-  onCleanup,
-  runWithOwner,
-  until
-} from '@solidjs/signals'
+import { createMemo, createSignal, onCleanup, runWithOwner } from '@solidjs/signals'
+import { untilAborted } from '@salplabs/task-queue'
 import { createLifetime } from '~/shared/owner'
 import { heldWhileHidden } from '@salplabs/ui/view-shown'
 import type {
@@ -15,13 +9,14 @@ import type {
 } from './editorResourceTypes'
 import { resourcePort } from './resourcePort'
 
-/** Native read graph shared by byte viewers and generation-owned previews. */
+// A pane can switch resources while a load still holds its generation.
+let nextGeneration = 0
+
 function createValueOwner<T>(disposeValue?: (value: T) => void) {
   const lifetime = createLifetime()
   return lifetime.run(() => {
-    const owner = getOwner()!
     let disposed = false,
-      generation = 0
+      generation = ++nextGeneration
     const draft = {
       value: null as T | null,
       loading: false,
@@ -35,31 +30,22 @@ function createValueOwner<T>(disposeValue?: (value: T) => void) {
       const value = snapshot()
       runWithOwner(null, () => setPublication(value))
     }
-    type Request = {
-      loader: (generation: number) => Promise<T>
-      generation: number
-      transport: AbortController
-      waiter: AbortController
-    }
-    let active: Request | null = null
-    const [request, setRequest] = createSignal<Request | null>(null)
-    const loaded = createMemo(() => {
-      const input = request()
-      if (!input) return null
-      onCleanup(() => input.transport.abort())
-      return input.loader(input.generation).then(value => {
-        if ((disposed || active !== input) && value !== draft.value) disposeValue?.(value)
-        return { input, value }
-      })
-    })
-    const cancel = () => {
-      active?.transport.abort()
-      active?.waiter.abort()
-      active = null
+    let active: AbortController | undefined
+    const advance = (controller?: AbortController) => {
+      const candidate = ++nextGeneration
+      generation = candidate
+      const previous = active
+      active = controller
+      previous?.abort()
+      return candidate
     }
     const begin = () => {
-      cancel()
-      return ++generation
+      const candidate = advance()
+      if (!active && draft.loading) {
+        draft.loading = false
+        publish()
+      }
+      return candidate
     }
     const isCurrent = (candidate: number) => !disposed && candidate === generation
     const attach = (value: T, candidate: number) => {
@@ -74,48 +60,36 @@ function createValueOwner<T>(disposeValue?: (value: T) => void) {
       if (previous !== null && previous !== value) disposeValue?.(previous)
       return true
     }
-    async function run(loader: (generation: number) => Promise<T>): Promise<boolean> {
+    async function run(loader: (generation: number, signal: AbortSignal) => Promise<T>) {
       if (disposed) return false
-      const candidate = begin()
-      const input: Request = {
-        loader,
-        generation: candidate,
-        transport: new AbortController(),
-        waiter: new AbortController()
-      }
-      active = input
+      const controller = new AbortController()
+      const candidate = advance(controller)
+      if (!isCurrent(candidate)) return false
       draft.loading = true
       draft.error = null
       publish()
-      runWithOwner(null, () => setRequest(input))
       try {
-        const answer = await runWithOwner(owner, () =>
-          until(
-            () => {
-              if (request() !== input) return undefined
-              const answer = loaded()
-              return answer?.input === input ? answer : undefined
-            },
-            { signal: input.waiter.signal }
-          )
+        const work = runWithOwner(null, () => loader(candidate, controller.signal))
+        // Even a loader that ignores cancellation must hand back its late value for disposal.
+        return await untilAborted(
+          work.then(value => attach(value, candidate)),
+          controller.signal
         )
-        return attach(answer.value, candidate)
       } catch (cause) {
-        if (isCurrent(candidate)) {
+        if (isCurrent(candidate))
           draft.error = cause instanceof Error ? cause.message : String(cause)
-          publish()
-        }
         return false
       } finally {
         if (isCurrent(candidate)) {
-          active = null
+          active = undefined
           draft.loading = false
           publish()
         }
       }
     }
     const reset = () => {
-      begin()
+      const candidate = advance()
+      if (candidate !== generation) return
       const previous = draft.value
       draft.value = null
       draft.loading = false
@@ -125,8 +99,8 @@ function createValueOwner<T>(disposeValue?: (value: T) => void) {
     }
     const retire = () => {
       if (disposed) return
-      reset()
       disposed = true
+      reset()
     }
     onCleanup(retire)
     const port = <K extends keyof typeof draft>(key: K) =>
@@ -163,7 +137,7 @@ export function createReadonlyResource<T>(
     loading: state.port('loading'),
     error: state.port('error'),
     dirty: state.port('dirty'),
-    load: (loader = options.loader) => state.run(loader),
+    load: (loader = options.loader) => state.run((_, signal) => loader(signal)),
     dispose: state.dispose
   }
   void resource.load()

@@ -881,3 +881,24 @@ it('reads and flushes applyPlan targets concurrently while preserving plan order
     path: 'second.ts'
   })
 })
+
+it('releases all acquired save holds if a resource refuses the move', async () => {
+  const first = vi.fn()
+  const second = vi.fn()
+  const resources = [
+    { kind: 'binary', holdSaves: async () => first },
+    {
+      kind: 'document',
+      holdSaves: async () => {
+        throw new Error('busy')
+      }
+    },
+    { kind: 'document', holdSaves: async () => second }
+  ].map(resource => ({ ...resource, sourcePaths: ['a'], flush: async () => {} }))
+  const workspace = controller(() => resources)
+  const move = vi.fn(async () => {})
+  await expect(workspace.withMoveReservation('a', 'b', move)).rejects.toThrow('busy')
+  expect(move).not.toHaveBeenCalled()
+  expect(first).toHaveBeenCalledOnce()
+  expect(second).toHaveBeenCalledOnce()
+})

@@ -386,7 +386,7 @@ pub(super) async fn prepare_captured(
             profile.plugin_hooks = pipeline.registry().hook_profile();
         }
         pending.stats = stats.clone();
-        host.record.prepare(&host.output_session_id, pending);
+        host.record.stage(pending);
         Ok(stats)
     }
     .await;

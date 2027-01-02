@@ -295,7 +295,8 @@ describe('worldPreviewResource close', () => {
     const resource = createWorldPreviewResource('world:demo', '/project', 'worlds/demo')
     await resource.open()
     expect(resource.value.value!.sessionName).toBe('demo')
-    resource.value.value!.occupancy.set(1, 2, 3)
+    await resource.loadRegionOccupancy(1, 2, 1)
+    expect(resource.value.value!.occupancy.get(1, 2)).toBe(0)
     await resource.close()
     expect(close).toHaveBeenCalledOnce()
     expect(cancelLoadsBefore).toHaveBeenCalled()
@@ -334,7 +335,8 @@ describe('worldPreviewResource close', () => {
     }))
     const resource = createWorldPreviewResource('world:demo', '/project', 'worlds/demo')
     await resource.open()
-    resource.value.value!.occupancy.set(0, 0, 1)
+    await resource.loadRegionOccupancy(0, 0, 1)
+    expect(resource.value.value!.occupancy.get(0, 0)).toBe(0)
     const closing = resource.close()
     expect(resource.close()).toBe(closing)
     await expect(closing).rejects.toMatchObject({ errors: [cancellationFailure, closeFailure] })
@@ -416,6 +418,53 @@ describe('worldPreviewResource close', () => {
       const index = resource.value.value!.occupancy
       expect(index.get(-3, 4)).toBe(0)
       expect(index.get(-4, 4)).toBeUndefined()
+    } finally {
+      await resource.close()
+    }
+  })
+
+  it('forgets occupied regions outside the current page and refreshes them on return', async () => {
+    const base = await baseSession()
+    const listRegionOccupancy = vi.fn(async (x: number, z: number) => [
+      { regionX: x - 1, regionZ: z + 1, columnMask: 0xffff }
+    ])
+    vi.mocked(openWorldSession).mockResolvedValueOnce({ ...base, listRegionOccupancy })
+    const resource = createWorldPreviewResource('world:demo', '/project', 'worlds/demo')
+    try {
+      await resource.loadRegionOccupancy(-2, 3, 1)
+      const index = resource.value.value!.occupancy
+      expect(index.get(-3, 4)).toBe(0xffff)
+      await resource.loadRegionOccupancy(30, 30, 1)
+      expect(index.get(-3, 4)).toBeUndefined()
+      expect(index.get(29, 31)).toBe(0xffff)
+      expect(index.get(30, 30)).toBe(0)
+      listRegionOccupancy.mockResolvedValueOnce([])
+      await resource.loadRegionOccupancy(-2, 3, 1)
+      expect(index.get(-3, 4)).toBe(0)
+    } finally {
+      await resource.close()
+    }
+  })
+
+  it('ignores a late page after the camera returns to the loaded page', async () => {
+    const base = await baseSession()
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof base.listRegionOccupancy>>>()
+    const listRegionOccupancy = vi
+      .fn(base.listRegionOccupancy)
+      .mockResolvedValueOnce([])
+      .mockReturnValueOnce(pending.promise)
+    vi.mocked(openWorldSession).mockResolvedValueOnce({ ...base, listRegionOccupancy })
+    const resource = createWorldPreviewResource('world:demo', '/project', 'worlds/demo')
+    try {
+      await resource.loadRegionOccupancy(0, 0, 2)
+      const slow = resource.loadRegionOccupancy(9, 0, 2)
+      await vi.waitFor(() => expect(listRegionOccupancy).toHaveBeenCalledTimes(2))
+      await resource.loadRegionOccupancy(0, 0, 2)
+      pending.resolve([{ regionX: 9, regionZ: 0, columnMask: 1 }])
+      await slow
+      const index = resource.value.value!.occupancy
+      expect(index.get(0, 0)).toBe(0)
+      expect(index.get(9, 0)).toBeUndefined()
     } finally {
       await resource.close()
     }

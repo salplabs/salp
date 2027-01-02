@@ -48,12 +48,7 @@ impl LanguageFeatures for Script {
         {
             return CompletionResult::default();
         }
-        super::embedded_command_completion(
-            &analysis.services(request.uri).mcfunction,
-            analysis,
-            request,
-            snapshot,
-        )
+        super::command_completion(analysis, request)
     }
 
     fn hover(&self, analysis: &Analysis, document: &Document, position: Position) -> Option<Hover> {

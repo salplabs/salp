@@ -9,7 +9,7 @@ import type {
 import type { ReadonlyPort } from './ports'
 import type { PreviewRuntimeHost } from '~/workbench/editorPanels/previewRuntimeSession'
 import type { Changes, EditorDocument } from '@salplabs/pegea/document'
-import type { DocumentHistory } from '~/workbench/editor/documentHistory'
+import type { DocumentHistory, RetainedEdit } from '~/workbench/editor/documentHistory'
 import type { EditorServices, FileServices } from './editorServices'
 import type { DiskRead } from './fileSync'
 import type { OpenFile } from './openFiles'
@@ -85,6 +85,8 @@ export type DocumentCommitOptions = {
   allowInvalid?: boolean
   transaction?: ResourceTransaction
   addHistory?: boolean
+  /** Keep this automatic edit across independent history steps. */
+  retain?: RetainedEdit
   /** Coalesce adjacent commits from one editor input burst. */
   historyGroup?: string
   /** Replace the text without an undo step of its own, keeping the steps around it. */
@@ -296,7 +298,7 @@ export type ReadonlyResource<T> = EditorResourceBase<T> & {
   read(): ValueResourceSnapshot<T>
   snapshot(): ValueResourceSnapshot<T>
   readonly kind: 'readonly'
-  load(loader?: () => Promise<T>): Promise<boolean>
+  load(loader?: (signal: AbortSignal) => Promise<T>): Promise<boolean>
 }
 
 export type PreviewResource<T> = EditorResourceBase<T> &
@@ -308,7 +310,7 @@ export type PreviewResource<T> = EditorResourceBase<T> &
     readonly loading: ReadonlyPort<boolean>
     readonly error: ReadonlyPort<string | null>
     readonly value: ReadonlyPort<T | null>
-    reload(loader: (generation: number) => Promise<T>): Promise<boolean>
+    reload: PreviewRuntimeHost<T>['run']
   }
 
 /** What is known about a file before it is read. Without a source, the document reads it. */
@@ -407,7 +409,7 @@ export type ProjectBinaryResourceOptions<T> = Omit<
 
 export type ReadonlyResourceOptions<T> = {
   identity: string
-  loader: () => Promise<T>
+  loader: (signal: AbortSignal) => Promise<T>
   disposeValue?: (value: T) => void
 }
 

@@ -1,4 +1,8 @@
-import type { FileWorkspace } from '~/files/fileWorkspace'
+import type { createEditorCommands } from '~/workbench/editor/editorCommands'
+import type { useProjectSearch } from '~/workbench/search/useProjectSearch'
+import type { useCommandBarSearch } from '~/shell/commandBar/useCommandBarSearch'
+import type { trackFiles } from './files'
+import type { FileWorkspace, ActiveWorkspace } from './fileWorkspace'
 import { createShortcuts } from './shortcuts'
 import { createMemo, untrack } from '@solidjs/signals'
 import { scriptDebugging } from '#host/debugger'
@@ -18,22 +22,16 @@ import type { Features } from './features'
 export function createActions(
   project: Pick<ProjectServices, 'documents' | 'config'>,
   layout: Pick<Layout, 'panels' | 'panelLayout' | 'sidebarLayout' | 'dialogs' | 'requests'>,
-  access: Pick<
-    FileWorkspace,
-    | 'workspace'
-    | 'status'
-    | 'commandBar'
-    | 'editorFiles'
-    | 'editor'
-    | 'fileOpeners'
-    | 'fileIntake'
-    | 'projectDocuments'
-  >,
+  access: Pick<FileWorkspace, 'editorFiles' | 'fileOpeners' | 'projectDocuments'>,
   tools: Pick<ProjectTools, 'targets' | 'debugging' | 'diagnostics'> & {
     builds: Pick<Builds, 'server' | 'profile' | 'projectExport'>
     worlds: ReturnType<typeof createWorldDiscovery>
   },
   options: {
+    active: Pick<ActiveWorkspace, 'workspace' | 'fileIntake'>
+    status: ReturnType<typeof trackFiles>
+    editorGroups: ReturnType<typeof createEditorCommands>
+    commandBar: ReturnType<typeof useCommandBarSearch>
     library: Pick<ReturnType<typeof createLibrary>, 'openRecent' | 'openProjectCreation'>
     features: Pick<Features, 'featureStudio' | 'featureTabs'>
     toast: AppActionsOptions['file']['toast']
@@ -43,21 +41,23 @@ export function createActions(
   const { documents, config } = project
   const { panels, panelLayout, sidebarLayout, dialogs, requests } = layout
   const {
-    fileIntake,
     fileOpeners,
     editorFiles,
-    workspace,
     projectDocuments: { closing }
   } = access
   const { builds, targets, worlds, debugging, diagnostics } = tools
   const { projectExport } = builds
   const {
     library,
+    active: { workspace, fileIntake },
+    editorGroups,
     features: { featureStudio, featureTabs },
     toast
   } = options
-  const editor = createMemo(() => ({ ...editorFiles, ...access.editor() }))
-  const { hasEditor, activeFilePath, dirtyCount } = access.status
+  const editor = createMemo(() =>
+    editorGroups.hasGroups() ? { ...editorFiles, ...editorGroups.commands } : editorFiles
+  )
+  const { hasEditor, activeFilePath, dirtyCount } = options.status
   const { scriptDebugger, showDebugger } = debugging
   const { toggleConsole, showLibrary, openConsole, showLanguageServerLog, showProblems } =
     panelLayout
@@ -194,7 +194,7 @@ export function createActions(
     setOpen: dialogs.setCommandBarOpen,
     setMode: dialogs.setCommandBarMode,
     features: featureTabProject,
-    search: access.commandBar,
+    search: options.commandBar,
     openFeatureGroup: (key: string, path: string) => explorerFeatureGroups.open(path, key),
     resolveProjectFileIcon: config.resolveProjectFileIcon,
     openFile: fileOpeners.openExplorerFile
@@ -204,18 +204,17 @@ export function createActions(
 
 export function connectAgent(
   { workspace, documents, lifetime }: ProjectScope,
+  { projectFiles, previewServices }: Pick<FileWorkspace, 'projectFiles' | 'previewServices'>,
   {
-    projectSearch,
-    projectFiles,
-    activation,
-    previewServices
-  }: Pick<FileWorkspace, 'projectSearch' | 'projectFiles' | 'activation' | 'previewServices'>,
-  {
+    findProjectMatches,
+    pending,
     panels,
     draftTests,
     featureStudio,
     sidebarHost
   }: {
+    findProjectMatches: ReturnType<typeof useProjectSearch>['findProjectMatches']
+    pending(): boolean
     panels: Layout['panels']
     draftTests: BuildTargets['draftTests']
     featureStudio: Pick<Features['featureStudio'], 'planner'>
@@ -223,7 +222,7 @@ export function connectAgent(
   }
 ) {
   return useWorkspaceAgent({
-    ready: () => workspace.hasProject() && !activation.pending(),
+    ready: () => workspace.hasProject() && !pending(),
     projectNow: workspace.projectNow,
     sidebarHost,
     workspace: {
@@ -232,7 +231,7 @@ export function connectAgent(
       sidebarHost,
       queries: previewServices.queries,
       listProjectFiles: projectFiles.list,
-      findProjectMatches: projectSearch.findProjectMatches,
+      findProjectMatches,
       featurePlanner: featureStudio.planner,
       toolkits: agentToolkits
     },

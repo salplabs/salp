@@ -16,15 +16,16 @@
 use crate::short_names::resource_names;
 use crate::{Finding, Severity};
 use salp_bedrock::BedrockProjectIndex;
+use salp_bedrock_catalog::{
+    ControllerReference, RenderResource, RENDER_CONTROLLER, RENDER_RESOURCES,
+};
 use salp_json::{JsonArray, JsonNode, JsonRead};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Whether files of `definition` have controller checks.
 pub(crate) fn checks(definition: &str) -> bool {
-    matches!(
-        definition,
-        "clientAnimationController" | "animationController" | "renderController"
-    )
+    definition == RENDER_CONTROLLER.definition
+        || ControllerReference::animation(definition).is_some()
 }
 
 /// Findings for `definition`'s documents; none for other file types.
@@ -41,18 +42,14 @@ pub(crate) fn controller_findings(definition: &str, root: JsonNode<'_>) -> Vec<F
             ..Default::default()
         })
     };
-    match definition {
-        "clientAnimationController" | "animationController" => {
-            for (_, controller) in entries(root.get("animation_controllers")) {
-                animation_controller(controller, &mut report);
-            }
+    if definition == RENDER_CONTROLLER.definition {
+        for (_, controller) in entries(root.get("render_controllers")) {
+            render_controller(controller, &mut report);
         }
-        "renderController" => {
-            for (_, controller) in entries(root.get("render_controllers")) {
-                render_controller(controller, &mut report);
-            }
+    } else if checks(definition) {
+        for (_, controller) in entries(root.get("animation_controllers")) {
+            animation_controller(controller, &mut report);
         }
-        _ => {}
     }
     findings
 }
@@ -197,12 +194,6 @@ pub(crate) struct Owner {
     unbuilt: bool,
 }
 
-const RESOURCES: [(&str, &str, &str); 3] = [
-    ("texture.", "textureReference", "Texture"),
-    ("geometry.", "geometryReference", "Geometry"),
-    ("material.", "materialReference", "Material"),
-];
-
 /// The lowercase bones of `geometries` and the ones they inherit from, or
 /// `None` when one isn't indexed.
 fn bones(index: &BedrockProjectIndex, geometries: &[String]) -> Option<BTreeSet<String>> {
@@ -221,10 +212,10 @@ fn bones(index: &BedrockProjectIndex, geometries: &[String]) -> Option<BTreeSet<
 
 pub(crate) fn owners(index: &BedrockProjectIndex, id: &str) -> Vec<Owner> {
     let mut owners = Vec::new();
-    for file_type in ["clientEntity", "attachable"] {
+    for &(file_type, _) in RENDER_CONTROLLER.owners {
         for path in index.lightning_find(
             file_type,
-            "renderControllerIdentifier",
+            RENDER_CONTROLLER.owner_key,
             &[id.to_owned()],
             true,
         ) {
@@ -232,14 +223,14 @@ pub(crate) fn owners(index: &BedrockProjectIndex, id: &str) -> Vec<Owner> {
             let values = |key: &str| data.get(key).cloned().unwrap_or_default();
             let unbuilt = index.may_change_file(&path);
             let label = values("identifier").into_iter().next().unwrap_or(path);
-            let declared = RESOURCES
+            let declared = RENDER_RESOURCES
                 .iter()
-                .map(|(prefix, key, _)| {
-                    let names = values(key)
+                .map(|resource| {
+                    let names = values(resource.key)
                         .into_iter()
                         .map(|name| name.to_ascii_lowercase())
                         .collect();
-                    (*prefix, names)
+                    (resource.namespace, names)
                 })
                 .collect();
             let geometries = values("geometryIdentifier");
@@ -262,7 +253,7 @@ pub(crate) fn owner_findings(
     index: &BedrockProjectIndex,
 ) -> Vec<Finding> {
     let mut findings = Vec::new();
-    if definition != "renderController" {
+    if definition != RENDER_CONTROLLER.definition {
         return findings;
     }
     for (id, controller) in entries(root.get("render_controllers")) {
@@ -284,7 +275,9 @@ pub(crate) fn owner_findings(
         let mut reported = BTreeSet::new();
         for (at, expression) in expressions {
             let names = resource_names(expression);
-            for (prefix, _, label) in RESOURCES {
+            for resource in RENDER_RESOURCES {
+                let prefix = resource.namespace;
+                let label = resource.label;
                 for name in namespace_reads(&names, prefix) {
                     let missing: Vec<&str> = owners
                         .iter()
@@ -373,66 +366,13 @@ fn unmatched_bones(
     }
 }
 
-/// A render controller resource kind: its `arrays` group, its Molang
-/// namespace (lowercase, with its dot) and how messages name it.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ResourceKind {
-    pub(crate) group: &'static str,
-    pub(crate) namespace: &'static str,
-    pub(crate) noun: &'static str,
-    plural: &'static str,
-}
-
-pub(crate) const KINDS: [ResourceKind; 3] = [
-    ResourceKind {
-        group: "textures",
-        namespace: "texture.",
-        noun: "texture",
-        plural: "textures",
-    },
-    ResourceKind {
-        group: "geometries",
-        namespace: "geometry.",
-        noun: "geometry",
-        plural: "geometries",
-    },
-    ResourceKind {
-        group: "materials",
-        namespace: "material.",
-        noun: "material",
-        plural: "materials",
-    },
-];
-
-/// The kind of resource a controller key picks: `geometry` a geometry,
-/// `textures` texture layers, `materials` rule values materials.
-pub(crate) fn picks(key: &str) -> Option<ResourceKind> {
-    let group = match key {
-        "geometry" => "geometries",
-        "textures" => "textures",
-        "materials" => "materials",
-        _ => return None,
-    };
-    KINDS.into_iter().find(|kind| kind.group == group)
-}
-
-/// `texture.` → `Texture`, as resource names are written.
-pub(crate) fn written(namespace: &str) -> String {
-    let name = namespace.trim_end_matches('.');
-    let mut chars = name.chars();
-    chars
-        .next()
-        .map(|first| first.to_ascii_uppercase().to_string() + chars.as_str())
-        .unwrap_or_default()
-}
-
 fn render_controller(
     controller: JsonNode<'_>,
     report: &mut impl FnMut(JsonNode<'_>, &str, String),
 ) {
     // Declared arrays by lowercase name, with where each is declared and its kind.
-    let mut declared: BTreeMap<String, (JsonNode<'_>, ResourceKind)> = BTreeMap::new();
-    for kind in KINDS {
+    let mut declared: BTreeMap<String, (JsonNode<'_>, &RenderResource)> = BTreeMap::new();
+    for kind in RENDER_RESOURCES {
         for (name, listed) in entries(
             controller
                 .get("arrays")
@@ -456,16 +396,16 @@ fn render_controller(
                     continue;
                 };
                 let names = resource_names(entry);
-                for other in KINDS.iter().filter(|other| **other != kind) {
+                for other in RENDER_RESOURCES.iter().filter(|other| *other != kind) {
                     for read in namespace_reads(&names, other.namespace) {
                         report(
                             item,
                             "wrong-resource",
                             format!(
                                 "{}.{read} is a {}, but {name} lists {}.",
-                                written(other.namespace),
-                                other.noun,
-                                kind.plural
+                                other.label,
+                                other.noun(),
+                                kind.group
                             ),
                         );
                     }
@@ -491,7 +431,7 @@ fn render_controller(
         };
         let mut expressions = Vec::new();
         strings(value, &mut expressions);
-        let picked = picks(key);
+        let picked = RenderResource::picked_by(key);
         for (_, expression) in expressions {
             let names = resource_names(expression);
             for name in namespace_reads(&names, "array.") {
@@ -508,7 +448,8 @@ fn render_controller(
                                 "wrong-resource",
                                 format!(
                                     "Array.{name} lists {}, but \"{key}\" picks a {}.",
-                                    kind.plural, picked.noun
+                                    kind.group,
+                                    picked.noun()
                                 ),
                             );
                         }
@@ -519,16 +460,16 @@ fn render_controller(
             let Some(picked) = picked else {
                 continue;
             };
-            for other in KINDS.iter().filter(|other| **other != picked) {
+            for other in RENDER_RESOURCES.iter().filter(|other| *other != picked) {
                 for name in namespace_reads(&names, other.namespace) {
                     report(
                         value,
                         "wrong-resource",
                         format!(
                             "{}.{name} is a {}, but \"{key}\" picks a {}.",
-                            written(other.namespace),
-                            other.noun,
-                            picked.noun
+                            other.label,
+                            other.noun(),
+                            picked.noun()
                         ),
                     );
                 }

@@ -1,9 +1,6 @@
-import {
-  type EditorActionAdapter,
-  type EditorSessionFactoryContext,
-  type SessionDefinition
-} from '~/workbench/editor/editorDefinitions'
-import { createSessionTools } from '~/workbench/editor/editorSessionFactories'
+import type { EditorActionAdapter } from '~/workbench/editor/editorDefinitions'
+import type { DocumentPane } from '~/workbench/studio/ui/documentEditor'
+import type { EditorServices } from '~/workbench/resources/editorServices'
 import { createRuntimeLocalActionGroups } from '~/workbench/editor/localActionSources'
 import { createJsonFormActionGroups } from '../jsonFormActions'
 import {
@@ -15,18 +12,11 @@ import { type JsonFormTab } from '../jsonFormContracts'
 import { createEffect, getContext, onCleanup, untrack } from '@solidjs/signals'
 import { ViewShown } from '@salplabs/ui'
 import { JsonPane } from '../jsonPane'
-import { type PaneContent, type PaneFor } from '~/workbench/editor/paneInput'
+import { type PaneContent } from '~/workbench/editor/paneInput'
 import { waitForText } from '~/workbench/codeEditor/waitForText'
 import { codeOptionsOf } from './codeOptions'
 import { jsonRowCommandForKey } from './rowCommands'
-import { editorParts } from '~/workbench/editor/defineEditor'
 import { JsonVisualEditor } from './JsonVisualEditor'
-
-function createJsonFormSession(context: EditorSessionFactoryContext<JsonFormTab>) {
-  const { sourceResource, services } = createSessionTools(context)
-  const source = sourceResource(context.tab.path)
-  return { resources: [source], context: { listFiles: services.listFiles } }
-}
 
 export const jsonFormActionAdapter: EditorActionAdapter<JsonFormViewState> = {
   getState: viewState => jsonFormViewState(viewState),
@@ -39,17 +29,9 @@ export const jsonFormActionAdapter: EditorActionAdapter<JsonFormViewState> = {
   ]
 }
 
-/** The Visual Editor: a schema-driven form over any JSON document. */
-export const jsonFormSessionDefinition = {
-  kind: 'json-form',
-  createViewState: () => ({}),
-  createSession: createJsonFormSession,
-  actionAdapter: jsonFormActionAdapter
-} satisfies SessionDefinition<JsonFormTab>
-
 /** The pane for forms. It works on the document of the session, and owns nothing of it. */
 export function jsonFormPane(
-  pane: PaneFor<typeof jsonFormSessionDefinition>
+  pane: DocumentPane<JsonFormTab, Pick<EditorServices, 'listFiles'>, JsonFormViewState>
 ): PaneContent<JsonPane> {
   const { session, key } = pane
   const { path: filePath } = session.tab
@@ -105,8 +87,9 @@ export function jsonFormPane(
   }
 }
 
-export const jsonFormParts = editorParts({
-  session: jsonFormSessionDefinition,
+export const jsonFormParts = {
+  context: ({ listFiles }: EditorServices) => ({ listFiles }),
+  actionAdapter: jsonFormActionAdapter,
   createPane: jsonFormPane,
   component: JsonVisualEditor
-})
+}

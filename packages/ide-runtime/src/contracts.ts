@@ -52,11 +52,7 @@ export type NativeTerminalSession = NativeTerminalOpened & {
 }
 
 export type { SourceDelta } from '@salplabs/protocol'
-import type {
-  ChangeKind,
-  SessionChange as GeneratedSessionChange,
-  SourceDelta
-} from '@salplabs/protocol'
+import type { SessionChange as GeneratedSessionChange, SourceDelta } from '@salplabs/protocol'
 
 /** `insert` in place of the characters between two positions, in UTF-16 units. */
 export interface TextSplice {
@@ -73,17 +69,10 @@ export interface TextVersion {
 }
 export type DraftSource = string | TextVersion
 
-/**
- * Host wire `SessionChange` plus in-process overlays that keep `Uint8Array` payloads and texts as
- * they are (no `Array.from` copies or joined strings until a boundary needs them).
- */
+/** Editor text stays in pieces until the host needs it. */
 export type BuildChange =
   | string
-  | (Omit<Exclude<GeneratedSessionChange, string>, 'bytes' | 'source'> & {
-      source?: DraftSource
-      kind?: ChangeKind
-      bytes?: Array<number> | Uint8Array
-    })
+  | (Omit<Exclude<GeneratedSessionChange, string>, 'source'> & { source?: DraftSource })
 
 /** A lint run against the session's project; the host supplies the root. */
 type ProjectLintOptions = Omit<LintRunRequest, 'rootPath'>

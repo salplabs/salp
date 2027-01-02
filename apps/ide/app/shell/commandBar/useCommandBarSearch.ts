@@ -4,13 +4,13 @@ import type { CommandBarSymbol } from './commandBarItems'
 import type { ProjectQueries } from '~/files/projectQueries'
 import { whenSettled } from '~/shared/settled'
 import type { ProjectLifetime } from '~/project/projectOperation'
-import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
+import type { EditorCommands } from '~/workbench/editor/editorCommands'
 
 /** The files and symbols that the command bar offers while it is open. */
 export function useCommandBarSearch(options: {
   lifetime: ProjectLifetime
   queries: Pick<ProjectQueries, 'connection' | 'symbols'>
-  editor: Accessor<Pick<EditorCommands, 'revealPath'> | null>
+  revealPath: EditorCommands['revealPath']
   commandBarOpen: Accessor<boolean>
   activeFilePath: Accessor<string | null>
   openExplorerFile: (path: string) => Promise<void> | void
@@ -20,7 +20,7 @@ export function useCommandBarSearch(options: {
   const {
     lifetime,
     queries,
-    editor,
+    revealPath,
     commandBarOpen,
     activeFilePath,
     openExplorerFile,
@@ -161,7 +161,7 @@ export function useCommandBarSearch(options: {
     try {
       await operation.run(() => openExplorerFile(symbol.path))
       await operation.run(whenSettled)
-      await operation.run(() => editor()?.revealPath(symbol.path, symbol.line, symbol.column))
+      await operation.run(() => revealPath(symbol.path, symbol.line, symbol.column))
     } catch (error) {
       if (operation.isCurrent()) throw error
     }

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createWorkspaceDocuments } from '../../test/workspace'
 import { flowFileOpeners } from '~/features/flow/flowFileOpeners'
 import { dialogueEditor } from '~/features/dialogue/ui/definition'
-import { jsonFormFileOpeners } from '~/features/json-form/jsonFormFileOpeners'
+import { jsonFormEditor } from '~/features/json-form/ui/definition'
 import type { FileOpenerHost, FileOpenRequest } from '~/files/fileOpeners'
 import { openSourceDocument } from '~/files/documentOpeners'
 import { isSourceDocumentTab } from '~/workbench/tabs/editorTabs'
@@ -37,7 +37,7 @@ function fixture(readText = vi.fn(async () => '{}')) {
 describe('feature-owned source editors', () => {
   it.each([
     ['dialogue', dialogueEditor.openers![0]!],
-    ['json-form', jsonFormFileOpeners[0]!]
+    ['json-form', jsonFormEditor.openers![0]!]
   ] as const)(
     'shares canonical source and history with text through the %s contribution',
     async (kind, opener) => {
@@ -64,7 +64,7 @@ describe('feature-owned source editors', () => {
   it.each([
     ['flow', flowFileOpeners[0]!, 'BP/entities/cow.json'],
     ['dialogue', dialogueEditor.openers![0]!, 'BP/dialogue/example.json'],
-    ['json-form', jsonFormFileOpeners[0]!, 'BP/settings.json']
+    ['json-form', jsonFormEditor.openers![0]!, 'BP/settings.json']
   ] as const)(
     'honors explicit pane placement for %s while retaining shared source and default global reuse',
     async (kind, opener, path) => {

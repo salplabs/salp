@@ -69,6 +69,22 @@ type ReplacementPlanner<Query> = (
   documents: WorkspaceSourceDocument[]
 ) => Promise<WorkspaceSourceReplacement[]>
 
+function releaseReservations(
+  reservations: (() => void)[],
+  failures: unknown[] = [],
+  message = 'Could not release workspace saves'
+) {
+  for (const release of reservations) {
+    try {
+      release()
+    } catch (cause) {
+      failures.push(cause)
+    }
+  }
+  if (failures.length === 1) throw failures[0]
+  if (failures.length) throw new AggregateError(failures, message)
+}
+
 /** The same project has the same files, also after it got another name. */
 export type WorkspaceProjectIdentity = { readonly id: string; readonly fs: object }
 
@@ -237,16 +253,17 @@ export class WorkspaceController<
     const releases: (() => void)[] = []
     // The save of an image also saves its documents, so those can only be held afterwards.
     for (const isDocument of [false, true]) {
-      const held = resources.flatMap(resource =>
-        resource.holdSaves && (resource.kind === 'document') === isDocument
-          ? [resource.holdSaves()]
-          : []
-      )
-      releases.push(...(await Promise.all(held)))
+      const holds = resources
+        .filter(resource => resource.holdSaves && (resource.kind === 'document') === isDocument)
+        .map(async resource => resource.holdSaves!())
+      const failures: unknown[] = []
+      for (const result of await Promise.allSettled(holds)) {
+        if (result.status === 'fulfilled') releases.push(result.value)
+        else failures.push(result.reason)
+      }
+      if (failures.length) releaseReservations(releases, failures)
     }
-    return () => {
-      for (const release of releases) release()
-    }
+    return () => releaseReservations(releases)
   }
 
   /** Drain admitted physical effects without flushing or saving draft resources. */
@@ -523,15 +540,7 @@ export class WorkspaceController<
       } catch (cause) {
         failures.push(cause)
       }
-      for (const release of reservations.reverse()) {
-        try {
-          release()
-        } catch (cause) {
-          failures.push(cause)
-        }
-      }
-      if (failures.length === 1) throw failures[0]
-      if (failures.length) throw new AggregateError(failures, 'Could not finish workspace rename')
+      releaseReservations(reservations.reverse(), failures, 'Could not finish workspace rename')
     })
   }
 

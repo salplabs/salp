@@ -1,4 +1,9 @@
-import type { EditorContexts } from '~/workbench/resources/editorServices'
+import type { PaneContent, SessionPane } from '~/workbench/editor/paneInput'
+import type { FileOpenerDefinition } from '~/files/fileOpeners'
+import type { EditorResourceHandle } from '~/workbench/resources/editorResourceStore'
+import type { DocumentResource } from '~/workbench/resources/editorResources'
+import { waitForText } from '~/workbench/codeEditor/waitForText'
+import type { EditorServices } from '~/workbench/resources/editorServices'
 import { emptyActionAdapter } from '~/workbench/editor/editorActionAdapters'
 import type { Component } from 'solid-js'
 import { openSourceDocument } from '~/files/documentOpeners'
@@ -46,39 +51,66 @@ export function documentParts<
   })
 }
 
-/** A visual editor of one source document. Opening and restoring use the same tab factory. */
+export type DocumentModel = {
+  source: DocumentResource
+  readonly(): boolean
+  openSource(): void
+}
+
+type Setup<Context extends object> = {
+  resources: [EditorResourceHandle<DocumentResource>]
+  context: Context | undefined
+}
+
+export type DocumentPane<
+  Tab extends SourceDocumentTab,
+  Context extends object,
+  State
+> = SessionPane<Tab, Setup<Context>, EditorViewState, State | null>
+
+/** A component can edit the shared document directly or build a studio with its own commands. */
 export function defineDocumentEditor<
   Tab extends SourceDocumentTab,
-  Props extends object,
+  Model extends object = DocumentModel,
   Context extends object = never,
   State = null
 >(options: {
-  kind: Tab['kind']
-  paneLifetime?: 'keep' | 'close'
-  title: string
+  tab: {
+    kind: Tab['kind']
+    title: string
+    (input: { path: string; id?: string; title?: string; preview?: boolean }): Tab
+  }
+  title?: string
   icon: string
-  actionId: string
+  actionId?: string
+  sourceAction?: FileOpenerDefinition['sourceAction']
+  openError?: string
   category: EditorFileCategory
-  createTab(input: { path: string; id?: string; title?: string; preview?: boolean }): Tab
+  additionalCategories?: readonly EditorFileCategory[]
   load(): Promise<
-    DocumentView<Tab, Props, EditorSessionSetup & { context?: Context }, State | null> & {
-      context?(contexts: EditorContexts): Context
-      createViewState?: SessionDefinition<Tab>['createViewState']
-      actionAdapter?: EditorActionAdapter<State>
-    }
+    | Component<{ model: DocumentModel }>
+    | {
+        component: Component<{ model: Model }>
+        createPane(pane: DocumentPane<Tab, Context, State>): PaneContent<Model>
+        context?(services: EditorServices): Context
+        createViewState?: SessionDefinition<Tab>['createViewState']
+        actionAdapter?: EditorActionAdapter<State>
+      }
   >
 }): EditorDefinition<Tab> {
-  const { kind, title, icon, actionId, category, createTab } = options
+  const { tab, title = tab.title, icon, category } = options
+  const { kind } = tab
   return {
     kind,
-    paneLifetime: options.paneLifetime ?? 'keep',
+    paneLifetime: 'keep',
     keybindings: title,
-    tab: { icon, titlePrefix: title, editable: true, restore: createTab },
-    categories: [category],
+    tab: { icon, titlePrefix: tab.title, editable: true, restore: tab },
+    categories: [...(options.additionalCategories ?? []), category],
     openers: [
       {
         id: kind,
-        actionId,
+        actionId: options.actionId ?? `explorer.${kind}`,
+        sourceAction: options.sourceAction,
         label: title,
         icon,
         supports: category.matches,
@@ -87,27 +119,50 @@ export function defineDocumentEditor<
           openSourceDocument(
             host,
             request.path,
-            `Could not open ${title}`,
+            options.openError ?? `Could not open ${title}`,
             (input, documents) =>
-              documents.openSourceEditor(input, document => createTab({ path: document.path })),
+              documents.openSourceEditor(input, document => tab({ path: document.path })),
             request
           )
       }
     ],
     async load() {
       const view = await options.load()
-      return documentParts<Tab, Props, EditorSessionSetup & { context?: Context }, State | null>(
-        {
-          kind,
-          createViewState: view.createViewState ?? (() => ({})),
-          actionAdapter: view.actionAdapter ?? emptyActionAdapter,
-          createSession: ({ resources, tab }) => ({
-            resources: [resources.acquireDocument(tab.path)],
-            context: view.context?.(resources.services.contexts)
-          })
-        },
-        view
-      )
+      const custom = typeof view === 'function' ? undefined : view
+      const session: SessionDefinition<Tab, Setup<Context>, EditorViewState, State | null> = {
+        kind,
+        createViewState: custom?.createViewState ?? (() => ({})),
+        actionAdapter: custom?.actionAdapter ?? emptyActionAdapter,
+        createSession: ({ resources, tab }) => ({
+          resources: [resources.acquireDocument(tab.path)],
+          context: custom?.context?.(resources.services)
+        })
+      }
+      if (typeof view !== 'function')
+        return editorParts({ session, component: view.component, createPane: view.createPane })
+      return editorParts({
+        session,
+        component: view,
+        createPane(pane) {
+          const source = pane.session.resources[0]!
+          return {
+            isReady: () => waitForText(source, pane.key) ?? true,
+            open() {
+              pane.connect({
+                undo: () => source.undo(),
+                redo: () => source.redo(),
+                canUndo: () => source.history.canUndo,
+                canRedo: () => source.history.canRedo
+              })
+              return {
+                source,
+                readonly: () => pane.context().readonly,
+                openSource: () => pane.emit({ type: 'open-source', path: source.path })
+              }
+            }
+          }
+        }
+      })
     }
   }
 }

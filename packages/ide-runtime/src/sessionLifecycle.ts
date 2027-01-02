@@ -1,5 +1,5 @@
 import type { ProjectSession } from './contracts'
-import { isDraftChange } from './sessionChanges'
+import { captureSessionChanges, isDraftChange } from './sessionChanges'
 import { HostFailure } from './protocol'
 
 function closedFailure(): HostFailure {
@@ -71,7 +71,8 @@ export function ownProjectSession(host: SessionHost, savedRevision?: () => numbe
         if (!changes.length) return Promise.resolve({ revision: savedRevision(), changed: [] })
       }
       invalidate()
-      return enqueue(() => host.applyChanges(changes, progress))
+      const captured = captureSessionChanges(changes)
+      return enqueue(() => host.applyChanges(captured, progress))
     },
     setMode(mode) {
       invalidate()

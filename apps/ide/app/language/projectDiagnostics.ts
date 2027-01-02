@@ -1,4 +1,4 @@
-import type { FileWorkspace } from '~/files/fileWorkspace'
+import type { WorkspaceDocuments } from '~/files/useWorkspaceDocuments'
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from '@solidjs/signals'
 import { writeClipboardText } from '@salplabs/ui'
 import { createLocalCi } from '~/builds/localCi'
@@ -8,20 +8,20 @@ import { useContentLogDiagnostics } from './useContentLogDiagnostics'
 import { useProjectDiagnostics } from './useProjectDiagnostics'
 import { createProjectLanguageOperations } from './projectLanguageOperations'
 import type { useFileOpeners } from '~/files/useFileOpeners'
-import type { Layout } from '~/session/layout'
 import type { Build } from '~/builds/projectBuild'
 import type { useLanguageService } from './useLanguageService'
 import type { usePanelHost } from '~/workbench/output/panelHost'
 import type { useToast } from '~/shell/notifications/useToast'
 import { StaleProjectOperation } from '~/project/projectOperation'
-import type { ProjectServices } from '~/session/project'
-import type { createFileCommands } from '~/session/files'
+import type { ProjectLifetime, ProjectSelection } from '~/project/projectOperation'
+
+type LanguageProject = { documents: WorkspaceDocuments; lifetime: ProjectLifetime }
 
 type Language = ReturnType<typeof useLanguageService>
 
 /** Lets the language server and the editor change project files and open them. */
 export function connectLanguageService(
-  { documents, lifetime }: Pick<ProjectServices, 'documents' | 'lifetime'>,
+  { documents, lifetime }: LanguageProject,
   languageService: Language,
   {
     openFileLocation,
@@ -61,21 +61,18 @@ export function startupGate(diagnosticsSettled: () => boolean) {
   return createMemo(() => diagnosticsSettled() || waited())
 }
 
-function createLint(options: {
-  project: Pick<ProjectServices, 'documents' | 'lifetime'>
-  dirtyCount(): number
+type LintOptions = {
   create(path: string): Promise<void>
   toast: ReturnType<typeof useToast>
-  files: ReturnType<typeof createFileCommands>
+  files: {
+    openProblem(path: string, line: number, column: number): Promise<void>
+    revealInFileManager(path: string): Promise<void>
+  }
   showProblems(): void
-}) {
-  const {
-    project: { documents, lifetime },
-    dirtyCount,
-    toast,
-    files,
-    showProblems
-  } = options
+}
+
+function createLint({ documents, lifetime }: LanguageProject, options: LintOptions) {
+  const { toast, files, showProblems } = options
   const { openProblem, revealInFileManager } = files
   const projectLint = useProjectLint({
     lifetime,
@@ -97,7 +94,7 @@ function createLint(options: {
   })
   // Lint reads files from disk, so check again after files were saved.
   createEffect(
-    dirtyCount,
+    documents.dirtyCount,
     (count, previous) => {
       if (previous !== undefined && count < previous) untrack(() => projectLint.schedule())
     },
@@ -137,7 +134,7 @@ function createLint(options: {
         capture: lifetime.capture,
         request: async rootPath =>
           (await import('@salplabs/ide-runtime/local-ci')).runLocalCi(rootPath),
-        dirtyCount,
+        dirtyCount: documents.dirtyCount,
         toast,
         openFile: (path, line = 0, column = 0) => openProblem(path, line + 1, column + 1),
         showFiles: () => revealInFileManager('target/ci')
@@ -248,39 +245,24 @@ function reportLanguage(
 export type Diagnostics = ReturnType<typeof createDiagnostics>
 
 export function createDiagnostics(
-  project: Pick<ProjectServices, 'workspace' | 'native' | 'documents' | 'lifetime'>,
-  {
-    files,
-    projectFiles,
-    mutations,
-    restartLanguageServer
-  }: Pick<FileWorkspace, 'files' | 'projectFiles' | 'mutations' | 'restartLanguageServer'>,
-  { bottomPanel, showProblems, showLanguageServerLog }: Layout['panelLayout'],
-  options: {
+  project: LanguageProject & { workspace: Pick<ProjectSelection, 'project'>; native(): boolean },
+  options: LintOptions & {
     languageService: Language
     build: Pick<Build['build'], 'state'>
-    startupSettled(): boolean
-    toast: ReturnType<typeof useToast>
+    listShown(): Promise<string[]> | string[]
+    restartLanguageServer(): Promise<void>
+    contentLogEnabled(): boolean
+    showLanguageServerLog(): void
   }
 ) {
-  const { languageService, build, startupSettled, toast } = options
-  const { workspace, native, documents } = project
-  const lint = createLint({
-    project,
-    dirtyCount: documents.dirtyCount,
-    toast,
-    files,
-    showProblems,
-    create: path =>
-      mutations.applyExplorerMutation({ kind: 'create', path, content: '', mode: 'ensure' })
-  })
+  const { languageService, build, restartLanguageServer, showLanguageServerLog, toast } = options
+  const { workspace, native } = project
+  const lint = createLint(project, options)
   const contentLog = useContentLogDiagnostics({
     project: workspace.project,
     native,
-    files: projectFiles.listShown,
-    enabled: createMemo(
-      () => startupSettled() || (bottomPanel.open() && bottomPanel.activeTab() === 'problems')
-    )
+    files: options.listShown,
+    enabled: createMemo(options.contentLogEnabled)
   })
   const projectDiagnostics = useProjectDiagnostics({
     table: languageService.problemTable,

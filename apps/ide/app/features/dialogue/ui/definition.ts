@@ -1,6 +1,7 @@
 import { fileCategory } from '~/files/editorDefaults'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
-import { documentResourceFor } from '~/workbench/editor/editorBindings'
+import type { DocumentStudioModel } from '~/workbench/studio/ui/documentStudio'
+import { documentStudioPane } from '~/workbench/studio/ui/documentStudioPane'
 import type { DialogueEditorActionState } from '../dialogueActions'
 import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 import { defineDocumentEditor } from '~/workbench/studio/ui/documentEditor'
@@ -9,12 +10,11 @@ import type { DialogueStudioProps } from '../runtime/createDialogueStudio'
 
 export const dialogueEditor = defineDocumentEditor<
   DialogueTab,
-  DialogueStudioProps,
+  DocumentStudioModel<DialogueStudioProps>,
   ModelPreviewContext,
   DialogueEditorActionState
 >({
-  kind: 'dialogue',
-  title: 'Dialogue Studio',
+  tab: createDialogueTab,
   icon: 'i-lucide-messages-square',
   actionId: 'explorer.dialogueStudio',
   category: fileCategory('dialogue', 'Dialogue', 'message-square', {
@@ -23,7 +23,6 @@ export const dialogueEditor = defineDocumentEditor<
     matches: ({ path, fileType }) =>
       fileType === 'dialogue' || /(^|\/)dialogue\/[^/]+\.jsonc?$/i.test(normalizeDocumentPath(path))
   }),
-  createTab: createDialogueTab,
   async load() {
     const [{ DialogueEditor }, { dialogueActionAdapter }] = await Promise.all([
       import('./DialogueEditor'),
@@ -33,20 +32,23 @@ export const dialogueEditor = defineDocumentEditor<
       component: DialogueEditor,
       createViewState: () => ({ selectedSceneIndex: 0, panels: null }),
       actionAdapter: dialogueActionAdapter,
-      context: contexts => contexts.model,
-      quiet: ['actionState'],
-      props: ({ tab, session, readonly, actions, lspConnection, lspUri }, emit) => ({
-        documentKey: tab.id,
-        modelValue: documentResourceFor(session)?.source.value ?? '',
-        readonly,
-        actionState: actions.state,
-        lspConnection,
-        lspUri,
-        filePath: tab.path,
-        modelPreviewContext: session.context,
-        onOpenSource: () => emit({ type: 'open-source', path: tab.path }),
-        onStateChange: state => emit({ type: 'state-change', state })
-      })
+      context: services => services.contexts.model,
+      createPane: pane =>
+        documentStudioPane(pane, (): DialogueStudioProps => {
+          const { tab, session, readonly, actions, lspConnection, lspUri } = pane.context()
+          return {
+            documentKey: tab.id,
+            modelValue: session.resources[0]!.source.value,
+            readonly,
+            actionState: actions.state,
+            lspConnection,
+            lspUri,
+            filePath: tab.path,
+            modelPreviewContext: session.context,
+            onOpenSource: () => pane.emit({ type: 'open-source', path: tab.path }),
+            onStateChange: state => pane.emit({ type: 'state-change', state })
+          }
+        }, ['actionState'])
     }
   }
 })

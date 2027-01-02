@@ -1,4 +1,4 @@
-//! An entity's short names: the keys of a client entity's or attachable's
+//! Short names declared by entities, client entities and attachables in
 //! `animations`, `textures`, `geometry` and `materials`, and where its files
 //! use them (its animate list, its animation controllers' state animations,
 //! `Texture.x`-style names in its render controllers).
@@ -12,6 +12,9 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use lsp_types::{Location, Uri};
+use salp_bedrock_catalog::{
+    ControllerReference, RenderResource, RENDER_CONTROLLER, RENDER_RESOURCES,
+};
 use salp_json::{JsonDocument, JsonNode, Span};
 use salp_molang::EmbeddedMolang;
 
@@ -22,10 +25,8 @@ use crate::Analysis;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ShortNameKind {
-    Animation,
-    Texture,
-    Geometry,
-    Material,
+    Animation(&'static ControllerReference),
+    Resource(&'static RenderResource),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -38,55 +39,26 @@ pub(crate) enum ShortNameQuery<'a> {
 
 impl ShortNameKind {
     fn matches(self, key: &str, name: &str) -> bool {
-        if self == Self::Animation {
-            key == name
-        } else {
-            key.eq_ignore_ascii_case(name)
+        match self {
+            Self::Animation(_) => key == name,
+            Self::Resource(_) => key.eq_ignore_ascii_case(name),
         }
     }
 
-    /// The description object declaring the names.
     fn declared_in(self) -> &'static str {
         match self {
-            Self::Animation => "animations",
-            Self::Texture => "textures",
-            Self::Geometry => "geometry",
-            Self::Material => "materials",
+            Self::Animation(_) => "animations",
+            Self::Resource(resource) => resource.field,
         }
     }
 
-    /// The Molang resource namespace render controllers read it through.
-    fn namespace(self) -> Option<&'static str> {
+    fn controllers(self) -> &'static ControllerReference {
         match self {
-            Self::Animation => None,
-            Self::Texture => Some("texture"),
-            Self::Geometry => Some("geometry"),
-            Self::Material => Some("material"),
-        }
-    }
-
-    fn from_declared(key: &str) -> Option<Self> {
-        [
-            Self::Animation,
-            Self::Texture,
-            Self::Geometry,
-            Self::Material,
-        ]
-        .into_iter()
-        .find(|kind| kind.declared_in() == key)
-    }
-
-    /// What owners list to use the controllers holding these names.
-    fn controllers(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Animation => ("clientAnimationController", "animationIdentifier"),
-            _ => ("renderController", "renderControllerIdentifier"),
+            Self::Animation(reference) => reference,
+            Self::Resource(_) => &RENDER_CONTROLLER,
         }
     }
 }
-
-const OWNERS: [&str; 2] = ["minecraft:client_entity", "minecraft:attachable"];
-const OWNER_TYPES: [&str; 2] = ["clientEntity", "attachable"];
 
 /// A valid short name: what an animate list names and Molang reads after `Texture.`.
 pub(crate) fn is_short_name(name: &str) -> bool {
@@ -163,10 +135,15 @@ pub(crate) fn resource_names(text: &str) -> Vec<(&'static str, &str, Range<usize
         }
         let namespace = match scope.text.as_str() {
             "array" => "array",
-            "texture" => "texture",
-            "geometry" => "geometry",
-            "material" => "material",
-            _ => continue,
+            scope => {
+                let Some(resource) = RENDER_RESOURCES
+                    .iter()
+                    .find(|resource| resource.noun() == scope)
+                else {
+                    continue;
+                };
+                resource.noun()
+            }
         };
         found.push((namespace, &text[member.span.clone()], member.span.clone()));
     }
@@ -177,18 +154,34 @@ fn segments(path: &[String]) -> Vec<&str> {
     path.iter().map(String::as_str).collect()
 }
 
+fn owner_description<'a>(
+    json: &'a JsonDocument,
+    reference: &ControllerReference,
+) -> Option<JsonNode<'a>> {
+    let root = json.root()?;
+    reference
+        .owners
+        .iter()
+        .find_map(|(_, key)| root.get(*key))?
+        .get("description")
+}
+
 impl Analysis {
-    /// The short name under the cursor in a client entity, attachable or
-    /// controller file of a project.
+    /// The short name under the cursor in an owner or controller file.
     pub(crate) fn short_name_symbol(&self, document: &Document, offset: usize) -> Option<Symbol> {
         let index = self.project_index_handle(&document.uri)?;
         let path = self.relative_path(&document.uri)?;
-        let file_type = index.file_type(&path)?.to_owned();
+        let file_type = index.file_type(&path)?;
+        let owner = ControllerReference::animation_owner(file_type);
+        let animation = ControllerReference::animation(file_type);
+        if owner.is_none() && animation.is_none() && file_type != RENDER_CONTROLLER.definition {
+            return None;
+        }
         let snapshot = document.effective_snapshot();
         let source: &str = &document.text;
         let json = snapshot.json_document_of(source)?;
         let hit = hit_at(json, offset)?;
-        let controller = if OWNER_TYPES.contains(&file_type.as_str()) {
+        let controller = if owner.is_some() {
             None
         } else {
             let (Hit::Key(path, _) | Hit::Value(path, _)) = &hit;
@@ -200,77 +193,75 @@ impl Analysis {
             name: name.to_owned(),
             range,
         };
-        match (file_type.as_str(), hit) {
-            ("clientEntity" | "attachable", Hit::Key(path, span)) => {
-                let range = quoted_range(source, span)?;
-                let name = path.last()?;
-                match segments(&path).as_slice() {
-                    [owner, "description", declared, _] if OWNERS.contains(owner) => {
-                        Some(symbol(ShortNameKind::from_declared(declared)?, name, range))
-                    }
-                    [owner, "description", "scripts", "animate", _, _]
-                        if OWNERS.contains(owner) =>
-                    {
-                        Some(symbol(ShortNameKind::Animation, name, range))
-                    }
-                    _ => None,
+        let (path, name, range, key) = match &hit {
+            Hit::Key(path, span) => (
+                path,
+                path.last()?.as_str(),
+                quoted_range(source, *span)?,
+                true,
+            ),
+            Hit::Value(path, node) => (
+                path,
+                node.as_str()?,
+                quoted_range(source, node.span())?,
+                false,
+            ),
+        };
+        let parts = segments(path);
+        if let Some(owner) = owner {
+            let root = parts.first()?;
+            if !owner.owners.iter().any(|(_, field)| field == root) {
+                return None;
+            }
+            let kind = match parts.as_slice() {
+                [_, "description", "animations", _] if key => ShortNameKind::Animation(owner),
+                [_, "description", field, _]
+                    if key && RENDER_CONTROLLER.owners.contains(&(file_type, root)) =>
+                {
+                    ShortNameKind::Resource(RenderResource::picked_by(field)?)
                 }
-            }
-            ("clientEntity" | "attachable", Hit::Value(path, node)) => {
-                let range = quoted_range(source, node.span())?;
-                let name = node.as_str()?;
-                match segments(&path).as_slice() {
-                    [owner, "description", "scripts", "animate", _] if OWNERS.contains(owner) => {
-                        Some(symbol(ShortNameKind::Animation, name, range))
-                    }
-                    _ => None,
+                [_, "description", "scripts", "animate", _] if !key => {
+                    ShortNameKind::Animation(owner)
                 }
-            }
-            ("clientAnimationController", Hit::Key(path, span)) => {
-                let range = quoted_range(source, span)?;
-                let name = path.last()?;
-                matches!(
-                    segments(&path).as_slice(),
-                    ["animation_controllers", _, "states", _, "animations", _, _]
-                )
-                .then(|| symbol(ShortNameKind::Animation, name, range))
-            }
-            ("clientAnimationController", Hit::Value(path, node)) => {
-                let range = quoted_range(source, node.span())?;
-                let name = node.as_str()?;
-                matches!(
-                    segments(&path).as_slice(),
-                    ["animation_controllers", _, "states", _, "animations", _]
-                )
-                .then(|| symbol(ShortNameKind::Animation, name, range))
-            }
-            ("renderController", Hit::Value(path, node)) => {
-                if path.first().map(String::as_str) != Some("render_controllers") {
-                    return None;
+                [_, "description", "scripts", "animate", _, _] if key => {
+                    ShortNameKind::Animation(owner)
                 }
-                let embedded = EmbeddedMolang::from_node(node, None)?;
-                resource_names(&embedded.decoded).into_iter().find_map(
-                    |(namespace, name, range)| {
-                        if namespace == "array" {
-                            return None;
-                        }
-                        // Anywhere in `Texture.name` names it; a rename replaces the name.
-                        let token = range.start - namespace.len() - 1;
-                        let token = embedded.source_span_for(token..range.end);
-                        (offset >= token.start && offset <= token.end).then(|| {
-                            let range = embedded.source_span_for(range);
-                            let kind = match namespace {
-                                "texture" => ShortNameKind::Texture,
-                                "geometry" => ShortNameKind::Geometry,
-                                _ => ShortNameKind::Material,
-                            };
-                            symbol(kind, name, range)
-                        })
-                    },
-                )
-            }
-            _ => None,
+                _ => return None,
+            };
+            return Some(symbol(kind, name, range));
         }
+        if let Some(animation) = animation {
+            return match parts.as_slice() {
+                ["animation_controllers", _, "states", _, "animations", _] if !key => {
+                    Some(symbol(ShortNameKind::Animation(animation), name, range))
+                }
+                ["animation_controllers", _, "states", _, "animations", _, _] if key => {
+                    Some(symbol(ShortNameKind::Animation(animation), name, range))
+                }
+                _ => None,
+            };
+        }
+        let Hit::Value(_, node) = &hit else {
+            return None;
+        };
+        if parts.first() != Some(&"render_controllers") {
+            return None;
+        }
+        let embedded = EmbeddedMolang::from_node(*node, None)?;
+        resource_names(&embedded.decoded)
+            .into_iter()
+            .find_map(|(namespace, name, range)| {
+                let resource = RENDER_RESOURCES
+                    .iter()
+                    .find(|resource| resource.noun() == namespace)?;
+                // Anywhere in `Texture.name` names it; a rename replaces the name.
+                let token = range.start - namespace.len() - 1;
+                let token = embedded.source_span_for(token..range.end);
+                (offset >= token.start && offset <= token.end).then(|| {
+                    let range = embedded.source_span_for(range);
+                    symbol(ShortNameKind::Resource(resource), name, range)
+                })
+            })
     }
 
     /// Every place the short name `name` of `kind` is declared or used by the
@@ -285,7 +276,7 @@ impl Analysis {
         query: ShortNameQuery<'_>,
     ) -> Option<Vec<Location>> {
         let index = self.project_index_handle(uri)?;
-        let (controller_type, owner_key) = kind.controllers();
+        let reference = kind.controllers();
         let mut owners = BTreeSet::new();
         let mut controllers = if let Some(id) = controller {
             BTreeSet::from([id])
@@ -305,13 +296,13 @@ impl Analysis {
                 if !visited.insert(id.clone()) {
                     continue;
                 }
-                if kind == ShortNameKind::Animation {
-                    pending.extend(index.animation_controller_parents(&id));
+                if matches!(kind, ShortNameKind::Animation(_)) {
+                    pending.extend(index.animation_controller_parents(reference, &id));
                 }
-                for file_type in OWNER_TYPES {
+                for &(file_type, _) in reference.owners {
                     candidates.extend(index.lightning_find(
                         file_type,
-                        owner_key,
+                        reference.owner_key,
                         std::slice::from_ref(&id),
                         true,
                     ));
@@ -331,7 +322,7 @@ impl Analysis {
         }
         // A full ID can be an alias for one owner and a literal for another.
         // Rewriting the latter would redirect an unrelated controller or clip.
-        if kind == ShortNameKind::Animation
+        if matches!(kind, ShortNameKind::Animation(_))
             && matches!(query, ShortNameQuery::Rename(_))
             && (name.starts_with("controller.") || name.starts_with("animation."))
         {
@@ -339,7 +330,7 @@ impl Analysis {
                 return None;
             }
             for owner in &owners {
-                self.owner_description(owner)?
+                owner_description(&self.project_json(owner)?.document, reference)?
                     .get("animations")?
                     .get(name)?
                     .as_str()?;
@@ -355,23 +346,13 @@ impl Analysis {
         }
         let ids: Vec<String> = controllers.iter().cloned().collect();
         let files: BTreeSet<String> = index
-            .lightning_find(controller_type, "identifier", &ids, true)
+            .lightning_find(reference.definition, "identifier", &ids, true)
             .into_iter()
             .collect();
         for file in files {
             self.collect_controller_uses(&file, &controllers, kind, name, &mut locations);
         }
         Some(locations)
-    }
-
-    fn owner_description(&self, owner: &str) -> Option<serde_json::Value> {
-        let parsed = self.project_json(owner)?;
-        let root = parsed.document.root()?;
-        OWNERS
-            .iter()
-            .find_map(|key| root.get(*key))
-            .and_then(|body| body.get("description"))
-            .map(JsonNode::to_value)
     }
 
     /// The controllers reachable with this owner's bindings, including cycles.
@@ -381,48 +362,59 @@ impl Analysis {
         owner: &str,
         kind: ShortNameKind,
     ) -> BTreeSet<String> {
-        let Some(description) = self.owner_description(owner) else {
+        let Some(parsed) = self.project_json(owner) else {
             return BTreeSet::new();
         };
-        if kind == ShortNameKind::Animation {
-            let aliases = description
-                .get("animations")
-                .and_then(|value| value.as_object());
+        let Some(description) = owner_description(&parsed.document, kind.controllers()) else {
+            return BTreeSet::new();
+        };
+        if matches!(kind, ShortNameKind::Animation(_)) {
+            let aliases = description.get("animations");
             // The index includes both animations and legacy animation_controllers.
             let Some(file_type) = index.file_type(owner) else {
                 return BTreeSet::new();
             };
             let mut pending = index
-                .lightning_cache_data_for(file_type, Some(owner), Some("animationIdentifier"))
-                .remove("animationIdentifier")
+                .lightning_cache_data_for(
+                    file_type,
+                    Some(owner),
+                    Some(kind.controllers().owner_key),
+                )
+                .remove(kind.controllers().owner_key)
                 .unwrap_or_default();
             pending.retain(|id| id.starts_with("controller."));
             let mut reached = BTreeSet::new();
             while let Some(id) = pending.pop() {
                 if reached.insert(id.clone()) {
                     // Targets of aliases are already included in the initial list.
-                    pending.extend(index.animation_controller_children(&id).into_iter().filter(
-                        |child| {
-                            !aliases
-                                .and_then(|map| map.get(child))
-                                .is_some_and(|value| value.is_string())
-                        },
-                    ));
+                    pending.extend(
+                        index
+                            .animation_controller_children(kind.controllers(), &id)
+                            .into_iter()
+                            .filter(|child| {
+                                !aliases
+                                    .and_then(|map| map.get(child))
+                                    .is_some_and(|value| value.is_string())
+                            }),
+                    );
                 }
             }
             reached
         } else {
-            description
+            let mut ids = BTreeSet::new();
+            if let Some(list) = description
                 .get("render_controllers")
-                .and_then(|value| value.as_array())
-                .into_iter()
-                .flatten()
-                .flat_map(|entry| match entry {
-                    serde_json::Value::String(id) => vec![id.clone()],
-                    serde_json::Value::Object(map) => map.keys().cloned().collect(),
-                    _ => Vec::new(),
-                })
-                .collect()
+                .and_then(JsonNode::as_array)
+            {
+                for entry in list {
+                    if let Some(id) = entry.as_str() {
+                        ids.insert(id.to_owned());
+                    } else if let Some(map) = entry.as_object() {
+                        ids.extend(map.iter().map(|(id, _)| id.to_owned()));
+                    }
+                }
+            }
+            ids
         }
     }
 
@@ -448,14 +440,7 @@ impl Analysis {
         };
         let source = parsed.source();
         let lines = salp_text::LineIndex::new(source);
-        let Some(root) = parsed.document.root() else {
-            return Some(());
-        };
-        let Some(description) = OWNERS
-            .iter()
-            .find_map(|owner| root.get(*owner))
-            .and_then(|owner| owner.get("description"))
-        else {
+        let Some(description) = owner_description(&parsed.document, kind.controllers()) else {
             return Some(());
         };
         let mut push = |range: Range<usize>| {
@@ -484,7 +469,7 @@ impl Analysis {
                 }
             }
         }
-        if kind == ShortNameKind::Animation && query != ShortNameQuery::Definitions {
+        if matches!(kind, ShortNameKind::Animation(_)) && query != ShortNameQuery::Definitions {
             if let Some(list) = description
                 .pointer("/scripts/animate")
                 .and_then(JsonNode::as_array)
@@ -515,8 +500,8 @@ impl Analysis {
             let location = Location::new(uri.clone(), byte_range_with_index(source, range, &lines));
             locations.push(location);
         };
-        match kind.namespace() {
-            None => {
+        match kind {
+            ShortNameKind::Animation(_) => {
                 let Some(group) = root
                     .get("animation_controllers")
                     .and_then(JsonNode::as_object)
@@ -538,7 +523,8 @@ impl Analysis {
                     }
                 }
             }
-            Some(namespace) => {
+            ShortNameKind::Resource(resource) => {
+                let namespace = resource.noun();
                 let Some(group) = root.get("render_controllers").and_then(JsonNode::as_object)
                 else {
                     return;

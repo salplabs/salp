@@ -163,7 +163,8 @@ impl Rules<'_> {
                 commands,
                 ..*self
             };
-            let schemas = extract_place(&rules, Some(place), None, "", &mut entry);
+            let source = place.node.document().revision();
+            let schemas = extract_place(&rules, Some(place), None, source, &mut entry);
             let rows = entry.finish(held.file_type.clone(), BTreeMap::new());
             schemas.is_empty().then_some(rows).ok_or(())
         };

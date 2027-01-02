@@ -471,19 +471,17 @@ impl Facts {
         pack: &Pack<'_>,
         path: &str,
         pointer: &str,
-    ) -> Vec<crate::DefinitionTargetPath> {
-        // Reference resolution walks catalog schemas over an owned value.
+    ) -> crate::index_queries::DefinitionTargets {
         let instance = pack
             .file(path)
             // The text now, broken or not: the caret is in it.
             .map(|file| json_parse(pack.db, file).document())
             .filter(|doc| doc.is_tolerant())
-            .and_then(|doc| doc.root())
-            .map(salp_json::JsonNode::to_value);
+            .and_then(|doc| doc.root());
         let store = &self.store;
         crate::project_index::definition_paths(
             store,
-            instance.as_ref(),
+            instance,
             path,
             pointer,
             &|kind, key, values, all| store.find(kind, key, values, all),

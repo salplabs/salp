@@ -27,7 +27,10 @@ impl LanguageFeatures for Molang {
                 parsed,
             )
         };
-        CompletionResult::complete(items)
+        CompletionResult {
+            resolve: crate::completion::Resolve::Molang,
+            ..CompletionResult::complete(items)
+        }
     }
 
     fn hover(&self, analysis: &Analysis, document: &Document, position: Position) -> Option<Hover> {

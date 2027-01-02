@@ -22,7 +22,7 @@ use salp_mcfunction::{McfunctionLanguageService, ParsedEmbeddedMcfunction};
 use salp_text::LineIndex;
 
 use crate::analysis::Analysis;
-use crate::completion::{json_completions, CompletionResult, JsonCompletionOptions};
+use crate::completion::{json_completions, CompletionResult};
 use crate::documents::{scan_embedded_json_near, Document, EmbeddedJsonDocument, Language};
 use crate::json_document::json_hover;
 
@@ -206,58 +206,75 @@ fn embedded_json_at(
         })
 }
 
-/// Commands in JSON strings and script calls use the same host coordinates.
-fn embedded_command_completion(
-    service: &McfunctionLanguageService,
+/// The menu and a single-label lookup share the command index and provider.
+pub(crate) fn command_completion(
     analysis: &Analysis,
     request: &CompletionRequest<'_>,
-    snapshot: &crate::documents::DocumentSnapshot,
 ) -> CompletionResult {
+    let service = &analysis.services(request.uri).mcfunction;
+    let snapshot = request.document.effective_snapshot();
+    let text = &request.document.text;
     let provider = crate::mcfunction::LspSchemaValueProvider::new(
         analysis.bedrock.as_ref(),
         analysis.project_index_handle(request.uri),
     )
     .with_only_name(request.only_label);
-    let commands = salp_mcfunction::McfunctionSource::JsoncParsed {
-        source: &request.document.text,
-        lines: &snapshot.line_index,
-        entries: snapshot.embedded_mcfunction(),
-    };
-    let list = if request.include_documentation {
-        service.document_completions_with_documentation(commands, request.position, &provider)
+    let list = if request.document.language == Language::Mcfunction {
+        let index = snapshot.standalone_command().index.as_ref();
+        let provider = provider.with_document_index(index);
+        if request.include_documentation {
+            service.completions_with_index_with_documentation(
+                text,
+                index,
+                request.position,
+                &provider,
+            )
+        } else {
+            service.completions_with_index(text, index, request.position, &provider)
+        }
     } else {
-        service.document_completions(commands, request.position, &provider)
+        let commands = salp_mcfunction::McfunctionSource::JsoncParsed {
+            source: &request.document.text,
+            lines: &snapshot.line_index,
+            entries: snapshot.embedded_mcfunction(),
+        };
+        if request.include_documentation {
+            service.document_completions_with_documentation(commands, request.position, &provider)
+        } else {
+            service.document_completions(commands, request.position, &provider)
+        }
     };
-    CompletionResult::new(list.items, list.is_incomplete)
+    CompletionResult {
+        resolve: crate::completion::Resolve::Command,
+        ..CompletionResult::new(list.items, list.is_incomplete)
+    }
 }
 
 /// Completion inside embedded JSON, mapped back to host positions.
 fn embedded_json_completion(
     analysis: &Analysis,
     request: &CompletionRequest<'_>,
-    embedded: &EmbeddedJsonDocument,
+    embedded: EmbeddedJsonDocument,
     inner_position: Position,
 ) -> CompletionResult {
     let text = &request.document.text;
-    let items = json_completions(
-        &embedded.snapshot(),
-        inner_position,
-        JsonCompletionOptions {
-            analysis,
-            page_results: request.pages_results(),
-            include_documentation: request.include_documentation,
-            catalog: analysis.bedrock.as_ref(),
-            validation_context: None,
-        },
-    );
-    CompletionResult {
-        items: crate::completion::CompletionItems::Items(embedded.map_completion_items(
-            text,
-            &request.document.effective_snapshot().line_index,
-            items.items.into_vec(),
-        )),
-        is_incomplete: items.is_incomplete,
+    let offset = embedded
+        .line_index
+        .offset(embedded.source.len(), inner_position);
+    let mut items = json_completions(analysis, request, &embedded.snapshot(), offset, None);
+    items.items = crate::completion::CompletionItems::Items(embedded.map_completion_items(
+        text,
+        &request.document.effective_snapshot().line_index,
+        items.items.into_vec(),
+    ));
+    if let crate::completion::Resolve::Schema { argument, .. } = &mut items.resolve {
+        *argument = Some(crate::completion::CommandArgument {
+            host_start: embedded.host.embedded.source_span().start,
+            range: embedded.command_range,
+            schema: embedded.schema_reference,
+        });
     }
+    items
 }
 
 /// Hover inside embedded JSON, mapped back to host positions.

@@ -6,6 +6,11 @@ use crate::match_type::{str_match_array, MatchResult};
 
 /// Supplies enum values referenced by command argument `schemaReference` paths.
 pub trait SchemaValueProvider {
+    /// During resolve only candidates with this label need to be built.
+    fn completion_label(&self) -> Option<&str> {
+        None
+    }
+
     fn schema_values(&self, reference: &str) -> Vec<String>;
 
     /// Whether values are authoritative enough to warn about unknown names.

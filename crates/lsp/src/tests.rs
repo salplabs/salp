@@ -2641,3 +2641,95 @@ fn replacing_a_workspace_retires_queued_and_editor_diagnostics() {
         assert!(!published[&ENTITY_URI.replace("project", "other")].is_empty());
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn project_commit_keeps_interrupted_diagnostics_waiting_until_flush() {
+    let path = "BP/entities/test.json";
+    let uri = "file:///salp/project/BP/entities/test.json";
+    let mut server = Dispatcher::with_workspace(workspace_with(&[(path, "{}")])).unwrap();
+    open_json_deferred(&mut server, uri, r#"{"value":1}"#);
+    // The check still running at commit already covers this text version.
+    server
+        .diagnostics
+        .track_in_flight(uri, 1, Default::default());
+    let due = server.analysis.next_project_commit().unwrap();
+    std::thread::sleep(due.saturating_duration_since(web_time::Instant::now()));
+    let edit = web_time::Instant::now() + Duration::from_secs(60);
+    server.last_edit = Some(edit);
+    server.poll_diagnostics(false);
+    assert!(!server.analysis.has_pending_project_changes());
+    assert!(server.diagnostics.take_submitted().is_empty());
+    assert_eq!(
+        server.diagnostics.pending_due(uri),
+        Some(edit + crate::schedulers::WORKSPACE_DIAGNOSTICS_IDLE)
+    );
+    assert!(drain_published(&mut server).contains_key(uri));
+    assert_eq!(server.diagnostics.take_submitted(), [uri]);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn project_commit_keeps_edited_document_due_after_budget_expires() {
+    let path = "BP/entities/test.json";
+    let uri = "file:///salp/project/BP/entities/test.json";
+    let other = "file:///other.molang";
+    let mut server = Dispatcher::with_workspace(workspace_with(&[(path, "{}")])).unwrap();
+    open_json_deferred(&mut server, uri, "{}");
+    server.handle_deferred(json!({"method":"textDocument/didOpen", "params":{
+        "textDocument":{"uri":other,"languageId":"molang","version":1,"text":"1"}
+    }}));
+    server
+        .diagnostics
+        .track_in_flight(other, 1, Default::default());
+    server.handle_deferred(json!({"method":"textDocument/didChange","params":{
+        "textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":"{\"value\":2}"}]
+    }}));
+    let due = server.analysis.next_project_commit().unwrap();
+    std::thread::sleep(due.saturating_duration_since(web_time::Instant::now()));
+    server.last_edit = Some(web_time::Instant::now() + Duration::from_secs(60));
+    server.poll_diagnostics_with_budget(false, Some(Duration::ZERO));
+    assert!(!server.analysis.has_pending_project_changes());
+    let now = web_time::Instant::now();
+    assert!(server.diagnostics.pending_due(uri).unwrap() <= now);
+    assert!(server.diagnostics.pending_due(other).unwrap() > now);
+}
+
+#[test]
+fn project_commit_preserves_semantic_delta_until_close() {
+    let path = "BP/entities/test.json";
+    let uri = "file:///salp/project/BP/entities/test.json";
+    let source = r#"{"value":1}"#;
+    let mut server = Dispatcher::with_workspace(workspace_with(&[(path, source)])).unwrap();
+    server.handle_deferred(json!({"method":"textDocument/didOpen","params":{
+        "textDocument":{"uri":uri,"languageId":"json","version":1,"text":source}
+    }}));
+    let full = json!({"id":1,"method":"textDocument/semanticTokens/full",
+        "params":{"textDocument":{"uri":uri}}});
+    let before = server.handle(full.clone());
+    let baseline = &before[0]["result"];
+    let mut data = baseline["data"].as_array().unwrap().clone();
+    let revision = server.analysis.project_revision();
+    server.handle_deferred(json!({"method":"textDocument/didChange","params":{
+        "textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":"{\"value\":123}"}]
+    }}));
+    server.commit_project_query_inputs();
+    assert!(server.analysis.project_revision() > revision);
+    let delta = server.handle(
+        json!({"id":2,"method":"textDocument/semanticTokens/full/delta",
+        "params":{"textDocument":{"uri":uri},"previousResultId":baseline["resultId"]}}),
+    );
+    let edits = delta[0]["result"]["edits"].as_array().expect("delta");
+    assert_eq!(edits.len(), 1);
+    let start = edits[0]["start"].as_u64().unwrap() as usize;
+    let count = edits[0]["deleteCount"].as_u64().unwrap() as usize;
+    data.splice(
+        start..start + count,
+        edits[0]["data"].as_array().unwrap().iter().cloned(),
+    );
+    assert_eq!(server.handle(full)[0]["result"]["data"], json!(data));
+    server.handle_deferred(
+        json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}),
+    );
+    assert!(!server.semantic_token_results.contains_key(uri));
+}

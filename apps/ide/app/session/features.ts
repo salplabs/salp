@@ -1,4 +1,4 @@
-import type { FileWorkspace } from '~/files/fileWorkspace'
+import type { FileWorkspace } from './fileWorkspace'
 import type { Layout } from './layout'
 import { createCreation } from './creation'
 import { createFeatureTabs } from './documents'
@@ -23,22 +23,23 @@ export type Features = ReturnType<typeof createFeatures>
 
 export function createFeatures(
   project: ProjectScope & Pick<ProjectServices, 'config' | 'configEditor'>,
-  access: Pick<FileWorkspace, 'previewServices' | 'projectFiles' | 'fileOpeners' | 'commandBar'>,
+  access: Pick<FileWorkspace, 'previewServices' | 'projectFiles' | 'fileOpeners'>,
   layout: Pick<Layout, 'panels' | 'requests'>,
   options: {
     languageService: Pick<ReturnType<typeof useLanguageService>, 'onOutsideChanges'>
     toast: ReturnType<typeof useToast>
+    commandBar: Parameters<typeof createFeatureTabs>[0]['commandBar']
     refreshServer(): Promise<unknown>
   }
 ) {
   const { workspace, documents, lifetime, config, configEditor } = project
-  const { previewServices, projectFiles, fileOpeners, commandBar } = access
+  const { previewServices, projectFiles, fileOpeners } = access
   const { languageService, toast } = options
   const showEditor = () => layout.panels.showPanel('editor')
   const featureTabs = createFeatureTabs({
     project,
     previewServices,
-    commandBar,
+    commandBar: options.commandBar,
     config,
     fileOpeners,
     showEditor,

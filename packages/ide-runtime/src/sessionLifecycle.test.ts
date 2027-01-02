@@ -93,7 +93,9 @@ it('preserves the host source revision and changed paths', async () => {
   }
   const session = ownProjectSession(host)
   expect(
-    await session.applyChanges([{ path: 'RP/a.png', kind: 'binary-overlay', bytes: [1] }])
+    await session.applyChanges([
+      { path: 'RP/a.png', kind: 'binary-overlay', bytes: new Uint8Array([1]) }
+    ])
   ).toBe(delta)
   await session.dispose()
 })

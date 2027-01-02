@@ -7,6 +7,7 @@ import { flushPromises, mountOwner } from '../../../test/owner'
 import { createMemo } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
 import { useWorkspace } from '../../../test/workspace'
+import { createEditorCommands } from './editorCommands'
 import { useSalpEditorWorkspace } from './useSalpEditorWorkspace'
 import { createEditorFiles } from '~/files/editorFiles'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
@@ -68,9 +69,9 @@ it('flushes the newly focused pane when Save follows focus in the same command',
     documents,
     ...workspaceDefaults()
   }
-  let view!: ReturnType<typeof useSalpEditorWorkspace>
+  const view = createEditorCommands(documents)
   const wrapper = mountOwner(() => {
-    view = useSalpEditorWorkspace(props, workspaceActions())
+    useSalpEditorWorkspace(props, workspaceActions())
   })
   const commands = createEditorFiles(props)
   const firstSelectAll = vi.fn(),
@@ -230,12 +231,35 @@ it('saves the tab Save was pressed in when another tab is opened meanwhile', asy
   }
 })
 
+it('leaves a replacement editor alone when a reveal was pending in the old view', async () => {
+  const documents = useWorkspace()
+  const path = 'notes.txt'
+  documents.open({ path, content: 'hello' })
+  const { commands, bindGroup } = createEditorCommands(documents)
+  const id = documents.groupStore.getFocusedGroupId()
+  const release = bindGroup(id, mountedGroup({}))
+  const pending = commands.revealPath(path, 1, 2)
+  const revealPosition = vi.fn()
+  const focusEditor = vi.fn()
+  const detach = bindGroup(id, mountedGroup({ revealPosition, focusEditor }))
+  release()
+  try {
+    await pending
+    expect(revealPosition).not.toHaveBeenCalled()
+    commands.focusEditor()
+    expect(focusEditor).toHaveBeenCalledOnce()
+  } finally {
+    detach()
+    await documents.disposeActivation()
+  }
+})
+
 it('does not redirect a command to another pane while the focused pane has not mounted', async () => {
   const documents = useWorkspace()
   const first = documents.groupStore.getFocusedGroupId()
-  let view!: ReturnType<typeof useSalpEditorWorkspace>
+  const view = createEditorCommands(documents)
   const wrapper = mountOwner(() => {
-    view = useSalpEditorWorkspace(
+    useSalpEditorWorkspace(
       {
         documents,
         ...workspaceDefaults()

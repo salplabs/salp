@@ -65,12 +65,13 @@ it.each([
     const openers = useFileOpeners({
       workspace: project as never,
       documents,
-      panels: { showPanel: vi.fn() } as never,
-      languageService: { connection: () => null } as never,
+      showEditor: vi.fn(),
+      waitForIndex: vi.fn(async () => {}),
+      toast: { add: vi.fn() },
       modelPreviewContext: createMemo(() => null),
       textureContext: createMemo(() => null),
       requestFeatureGroup: async () => ({}),
-      editor: () => null
+      editor: {}
     })
     let navigation!: ReturnType<typeof useFeatureTabNavigation>
     const owner = createLifetime()

@@ -1023,14 +1023,10 @@ impl Analysis {
     fn molang_argument_resolved(
         &self,
         document: &Document,
+        entry: &ParsedEmbeddedMolang,
         offset: usize,
         include_detail: bool,
     ) -> Option<(ArgumentSymbol, Range<usize>, Vec<ArgumentDeclaration>)> {
-        let entry = document
-            .effective_snapshot()
-            .embedded_molang()
-            .iter()
-            .find(|entry| entry.embedded.contains_host_offset(offset))?;
         let argument = self
             .services(&document.uri)
             .molang
@@ -1083,17 +1079,23 @@ impl Analysis {
         document: &Document,
         offset: usize,
     ) -> Option<Symbol> {
-        let (symbol, range, _) = self.molang_argument_resolved(document, offset, false)?;
+        let entry = document
+            .effective_snapshot()
+            .embedded_molang()
+            .iter()
+            .find(|entry| entry.embedded.contains_host_offset(offset))?;
+        let (symbol, range, _) = self.molang_argument_resolved(document, entry, offset, false)?;
         Some(Symbol::MolangArgument { symbol, range })
     }
 
     pub(crate) fn molang_argument_hover(
         &self,
         document: &Document,
+        entry: &ParsedEmbeddedMolang,
         offset: usize,
     ) -> Option<Hover> {
         let (symbol, range, declarations) =
-            self.molang_argument_resolved(document, offset, true)?;
+            self.molang_argument_resolved(document, entry, offset, true)?;
         if declarations.is_empty() {
             return None;
         }

@@ -9,13 +9,15 @@ export function trackProjectWrites(opened: OpenedProject): void {
   const changes = projectChanges(opened.session)
   opened.session = changes.session
   async function noting(kind: 'upsert' | 'rescan', paths: string[], write: () => Promise<void>) {
+    const normalized = paths.map(normalizeDocumentPath)
+    const finish = changes.beginWrite(normalized, kind)
+    let committed = false
     try {
       await write()
+      committed = true
     } finally {
-      const normalized = paths.map(normalizeDocumentPath)
       const isWorld = await configuredWorldFilter(fs, normalized, changes.requireScan)
-      for (const path of normalized)
-        if (!/^salp\/\.local(?:\/|$)/i.test(path) && !isWorld(path)) changes.disk(path, kind)
+      finish(committed, path => !/^salp\/\.local(?:\/|$)/i.test(path) && !isWorld(path))
     }
   }
 

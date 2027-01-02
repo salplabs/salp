@@ -112,6 +112,9 @@ importers:
       '@salplabs/extension-salp-vanilla-packs':
         specifier: workspace:*
         version: link:../../extensions/salp-vanilla-packs
+      '@salplabs/gpu':
+        specifier: workspace:*
+        version: link:../../packages/gpu
       '@salplabs/ide-core':
         specifier: workspace:*
         version: link:../../packages/ide-core

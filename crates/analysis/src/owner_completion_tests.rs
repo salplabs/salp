@@ -251,3 +251,65 @@ fn a_spawn_rules_event_is_one_of_the_entity_it_spawns() {
         .iter()
         .all(|event| permuted.iter().any(|name| name == event)));
 }
+
+/// Example of adding a controller file type with owner-scoped names.
+/// The pack selects the definition even when both controllers share an ID.
+#[test]
+fn server_animation_reference_from_classification_through_rename() {
+    let owner = "BP/entities/pig.json";
+    let path = "BP/animation_controllers/shared.json";
+    let entity = |name: &str, id: &str| {
+        format!(
+            r#"{{"format_version":"1.21.0","minecraft:entity":{{"description":{{"identifier":"demo:{name}","animations":{{"walk":"animation.{name}","control":"{id}"}}}},"components":{{}}}}}}"#
+        )
+    };
+    let pig = entity("pig", SHARED);
+    let cow = entity("cow", "controller.animation.other");
+    let other_pack = client("pig", "walk", SHARED);
+    let source = controller(r#""animations":["walk",{"walk":"query.is_moving"}]"#);
+    let files = [
+        (owner, pig.as_str()),
+        ("BP/entities/cow.json", cow.as_str()),
+        ("RP/entity/pig.json", other_pack.as_str()),
+        (CONTROLLER, &source),
+        (path, &source),
+    ];
+    let mut analysis = Analysis::try_new().unwrap();
+    analysis
+        .install_project(crate::tests::test_snapshot(ROOT, &files))
+        .unwrap();
+    let uri = format!("{ROOT}/{path}");
+    analysis.open_document(uri.clone(), "json".into(), 1, source.clone(), false);
+    let index = analysis.project_index().unwrap();
+    assert_eq!(index.file_type(path), Some("animationController"));
+    assert_eq!(
+        index.file_type(CONTROLLER),
+        Some("clientAnimationController")
+    );
+    let at = source.find("walk").unwrap() as u32 + 2;
+    let (items, _) = analysis
+        .completion_items_at(&uri, lsp_types::Position::new(0, at), None, false)
+        .unwrap();
+    assert!(items.iter().any(|item| item.label == "walk"));
+    let params =
+        serde_json::json!({"textDocument":{"uri":uri},"position":{"line":0,"character":at}});
+    let Some(lsp_types::GotoDefinitionResponse::Array(defs)) =
+        analysis.definition(serde_json::from_value(params).unwrap())
+    else {
+        panic!("missing definition")
+    };
+    assert_eq!(defs.len(), 1, "{defs:?}");
+    assert_eq!(defs[0].uri.as_str(), format!("{ROOT}/{owner}"));
+    assert_eq!(
+        defs[0].range.start.character,
+        pig.find("walk").unwrap() as u32
+    );
+    let plan = analysis
+        .semantic_rename_plan(&uri, (0, at), "stroll")
+        .unwrap();
+    assert_eq!(plan.changes.len(), 2);
+    for (file, before) in [(owner, pig), (path, source)] {
+        let changed = plan.changes.iter().find(|edit| edit.path == file).unwrap();
+        assert_eq!(changed.source, before.replace("walk", "stroll"));
+    }
+}

@@ -1,7 +1,9 @@
 //! Completion and completion-resolution requests.
 
 use crate::analysis::Analysis;
-use crate::completion::{is_typing_property, CompletionItems, CompletionOrigin, CompletionResult};
+use crate::completion::{
+    is_typing_property, CompletionMenu, CompletionOrigin, CompletionResult, Resolve, SchemaTarget,
+};
 use crate::features::{features, CompletionRequest};
 use crate::Language;
 
@@ -9,24 +11,39 @@ use lsp_types::{CompletionContext, CompletionItem, MarkupContent, MarkupKind, Po
 use salp_bedrock_catalog::BedrockCompletionTarget;
 
 impl Analysis {
-    /// Run the single completion-generation path. Documentation is a
-    /// resolve-only setting; completion requests leave it disabled.
+    /// Keep the provider's lookup key once for the whole menu.
     pub fn completion_list_at(
         &self,
-        uri: &str,
+        uri: String,
         position: Position,
-        context: Option<&CompletionContext>,
-        include_documentation: bool,
-    ) -> Option<(CompletionItems, bool)> {
+        context: Option<CompletionContext>,
+    ) -> Option<CompletionMenu> {
+        let document = self.document(&uri)?;
+        let language = document.language;
+        if !language.is_supported() {
+            return None;
+        }
         let result = self.completion_list(&CompletionRequest {
-            uri,
-            document: self.document(uri)?,
+            uri: &uri,
+            document,
             position,
-            context,
-            include_documentation,
+            context: context.as_ref(),
+            include_documentation: false,
             only_label: None,
         });
-        Some((result.items, result.is_incomplete))
+        let origin = CompletionOrigin {
+            uri,
+            version: document.version,
+            position,
+            context,
+            resolve: result.resolve,
+        };
+        Some(CompletionMenu {
+            items: result.items,
+            is_incomplete: result.is_incomplete,
+            origin,
+            language,
+        })
     }
 
     fn completion_list(&self, request: &CompletionRequest<'_>) -> CompletionResult {
@@ -36,7 +53,11 @@ impl Analysis {
         {
             return CompletionResult::complete(items);
         }
-        features(document.language).completion(self, request)
+        let mut result = features(document.language).completion(self, request);
+        if matches!(document.language, Language::Extension | Language::Lang) {
+            result.resolve = Resolve::Language;
+        }
+        result
     }
 
     /// [`Self::completion_list_at`] as protocol items.
@@ -47,9 +68,15 @@ impl Analysis {
         context: Option<&CompletionContext>,
         include_documentation: bool,
     ) -> Option<(Vec<CompletionItem>, bool)> {
-        let (items, is_incomplete) =
-            self.completion_list_at(uri, position, context, include_documentation)?;
-        Some((items.into_vec(), is_incomplete))
+        let result = self.completion_list(&CompletionRequest {
+            uri,
+            document: self.document(uri)?,
+            position,
+            context,
+            include_documentation,
+            only_label: None,
+        });
+        Some((result.items.into_vec(), result.is_incomplete))
     }
 
     /// Whether `item` of the request `origin` can still get documentation.
@@ -79,100 +106,157 @@ impl Analysis {
         let Some(document) = self.document(&origin.uri) else {
             return item;
         };
-        let snapshot = document.effective_snapshot();
-        let offset = snapshot.position_to_offset(&document.text, origin.position);
-        // The item is complete apart from its documentation, which the schema
-        // has by name. Functions and all of a command come from embedded
-        // providers and use the documentation-aware path below.
-        if document.language == Language::Json
-            && item.kind != Some(lsp_types::CompletionItemKind::FUNCTION)
-            && !snapshot.is_in_embedded_command(offset)
-        {
-            let mut resolved = item;
-            if let Some(catalog) = self.bedrock.as_ref() {
-                let target = match resolved.kind {
-                    Some(lsp_types::CompletionItemKind::PROPERTY) => {
-                        Some(BedrockCompletionTarget::Property {
-                            name: resolved.label.clone(),
-                            include_values: false,
-                        })
-                    }
-                    Some(lsp_types::CompletionItemKind::VALUE) => {
-                        Some(BedrockCompletionTarget::Value(resolved.label.clone()))
-                    }
-                    _ => None,
-                };
-                if let (Some(target), Some(definition)) = (target, snapshot.schema_context()) {
-                    let source = snapshot.source.as_ref();
-                    let instance = snapshot.json_instance_for_completion();
-                    let location = match snapshot.json_index() {
-                        Some(index)
-                            if index.has_path_index()
-                                && instance
-                                    .and_then(|v| v.document_of(source))
-                                    .is_some_and(|doc| doc.issues().is_empty()) =>
-                        {
-                            index.path_at_offset(source, offset)
-                        }
-                        _ => crate::completion::object_path(source, offset, instance),
-                    };
-                    let context = self.completion_validation_context(
-                        &origin.uri,
-                        &document.text,
-                        document.version,
-                        snapshot,
-                    );
-                    let documentation = catalog
-                        .resolve_schema(definition, context.as_ref())
-                        .and_then(|schema| {
-                            schema.completion_documentation(&location, instance, &target)
-                        });
-                    if let Ok(Some(documentation)) = documentation {
-                        if resolved.detail.is_none() {
-                            resolved.detail = documentation.detail;
-                        }
-                        let card = match &target {
-                            BedrockCompletionTarget::Property { name, .. } => {
-                                documentation.documentation.as_deref().map(|body| {
-                                    salp_bedrock_catalog::format_property_card(
-                                        name,
-                                        None,
-                                        Some(body),
-                                        &[],
-                                    )
-                                })
-                            }
-                            BedrockCompletionTarget::Value(label) => {
-                                Some(salp_bedrock_catalog::format_value_card(
-                                    label,
-                                    documentation.documentation.as_deref(),
-                                ))
-                            }
-                        };
-                        if let Some(value) = card {
-                            resolved.documentation =
-                                Some(lsp_types::Documentation::MarkupContent(MarkupContent {
-                                    kind: MarkupKind::Markdown,
-                                    value,
-                                }));
-                        }
-                    }
-                }
+        let mut item = item;
+        let (location, target, argument) = match &origin.resolve {
+            Resolve::Ready => return item,
+            Resolve::Molang => {
+                item.documentation = salp_molang::language_service::completion_documentation(
+                    &self.services(&origin.uri).molang.schema,
+                    &item.label,
+                );
+                return item;
             }
-            return resolved;
+            Resolve::Transformer => {
+                if item.kind == Some(lsp_types::CompletionItemKind::FUNCTION) {
+                    item.documentation = item.detail.clone().map(|value| {
+                        lsp_types::Documentation::MarkupContent(MarkupContent {
+                            kind: MarkupKind::Markdown,
+                            value,
+                        })
+                    });
+                }
+                return item;
+            }
+            Resolve::Schema {
+                path,
+                target,
+                argument,
+            } => (path, target, argument),
+            Resolve::Language | Resolve::Command => {
+                return self.resolve_language_item(origin, document, index, item);
+            }
+        };
+        let host = document.effective_snapshot();
+        let Some(catalog) = self.bedrock.as_ref() else {
+            return item;
+        };
+        let inner;
+        let (definition, instance, context, source, index) = if let Some(argument) = argument {
+            let commands = if document.language == Language::Mcfunction {
+                std::slice::from_ref(host.standalone_command())
+            } else {
+                host.embedded_mcfunction()
+            };
+            let Some(text) = commands
+                .iter()
+                .find(|entry| entry.embedded.source_span().start == argument.host_start)
+                .and_then(|entry| entry.embedded.command().get(argument.range.clone()))
+            else {
+                return item;
+            };
+            inner = salp_json::JsonDocument::parse(text);
+            (
+                argument.schema.as_str(),
+                inner.root().map(crate::documents::JsonInstance::Node),
+                None,
+                inner.revision(),
+                None,
+            )
+        } else {
+            let Some(definition) = host.schema_context() else {
+                return item;
+            };
+            (
+                definition,
+                host.json_instance_for_completion(),
+                self.completion_validation_context(
+                    &origin.uri,
+                    &document.text,
+                    document.version,
+                    host,
+                ),
+                &host.source,
+                host.json_index(),
+            )
+        };
+        let recovered;
+        let location = if let Some(path) = location {
+            path
+        } else {
+            let Some(path) = target.path(source, instance, index) else {
+                return item;
+            };
+            recovered = path;
+            &recovered
+        };
+        let target = match target {
+            SchemaTarget::Property { .. } => BedrockCompletionTarget::Property {
+                name: item.label.clone(),
+                include_values: false,
+            },
+            SchemaTarget::Value { .. } => BedrockCompletionTarget::Value(item.label.clone()),
+        };
+        let documentation = catalog
+            .resolve_schema(definition, context.as_ref())
+            .and_then(|schema| schema.completion_documentation(location, instance, &target));
+        if let Ok(Some(documentation)) = documentation {
+            if item.detail.is_none() {
+                item.detail = documentation.detail;
+            }
+            let card = match &target {
+                BedrockCompletionTarget::Property { name, .. } => {
+                    documentation.documentation.as_deref().map(|body| {
+                        salp_bedrock_catalog::format_property_card(name, None, Some(body), &[])
+                    })
+                }
+                BedrockCompletionTarget::Value(label) => {
+                    Some(salp_bedrock_catalog::format_value_card(
+                        label,
+                        documentation.documentation.as_deref(),
+                    ))
+                }
+            };
+            if let Some(value) = card {
+                item.documentation = Some(lsp_types::Documentation::MarkupContent(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value,
+                }));
+            }
         }
-        let result = self.completion_list(&CompletionRequest {
+
+        item
+    }
+
+    fn resolve_language_item(
+        &self,
+        origin: &CompletionOrigin,
+        document: &crate::documents::Document,
+        index: usize,
+        item: CompletionItem,
+    ) -> CompletionItem {
+        let request = CompletionRequest {
             uri: &origin.uri,
             document,
             position: origin.position,
             context: origin.context.as_ref(),
             include_documentation: true,
             only_label: Some(&item.label),
-        });
+        };
+        let result = if matches!(origin.resolve, Resolve::Command) {
+            crate::features::command_completion(self, &request)
+        } else {
+            self.completion_list(&request)
+        };
         let items = result.items.into_vec();
         let Some(mut resolved) = requested_item(&items, index, &item).cloned() else {
             return item;
         };
+        if matches!(origin.resolve, Resolve::Command) {
+            let mut item = item;
+            item.documentation = resolved.documentation;
+            item.detail = resolved.detail;
+            return item;
+        }
         resolved.data = item.data;
         resolved
     }

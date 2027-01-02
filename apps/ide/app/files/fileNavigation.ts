@@ -1,4 +1,3 @@
-import type { Accessor } from '@solidjs/signals'
 import type { WorkspaceDocuments } from './useWorkspaceDocuments'
 import { whenSettled } from '~/shared/settled'
 import { createLocationHistory, type DocumentLocation } from '~/workbench/editor/locationHistory'
@@ -22,7 +21,7 @@ export function createFileNavigation(options: {
   documents: WorkspaceDocuments
   projectNow(): unknown
   requests: OpenRequests
-  editor: Accessor<EditorFocusHandle | null>
+  editor: EditorFocusHandle
   startSession(): void
   /** Returns the ID of the tab that shows the file, or null if it didn't open. */
   openFile(path: string, openOptions: ExplorerOpenOptions): Promise<string | null>
@@ -129,7 +128,7 @@ export function createFileNavigation(options: {
       )
         return false
       const resolvedPath = documents.groupStore.getTab(id)?.path ?? path
-      await editor()?.revealPath?.(
+      await editor.revealPath?.(
         resolvedPath,
         line,
         column,
@@ -138,7 +137,7 @@ export function createFileNavigation(options: {
       )
       if (!isCurrent() || !requests.isLatest(request)) return false
       // The place can be in the tab that is open already, which nothing has opened now.
-      if (mayFocus()) editor()?.focusEditor?.()
+      if (mayFocus()) editor.focusEditor?.()
       if (record)
         navigation.record(origin, {
           path: resolvedPath,

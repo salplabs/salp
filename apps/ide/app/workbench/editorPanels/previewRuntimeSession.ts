@@ -14,7 +14,7 @@ export type PreviewRuntimeHost<T> = PreviewRuntimeSession<T> & {
   readonly loading: Accessor<boolean>
   readonly error: Accessor<string | null>
   /** Run a complete generation-owned load and attach its result if current. */
-  run(loader: (generation: number) => Promise<T>): Promise<boolean>
+  run(loader: (generation: number, signal: AbortSignal) => Promise<T>): Promise<boolean>
 }
 
 export type AsyncGeneration = {

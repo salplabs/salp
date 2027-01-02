@@ -170,26 +170,25 @@ impl BuildRecord {
         &mut self.inputs
     }
 
-    /// Issue a permit for the current inputs. Its session id is different for
-    /// every build, so a permit of an earlier build isn't accepted even if the
-    /// source revision is the same.
-    pub(crate) fn prepare(&mut self, owner: &str, mut pending: PendingOutputCommit) {
-        use std::fmt::Write;
-        use std::sync::atomic::{AtomicU64, Ordering};
-
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        let mut session = String::with_capacity(owner.len() + 17);
-        let _ = write!(
-            session,
-            "{owner}:{:x}",
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        );
-        pending.permit = Some(CommitPermit {
-            session,
-            revision: self.inputs.revision(),
-        });
+    pub(crate) fn stage(&mut self, pending: PendingOutputCommit) {
         self.inherit_disk(self.disk_revision());
         self.pending = Some(pending);
+    }
+
+    /// Only a completed evaluation can authorize the staged writes.
+    pub(crate) fn issue(
+        &mut self,
+        run: crate::session::BuildRun,
+        owner: &str,
+        rewrite: bool,
+    ) -> Result<CommitPermit, BuildError> {
+        let pending = self.pending.as_mut().ok_or_else(|| {
+            BuildError::Other("Prepare finished without a pending output commit".into())
+        })?;
+        let permit = run.permit(owner, self.inputs.revision());
+        pending.permit = Some(permit.clone());
+        pending.rewrite = rewrite;
+        Ok(permit)
     }
 
     pub(crate) fn permit(&self) -> Option<&salp_protocol::CommitPermit> {

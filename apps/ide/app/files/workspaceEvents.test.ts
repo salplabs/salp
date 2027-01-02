@@ -1,6 +1,15 @@
 import { configuredWorldDirectories } from '@salplabs/ide-runtime/browser/shell'
 import { describe, expect, it, vi } from 'vitest'
-import { dispatchWorkspaceMutations } from './workspaceEvents'
+import type { ProjectSession } from '@salplabs/ide-runtime/protocol'
+import { projectChanges } from './projectChanges'
+
+type Publish = ReturnType<typeof projectChanges>['publish']
+function dispatchWorkspaceMutations(
+  { session, ...sinks }: Parameters<Publish>[0] & { session: ProjectSession },
+  changes: Parameters<Publish>[1]
+) {
+  return projectChanges(session).publish(sinks, changes)
+}
 
 vi.mock('@salplabs/ide-runtime/browser/shell', () => ({
   configuredWorldDirectories: vi.fn(async () => ['maps'])
@@ -17,6 +26,30 @@ describe('workspace changes', () => {
     expect(applyChanges).toHaveBeenCalledOnce()
     return applyChanges.mock.calls[0]?.at(0)
   }
+  it('announces the accepted move revision once even if the index rejects it', async () => {
+    const applyChanges = vi
+      .fn(async () => ({ revision: 12 }))
+      .mockRejectedValueOnce(new Error('offline'))
+    const notifyLspBatch = vi
+      .fn(async () => {})
+      .mockRejectedValueOnce(new Error('index unavailable'))
+    const build = vi.fn(async () => ({}))
+    const owner = projectChanges({ applyChanges, build } as unknown as ProjectSession)
+    await expect(
+      owner.publish({ fs, notifyLsp: vi.fn(), notifyLspBatch }, [
+        { kind: 'rename', path: 'old.json', to: 'new.json', content: '{}' }
+      ])
+    ).rejects.toThrow('offline')
+    expect(notifyLspBatch).not.toHaveBeenCalled()
+    await expect(owner.session.build()).rejects.toThrow('index unavailable')
+    await owner.session.build()
+    expect(applyChanges).toHaveBeenCalledTimes(2)
+    expect(notifyLspBatch).toHaveBeenCalledExactlyOnceWith([
+      { path: 'old.json', source: null, revision: 12 },
+      { path: 'new.json', source: '{}', revision: 12 }
+    ])
+  })
+
   it('maps save/unlink/rename', async () => {
     expect(
       await applied([

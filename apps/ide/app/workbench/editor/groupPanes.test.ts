@@ -157,20 +157,15 @@ it('has one limit for all groups', () => {
 
 it('keeps at most eight, whatever they hold', () => {
   const studios = createKeptStudios()
-  const closed: number[] = []
-  for (let studio = 1; studio <= 10; studio++) {
-    const shown = studios.hide(1, () => {
-      closed.push(studio)
-      shown()
-    })
-  }
-  expect(closed).toEqual([1, 2])
+  const groups = Array.from({ length: 10 }, () => openGroup(MODEL, studios))
+  for (const group of groups) group.show(FILE)
+  expect(groups.map(group => group.kept().length)).toEqual([0, 0, 1, 1, 1, 1, 1, 1, 1, 1])
 })
 
-it('keeps a studio over the limit only while it is the only hidden one', () => {
+it('closes an oversized studio even when it is the only hidden one', () => {
   const group = openGroup(WORLD)
   group.show(FILE)
-  expect(group.kept()).toEqual(['world'])
+  expect(group.kept()).toEqual([])
   group.show(MODEL)
   group.show(FILE)
   expect(group.kept()).toEqual(['model'])
@@ -338,4 +333,49 @@ it('shares an unfinished handoff with eviction', async () => {
     expect(pane.disposed).toBe(true)
   })
   expect(pane.flush).toHaveBeenCalledOnce()
+})
+
+it('checks for new input before evicting a previously clean studio', async () => {
+  const group = openGroup(TEXTURE)
+  const texture = group.paneOf(TEXTURE)
+  group.show(MODEL)
+  texture.isPending = true
+  texture.flush = vi.fn()
+  group.show(PARTICLE)
+  group.show(FILE)
+  await Promise.resolve()
+  flush()
+  expect(texture.flush).toHaveBeenCalledOnce()
+  expect(texture.disposed).toBe(false)
+})
+
+it('reserves the cache for clean studios while another cannot transfer its input', async () => {
+  const group = openGroup(TEXTURE)
+  group.show(MODEL)
+  const model = group.paneOf(MODEL)
+  model.isPending = true
+  model.flush = vi.fn()
+  group.show(PARTICLE)
+  await Promise.resolve()
+  group.show(FILE)
+  expect(group.kept()).toEqual(['particle', 'model', 'texture'])
+  expect(model.disposed).toBe(false)
+})
+
+it('keeps the most recently hidden panes when an older transfer finishes last', async () => {
+  const group = openGroup(TEXTURE)
+  const texture = group.paneOf(TEXTURE)
+  let finish = () => {}
+  texture.isPending = true
+  texture.flush = () => new Promise<void>(resolve => (finish = resolve))
+  group.show(MODEL)
+  group.show(PARTICLE)
+  group.show(FILE)
+  expect(group.kept()).toEqual(['particle', 'model', 'texture'])
+  texture.isPending = false
+  finish()
+  await vi.waitFor(() => {
+    flush()
+    expect(group.kept()).toEqual(['particle', 'model'])
+  })
 })

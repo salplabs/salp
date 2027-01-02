@@ -13,7 +13,7 @@ use salp_json::{
 };
 use serde_json::{json, Value};
 
-use crate::documents::{byte_range_with_index, json_string_values, DocumentSnapshot, JsonInstance};
+use crate::documents::{json_string_values, DocumentSnapshot, JsonInstance};
 
 use salp_revision::Revision;
 use salp_text::LineIndex;
@@ -22,8 +22,101 @@ use std::borrow::Cow;
 /// The standard command that asks the client to reopen completion.
 pub const TRIGGER_SUGGEST: &str = "editor.action.triggerSuggest";
 
+#[derive(Debug)]
+pub(crate) enum SchemaTarget {
+    Property { offset: usize },
+    Value { start: usize, in_string: bool },
+}
+
+impl SchemaTarget {
+    /// Large paths are reconstructed at resolve using the same token position.
+    pub(crate) fn path(
+        &self,
+        source: &Revision,
+        json_value: Option<JsonInstance<'_>>,
+        index: Option<&JsonSourceIndex>,
+    ) -> Option<Vec<JsonPathSegment>> {
+        let (start, in_string) = match *self {
+            Self::Property { offset } => {
+                return Some(
+                    json_value
+                        .map(|value| value.node().document().object_path_at(offset))
+                        .unwrap_or_default(),
+                )
+            }
+            Self::Value { start, in_string } => (start, in_string),
+        };
+        let scanned;
+        let index = if let Some(index) = index {
+            index
+        } else {
+            scanned = JsonSourceIndex::lazy(source.clone());
+            &scanned
+        };
+        let document = json_value
+            .map(|value| value.node().document())
+            .filter(|doc| doc.revision() == source);
+        let member_of = |property_name: String| {
+            let mut path = document
+                .map(|doc| doc.object_path_at(start))
+                .unwrap_or_default();
+            path.push(JsonPathSegment::Property(property_name));
+            path
+        };
+        tolerant_unquoted_property_before_value(source, start, index)
+            .map(member_of)
+            .or_else(|| {
+                let document = document?;
+                if in_string && document.issues().is_empty() && index.has_path_index() {
+                    if let Some(text) = source.contiguous() {
+                        return index.value_path_at_offset(text, start);
+                    }
+                }
+                document.value_path_at(start)
+            })
+            // A value not typed yet (`"name": |`) belongs to the member before it.
+            .or_else(|| enclosing_property_name(source, start, index).map(member_of))
+    }
+}
+
+/// At most 1 MiB of paths across the server's 128 most recent menus.
+/// Count reserved space too, including the strings of dynamic keys.
+fn retained_path(path: Vec<JsonPathSegment>) -> Option<Vec<JsonPathSegment>> {
+    const LIMIT: usize = 8 * 1024;
+    let mut remaining = LIMIT.checked_sub(path.capacity() * size_of::<JsonPathSegment>())?;
+    for segment in &path {
+        if let JsonPathSegment::Property(key) = segment {
+            remaining = remaining.checked_sub(key.capacity())?;
+        }
+    }
+    Some(path)
+}
+
+#[derive(Debug)]
+pub(crate) struct CommandArgument {
+    pub host_start: usize,
+    pub range: std::ops::Range<usize>,
+    pub schema: String,
+}
+
+#[derive(Debug, Default)]
+pub(crate) enum Resolve {
+    #[default]
+    Ready,
+    Schema {
+        path: Option<Vec<JsonPathSegment>>,
+        target: SchemaTarget,
+        argument: Option<CommandArgument>,
+    },
+    Molang,
+    Transformer,
+    Command,
+    Language,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct CompletionResult {
+    pub(crate) resolve: Resolve,
     pub(crate) items: CompletionItems,
     pub(crate) is_incomplete: bool,
 }
@@ -35,61 +128,78 @@ impl CompletionResult {
 
     pub(crate) fn new(items: Vec<CompletionItem>, is_incomplete: bool) -> Self {
         Self {
+            resolve: Resolve::Ready,
             items: CompletionItems::Items(items),
             is_incomplete,
         }
     }
 }
 
-pub(crate) struct JsonCompletionOptions<'a> {
-    pub(crate) analysis: &'a crate::Analysis,
-    /// Cap long value lists at [`MENU_PAGE`] and mark them
-    /// incomplete; a follow-up request for an incomplete list gets them all.
-    pub(crate) page_results: bool,
-    pub(crate) include_documentation: bool,
-    pub(crate) catalog: Option<&'a BedrockCatalog>,
-    pub(crate) validation_context: Option<&'a BedrockValidationContext>,
+struct JsonSite<'a> {
+    snapshot: &'a DocumentSnapshot,
+    index: &'a JsonSourceIndex,
+    instance: Option<JsonInstance<'a>>,
+    catalog: Option<&'a BedrockCatalog>,
+    context: Option<&'a BedrockValidationContext>,
+    limit: usize,
+}
+
+impl JsonSite<'_> {
+    fn schema(&self) -> Option<salp_bedrock_catalog::BedrockResolvedSchema<'_>> {
+        self.catalog?
+            .resolve_schema(self.snapshot.schema_context()?, self.context)
+            .ok()
+    }
 }
 
 pub(crate) fn json_completions(
+    analysis: &crate::Analysis,
+    request: &crate::features::CompletionRequest<'_>,
     snapshot: &DocumentSnapshot,
-    position: Position,
-    options: JsonCompletionOptions<'_>,
+    offset: usize,
+    context: Option<&BedrockValidationContext>,
 ) -> CompletionResult {
-    let JsonCompletionOptions {
-        analysis,
-        page_results,
-        include_documentation,
-        catalog,
-        validation_context,
-    } = options;
+    let catalog = analysis.bedrock.as_ref();
     let source = &snapshot.source;
     let line_index = &snapshot.line_index;
     let Some(index) = snapshot.json_index() else {
         return CompletionResult::default();
     };
-    let offset = line_index.offset(source.len(), position);
     if let Some(items) = crate::transformer::completions(
         source,
         offset,
         analysis,
         line_index,
-        include_documentation,
-        catalog.map(|catalog| (catalog, validation_context)),
+        request.include_documentation,
+        catalog.map(|catalog| (catalog, context)),
     ) {
-        return CompletionResult::complete(items);
+        return CompletionResult {
+            resolve: Resolve::Transformer,
+            ..CompletionResult::complete(items)
+        };
     }
     if index.in_comment_at_offset(source.len(), offset) {
         return CompletionResult::default();
     }
     let json_value = snapshot.json_instance_for_completion();
-    let definition = snapshot.schema_context();
+    let site = JsonSite {
+        snapshot,
+        index,
+        instance: json_value,
+        catalog,
+        context,
+        limit: if request.pages_results() {
+            MENU_PAGE
+        } else {
+            usize::MAX
+        },
+    };
     // Where a name belongs, no value does, even if there is no name to suggest.
     if let Some(prefix) = schema_property_replace_range(source, offset, index) {
         let key = PropertyKey::new(source, prefix, index);
         return source
             .read(key.start..key.end, |text| {
-                let schema = schema_completions(snapshot, text, key, &options, index, json_value);
+                let schema = schema_completions(&site, text, key, request.include_documentation);
                 if !schema.items.is_empty() {
                     return schema;
                 }
@@ -99,21 +209,28 @@ pub(crate) fn json_completions(
             })
             .expect("key in the current revision");
     }
-    let schema_values = schema_value_completions(
-        source,
-        offset,
-        catalog,
-        definition,
-        json_value,
-        line_index,
-        validation_context,
-        index,
-        page_results.then_some(MENU_PAGE),
-    );
-    if let Some(values) = schema_values {
+    let string = json_string_value_range(source, offset, index);
+    let in_string = string.is_some();
+    let replace = match string {
+        Some(range) => string_completion_range(source, range, offset),
+        None => generic_value_replace_range(source, offset, index),
+    };
+    let Some(replace) = replace else {
+        return CompletionResult::default();
+    };
+    let prefix = source
+        .read(replace.start..offset.min(replace.end), |text| {
+            completion_prefix(text, &(0..text.len()))
+        })
+        .unwrap_or_default();
+    let edit = ValueEdit::new(source, replace.clone(), in_string, line_index);
+    if let Some(values) = schema_value_completions(&site, replace.start, &prefix, &edit) {
         return values;
     }
-    CompletionResult::complete(generic_value_completions(source, offset, line_index, index))
+    if in_string {
+        return CompletionResult::default();
+    }
+    CompletionResult::complete(generic_value_completions(&prefix, &edit))
 }
 
 fn schema_less_property_completions(
@@ -193,16 +310,7 @@ fn schema_less_property_completions(
         .collect()
 }
 
-fn generic_value_completions(
-    source: &str,
-    offset: usize,
-    line_index: &LineIndex,
-    index: &JsonSourceIndex,
-) -> Vec<CompletionItem> {
-    let Some(replace) = generic_value_replace_range(source, offset, index) else {
-        return Vec::new();
-    };
-    let prefix = completion_prefix(source, &(replace.start..offset.min(replace.end)));
+fn generic_value_completions(prefix: &str, edit: &ValueEdit) -> Vec<CompletionItem> {
     [
         ("true", CompletionItemKind::VALUE),
         ("false", CompletionItemKind::VALUE),
@@ -211,7 +319,7 @@ fn generic_value_completions(
         ("[]", CompletionItemKind::VALUE),
     ]
     .into_iter()
-    .filter(|(value, _)| fuzzy_completion_score(value, &prefix).is_some())
+    .filter(|(value, _)| fuzzy_completion_score(value, prefix).is_some())
     .map(|(value, kind)| {
         let label = value.to_owned();
         let (text, snippet) = match value {
@@ -223,8 +331,8 @@ fn generic_value_completions(
             label,
             kind: Some(kind),
             text_edit: Some(lsp_types::CompletionTextEdit::Edit(TextEdit::new(
-                byte_range_with_index(source, replace.clone(), line_index),
-                format!("{text}{}", completion_separator(source, replace.end)),
+                edit.whole,
+                format!("{text}{}", edit.separator),
             ))),
             insert_text_format: snippet.then_some(lsp_types::InsertTextFormat::SNIPPET),
             ..Default::default()
@@ -234,15 +342,10 @@ fn generic_value_completions(
 }
 
 fn generic_value_replace_range(
-    source: &str,
+    source: &Revision,
     offset: usize,
     index: &JsonSourceIndex,
 ) -> Option<std::ops::Range<usize>> {
-    if json_string_value_range(source, offset, index).is_some()
-        || index.in_comment_at_offset(source.len(), offset)
-    {
-        return None;
-    }
     let tokens = index.tokens();
     let offset = offset.min(source.len());
     // Find the structural value delimiter, rather than treating every colon
@@ -254,7 +357,7 @@ fn generic_value_replace_range(
         let is_boundary = match token.kind {
             JsonSourceTokenKind::Colon => is_structural_value_colon(source, index, token_index),
             JsonSourceTokenKind::OpenArray | JsonSourceTokenKind::Comma => {
-                if index.container_stack_at_offset(source, offset).last() != Some(&b'[') {
+                if index.container_at_offset(source.len(), offset) != Some(b'[') {
                     return None;
                 }
                 true
@@ -268,20 +371,30 @@ fn generic_value_replace_range(
         if !is_boundary {
             continue;
         }
-        let start = skip_json_trivia(source, token.range.end).min(offset);
-        if !source[start..offset].chars().all(unquoted_value_character) {
+        let start = token.range.end + following_trivia(source, token.range.end).0;
+        let start = start.min(offset);
+        if !source.with_chunks_in(start..offset, |chunks| {
+            chunks.flat_map(str::chars).all(unquoted_value_character)
+        })? {
             return None;
         }
-        let mut end = offset;
-        for character in source[offset..].chars() {
-            if !unquoted_value_character(character)
-                || (character == '/' && matches!(source.as_bytes().get(end + 1), Some(b'/' | b'*')))
-            {
-                break;
+        let end = source.with_chunks_in(offset..source.len(), |chunks| {
+            let mut chars = chunks.flat_map(str::chars).peekable();
+            let mut end = offset;
+            let mut at = offset;
+            while let Some(c) = chars.next() {
+                if !unquoted_value_character(c)
+                    || (c == '/' && matches!(chars.peek(), Some('/' | '*')))
+                {
+                    break;
+                }
+                at += c.len_utf8();
+                if !c.is_whitespace() {
+                    end = at;
+                }
             }
-            end += character.len_utf8();
-        }
-        let end = offset.max(start + source[start..end].trim_end().len());
+            end
+        })?;
         return Some(start..end);
     }
     None
@@ -295,7 +408,11 @@ fn unquoted_value_character(character: char) -> bool {
         )
 }
 
-fn is_structural_value_colon(source: &str, index: &JsonSourceIndex, colon_index: usize) -> bool {
+fn is_structural_value_colon(
+    source: &Revision,
+    index: &JsonSourceIndex,
+    colon_index: usize,
+) -> bool {
     let tokens = index.tokens();
     let Some(colon) = tokens
         .get(colon_index)
@@ -313,39 +430,43 @@ fn is_structural_value_colon(source: &str, index: &JsonSourceIndex, colon_index:
             |property| {
                 !property.contains(':')
                     || property.starts_with("minecraft:")
-                    || source[colon.range.end..]
-                        .chars()
-                        .next()
-                        .is_some_and(char::is_whitespace)
+                    || source.with_chunks_in(colon.range.end..source.len(), |chunks| {
+                        chunks
+                            .flat_map(str::chars)
+                            .next()
+                            .is_some_and(char::is_whitespace)
+                    }) == Some(true)
             },
         )
 }
 
-fn tolerant_unquoted_property_before_colon<'a>(
-    source: &'a str,
+fn tolerant_unquoted_property_before_colon(
+    source: &Revision,
     index: &JsonSourceIndex,
     colon_index: usize,
-) -> Option<&'a str> {
-    let tokens = index.tokens();
-    let colon = tokens.get(colon_index)?;
+) -> Option<String> {
+    let colon = index.tokens().get(colon_index)?;
     (colon.kind == JsonSourceTokenKind::Colon).then_some(())?;
-    let key_end = source[..colon.range.start].trim_end().len();
-    let mut key_start = key_end;
-    while key_start > 0 {
-        let character = source[..key_start].chars().next_back()?;
-        if character.is_alphanumeric() || matches!(character, '_' | '-' | ':' | '.') {
-            key_start -= character.len_utf8();
-        } else {
-            break;
+    let (start, end) = source.with_chunks_in(0..colon.range.start, |chunks| {
+        let mut chars = chunks.rev().flat_map(|s| s.chars().rev()).peekable();
+        let mut end = colon.range.start;
+        while let Some(c) = chars.next_if(|c| c.is_whitespace()) {
+            end -= c.len_utf8();
         }
+        let len = chars
+            .take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | ':' | '.'))
+            .map(char::len_utf8)
+            .sum::<usize>();
+        (end - len, end)
+    })?;
+    if start == end || !json_member_context(source.len(), start, index) {
+        return None;
     }
-    let property = source.get(key_start..key_end)?;
-    (!property.is_empty() && json_member_context(source.len(), key_start, index))
-        .then_some(property)
+    source.read(start..end, str::to_owned)
 }
 
 fn tolerant_unquoted_property_before_value(
-    source: &str,
+    source: &Revision,
     before_value: usize,
     index: &JsonSourceIndex,
 ) -> Option<String> {
@@ -354,77 +475,25 @@ fn tolerant_unquoted_property_before_value(
     let colon_index = (0..end)
         .rev()
         .find(|index| tokens.at(*index).kind != JsonSourceTokenKind::Comment)?;
-    tolerant_unquoted_property_before_colon(source, index, colon_index).map(str::to_owned)
+    tolerant_unquoted_property_before_colon(source, index, colon_index)
 }
 
-fn tolerant_json_string_value_range(
-    source: &str,
-    offset: usize,
-    index: &JsonSourceIndex,
-) -> Option<std::ops::Range<usize>> {
-    let tokens = index.tokens();
-    let offset = offset.min(source.len());
-    let token_index = tokens
-        .partition_point(|token| token.range.start <= offset)
-        .checked_sub(1)?;
-    let token = tokens.get(token_index)?;
-    if token.kind != JsonSourceTokenKind::String || offset > token.range.end {
-        return None;
-    }
-    let colon_index = (0..token_index)
-        .rev()
-        .find(|index| tokens.at(*index).kind != JsonSourceTokenKind::Comment)?;
-    is_structural_value_colon(source, index, colon_index).then_some(())?;
-    Some(token.string_contents(source).0)
-}
-
-#[allow(clippy::too_many_arguments)]
 fn schema_value_completions(
-    source: &str,
-    offset: usize,
-    catalog: Option<&BedrockCatalog>,
-    definition: Option<&str>,
-    json_value: Option<JsonInstance<'_>>,
-    line_index: &LineIndex,
-    validation_context: Option<&BedrockValidationContext>,
-    index: &JsonSourceIndex,
-    item_limit: Option<usize>,
+    site: &JsonSite<'_>,
+    start: usize,
+    prefix: &str,
+    edit: &ValueEdit,
 ) -> Option<CompletionResult> {
-    let string_range = json_string_value_range(source, offset, index)
-        .and_then(|range| string_completion_range(source, range, offset));
-    let in_string = string_range.is_some();
-    let replace = string_range
-        .clone()
-        .or_else(|| generic_value_replace_range(source, offset, index))?;
-    let catalog = catalog?;
-    let definition = definition?;
-    let member_of = |property_name: String| {
-        let mut path = object_path(source, replace.start, json_value);
-        path.push(JsonPathSegment::Property(property_name));
-        path
+    let json_value = site.instance;
+    let limit = site.limit;
+    let schema = site.schema()?;
+    let target = SchemaTarget::Value {
+        start,
+        in_string: edit.in_string.is_some(),
     };
-    let value_path = tolerant_unquoted_property_before_value(source, replace.start, index)
-        .map(member_of)
-        .or_else(|| {
-            json_value
-                .and_then(|value| value.document_of(source))
-                .and_then(|document| {
-                    if in_string && document.issues().is_empty() && index.has_path_index() {
-                        index.value_path_at_offset(source, replace.start)
-                    } else {
-                        document.value_path_at(replace.start)
-                    }
-                })
-        })
-        // A value not typed yet (`"name": |`) belongs to the member before it.
-        .or_else(|| enclosing_property_name(source, replace.start, index).map(member_of))?;
-    let prefix = completion_prefix(source, &(replace.start..offset.min(replace.end)));
-    let limit = item_limit.unwrap_or(usize::MAX);
-    let schema = catalog
-        .resolve_schema(definition, validation_context)
-        .ok()?;
+    let value_path = target.path(&site.snapshot.source, json_value, Some(site.index))?;
     let completion = schema
-        .value_completions(&value_path, json_value, &prefix, limit)
+        .value_completions(&value_path, json_value, prefix, limit)
         .ok()?;
     let known_schema = completion.known_schema;
     let mut deduped = completion.options;
@@ -448,14 +517,18 @@ fn schema_value_completions(
             }
         }
         deduped.retain(|option| {
-            fuzzy_completion_score(&display_json_value(&option.value), &prefix).is_some()
+            fuzzy_completion_score(&display_json_value(&option.value), prefix).is_some()
         });
         if !known_schema {
             return None;
         }
     }
-    let edit = ValueEdit::new(source, replace, in_string, line_index);
     Some(CompletionResult {
+        resolve: Resolve::Schema {
+            path: retained_path(value_path),
+            target,
+            argument: None,
+        },
         is_incomplete: completion.has_more,
         items: CompletionItems::Items(
             deduped
@@ -511,22 +584,21 @@ struct ValueEdit {
 
 impl ValueEdit {
     fn new(
-        source: &str,
+        source: &Revision,
         replace: std::ops::Range<usize>,
         in_string: bool,
         lines: &LineIndex,
     ) -> Self {
         let mut whole = replace.clone();
         if in_string {
-            let quote = |at: usize| source.as_bytes().get(at) == Some(&b'"');
+            let quote = |at: usize| source.matches_at(at, "\"");
             whole.start -= usize::from(replace.start.checked_sub(1).is_some_and(quote));
             whole.end += usize::from(quote(replace.end));
         }
         Self {
-            in_string: in_string
-                .then(|| byte_range_with_index(source, replace.start..whole.end, lines)),
-            separator: completion_separator(source, whole.end),
-            whole: byte_range_with_index(source, whole, lines),
+            in_string: in_string.then(|| edit_range(lines, replace.start..whole.end)),
+            separator: following_trivia(source, whole.end).2,
+            whole: edit_range(lines, whole),
         }
     }
 
@@ -549,28 +621,50 @@ impl ValueEdit {
 /// carry an open quote through later members, but accepting a completion must
 /// not replace those members and their delimiters.
 fn string_completion_range(
-    source: &str,
+    source: &Revision,
     range: std::ops::Range<usize>,
     offset: usize,
 ) -> Option<std::ops::Range<usize>> {
-    if let Some(relative) = source[range.clone()].find(['\r', '\n']) {
+    if let Some(relative) = source.with_chunks_in(range.clone(), |chunks| {
+        chunks
+            .flat_map(str::bytes)
+            .position(|c| matches!(c, b'\r' | b'\n'))
+    })? {
         let end = range.start + relative;
         return (offset <= end).then_some(range.start..end);
     }
-    let cursor_end = range.end + usize::from(source.as_bytes().get(range.end) == Some(&b'"'));
+    let cursor_end = range.end + usize::from(source.matches_at(range.end, "\""));
     (offset <= cursor_end).then_some(range)
 }
 
 /// The contents of the string value at `offset`, also while its closing
 /// quote is still missing.
 pub(crate) fn json_string_value_range(
-    source: &str,
+    source: &Revision,
     offset: usize,
     index: &JsonSourceIndex,
 ) -> Option<std::ops::Range<usize>> {
-    index
-        .string_value_range_at_offset(source, offset)
-        .or_else(|| tolerant_json_string_value_range(source, offset, index))
+    let tokens = index.tokens();
+    let offset = offset.min(source.len());
+    let at = tokens
+        .partition_point(|token| token.range.start <= offset)
+        .checked_sub(1)?;
+    let token = tokens.get(at)?;
+    if token.kind != JsonSourceTokenKind::String || offset > token.range.end {
+        return None;
+    }
+    // A missing comma can make the scanner classify a value as the next key.
+    if index
+        .property_range_at_offset(source.len(), offset)
+        .is_some()
+    {
+        let colon = (0..at)
+            .rev()
+            .find(|i| tokens.at(*i).kind != JsonSourceTokenKind::Comment)?;
+        is_structural_value_colon(source, index, colon).then_some(())?;
+    }
+    let end = token.range.end - usize::from(token.is_closed_string(source));
+    Some((token.range.start + 1).min(end)..end)
 }
 
 pub(crate) fn json_string_value_ranges(
@@ -587,13 +681,14 @@ pub(crate) fn json_string_value_ranges(
 
 /// The name of the member whose value starts at `before_value`.
 fn enclosing_property_name(
-    source: &str,
+    source: &Revision,
     before_value: usize,
     index: &JsonSourceIndex,
 ) -> Option<String> {
     let limit = before_value.min(source.len());
-    if let Some(JsonPathSegment::Property(name)) = index
-        .value_path_at_offset(source, limit)
+    if let Some(JsonPathSegment::Property(name)) = source
+        .contiguous()
+        .and_then(|text| index.value_path_at_offset(text, limit))
         .and_then(|path| path.into_iter().next_back())
     {
         return Some(name);
@@ -614,37 +709,35 @@ fn enclosing_property_name(
             && colon.kind == JsonSourceTokenKind::Colon
             && colon.range.end <= limit)
             .then(|| {
-                salp_json::decode_string_literal(source.get(token.range.clone())?)
-                    .map(std::borrow::Cow::into_owned)
+                source.read(token.range.clone(), |text| {
+                    salp_json::decode_string_literal(text).map(Cow::into_owned)
+                })?
             })
             .flatten()
     })
 }
 
 fn schema_completions(
-    snapshot: &DocumentSnapshot,
+    site: &JsonSite<'_>,
     key: &str,
     property: PropertyKey,
-    options: &JsonCompletionOptions<'_>,
-    index: &JsonSourceIndex,
-    json_value: Option<JsonInstance<'_>>,
+    include_documentation: bool,
 ) -> CompletionResult {
-    let (Some(catalog), Some(definition)) = (options.catalog, snapshot.schema_context()) else {
+    let Some(schema) = site.schema() else {
         return CompletionResult::default();
     };
-    let source = &snapshot.source;
-    let line_index = &snapshot.line_index;
-    let include_documentation = options.include_documentation;
-    let validation_context = options.validation_context;
-    let item_limit = options.page_results.then_some(MENU_PAGE);
+    let source = &site.snapshot.source;
+    let line_index = &site.snapshot.line_index;
+    let json_value = site.instance;
+    let index = site.index;
     let offset = property.offset;
-    let location = json_value
-        .map(|value| value.node().document().object_path_at(offset))
+    let target = SchemaTarget::Property { offset };
+    let location = target
+        .path(source, json_value, Some(index))
         .unwrap_or_default();
     let prefix = property.prefix(key);
-    let mut matched = catalog
-        .resolve_schema(definition, validation_context)
-        .and_then(|schema| schema.property_matches(&location, json_value, &prefix))
+    let mut matched = schema
+        .property_matches(&location, json_value, &prefix)
         .unwrap_or_default();
     if matched.is_empty() {
         return CompletionResult::default();
@@ -667,7 +760,7 @@ fn schema_completions(
     if !prefix.is_empty() {
         matched.sort_by_score();
     }
-    let limit = item_limit.unwrap_or(usize::MAX);
+    let limit = site.limit;
     let is_incomplete = matched.len() > limit;
     matched.truncate(limit);
     // A namespace colon can make the replacement depend on the name.
@@ -696,6 +789,11 @@ fn schema_completions(
         )
     };
     CompletionResult {
+        resolve: Resolve::Schema {
+            path: retained_path(location),
+            target,
+            argument: None,
+        },
         items,
         is_incomplete,
     }
@@ -801,34 +899,47 @@ struct PropertyEdit {
     separator: &'static str,
 }
 
-impl PropertyEdit {
-    fn new(source: &Revision, range: std::ops::Range<usize>, lines: &LineIndex) -> Self {
-        // Whitespace and comments can separate the name from a colon or the
-        // next member.
-        let (has_colon, separator) = source
-            .read_from(range.end, |tail, eof| {
-                let next = &tail[skip_json_trivia(tail, 0)..];
-                let comment = next == "/" || next.starts_with("//") || next.starts_with("/*");
-                if !eof && (next.is_empty() || comment) {
-                    return None;
-                }
-                let colon = next.starts_with(':');
-                let separator = if colon {
+fn edit_range(lines: &LineIndex, range: std::ops::Range<usize>) -> Range {
+    let mut cursor = lines.cursor();
+    let mut position = |offset| {
+        let line = cursor.line(offset);
+        Position::new(line as u32, cursor.column(line, offset))
+    };
+    Range::new(position(range.start), position(range.end))
+}
+
+/// Length of the whitespace and comments, whether a colon follows, and
+/// the separator needed after a value ending here.
+fn following_trivia(source: &Revision, end: usize) -> (usize, bool, &'static str) {
+    source
+        .read_from(end, |tail, eof| {
+            let len = skip_json_trivia(tail, 0);
+            let next = &tail[len..];
+            if !eof
+                && (next.is_empty()
+                    || next == "/"
+                    || next.starts_with("//")
+                    || next.starts_with("/*"))
+            {
+                return None;
+            }
+            let separator =
+                if next.is_empty() || next.starts_with([',', '}', ']']) || tail.starts_with('"') {
                     ""
                 } else {
-                    completion_separator(tail, 0)
+                    ","
                 };
-                Some((colon, separator))
-            })
-            .expect("complete trivia at EOF");
-        let mut cursor = lines.cursor();
-        let mut position = |offset| {
-            let line = cursor.line(offset);
-            Position::new(line as u32, cursor.column(line, offset))
-        };
+            Some((len, next.starts_with(':'), separator))
+        })
+        .expect("complete trivia at EOF")
+}
+
+impl PropertyEdit {
+    fn new(source: &Revision, range: std::ops::Range<usize>, lines: &LineIndex) -> Self {
+        let (_, has_colon, separator) = following_trivia(source, range.end);
         Self {
-            separator,
-            range: Range::new(position(range.start), position(range.end)),
+            separator: if has_colon { "" } else { separator },
+            range: edit_range(lines, range),
             format: if has_colon {
                 InsertTextFormat::PLAIN_TEXT
             } else {
@@ -1088,23 +1199,6 @@ pub(crate) fn skip_json_trivia(source: &str, mut offset: usize) -> usize {
     }
 }
 
-/// Add a JSON separator only when the completion is inserted before another
-/// value/member. This keeps explicit completion after a comma and completion
-/// immediately before a closing delimiter from producing `,,` or `,}`.
-fn completion_separator(source: &str, end: usize) -> &'static str {
-    let end = end.min(source.len());
-    let index = skip_json_trivia(source, end);
-    if index >= source.len() || matches!(source.as_bytes()[index], b',' | b'}' | b']') {
-        return "";
-    }
-    // A partially typed quoted property has its closing quote immediately
-    // after the replacement range; it is not the next JSON member.
-    if source.as_bytes().get(end) == Some(&b'"') {
-        return "";
-    }
-    ","
-}
-
 /// Sibling keys already present on the object being completed, borrowed
 /// from the document or the token index's key metadata.
 type ExistingObjectKeys<'a> = std::collections::HashSet<&'a str>;
@@ -1150,18 +1244,6 @@ fn json_value_at_segment<'a, I: JsonRead<'a>>(value: I, segment: &JsonPathSegmen
         JsonPathSegment::Property(property) => value.get(property),
         JsonPathSegment::ArrayIndex(index) => value.at(*index),
     }
-}
-
-/// The path to the object enclosing `offset`, read from the instance's
-/// document; empty without one.
-pub(crate) fn object_path(
-    source: &str,
-    offset: usize,
-    json_value: Option<JsonInstance<'_>>,
-) -> Vec<JsonPathSegment> {
-    json_value
-        .and_then(|value| value.object_path_at(source, offset))
-        .unwrap_or_default()
 }
 
 /// Whether the cursor is at an object-member position, and the range a
@@ -1272,13 +1354,22 @@ fn previous_token(index: &JsonSourceIndex, offset: usize) -> Option<JsonSourceTo
     kinds.find(|kind| *kind != JsonSourceTokenKind::Comment)
 }
 
+/// A menu and the key the server keeps for its lazy documentation.
+pub struct CompletionMenu {
+    pub items: CompletionItems,
+    pub is_incomplete: bool,
+    pub origin: CompletionOrigin,
+    pub language: crate::Language,
+}
+
 /// The request shared by every resolve handle in one menu.
 #[derive(Debug)]
 pub struct CompletionOrigin {
     pub uri: String,
     pub version: i32,
     pub position: Position,
-    pub context: Option<CompletionContext>,
+    pub(crate) context: Option<CompletionContext>,
+    pub(crate) resolve: Resolve,
 }
 
 #[cfg(test)]
@@ -1392,7 +1483,7 @@ mod property_completion_tests {
     #[test]
     fn equal_value_labels_insert_distinct_json_types() {
         let source = r#"{"key":""}"#;
-        let edit = ValueEdit::new(source, 8..8, true, &LineIndex::new(source));
+        let edit = ValueEdit::new(&source.into(), 8..8, true, &LineIndex::new(source));
         for value in [json!("1"), json!(1)] {
             assert_eq!(display_json_value(&value), "1");
             let (edit, _) = edit.text_edit(&value);
@@ -1427,16 +1518,9 @@ mod property_completion_tests {
         let position = Position::new(at.0, at.1 + 1);
         let document = analysis.document(uri).unwrap();
         document.share_json_parse(&analysis.db);
-        let options = JsonCompletionOptions {
-            analysis: &analysis,
-            page_results: false,
-            include_documentation: false,
-            catalog: analysis.bedrock.as_ref(),
-            validation_context: None,
-        };
-        let items = json_completions(document.effective_snapshot(), position, options)
-            .items
-            .into_vec();
+        let (items, _) = analysis
+            .completion_items_at(uri, position, None, false)
+            .unwrap();
         let item = items.iter().find(|item| item.label == "header").unwrap();
         let Some(lsp_types::CompletionTextEdit::Edit(edit)) = &item.text_edit else {
             panic!("expected a property edit");
@@ -1445,6 +1529,62 @@ mod property_completion_tests {
         assert_eq!(edit.range.start, Position::new(at.0, 2));
         assert_eq!(edit.range.end, Position::new(at.0, 7));
         assert!(analysis.document(uri).unwrap().text.contiguous().is_none());
+    }
+
+    #[test]
+    fn value_completion_reads_only_the_edited_token_and_following_trivia() {
+        for (uri, before, token, replacement, after, label) in [
+            (
+                "file:///workspace/BP/manifest.json",
+                r#"{"modules":[{"type":""#,
+                "r",
+                "re",
+                r#"" /* 😀 */}]}"#,
+                "resources",
+            ),
+            (
+                "file:///workspace/test.json",
+                r#"{"nested":{"ok": "#,
+                "false",
+                "true",
+                " /* 😀 */}}",
+                "true",
+            ),
+        ] {
+            let mut analysis = crate::Analysis::try_new().unwrap();
+            let padding = "    \r\n".repeat(12_000);
+            let source = format!("{padding}{before}{token}{after}");
+            analysis.open_document(uri.into(), "jsonc".into(), 1, source, false);
+            let at = (12_000, before.len() as u32);
+            let change = crate::DocumentContentChange {
+                range: Some((at, (at.0, at.1 + token.len() as u32))),
+                text: replacement.to_owned(),
+            };
+            let change = analysis
+                .prepare_document_change(uri, 2, vec![change])
+                .unwrap();
+            assert!(analysis.apply_document_change(change, true));
+            let (items, _) = analysis
+                .completion_items_at(uri, Position::new(at.0, at.1 + 2), None, false)
+                .unwrap();
+            let item = items.iter().find(|item| item.label == label).unwrap();
+            let Some(lsp_types::CompletionTextEdit::Edit(edit)) = &item.text_edit else {
+                panic!("expected a value edit");
+            };
+            assert_eq!(edit.range.start, Position::new(at.0, at.1));
+            assert_eq!(
+                edit.new_text,
+                if label == "resources" {
+                    "resources\""
+                } else {
+                    "true"
+                }
+            );
+            assert!(
+                analysis.document(uri).unwrap().text.contiguous().is_none(),
+                "{uri}"
+            );
+        }
     }
 
     #[test]

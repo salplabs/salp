@@ -408,7 +408,8 @@ function createOwnedBinaryResource<T>(
         if (!isCurrent()) return
         draft.bytes = encoded
         encodedRevision = expectedRevision
-        await options.onOverlay?.({ bytes: encoded, dirty: file.isChanged() }, isCurrent)
+        const dirty = file.needsOverlay()
+        await options.onOverlay?.({ bytes: encoded, dirty }, isCurrent)
       }, isCurrent)
       .catch(cause => {
         // Disposal cancels an encoder that still runs. The edit just ends.

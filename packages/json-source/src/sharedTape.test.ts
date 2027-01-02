@@ -26,6 +26,28 @@ function open(source = SOURCE) {
   return { document, edit, replace }
 }
 
+it('only tracks tags for views that assign them, even after the first edit', () => {
+  const { document, replace } = open()
+  const tape = SharedTape.of(document).tape
+  const addTags = vi.spyOn(tape, 'addTags')
+  const listener = vi.fn()
+  const first = new TapeReader(document, listener)
+  const second = new TapeReader(document, listener)
+  replace('"x":1', '"z":0,"x":1')
+  first.dispose()
+  expect(() => first.tags).toThrow('disposed')
+  first.resume()
+  expect(first.isPaused).toBe(true)
+  expect(listener).toHaveBeenCalledTimes(2)
+  expect(addTags).not.toHaveBeenCalled()
+  second.tags.set(tape.find('/a/x'), 7)
+  replace('"z":0,', '')
+  expect(second.tags.of(tape.find('/a/x'))).toBe(7)
+  expect(addTags).toHaveBeenCalledOnce()
+  second.dispose()
+  expect(document.structure).toBeUndefined()
+})
+
 /** A reader that gives every entry a number, and follows these the way a view does. */
 function read(document: EditorDocument) {
   const heard: boolean[] = []

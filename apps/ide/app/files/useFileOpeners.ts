@@ -23,22 +23,21 @@ import type { OpenedFileStore } from './openedFiles'
 import type { FeatureTabEditorChoice } from '~/workbench/editor/featureTabMenuTypes'
 import { mediaKindForPath } from '~/workbench/editor/mediaKinds'
 import type { WorkspaceDocuments } from './useWorkspaceDocuments'
-import type { useShellPanels } from '~/shell/useShellPanels'
-import type { useLanguageService } from '~/language/useLanguageService'
-import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
-import { useToast } from '~/shell/notifications/useToast'
+import type { ProjectWorkspace } from '~/project/useProjectWorkspace'
+import type { NotificationSink } from '~/shell/notifications/notifications'
 
 type OpenWithOptions = Partial<Omit<FileOpenRequest, 'path' | 'fileType' | 'intent' | 'isCurrent'>>
 
 export type FileOpenersOptions = {
-  workspace: ReturnType<typeof useProjectWorkspace>
+  workspace: Pick<ProjectWorkspace, 'projectNow'>
   documents: WorkspaceDocuments
-  panels: ReturnType<typeof useShellPanels>
-  languageService: ReturnType<typeof useLanguageService>
+  showEditor(): void
+  waitForIndex(): Promise<unknown>
+  toast: NotificationSink
   modelPreviewContext: Accessor<ModelPreviewContext | null>
   textureContext: Accessor<ImageEditContext | null>
   requestFeatureGroup: (path: string) => Promise<{ seedIdentifier?: string | null }>
-  editor: Accessor<EditorFocusHandle | null>
+  editor: EditorFocusHandle
   structureRoot?: () => string | null | undefined
   openedFiles?: OpenedFileStore
   savedGroups?: {
@@ -51,8 +50,7 @@ type FileOpener = WorkspaceDocuments['editors']['openers'][number]
 
 /** Decides which editor opens a file: one of a feature, of an extension, or the text editor. */
 export function useFileOpeners(options: FileOpenersOptions) {
-  const toast = useToast()
-  const { workspace, documents, panels, editor, openedFiles } = options
+  const { workspace, documents, showEditor, editor, openedFiles, toast } = options
 
   function fail(title: string, error: unknown): void {
     console.error(title, error)
@@ -81,14 +79,12 @@ export function useFileOpeners(options: FileOpenersOptions) {
     documents,
     project: requests.ownerOf,
     waitForLanguageIndex: () =>
-      workspace.projectNow()
-        ? options.languageService.waitForIndex().then(() => undefined)
-        : Promise.resolve(),
-    modelPreviewContext: () => options.modelPreviewContext(),
-    textureContext: () => options.textureContext(),
-    requestFeatureGroup: path => options.requestFeatureGroup(path),
+      workspace.projectNow() ? options.waitForIndex().then(() => undefined) : Promise.resolve(),
+    modelPreviewContext: options.modelPreviewContext,
+    textureContext: options.textureContext,
+    requestFeatureGroup: options.requestFeatureGroup,
     structureRoot: fileTypes.structureRoot,
-    showEditor: () => panels.showPanel('editor'),
+    showEditor,
     placeEditor: placement.placeEditor,
     openText: (path, textOptions) => openExplorerFile(path, { ...textOptions, forceText: true }),
     warn: (title, description) => toast.add({ title, description, color: 'warning' }),
@@ -186,7 +182,7 @@ export function useFileOpeners(options: FileOpenersOptions) {
       await loading
       if (!isCurrent()) return null
     }
-    panels.showPanel('editor')
+    showEditor()
     const savedGroups = options.savedGroups
     if (savedGroups?.enabled() && mayOpenSavedGroup(path, openOptions)) {
       const isGroupCurrent = () => isCurrent() && savedGroups.enabled()

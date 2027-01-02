@@ -66,8 +66,8 @@ export function createFileSync<C>(
   /** Whether the disk still holds what it did when the history was last marked as saved. */
   let holdsSaved = true
   let compared: { revision: number; isSame: boolean } | undefined
-  /** What saves have tried to write since the last that succeeded. Each can be on disk. */
-  let attempts: { draft: C }[] = []
+  /** The last authorized write may have reached disk even if it failed. */
+  let attempt: C | undefined
   // Compared by identity, so that resolving an old conflict doesn't affect a newer one.
   let conflict: { external: C | null } | null = null
   let isRecovered = false
@@ -76,7 +76,6 @@ export function createFileSync<C>(
 
   const isSame = (left: DiskRead<C>, right: DiskRead<C>) =>
     left === right || (left != null && right != null && contents.equals(left, right))
-  const isAttempt = (found: C | null) => attempts.some(attempt => isSame(attempt.draft, found))
 
   function setDisk(next: DiskRead<C>, isSaved: boolean): void {
     disk = next
@@ -131,7 +130,7 @@ export function createFileSync<C>(
   /** The draft is what the disk holds now, and nothing of the old one is left. */
   function loaded(source: C | null): void {
     setDisk(source, true)
-    attempts = []
+    attempt = undefined
     conflict = null
     isRecovered = false
     history.reset()
@@ -140,6 +139,7 @@ export function createFileSync<C>(
   /** The disk holds the draft. */
   function markClean(source: DiskRead<C>): void {
     setDisk(source, true)
+    attempt = undefined
     conflict = null
     isRecovered = false
     lifecycle.failed = false
@@ -166,11 +166,12 @@ export function createFileSync<C>(
     if (lifecycle.isDisposed() || !isCurrent()) return 'ignored'
     const revision = contents.revision()
     // The running save has written it. Undo can have made the draft look clean meanwhile.
-    if (isSaving && !conflict && isAttempt(external)) {
+    if (isSaving && !conflict && isSame(attempt, external)) {
       setDisk(external, false)
       return 'ignored'
     }
-    if (hasEdits()) {
+    // A late report of a failed write must also preserve an undo back to the saved revision.
+    if (hasEdits() || isSame(attempt, external)) {
       let draft: C | null = null
       try {
         draft = await contents.encode()
@@ -191,8 +192,12 @@ export function createFileSync<C>(
         return 'ignored'
       }
       if (!conflict && isSame(disk, external)) return 'ignored'
-      if (!conflict && isAttempt(external)) {
+      if (!conflict && isSame(attempt, external)) {
+        // Undo may have cleared the overlay before we learned that the write succeeded.
+        const needsDraft = !isChanged()
         setDisk(external, false)
+        attempt = undefined
+        if (needsDraft && draft !== null) await contents.publishOverlay(draft, true)
         return 'ignored'
       }
       report(external)
@@ -249,7 +254,7 @@ export function createFileSync<C>(
           return loadAndPublish(resolved.external, isCurrent)
         if (!useDisk) {
           // The user chose this baseline. Earlier attempts no longer authorize a replacement.
-          attempts = []
+          attempt = undefined
           if (!isSame(disk, resolved.external)) setDisk(resolved.external, false)
         }
         conflict = null
@@ -265,19 +270,16 @@ export function createFileSync<C>(
     const hasNewerEdits = () => contents.revision() !== revision
     const draft = await contents.encode()
     if (draft === null || !lifecycle.isOpen() || hasNewerEdits()) return false
-    const attempt = { draft }
-    attempts.push(attempt)
-    function authorizeWrite(found: DiskRead<C>): boolean {
+    const authorizeWrite = (found: DiskRead<C>): boolean => {
       if (lifecycle.isDisposed()) throw new OperationRetiredError('disposed')
-      if (
-        found !== undefined &&
-        (found === null ? disk == null : isSame(disk, found) || isAttempt(found))
-      )
-        return true
-      // Only a write that could have reached storage can explain a later watcher event.
-      const index = attempts.indexOf(attempt)
-      if (index >= 0) attempts.splice(index, 1)
-      return false
+      if (found === undefined || (found === null && disk != null)) return false
+      // Saves run in order. This read settles the previous write before the next one starts.
+      if (found !== null && !isSame(disk, found)) {
+        if (!isSame(attempt, found) && !isSame(draft, found)) return false
+        setDisk(found, false)
+      }
+      attempt = draft
+      return true
     }
     const markSaved = history.startSave()
     isSaving = true
@@ -295,7 +297,7 @@ export function createFileSync<C>(
       }
       // At once, because a file watcher can report the new contents right away.
       setDisk(draft, false)
-      attempts = []
+      attempt = undefined
       contents.publish()
       await save.published
       if (!lifecycle.isOpen() || conflict) return false
@@ -387,7 +389,7 @@ export function createFileSync<C>(
   /** Lets go of the contents once the file is closed. */
   function release(): void {
     setDisk(undefined, true)
-    attempts = []
+    attempt = undefined
     conflict = null
   }
 
@@ -405,7 +407,8 @@ export function createFileSync<C>(
     get isSaving() {
       return isSaving
     },
-    isChanged,
+    // An in-flight save can replace the baseline even after Undo returns to it.
+    needsOverlay: () => isSaving || isChanged(),
     isUnsaved,
     loaded,
     markClean,

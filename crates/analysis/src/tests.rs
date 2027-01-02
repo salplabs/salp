@@ -873,7 +873,7 @@ fn closed_project_files_skip_open_vendored_and_unsupported_files_in_path_order()
 
 mod json_editor {
     use super::*;
-    use crate::{Analysis, CompletionOrigin};
+    use crate::Analysis;
     use lsp_types::{CompletionItem, CompletionTextEdit, TextEdit};
 
     fn edit(items: &[CompletionItem], label: &str) -> TextEdit {
@@ -994,26 +994,88 @@ mod json_editor {
         let mut analysis = Analysis::try_new().unwrap();
         analysis.open_document(uri.into(), "json".into(), 1, source.into(), false);
         let position = Position::new(0, source.find("sin").unwrap() as u32);
-        let (items, _) = analysis
-            .completion_items_at(uri, position, None, false)
+        let crate::CompletionMenu { items, origin, .. } = analysis
+            .completion_list_at(uri.into(), position, None)
             .unwrap();
         let (index, item) = items
+            .into_vec()
             .into_iter()
             .enumerate()
             .find(|(_, i)| i.label == "math.sin")
             .unwrap();
         assert!(item.documentation.is_none());
-        let resolved = analysis.resolve_completion_item(
-            &CompletionOrigin {
-                uri: uri.into(),
-                version: 1,
-                position,
-                context: None,
-            },
-            index,
-            item,
-        );
+        let resolved = analysis.resolve_completion_item(&origin, index, item);
         assert!(resolved.documentation.is_some());
+    }
+
+    #[test]
+    fn resolving_names_preserves_the_edit_in_the_host_document() {
+        let uri = "file:///workspace/BP/entities/tellraw.json";
+        let mut analysis = Analysis::try_new().unwrap();
+        for (marked, name) in [
+            ("/* @im|port(./base.json) */ {}", "@import"),
+            (
+                r#"{"format_version":"1.21.0","minecraft:entity":{"description":{"identifier":"demo:tellraw"},"events":{"demo:scalar":{"queue_command":{"command":"tellraw @s {\"rawtext\":[{\"t|\"}]}"}}}}}"#,
+                "text",
+            ),
+        ] {
+            let at = Position::new(0, marked.find('|').unwrap() as u32);
+            analysis.open_document(uri.into(), "json".into(), 1, marked.replace('|', ""), false);
+            let menu = analysis.completion_list_at(uri.into(), at, None).unwrap();
+            let (index, mut item) = menu
+                .items
+                .into_vec()
+                .into_iter()
+                .enumerate()
+                .find(|(_, item)| item.label == name)
+                .unwrap();
+            assert!(item.documentation.is_none());
+            item.data = Some(serde_json::json!({"opaque": 1}));
+            let resolved = analysis.resolve_completion_item(&menu.origin, index, item.clone());
+            assert_eq!(resolved.text_edit, item.text_edit);
+            assert_eq!(resolved.insert_text_format, item.insert_text_format);
+            assert_eq!(resolved.data, item.data);
+            if name == "@import" {
+                assert!(resolved.documentation.is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn oversized_animation_paths_resolve_without_retaining_the_identifier() {
+        let uri = "file:///workspace/RP/animations/long.animation.json";
+        let mut analysis = Analysis::try_new().unwrap();
+        let mut resolve = |size: usize| {
+            let source = format!(
+                r#"{{"format_version":"1.8.0","animations":{{"animation.{}":{{  }}}}}}"#,
+                "a".repeat(size)
+            );
+            let position = Position::new(0, source.find("  ").unwrap() as u32 + 1);
+            analysis.open_document(uri.into(), "json".into(), 1, source, false);
+            let menu = analysis
+                .completion_list_at(uri.into(), position, None)
+                .unwrap();
+            let crate::completion::Resolve::Schema { path, .. } = &menu.origin.resolve else {
+                panic!("expected an animation menu")
+            };
+            assert_eq!(path.is_none(), size > 8192);
+            let (index, mut item) = menu
+                .items
+                .into_vec()
+                .into_iter()
+                .enumerate()
+                .find(|(_, item)| item.label == "loop")
+                .unwrap();
+            // This catalog entry has a title and no prose. Require resolve
+            // to recover the title even when the path had to be reconstructed.
+            item.detail = None;
+            analysis
+                .resolve_completion_item(&menu.origin, index, item)
+                .detail
+        };
+        let normal = resolve(8);
+        assert_eq!(normal.as_deref(), Some("Loop"));
+        assert_eq!(resolve(64 * 1024), normal);
     }
 
     fn variant_completions(marked: &str) -> Vec<CompletionItem> {

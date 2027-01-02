@@ -4,7 +4,7 @@ import { createProbedServices } from '../../test/documentServices'
 import { isNotFound } from './notFound'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createBinaryResource } from '~/workbench/resources/binaryResource'
-import { useWorkspace } from '../../test/workspace'
+import { createWorkspaceDocuments, useWorkspace } from '../../test/workspace'
 import { createFlowSession } from '~/features/flow/ui/parts'
 import { createFlowTab } from '~/features/flow/flowContracts'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
@@ -134,6 +134,96 @@ it.each([false, true])(
     }
   }
 )
+
+it('keeps the binary overlay when Undo returns to the old disk contents during a save', async () => {
+  const path = 'a.png'
+  const original = new Uint8Array([1])
+  const edited = new Uint8Array([2])
+  const started = Promise.withResolvers<void>()
+  const finish = Promise.withResolvers<void>()
+  const applyChanges = vi.fn(async () => {})
+  const emitAssetChange = vi.fn()
+  const documents = createWorkspaceDocuments()
+  let disk: Uint8Array = original
+  const { saves, overlays } = createProbedServices({
+    workspace: createTestProjectWorkspace({
+      id: 'editor',
+      session: { applyChanges },
+      fs: {
+        exists: async () => true,
+        writeBytes: async (_path: string, bytes: Uint8Array) => {
+          started.resolve()
+          await finish.promise
+          disk = bytes
+        }
+      }
+    }) as never,
+    documents,
+    emitAssetChange
+  })
+  const file = createBinaryResource<Uint8Array>({
+    identity: path,
+    sourcePaths: [path],
+    decode: bytes => bytes,
+    encode: bytes => bytes,
+    clone: bytes => bytes.slice(),
+    readExternal: async () => disk,
+    save: (bytes, check) => saves.saveBytes({ path, ...check }, bytes),
+    onOverlay: overlay => overlays.publish({ path, ...overlay })
+  })
+  try {
+    await file.load(original)
+    await file.commit(edited)
+    const saving = file.save()
+    await started.promise
+    await file.undo()
+    const changes = [{ path, kind: 'binary-overlay', bytes: original }]
+    expect(applyChanges).toHaveBeenLastCalledWith(changes)
+    expect(documents.controller.sources.capture()).toEqual(changes)
+    finish.resolve()
+    expect(await saving).toBe(false)
+    expect(disk).toEqual(edited)
+    expect(file.snapshot()).toMatchObject({ dirty: true, bytes: original })
+    expect(applyChanges).toHaveBeenLastCalledWith(changes)
+    expect(documents.controller.sources.capture()).toEqual(changes)
+    expect(emitAssetChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ path, content: original, isOverlay: true })
+    )
+  } finally {
+    finish.resolve()
+    file.dispose()
+    await documents.dispose()
+  }
+})
+
+it('checks for external changes after checking whether the asset exists', async () => {
+  const path = 'textures/a.png'
+  let changed = false
+  const documents = createWorkspaceDocuments()
+  const writeBytes = vi.fn()
+  const { saves } = createProbedServices({
+    workspace: createTestProjectWorkspace({
+      id: 'editor',
+      session: { applyChanges: vi.fn() },
+      fs: {
+        exists: async (name: string) => {
+          if (name === path) changed = true
+          return true
+        },
+        writeBytes
+      }
+    }) as never,
+    documents
+  })
+  async function checkDisk() {
+    if (changed) throw new Error('External change')
+  }
+  await expect(saves.saveBytes({ path, checkDisk }, new Uint8Array([2]))).rejects.toThrow(
+    'External change'
+  )
+  expect(writeBytes).not.toHaveBeenCalled()
+  await documents.dispose()
+})
 
 it('protects Undo after a physical write overtaken by an edit', async () => {
   const path = 'example.txt'
@@ -461,4 +551,57 @@ it.each([
     'new'
   ).published
   expect(fileListChanged).toHaveBeenCalledTimes(expected)
+})
+
+it('keeps the disk result when indexing fails and publishes a later save', async () => {
+  const path = 'file.txt'
+  const writeText = vi.fn(async () => {})
+  const applyChanges = vi.fn(async () => ({ revision: 1 }))
+  const notify = vi.fn(async () => {}).mockRejectedValueOnce(new Error('offline'))
+  const services = createProbedServices({
+    workspace: createTestProjectWorkspace({
+      id: 'files',
+      session: { applyChanges },
+      fs: { readText: async () => '', writeText }
+    }) as never,
+    documents: useWorkspace() as never,
+    captureFileChangeNotifications: () => notify
+  })
+  const save = (source: string) =>
+    services.saves.saveText(
+      {
+        path,
+        authorizeWrite: () => true,
+        snapshot: () => ({ source })
+      },
+      source
+    )
+  const first = save('one')
+  await expect(first.onDisk).resolves.toEqual({ kind: 'written' })
+  await expect(first.published).rejects.toThrow('offline')
+  await expect(save('two').published).resolves.toEqual({ kind: 'written' })
+  expect(writeText.mock.calls).toEqual([
+    [path, 'one'],
+    [path, 'two']
+  ])
+  expect(applyChanges).toHaveBeenCalledTimes(2)
+  expect(notify).toHaveBeenLastCalledWith(path, 'two', { revision: 1 })
+})
+
+it('clears the saved binary overlay even when indexing its structure fails', async () => {
+  const path = 'house.mcstructure'
+  const applyChanges = vi.fn(async () => ({ revision: 1 }))
+  const services = createProbedServices({
+    workspace: createTestProjectWorkspace({
+      id: 'files',
+      session: { applyChanges },
+      fs: { exists: async () => true, writeBytes: async () => {} }
+    }) as never,
+    documents: useWorkspace() as never,
+    captureFileChangeNotifications: () => async () => {
+      throw new Error('offline')
+    }
+  })
+  await expect(services.saves.saveBytes({ path }, new Uint8Array([1]))).rejects.toThrow('offline')
+  expect(applyChanges).toHaveBeenCalledExactlyOnceWith([{ path, kind: 'upsert' }])
 })

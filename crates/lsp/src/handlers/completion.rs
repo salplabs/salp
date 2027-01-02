@@ -7,9 +7,7 @@ use crate::{Dispatcher, Language};
 use lsp_types::{
     Command, CompletionItem, CompletionParams, CompletionTextEdit, InsertTextFormat, TextEdit,
 };
-use salp_analysis::{
-    plain_snippet, CompletionItems, CompletionOrigin, PropertyMenu, TRIGGER_SUGGEST,
-};
+use salp_analysis::{plain_snippet, CompletionItems, PropertyMenu, TRIGGER_SUGGEST};
 use serde_json::{json, Value};
 use std::borrow::Cow;
 
@@ -273,7 +271,15 @@ impl Dispatcher {
     pub(crate) fn completion(&mut self, params: CompletionParams) -> CompletionReply {
         let uri = params.text_document_position.text_document.uri.to_string();
         let position = params.text_document_position.position;
-        let Some((language, version)) = self.analysis.supported_document(&uri) else {
+        let Some(salp_analysis::CompletionMenu {
+            items,
+            is_incomplete,
+            origin,
+            language,
+        }) = self
+            .analysis
+            .completion_list_at(uri, position, params.context)
+        else {
             return CompletionReply {
                 items: CompletionItems::default(),
                 defaults: ItemDefaults::default(),
@@ -282,10 +288,6 @@ impl Dispatcher {
                 is_incomplete: false,
             };
         };
-        let (items, is_incomplete) = self
-            .analysis
-            .completion_list_at(&uri, position, params.context.as_ref(), false)
-            .unwrap_or_default();
         let defaults = match &items {
             CompletionItems::Properties(menu) => ItemDefaults {
                 edit_range: self.completion_defaults.edit_range.then_some(menu.range()),
@@ -299,12 +301,6 @@ impl Dispatcher {
         let handle = if items.is_empty() {
             0
         } else {
-            let origin = CompletionOrigin {
-                uri,
-                version,
-                position,
-                context: params.context,
-            };
             self.remember_completion(origin, defaults)
         };
         CompletionReply {

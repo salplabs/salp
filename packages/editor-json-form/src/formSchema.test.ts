@@ -43,6 +43,20 @@ describe('language-server schemas', () => {
     expect(schema.properties[0]!.schema.examples).toEqual([20])
   })
 
+  it('prefers the newest numeric version and preserves ties and mixed options', () => {
+    const start = (...values: string[]) =>
+      starterValue(
+        formSchemaFromEditorProperty(
+          property('version', {
+            value_options: values.map(value => ({ value }))
+          })
+        )
+      )
+    expect(start('1.9', '1.10', '1.10.0', '1.2.3')).toBe('1.10')
+    expect(start('1.10', '1.10.1')).toBe('1.10.1')
+    expect(start('1.9', '1.10', 'latest')).toBe('1.9')
+  })
+
   it('starts a list of names empty and keeps a list of numbers', () => {
     const start = (value: unknown) =>
       starterValue(

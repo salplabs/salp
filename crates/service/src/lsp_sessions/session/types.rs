@@ -111,7 +111,7 @@ impl TypeAcquisition {
 
     pub(super) fn edited(
         &mut self,
-        server: &mut Dispatcher,
+        analysis: &salp_analysis::Analysis,
         path: &str,
         text: Option<&salp_revision::Revision>,
     ) {
@@ -134,7 +134,7 @@ impl TypeAcquisition {
         if !keys.contains_key(path) && salp_typescript::acquisition_input(path, "").is_none() {
             return;
         }
-        self.compare_editor_input(server, path, text.cloned());
+        self.compare(analysis, path, text);
     }
 
     /// Check the final edits between requests and before publishing a fetch.
@@ -144,7 +144,7 @@ impl TypeAcquisition {
         server: &mut Dispatcher,
     ) -> bool {
         while let Some((path, text)) = self.pending_scripts.pop_first() {
-            self.compare_editor_input(server, &path, text);
+            self.compare(server.analysis(), &path, text.as_ref());
             if self.phase.current_keys().is_none() {
                 return true;
             }
@@ -152,27 +152,19 @@ impl TypeAcquisition {
         false
     }
 
-    fn compare_editor_input(
+    pub(super) fn saved(
         &mut self,
-        server: &mut Dispatcher,
+        analysis: &salp_analysis::Analysis,
         path: &str,
-        text: Option<salp_revision::Revision>,
+        text: Option<&salp_revision::Revision>,
     ) {
-        let text = match text {
-            Some(text) => Some(text),
-            None if path == "config.json" => {
-                server.analysis().project_config_source().map(Into::into)
-            }
-            None => server
-                .typescript_sources()
-                .and_then(|sources| sources.files.get(path).cloned()),
-        };
-        self.compare(server.analysis(), path, text.as_ref());
+        self.pending_scripts.remove(path);
+        self.compare(analysis, path, text);
     }
 
     /// Advance the generation only when `path` changes the acquisition plan.
     /// Body edits keep the same imports, so typing never re-runs acquisition.
-    pub(super) fn compare(
+    fn compare(
         &mut self,
         analysis: &salp_analysis::Analysis,
         path: &str,

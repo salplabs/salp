@@ -245,8 +245,8 @@ mod tests {
     use camino::Utf8Path;
     use salp_fs::ProjectFsExt;
     use salp_protocol::{
-        BuildOptions as Options, BuildSessionId, BuildStats, ChangeKind, ExportRequest,
-        SessionChange,
+        BuildOptions as Options, BuildRunRequest, BuildSessionId, BuildStats, ChangeKind,
+        ExportRequest, SessionChange,
     };
 
     use super::super::BuildSessions;
@@ -289,10 +289,15 @@ mod tests {
         }
 
         async fn build(&self) -> Result<BuildStats, salp_protocol::HostError> {
-            self.sessions
-                .refresh_saved_session(&self.host, &self.id, false, false)
-                .await?;
-            self.sessions.build_session(&self.id).await
+            self.sessions.run(&self.host, self.id.clone().into()).await
+        }
+
+        fn request(&self, tracked: bool, full: bool) -> BuildRunRequest {
+            BuildRunRequest {
+                session_id: self.id.clone(),
+                tracked: Some(tracked),
+                full: Some(full),
+            }
         }
 
         async fn save(&self, path: &str, text: Option<&str>) {
@@ -401,12 +406,11 @@ mod tests {
         fs.write_string(Utf8Path::new("BP/notes.txt"), "new notes")
             .await
             .unwrap();
-        project
+        let stats = project
             .sessions
-            .refresh_saved_session(&project.host, &project.id, false, true)
+            .run(&project.host, project.request(false, true))
             .await
             .unwrap();
-        let stats = project.sessions.build_session(&project.id).await.unwrap();
         assert_eq!(stats.files_written, written);
         assert_eq!(project.health().await, health(7));
         assert_eq!(project.output("BP/notes.txt").await.unwrap(), "new notes");
@@ -421,10 +425,11 @@ mod tests {
         };
         let project = Project::open(CONFIG, options).await;
         let build = || async {
-            let (host, sessions) = (&project.host, &project.sessions);
-            let refreshed = sessions.refresh_saved_session(host, &project.id, true, false);
-            refreshed.await.unwrap();
-            sessions.build_session(&project.id).await.unwrap()
+            project
+                .sessions
+                .run(&project.host, project.request(true, false))
+                .await
+                .unwrap()
         };
         build().await;
         let fs = project.host.admit_project("/project").unwrap().source_fs;
@@ -476,10 +481,11 @@ mod tests {
         // Watchers can report a removed file as a folder to scan.
         fs.remove_file(Utf8Path::new("extra.txt")).await.unwrap();
         project.change("extra.txt", ChangeKind::Rescan, None).await;
-        let (host, sessions) = (&project.host, &project.sessions);
-        let refreshed = sessions.refresh_saved_session(host, &project.id, true, false);
-        refreshed.await.unwrap();
-        sessions.build_session(&project.id).await.unwrap();
+        project
+            .sessions
+            .run(&project.host, project.request(true, false))
+            .await
+            .unwrap();
         assert_eq!(project.output("BP/made.txt").await.unwrap(), "missing");
     }
 
@@ -564,14 +570,14 @@ mod tests {
         let refresh = || {
             project
                 .sessions
-                .refresh_saved_session(&project.host, &project.id, true, false)
+                .refresh_for_run(&project.host, project.request(true, false))
         };
-        refresh().await.unwrap();
+        let plan = refresh().await.unwrap();
         let actor = project.sessions.lookup(&project.id).unwrap().actor.clone();
         let lose_events =
             actor.call(|entry| Box::pin(async move { entry.refresh.request_reread() }));
         lose_events.await.unwrap();
-        project.sessions.build_session(&project.id).await.unwrap();
+        plan.build().await.unwrap();
         assert_eq!(project.output("BP/notes.txt").await.unwrap(), "more notes");
 
         // The build after it still reads everything.
@@ -579,8 +585,8 @@ mod tests {
         fs.write_string(Utf8Path::new("BP/notes.txt"), "unseen")
             .await
             .unwrap();
-        refresh().await.unwrap();
-        project.sessions.build_session(&project.id).await.unwrap();
+        let plan = refresh().await.unwrap();
+        plan.build().await.unwrap();
         assert_eq!(project.output("BP/notes.txt").await.unwrap(), "unseen");
     }
 
@@ -676,7 +682,7 @@ mod tests {
         let fs = project.host.admit_project("/project").unwrap().source_fs;
         fs.remove_dir_all(Utf8Path::new("BP/extra")).await.unwrap();
         project.save("BP/extra", Some("file")).await;
-        project.sessions.build_session(&project.id).await.unwrap();
+        project.build().await.unwrap();
         assert_eq!(project.output("BP/extra").await.unwrap(), "file");
         assert!(project.output("BP/extra/x.txt").await.is_none());
     }
@@ -684,7 +690,7 @@ mod tests {
     #[tokio::test]
     async fn saves_rebuild_only_what_changed() {
         let project = Project::open(CONFIG, Options::default()).await;
-        project.sessions.build_session(&project.id).await.unwrap();
+        project.build().await.unwrap();
         // Plugins read neither or make the same of it.
         for (path, text) in [
             ("BP/notes.txt", "new notes".to_owned()),
@@ -692,14 +698,14 @@ mod tests {
             ("BP/components/entity/health.js", component(5) + " "),
         ] {
             project.save(path, Some(&text)).await;
-            let stats = project.sessions.build_session(&project.id).await.unwrap();
+            let stats = project.build().await.unwrap();
             assert!(stats.files_written <= 1, "{path}: {}", stats.files_written);
         }
         assert_eq!(project.output("BP/notes.txt").await.unwrap(), "new notes");
         assert_eq!(project.health().await, health(5));
 
         project.save("BP/notes.txt", None).await;
-        project.sessions.build_session(&project.id).await.unwrap();
+        project.build().await.unwrap();
         assert!(project.output("BP/notes.txt").await.is_none());
     }
 }

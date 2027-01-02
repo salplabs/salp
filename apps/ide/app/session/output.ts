@@ -1,4 +1,4 @@
-import type { FileWorkspace } from '~/files/fileWorkspace'
+import type { FileWorkspace } from './fileWorkspace'
 import { createDiagnostics } from '~/language/projectDiagnostics'
 import type { useLanguageService } from '~/language/useLanguageService'
 import type { useToast } from '~/shell/notifications/useToast'
@@ -102,16 +102,12 @@ export function createProjectTools(
   layout: Pick<Layout, 'requests' | 'panelLayout' | 'dialogs'>,
   access: Pick<
     FileWorkspace,
-    | 'files'
-    | 'fileOpeners'
-    | 'projectFiles'
-    | 'projectDocuments'
-    | 'mutations'
-    | 'restartLanguageServer'
+    'files' | 'fileOpeners' | 'projectFiles' | 'projectDocuments' | 'mutations'
   >,
   builds: Builds,
   options: {
     languageService: ReturnType<typeof useLanguageService>
+    restartLanguageServer(): Promise<void>
     startupSettled(): boolean
     appPrefs: ReturnType<typeof useAppPrefs>
     toast: ReturnType<typeof useToast>
@@ -134,10 +130,18 @@ export function createProjectTools(
   const { bottomPanel, openConsole, toggleConsole, panelMaximized, setPanelMaximized } = panelLayout
   const debugging = createDebugger(project, access, builds, bottomPanel)
   const { scriptDebugger } = debugging
-  const diagnostics = createDiagnostics(project, access, panelLayout, {
+  const diagnostics = createDiagnostics(project, {
     build,
     languageService,
-    startupSettled,
+    files,
+    create: path =>
+      access.mutations.applyExplorerMutation({ kind: 'create', path, content: '', mode: 'ensure' }),
+    listShown: access.projectFiles.listShown,
+    restartLanguageServer: options.restartLanguageServer,
+    contentLogEnabled: () =>
+      startupSettled() || (bottomPanel.open() && bottomPanel.activeTab() === 'problems'),
+    showProblems: panelLayout.showProblems,
+    showLanguageServerLog: panelLayout.showLanguageServerLog,
     toast
   })
   const { projectDiagnostics, contentLog, lint, restartLanguageServer, copyLanguageServerReport } =

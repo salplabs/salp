@@ -31,7 +31,7 @@ type IntakeContext = {
 }
 
 export function useFileIntake(options: {
-  workspace: ProjectWorkspace
+  workspace: Pick<ProjectWorkspace, 'projectNow' | 'importArchive'>
   lifetime: ProjectLifetime
   documents: WorkspaceDocuments
   files: OpenedFileStore

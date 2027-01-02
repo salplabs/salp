@@ -43,7 +43,7 @@ export function useFileMutations(options: {
       publisher.captureFileChangeNotifications,
       publisher.scheduleWatchBuild
     )
-    const { assertCurrent, isCurrent, controller, fs } = operation
+    const { assertCurrent, isCurrent, fs } = operation
     assertCurrent()
     const refresh = () => {
       assertCurrent()
@@ -81,47 +81,17 @@ export function useFileMutations(options: {
       references = { error }
     }
     assertCurrent()
-    const { directory, pairs, companions } = await findStudioMoves(
-      fs,
-      documents.resources,
-      path,
-      to
-    )
-    let committed: CommittedMove | undefined
+    const move = await prepareMove(operation, documents, change)
+    const result = await move.commit(events)
+    if (!isCurrent()) return
     try {
-      await controller.withMoveReservation(
-        path,
-        to,
-        async () => {
-          const release = await documents.resources.reserveMove(pairs, fs.exists)
-          try {
-            const movedCompanions = await moveOnDisk(operation, pairs)
-            assertCurrent()
-            const open = documents.resources.documentsWithin(path).map(document => ({
-              document,
-              path: document.path,
-              to: to + documentPathSuffix(document.path, path)
-            }))
-            committed = { ...change, directory, movedCompanions, open }
-            controller.sources.invalidate(path)
-            controller.sources.invalidate(to)
-          } finally {
-            release()
-          }
-          // No tab may open between releasing the destinations and moving the documents.
-          documents.remapPath(path, to, companions)
-          await publishMove(operation, documents, events, committed)
-          assertCurrent()
-        },
-        companions.flat()
-      )
-    } catch (error) {
-      if (!committed || !isCurrent()) throw error
-      const description = `Filesystem rename succeeded (${path} → ${to}) but workspace update failed: ${describeError(error)}`
-      if (!updateNames) throw new Error(description, { cause: error })
-      warn(description)
+      if ('error' in result) {
+        const description = `Filesystem rename succeeded (${path} → ${to}) but workspace update failed: ${describeError(result.error)}`
+        if (!updateNames) throw new Error(description, { cause: result.error })
+        warn(description)
+      }
     } finally {
-      if (committed && isCurrent()) refresh()
+      refresh()
     }
 
     // Reference edits can save files. Run them after the holds end, even if publication failed.
@@ -152,9 +122,64 @@ type CommittedMove = Readonly<
   Rename & {
     directory: boolean
     movedCompanions: readonly PathMove[]
+    drafts: readonly PathMove[]
     open: readonly { path: string; to: string; document: DocumentResource }[]
   }
 >
+
+/** A rejected commit leaves reference edits untouched. A returned result means disk committed. */
+async function prepareMove(
+  operation: ProjectOperation,
+  documents: WorkspaceDocuments,
+  change: Rename
+) {
+  const { controller, fs, assertCurrent } = operation
+  const { path, to } = change
+  const { directory, pairs, companions } = await findStudioMoves(fs, documents.resources, path, to)
+
+  async function commit(events: ReturnType<typeof fileEvents>) {
+    let onDisk = false
+    async function move() {
+      const release = await documents.resources.reserveMove(pairs, fs.exists)
+      let movedCompanions: readonly PathMove[]
+      let open: CommittedMove['open']
+      let drafts: readonly PathMove[] = []
+      try {
+        movedCompanions = await moveOnDisk(operation, pairs)
+        assertCurrent()
+        onDisk = true
+        open = documents.resources.documentsWithin(path).map(document => ({
+          document,
+          path: document.path,
+          to: to + documentPathSuffix(document.path, path)
+        }))
+        controller.sources.invalidate(path)
+        controller.sources.invalidate(to)
+      } finally {
+        // Release and remap together, even if a document or preview failed.
+        release()
+        if (onDisk) drafts = documents.remapPath(path, to, companions)
+      }
+      await publishMove(operation, documents, events, {
+        ...change,
+        directory,
+        movedCompanions,
+        open,
+        drafts
+      })
+      assertCurrent()
+    }
+    try {
+      await controller.withMoveReservation(path, to, move, companions.flat())
+      return { published: true } as const
+    } catch (error) {
+      if (!onDisk || !operation.isCurrent()) throw error
+      return { published: false, error } as const
+    }
+  }
+
+  return { commit }
+}
 
 async function moveOnDisk(operation: ProjectOperation, pairs: readonly PathMove[]) {
   const { fs } = operation
@@ -197,6 +222,8 @@ async function publishMove(
     { kind: 'unlink', path: from },
     { kind: 'rescan', path: target }
   ])
+  for (const [from, target] of move.drafts)
+    studioChanges.push({ kind: 'moveBytes', path: from, to: target, sources: operation.sources })
   if (!directory && !open.length) {
     let content: string
     try {

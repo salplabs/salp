@@ -148,6 +148,18 @@ fn completions_at_with_options(
     )
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Documentation<'a> {
+    pub(crate) include: bool,
+    label: Option<&'a str>,
+}
+
+impl Documentation<'_> {
+    pub(crate) fn wants(self, name: &str) -> bool {
+        self.label.is_none_or(|label| label == name)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn completions_with_tokens(
     line: &str,
@@ -159,6 +171,10 @@ pub(crate) fn completions_with_tokens(
     schema: &dyn SchemaValueProvider,
     include_documentation: bool,
 ) -> CompletionList {
+    let docs = Documentation {
+        include: include_documentation,
+        label: schema.completion_label(),
+    };
     let byte_offset = lsp_character_to_byte_offset(line, position.character);
     let line_until = line.get(..byte_offset).unwrap_or(line);
     let command_line = strip_command_comment(line_until);
@@ -167,14 +183,14 @@ pub(crate) fn completions_with_tokens(
     }
     let trimmed = command_line.trim_start();
     if trimmed.is_empty() {
-        return complete(command_name_completions("", position, catalog));
+        return complete(command_name_completions("", position, catalog, docs));
     }
 
     let leading = command_line.len() - trimmed.len();
     let tokens = prefix_tokens(lexical, byte_offset.saturating_sub(leading));
     let tokens = crate::tokenize::split_attached_block_states(&tokens, catalog, schema);
     if tokens.is_empty() || tokens.first().is_some_and(|token| token.word.is_empty()) {
-        return complete(command_name_completions("", position, catalog));
+        return complete(command_name_completions("", position, catalog, docs));
     }
 
     let trailing_space = trimmed.ends_with(' ') || trimmed.ends_with('\t');
@@ -187,7 +203,7 @@ pub(crate) fn completions_with_tokens(
         syntax_origin,
         catalog,
         schema,
-        include_documentation,
+        docs,
     ) {
         list.items = dedupe_completion_items(list.items);
         return list;
@@ -204,7 +220,7 @@ pub(crate) fn completions_with_tokens(
 
     if path.len() == 1 {
         let query = path[0];
-        return complete(command_name_completions(query, position, catalog));
+        return complete(command_name_completions(query, position, catalog, docs));
     }
 
     let mut list = CompletionList::default();
@@ -216,7 +232,7 @@ pub(crate) fn completions_with_tokens(
             catalog,
             schema,
             partial_query,
-            include_documentation,
+            docs,
         );
         list.items.extend(offered.items);
         list.is_incomplete |= offered.is_incomplete;
@@ -231,20 +247,20 @@ pub(crate) fn selector_value_completions(
     query: &str,
     catalog: &CommandCatalog,
     schema: &dyn SchemaValueProvider,
-    include_documentation: bool,
+    docs: Documentation<'_>,
 ) -> CompletionList {
     if let Some(spec) = argument.completion() {
         return complete(completion_spec_to_items(
             spec,
             Some(query),
             Some(argument.description()),
-            include_documentation,
+            docs,
         ));
     }
     if !argument.values().is_empty() {
         let values = argument
             .values()
-            .filter(|value| fuzzy_completion_score(value, query).is_some())
+            .filter(|value| docs.wants(value) && fuzzy_completion_score(value, query).is_some())
             .map(|value| CompletionItem {
                 label: value.to_owned(),
                 kind: Some(CompletionItemKind::VALUE),
@@ -256,12 +272,11 @@ pub(crate) fn selector_value_completions(
         return complete(values);
     }
     if has_reference(argument) {
-        return referenced_names(argument, query, schema, include_documentation)
-            .unwrap_or_default();
+        return referenced_names(argument, query, schema, docs).unwrap_or_default();
     }
     let description = Some(argument.description());
     let kind = argument.argument_type();
-    let items = type_completions(kind, description, query, catalog, include_documentation);
+    let items = type_completions(kind, description, query, catalog, docs);
     complete(items)
 }
 
@@ -271,18 +286,11 @@ pub(crate) fn type_completions(
     fallback_documentation: Option<&str>,
     query: &str,
     catalog: &CommandCatalog,
-    include_documentation: bool,
+    docs: Documentation<'_>,
 ) -> Vec<CompletionItem> {
     catalog
         .completion_for_type(argument_type)
-        .map(|spec| {
-            completion_spec_to_items(
-                spec,
-                Some(query),
-                fallback_documentation,
-                include_documentation,
-            )
-        })
+        .map(|spec| completion_spec_to_items(spec, Some(query), fallback_documentation, docs))
         .unwrap_or_default()
 }
 
@@ -292,12 +300,14 @@ fn command_name_completions(
     query: &str,
     position: Position,
     catalog: &CommandCatalog,
+    docs: Documentation<'_>,
 ) -> Vec<CompletionItem> {
     let query = salp_language_analysis::command_name(query);
     let typed = byte_to_lsp_character(query, query.len());
     let start = Position::new(position.line, position.character.saturating_sub(typed));
     let mut items = catalog
         .all_command_names()
+        .filter(|name| docs.wants(name))
         .filter_map(|name| {
             let score = fuzzy_completion_score(name, query)?;
             let detail = catalog
@@ -331,7 +341,7 @@ fn completion_items_for_argument(
     catalog: &CommandCatalog,
     schema: &dyn SchemaValueProvider,
     partial_query: Option<&str>,
-    include_documentation: bool,
+    docs: Documentation<'_>,
 ) -> CompletionList {
     if argument.completion().is_none()
         && argument.argument_type() == ArgumentType::String
@@ -339,7 +349,7 @@ fn completion_items_for_argument(
         && has_reference(argument)
     {
         let typed = partial_query.unwrap_or_default();
-        if let Some(names) = referenced_names(argument, typed, schema, include_documentation) {
+        if let Some(names) = referenced_names(argument, typed, schema, docs) {
             return names;
         }
     }
@@ -349,7 +359,7 @@ fn completion_items_for_argument(
         position,
         catalog,
         partial_query,
-        include_documentation,
+        docs,
     ))
 }
 
@@ -360,50 +370,34 @@ fn catalog_items_for_argument(
     position: Position,
     catalog: &CommandCatalog,
     partial_query: Option<&str>,
-    include_documentation: bool,
+    docs: Documentation<'_>,
 ) -> Vec<CompletionItem> {
     if let Some(spec) = argument.completion() {
-        return completion_spec_to_items(
-            spec,
-            partial_query,
-            Some(argument.description()),
-            include_documentation,
-        );
+        return completion_spec_to_items(spec, partial_query, Some(argument.description()), docs);
     }
     match argument.argument_type() {
         ArgumentType::Command => {
             let query = partial_query.unwrap_or("");
-            command_name_completions(query, position, catalog)
+            command_name_completions(query, position, catalog, docs)
         }
         ArgumentType::Selector => {
             let mut items = completion_specs_to_items(
                 catalog.selector_completions(),
                 partial_query,
                 Some(argument.description()),
-                include_documentation,
+                docs,
             );
-            items.extend(values_to_items(
-                argument,
-                partial_query,
-                include_documentation,
-            ));
+            items.extend(values_to_items(argument, partial_query, docs));
             items
         }
         ArgumentType::String if !argument.values().is_empty() => {
-            values_to_items(argument, partial_query, include_documentation)
+            values_to_items(argument, partial_query, docs)
         }
-        ArgumentType::Subcommand => {
-            subcommand_items(command_name, catalog, partial_query, include_documentation)
-        }
+        ArgumentType::Subcommand => subcommand_items(command_name, catalog, partial_query, docs),
         _ => catalog
             .completion_for_type(argument.argument_type())
             .map(|spec| {
-                completion_spec_to_items(
-                    spec,
-                    partial_query,
-                    Some(argument.description()),
-                    include_documentation,
-                )
+                completion_spec_to_items(spec, partial_query, Some(argument.description()), docs)
             })
             .unwrap_or_default(),
     }
@@ -413,11 +407,12 @@ fn subcommand_items(
     base_command: &str,
     catalog: &CommandCatalog,
     partial_query: Option<&str>,
-    include_documentation: bool,
+    docs: Documentation<'_>,
 ) -> Vec<CompletionItem> {
     let mut seen = std::collections::BTreeSet::new();
     catalog
         .subcommands_for(base_command)
+        .filter(|sub| docs.wants(sub.name()))
         .filter(|sub| {
             partial_query.is_none_or(|query| fuzzy_completion_score(sub.name(), query).is_some())
         })
@@ -425,7 +420,8 @@ fn subcommand_items(
             if !seen.insert(sub.name()) {
                 return None;
             }
-            let documentation = include_documentation
+            let documentation = docs
+                .include
                 .then(|| {
                     (!sub.description().is_empty())
                         .then(|| lsp_types::Documentation::String(sub.description().to_owned()))
@@ -445,10 +441,11 @@ fn subcommand_items(
 fn values_to_items(
     argument: CommandArgument<'_>,
     partial_query: Option<&str>,
-    include_documentation: bool,
+    docs: Documentation<'_>,
 ) -> Vec<CompletionItem> {
     argument
         .values()
+        .filter(|value| docs.wants(value))
         .filter(|value| {
             partial_query
                 .filter(|query| !query.is_empty())
@@ -457,7 +454,8 @@ fn values_to_items(
         .map(|value| CompletionItem {
             label: value.to_owned(),
             kind: Some(CompletionItemKind::CONSTANT),
-            documentation: include_documentation
+            documentation: docs
+                .include
                 .then(|| lsp_types::Documentation::String(argument.description().to_owned())),
             ..Default::default()
         })
@@ -468,16 +466,11 @@ pub(crate) fn completion_specs_to_items<'a>(
     specs: impl Iterator<Item = CompletionSpec<'a>>,
     partial_query: Option<&str>,
     fallback_documentation: Option<&str>,
-    include_documentation: bool,
+    docs: Documentation<'_>,
 ) -> Vec<CompletionItem> {
     specs
         .flat_map(|spec| {
-            completion_spec_to_items(
-                spec,
-                partial_query,
-                fallback_documentation,
-                include_documentation,
-            )
+            completion_spec_to_items(spec, partial_query, fallback_documentation, docs)
         })
         .collect()
 }
@@ -486,18 +479,20 @@ fn completion_spec_to_items(
     spec: CompletionSpec<'_>,
     partial_query: Option<&str>,
     fallback_documentation: Option<&str>,
-    include_documentation: bool,
+    docs: Documentation<'_>,
 ) -> Vec<CompletionItem> {
     // `values` describes distinct insertable candidates. A shared `label` is
     // only meaningful for the single-value form; using each value as its
     // label keeps multi-value metadata lossless and dedupe-safe.
     let single = spec.values().is_empty();
     spec.candidate_values()
+        .filter(|value| docs.wants(value))
         .filter(|value| {
             partial_query.is_none_or(|query| fuzzy_completion_score(value, query).is_some())
         })
         .map(|value| {
-            let documentation = include_documentation
+            let documentation = docs
+                .include
                 .then(|| {
                     spec.detail()
                         .or(fallback_documentation)
@@ -532,7 +527,7 @@ fn referenced_names(
     argument: CommandArgument<'_>,
     typed: &str,
     schema: &dyn SchemaValueProvider,
-    include_documentation: bool,
+    docs: Documentation<'_>,
 ) -> Option<CompletionList> {
     let page = schema.name_page(
         argument.schema_reference(),
@@ -549,7 +544,8 @@ fn referenced_names(
         (!text.is_empty()).then_some(lsp_types::Documentation::String(text))
     };
     let items = names_of(page.options).map(|(label, detail)| CompletionItem {
-        documentation: include_documentation
+        documentation: docs
+            .include
             .then(|| documentation(&label, detail.as_deref()))
             .flatten(),
         label,
@@ -787,7 +783,15 @@ mod tests {
             r#"{"$completion":{"types":{"string":{"label":"friendly label","values":["one","two"]}}}}"#,
         );
         let spec = catalog.completion_for_type(ArgumentType::String).unwrap();
-        let items = completion_spec_to_items(spec, None, None, false);
+        let items = completion_spec_to_items(
+            spec,
+            None,
+            None,
+            super::Documentation {
+                include: false,
+                label: None,
+            },
+        );
         assert_eq!(
             items
                 .iter()

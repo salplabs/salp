@@ -1,11 +1,19 @@
 import { For, Show } from 'solid-js'
 import { Dynamic, Portal } from '@solidjs/web'
+import { isWebKit } from '@salplabs/gpu'
 import { ViewShown } from '@salplabs/ui'
 import type { EditorGroup } from '../group'
 import type { EditorPane } from '../editorPane'
 import { EditorBoundary } from './EditorBoundary'
 import { PaneStatus } from './PaneStatus'
 import { PARKED_VIEW } from './parkedView'
+
+// WebKit lays the entire studio out again when content-visibility changes.
+// Keep its layout and exclude the parked controls from focus and hit testing.
+const keepLayout = isWebKit()
+const studioView = keepLayout
+  ? 'absolute inset-0 flex flex-col data-parked:-z-1 data-parked:opacity-0'
+  : PARKED_VIEW
 
 type Group = Pick<EditorGroup, 'pane' | 'studios'>
 
@@ -50,7 +58,8 @@ function PaneView(props: {
         <Portal mount={props.target}>
           <div
             ref={view => props.setView?.(view)}
-            class={PARKED_VIEW}
+            class={studioView}
+            inert={keepLayout && props.parked}
             data-parked={props.parked ? '' : undefined}
           >
             <EditorBoundary>

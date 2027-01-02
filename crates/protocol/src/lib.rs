@@ -89,7 +89,9 @@ pub const NATIVE_CLOSE_REQUESTED_EVENT: &str = "salp:close-requested";
 // Version 77 tells what other programs changed in the project.
 // Version 78 drops the empty vertex section of world and structure meshes
 // (`SWRA`, `VSS8`, `VSP9`).
-pub const PROTOCOL_VERSION: u32 = 79;
+// Version 79 requires the matching permit to abandon a prepared build.
+// Version 80 carries binary build overlays as frame blobs.
+pub const PROTOCOL_VERSION: u32 = 80;
 
 macro_rules! wire_enum {
     ($(#[$attribute:meta])* pub enum $name:ident { $($(#[$variant_attribute:meta])* $variant:ident),* $(,)? }) => {
@@ -1433,8 +1435,8 @@ pub enum SessionChange {
         #[cfg_attr(feature = "typescript", ts(optional))]
         source: Option<String>,
         #[serde(default)]
-        #[cfg_attr(feature = "typescript", ts(optional))]
-        bytes: Option<Vec<u8>>,
+        #[cfg_attr(feature = "typescript", ts(optional, type = "Uint8Array"))]
+        bytes: Option<Blob>,
     },
 }
 
@@ -1525,6 +1527,28 @@ mod change_tests {
         assert_eq!(request.root_path, "/tmp/project");
         assert!(request.staged);
         assert!(request.path.is_none());
+    }
+
+    #[test]
+    fn binary_overlay_travels_as_one_frame_blob() {
+        let bytes = (0..=255).cycle().take(65536).collect::<Vec<u8>>();
+        let change = SessionChange::Entry {
+            path: "RP/image.png".into(),
+            kind: Some(ChangeKind::BinaryOverlay),
+            source: None,
+            bytes: Some(bytes.clone().into()),
+        };
+        let encoded = frame::encode(&change).unwrap();
+        assert!(encoded.len() < bytes.len() + 256);
+        let SessionChange::Entry {
+            bytes: Some(decoded),
+            kind: Some(ChangeKind::BinaryOverlay),
+            ..
+        } = frame::decode(&encoded).unwrap()
+        else {
+            panic!("expected binary overlay");
+        };
+        assert_eq!(&*decoded, bytes);
     }
 
     #[test]

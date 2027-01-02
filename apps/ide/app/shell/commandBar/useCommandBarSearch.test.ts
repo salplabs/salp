@@ -40,7 +40,7 @@ function setup() {
         },
         files: {}
       } as never),
-      editor: () => null,
+      revealPath: vi.fn(),
       commandBarOpen,
       activeFilePath,
       openExplorerFile: vi.fn(),
