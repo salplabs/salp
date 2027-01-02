@@ -135,7 +135,7 @@ Salp works with ordinary behavior and resource packs, including [bridge. project
 
 ## Quick start
 
-In the app, open the **Library** and choose **Create a new project**, or **New project** if you already have one. With the CLI:
+In the app, open the **Library** and choose **New project**. With the CLI:
 
 ```sh
 salp create my-addon --non-interactive

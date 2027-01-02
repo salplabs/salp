@@ -74,7 +74,7 @@ export function EmptyEditor(props: {
           <ActionList
             ariaLabel="Start editing"
             class="w-60 max-w-full text-[var(--salp-text-muted)]! pointer-coarse:[&_kbd]:hidden"
-            data-tour="create-feature"
+            data-tour="empty-editor"
             groups={[actions()]}
           />
         </Show>

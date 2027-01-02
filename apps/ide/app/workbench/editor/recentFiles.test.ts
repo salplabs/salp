@@ -12,7 +12,7 @@ describe('RecentFiles', () => {
     removeItem: key => void entries.delete(key)
   }
   beforeEach(() => entries.clear())
-  const open = (key = 'opfs:ruby') => {
+  const open = (key = 'ruby') => {
     const files = new RecentFiles(storage)
     files.openProject(key)
     return files
@@ -27,7 +27,7 @@ describe('RecentFiles', () => {
     const files = open()
     for (const name of ['a', 'b', 'c', 'd', 'e', 'f', 'c']) files.add(`BP/${name}.json`)
     expect(stored()).toEqual(['c', 'f', 'e', 'd', 'b'].map(name => `BP/${name}.json`))
-    expect(stored('opfs:other')).toEqual([])
+    expect(stored('other')).toEqual([])
   })
 
   it('follows moved files and forgets deleted ones', () => {
@@ -42,7 +42,7 @@ describe('RecentFiles', () => {
     const files = new RecentFiles(storage)
     files.add('loose.json')
     expect(entries.size).toBe(0)
-    entries.set('salp.recentFiles.opfs:ruby', '{')
+    entries.set('salp.recentFiles.ruby', '{')
     expect(stored()).toEqual([])
   })
 })

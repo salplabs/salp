@@ -245,6 +245,9 @@ export function ShellTitlebar(props: {
           bar={snapshot().commandBar}
           class={s.search}
           pill={{
+            label: snapshot().libraryVisible
+              ? 'Search projects and commands'
+              : 'Search files and commands',
             placeholder: snapshot().libraryVisible
               ? 'Search projects…'
               : projectName()

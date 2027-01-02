@@ -405,7 +405,10 @@ it('shows a linked folder in the Library even while it is empty', () => {
   f.update(linked)
   expect(screen.queryByRole('heading', { name: 'Welcome to Salp' })).toBeNull()
   expect(screen.getByText('Projects in My add-ons show up here.')).toBeTruthy()
-  expect(screen.getByRole('menuitem', { name: 'My add-ons' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('menuitem', { name: 'My add-ons' }))
+  flush()
+  const unlink = screen.getByRole('menuitem', { name: 'Unlink folder…' })
+  expect(unlink.textContent).toContain('~/addons')
   f.update({
     ...linked,
     projects: [

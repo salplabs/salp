@@ -152,7 +152,7 @@ function firstMobSteps(env: TourEnvironment): TourStepSpec[] {
     {
       id: 'open-create-feature',
       title: 'Open Create Feature',
-      target: '[data-tour="create-feature"]',
+      target: '[data-tour="empty-editor"] [data-action-id="create-feature"]',
       placement: 'bottom',
       blocks: [
         text(
@@ -313,6 +313,10 @@ const NEW_PROJECT = {
 } as const
 
 /** Every way into Salp side by side; nothing opens until the user picks one. */
+/** The action on the welcome screen, in the Library, or the menu that has it in a narrow one. */
+const hubTarget = (action: string) =>
+  `[data-testid="hub-${action}"], [data-action-id="hub-${action}"], [data-tour="add-project"]`
+
 function getStartedSteps(env: TourEnvironment): TourStepSpec[] {
   const library = env.hasProject
     ? [
@@ -340,7 +344,7 @@ function getStartedSteps(env: TourEnvironment): TourStepSpec[] {
     {
       id: 'open',
       title: 'Open a project you have',
-      target: '[data-testid="hub-open"], [data-action-id="hub-open"]',
+      target: hubTarget('open'),
       placement: 'bottom',
       blocks: [
         text(
@@ -359,7 +363,7 @@ function getStartedSteps(env: TourEnvironment): TourStepSpec[] {
     {
       id: 'import',
       title: 'Import or open files',
-      target: '[data-testid="hub-import"], [data-action-id="hub-import"]',
+      target: hubTarget('import'),
       placement: 'top',
       blocks: [
         text(
@@ -371,7 +375,7 @@ function getStartedSteps(env: TourEnvironment): TourStepSpec[] {
     {
       id: 'create',
       title: 'Start something new',
-      target: '[data-testid="hub-create"], [data-action-id="hub-create"]',
+      target: hubTarget('create'),
       placement: 'bottom',
       blocks: [
         text(

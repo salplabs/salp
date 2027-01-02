@@ -1,6 +1,10 @@
 import type { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { Cell } from '~/shared/cell'
 import { type PersistentStorage, readStored, writeStored } from '~/shared/persistentStorage'
+import { isExternalPath } from '~/workbench/recovery/recoveryCapture'
+import { isReadonlyTab } from '~/workbench/resources/resourceAccess'
+import type { EditorTab } from '~/workbench/tabs/editorTabs'
+import type { TabDescriptions } from '~/workbench/tabs/tabs'
 import { documentPathSuffix, sameDocumentPath } from './documentIdentity'
 
 const MAX_RECENT_FILES = 5
@@ -14,6 +18,16 @@ function parsePaths(stored: string | null): string[] {
   }
 }
 
+/** The file of the project that the tab edits, or null if it can't be reopened by its path. */
+export function recentFilePath(
+  tab: EditorTab | null,
+  tabs: Pick<TabDescriptions, 'reopensByPath'>
+): string | null {
+  return tab && tabs.reopensByPath(tab) && !isReadonlyTab(tab) && !isExternalPath(tab.path)
+    ? tab.path
+    : null
+}
+
 /** The files that were open last in the project, newest first. They are stored in the browser. */
 export class RecentFiles {
   private readonly cell = new Cell<readonly string[]>([])
@@ -24,8 +38,8 @@ export class RecentFiles {
   paths = () => this.cell.value
 
   /** Reads the files of another project. There are none without a project. */
-  openProject(locationKey: string | null): void {
-    this.key = locationKey && `salp.recentFiles.${locationKey}`
+  openProject(id: string | null): void {
+    this.key = id && `salp.recentFiles.${id}`
     this.cell.set(this.key ? parsePaths(readStored(this.storage, this.key)) : [])
   }
 

@@ -77,9 +77,7 @@ export function createEditorWorkspace(tabHost: TabHost, releaseFiles?: (opening:
   })
 
   const recentFiles = new RecentFiles(browserStorage())
-  activeProject.subscribeProjectChange((_, project) =>
-    recentFiles.openProject(project?.locationKey ?? null)
-  )
+  activeProject.subscribeProjectChange((_, project) => recentFiles.openProject(project?.id ?? null))
 
   resources.onFileClosed = path => activeProject.controller.sources.invalidate(path)
 

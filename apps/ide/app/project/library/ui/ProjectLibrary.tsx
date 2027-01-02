@@ -19,7 +19,7 @@ import {
 } from '@salplabs/ui'
 import type { ProjectCatalogEntry } from '@salplabs/ide-runtime/protocol'
 import { useToast } from '~/shell/notifications/useToast'
-import { canRemoveFromCatalog, sortProjects } from '../libraryCatalog'
+import { canRemoveFromCatalog, displayProjectLocation, sortProjects } from '../libraryCatalog'
 import type {
   CreateProjectResult,
   LibraryCreateRequest,
@@ -176,12 +176,12 @@ export function ProjectLibrary(props: { session: LibraryDependencies }) {
     pending = undefined
     setCreateOpen(false)
   }
-  const unlink = (folder: { id: string; name: string }) =>
+  const unlink = (folder: { id: string; name: string; locationKey: string }) =>
     setConfirmation({
       id: ++ticket,
       kind: 'unlink',
       target: folder.id,
-      name: folder.name,
+      name: displayProjectLocation(folder.locationKey) ?? folder.name,
       deleteFiles: false
     })
   /** The ways to get another project, and the linked folders. */
@@ -246,6 +246,7 @@ export function ProjectLibrary(props: { session: LibraryDependencies }) {
               {
                 id: `unlink:${folder.id}`,
                 label: 'Unlink folder…',
+                description: displayProjectLocation(folder.locationKey) ?? undefined,
                 iconName: 'unlink',
                 disabled,
                 onSelect: () => unlink(folder)
@@ -296,7 +297,7 @@ export function ProjectLibrary(props: { session: LibraryDependencies }) {
                   placement="bottom-end"
                   groups={actions()}
                   renderTrigger={attributes => (
-                    <Button {...attributes} variant="outline" icon="plus">
+                    <Button {...attributes} variant="outline" icon="plus" data-tour="add-project">
                       Add project
                     </Button>
                   )}

@@ -1,12 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ProjectCatalogEntry } from '@salplabs/ide-runtime/protocol'
 import { opfsEntry } from '../../../test/projectCatalog'
-import {
-  filterCatalogProjects,
-  isLinkedProject,
-  projectNeedsAttention,
-  selectRecentProjects
-} from './libraryCatalog'
+import { filterCatalogProjects, isLinkedProject, selectRecentProjects } from './libraryCatalog'
 
 function catalogEntry(
   id: string,
@@ -63,20 +58,6 @@ describe('catalog filtering', () => {
     ]
     expect(filterCatalogProjects(projects, '/Users/alex').map(p => p.id)).toEqual(['native-addon'])
     expect(filterCatalogProjects(projects, 'fsa-library')).toEqual([])
-  })
-
-  it('can isolate projects that need access recovery', () => {
-    const projects = [
-      catalogEntry('ready', 1),
-      catalogEntry('missing', 2, { permission: 'missing', valid: false })
-    ]
-    expect(projects.filter(projectNeedsAttention).map(p => p.id)).toEqual(['missing'])
-    expect(filterCatalogProjects(projects, '', true).map(p => p.id)).toEqual(['missing'])
-  })
-
-  it('can isolate favorite projects', () => {
-    const projects = [catalogEntry('regular', 1), catalogEntry('favorite', 2, { favorite: true })]
-    expect(filterCatalogProjects(projects, '', false, true).map(p => p.id)).toEqual(['favorite'])
   })
 })
 

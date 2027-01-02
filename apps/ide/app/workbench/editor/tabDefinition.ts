@@ -36,6 +36,8 @@ export type TabDefinition<Tab extends EditorTab = any> = {
   languageSource?: boolean
   /** False if the tab keeps no file open. Only such a tab can have an empty path. */
   keepsFile?: false
+  /** The path is a folder, which file openers can't open. */
+  opensFolder?: true
   /** False if the tab stays as it is when its file is moved or deleted. */
   followsFile?: false
   /** Keeps the session when a file moves. All resources of the session have to follow the file. */
