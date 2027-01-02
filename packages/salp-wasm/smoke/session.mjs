@@ -5,7 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import minecraft from '@salplabs/data/bedrock/minecraftVersions.json' with { type: 'json' }
 import dataUrl from '../generated/data/bedrock-data.js'
 import { decodeFrame, encodeFrame, lspMessage, lspValue } from './support/frames.mjs'
-import { memoryProject } from './support/memoryProject.mjs'
+import { allowScripts, memoryProject } from './support/memoryProject.mjs'
 
 const copies = Number(process.argv[2])
 const J = JSON.stringify
@@ -246,6 +246,7 @@ await engine.default({
 // The IDE's workers use this entry point, not the synchronous one.
 await engine.initializeBedrockDataAsync(await readFile(new URL(dataUrl)))
 engine.protocolInfo()
+await allowScripts(engine, { root, file })
 engine.registerProjectRoot('other', origin)
 engine.registerProjectRoot('recording', root)
 
