@@ -52,15 +52,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if samples.is_empty() {
         return Err("usage: cargo vanilla-names <bedrock-samples>…".into());
     }
-    use salp_bedrock_data::checkout::{local_directory, root, source_directory};
-    if local_directory(root())?.is_none() {
-        return Err(
-            "the names go into the data: name your checkout of it in data.local.json, \
-                    such as { \"path\": \"../data\" }, and run `cargo bedrock-data`"
-                .into(),
-        );
-    }
-    let data = source_directory()?;
+    let data = salp_bedrock_data::checkout::local_source_directory()?;
     let lists: VanillaLists =
         serde_json::from_str(&fs::read_to_string(data.join("bedrock/vanillaLists.json"))?)?;
     let definitions_path = data.join("bedrock/vanillaDefinitions.json");

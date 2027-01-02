@@ -37,4 +37,4 @@ An argument of type `jsonData` gets the same help as a JSON file, using the sche
 
 ## Block states
 
-For custom blocks, Salp suggests the states and values that the block defines. For vanilla blocks it suggests the states of all blocks, because we have no list of which block has which. `true` and `"true"` are different values.
+For custom blocks, Salp suggests the states and values that the block defines. For vanilla blocks it uses `bedrock/language/vanillaBlockStates.json` of the data, which has the states of each block by engine release. If the project defines the block, its definition wins. Salp suggests and checks nothing for blocks and releases that the table doesn't have. Without a `targetVersion` it uses the stable release. `true` and `"true"` are different values.

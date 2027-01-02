@@ -80,6 +80,57 @@ async fn clean_project_has_no_findings() {
 }
 
 #[tokio::test]
+async fn per_block_state_domains_refresh_cold_and_warm_lint_results() {
+    let dir = project("");
+    let root = dir.path();
+    write(
+        root,
+        "config.json",
+        r#"{"name":"states","targetVersion":"1.26.50","packs":{"behaviorPack":"BP","resourcePack":"RP"}}"#,
+    );
+    let path = "BP/functions/domains.mcfunction";
+    write(
+        root,
+        path,
+        "setblock ~ ~ ~ minecraft:oak_log[\"open_bit\"=true]\n",
+    );
+    let has_state_finding = |report: &LintReport| {
+        report.diagnostics.iter().any(|finding| {
+            finding.path.as_deref() == Some(path) && finding.message.contains("Unknown block state")
+        })
+    };
+    let cold = lint(root, request(root)).await;
+    assert!(has_state_finding(&cold), "{:?}", cold.diagnostics);
+    let warm = lint(root, request(root)).await;
+    assert!(has_state_finding(&warm));
+    assert_eq!(cold.diagnostics, warm.diagnostics);
+    assert!(warm.profile.cache_hits > 0);
+    write(
+        root,
+        path,
+        "setblock ~ ~ ~ oak_log [\"pillar_axis\"=\"x\"]\n",
+    );
+    for _ in 0..2 {
+        assert!(!has_state_finding(&lint(root, request(root)).await));
+    }
+    // Changing the release alone can make a state valid.
+    write(
+        root,
+        path,
+        r#"setblock ~ ~ ~ chorus_plant["minecraft:connection_up"=true]"#,
+    );
+    assert!(has_state_finding(&lint(root, request(root)).await));
+    let config = fs::read_to_string(root.join("config.json")).unwrap();
+    write(root, "config.json", &config.replace("1.26.50", "1.26.60"));
+    assert!(!has_state_finding(&lint(root, request(root)).await));
+
+    write(root, path, r#"setblock ~ ~ ~ oak_log["open_bit"=true]"#);
+    assert!(has_state_finding(&lint(root, request(root)).await));
+    write(root, "config.json", &config.replace("1.26.50", "1.21.90"));
+    assert!(!has_state_finding(&lint(root, request(root)).await));
+}
+
+#[tokio::test]
 async fn language_rules_match_the_editor() {
     let dir = project("");
     write(dir.path(), "BP/entities/broken.json", "{\"broken\":");

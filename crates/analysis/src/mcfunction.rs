@@ -952,4 +952,116 @@ mod tests {
             .diagnostics_with_provider("setblock ~ ~ ~ demo:plain[]", &provider)
             .is_empty());
     }
+
+    #[test]
+    fn vanilla_block_domains_drive_names_values_and_diagnostics_for_the_preceding_block() {
+        let catalog = BedrockCatalog::bundled().unwrap();
+        let project = project(&[(
+            "BP/blocks/lamp.json",
+            r#"{"minecraft:block":{"description":{"identifier":"demo:lamp","states":{"demo:on":[true,false]}}}}"#,
+        )]);
+        let provider = LspSchemaValueProvider::from_project_index(Some(&catalog), Some(&project));
+        let service = McfunctionLanguageService::default();
+        for (block, expected, excluded) in [
+            ("oak_log", "pillar_axis", "button_pressed_bit"),
+            (r#""oak_log""#, "pillar_axis", "button_pressed_bit"),
+            (r#""demo:lamp""#, "demo:on", "pillar_axis"),
+            (
+                "minecraft:acacia_button",
+                "button_pressed_bit",
+                "pillar_axis",
+            ),
+        ] {
+            for separator in ["", " "] {
+                let source = format!("setblock ~ ~ ~ {block}{separator}[");
+                let items = service.completions_with_provider(
+                    &source,
+                    lsp_types::Position::new(0, source.len() as u32),
+                    &provider,
+                );
+                assert!(
+                    items.items.iter().any(|item| item.label == expected),
+                    "{source}: {items:?}"
+                );
+                assert!(
+                    !items.items.iter().any(|item| item.label == excluded),
+                    "{source}: {items:?}"
+                );
+            }
+        }
+        let source = "setblock ~ ~ ~ acacia_button[\"button_pressed_bit\"=";
+        let values = service.completions_with_provider(
+            source,
+            lsp_types::Position::new(0, source.len() as u32),
+            &provider,
+        );
+        assert!(values.items.iter().any(|item| item.label == "true"));
+        assert!(values.items.iter().any(|item| item.label == "false"));
+        assert!(!values.items.iter().any(|item| item.label == "\"x\""));
+        let source = r#"setblock ~ ~ ~ oak_log ["pilZZ"="x"]"#;
+        let start = source.find('"').unwrap() as u32;
+        let items = service.completions_with_provider(
+            source,
+            lsp_types::Position::new(0, start + 4),
+            &provider,
+        );
+        let item = items
+            .items
+            .iter()
+            .find(|item| item.label == "pillar_axis")
+            .unwrap();
+        let Some(lsp_types::CompletionTextEdit::Edit(edit)) = &item.text_edit else {
+            panic!("missing replacement")
+        };
+        assert_eq!(edit.new_text, r#""pillar_axis""#);
+        assert_eq!(edit.range.start.character, start);
+        assert_eq!(edit.range.end.character, start + 7);
+        for (source, expected) in [
+            (
+                r#"setblock ~ ~ ~ oak_log["open_bit"=true]"#,
+                "Unknown block state",
+            ),
+            (
+                r#"setblock ~ ~ ~ "minecraft:oak_log" ["open_bit"=true]"#,
+                "Unknown block state",
+            ),
+            (
+                r#"setblock ~ ~ ~ "demo:lamp" ["pillar_axis"="x"]"#,
+                "Unknown block state",
+            ),
+            (
+                r#"setblock ~ ~ ~ air ["pillar_axis"="x"]"#,
+                "Unknown block state",
+            ),
+            (
+                r#"setblock ~ ~ ~ acacia_button["facing_direction"=99]"#,
+                "Unknown value",
+            ),
+            (
+                r#"setblock ~ ~ ~ acacia_button["button_pressed_bit"="true"]"#,
+                "Unknown value",
+            ),
+        ] {
+            let diagnostics = service.diagnostics_with_provider(source, &provider);
+            assert!(
+                diagnostics.iter().any(|d| d.message.contains(expected)),
+                "{source}: {diagnostics:?}"
+            );
+        }
+        for source in [
+            "setblock ~ ~ ~ oak_log[\"pillar_axis\"=\"x\"]",
+            "setblock ~ ~ ~ air[]",
+        ] {
+            assert!(
+                service
+                    .diagnostics_with_provider(source, &provider)
+                    .is_empty(),
+                "{source}"
+            );
+        }
+        assert_eq!(
+            provider.block_state_domains("minecraft:salp_nonexistent_test_block"),
+            None
+        );
+    }
 }

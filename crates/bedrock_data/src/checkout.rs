@@ -102,6 +102,19 @@ pub fn source_directory() -> Result<PathBuf, BedrockDataError> {
     linked_directory(root()).map_err(|err| error(err.to_string()))
 }
 
+/// Like [`source_directory`], but only the folder of `data.local.json`: what a
+/// generator writes to. The download of a commit is shared and stays as it is.
+pub fn local_source_directory() -> Result<PathBuf, BedrockDataError> {
+    let local = local_directory(root()).map_err(|err| error(err.to_string()))?;
+    if local.is_none() {
+        return Err(error(
+            "this changes the data: name your checkout of it in data.local.json, \
+             such as { \"path\": \"../data\" }, and run `cargo bedrock-data`",
+        ));
+    }
+    source_directory()
+}
+
 fn linked_directory(root: &Path) -> io::Result<PathBuf> {
     let link = source_link(root);
     let linked = link.canonicalize().ok();

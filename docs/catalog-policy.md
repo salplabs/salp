@@ -40,26 +40,35 @@ Work in a [checkout of the data](../CONTRIBUTING.md#data) that `data.local.json`
    cargo bedrock-data
    ```
 
-3. Check Mojang's packs. Each error is a mistake in our data or in the packs:
+3. Update the states of vanilla blocks. Pass `metadata/vanilladata_modules/mojang-blocks.json` of every release the table should have, because the command replaces the table:
+
+   ```sh
+   cargo vanilla-block-states 1.26.60=<mojang-blocks.json> 1.27.0=<mojang-blocks.json>
+   cargo bedrock-data
+   ```
+
+   If states changed, raise `ENGINE_VERSION` in `crates/lint/src/lib.rs`, so that `salp check` doesn't reuse old results.
+
+4. Check Mojang's packs. Each error is a mistake in our data or in the packs:
 
    ```sh
    cargo run --release -p salp_bedrock_catalog --example validate_packs -- <behavior_pack> <resource_pack>
    ```
 
-4. List [fields that hold a name but have no reference](#fields-without-a-reference), and fix each one:
+5. List [fields that hold a name but have no reference](#fields-without-a-reference), and fix each one:
 
    ```sh
    cargo vanilla-fields <bedrock-samples folder>…
    ```
 
-5. Create a Salp project from the packs and run `salp check --category language` in it.
-6. Run the tests:
+6. Create a Salp project from the packs and run `salp check --category language` in it.
+7. Run the tests:
 
    ```sh
    cargo test -p salp_json -p salp_bedrock -p salp_molang -p salp_mcfunction -p salp_lsp
    ```
 
-7. Merge the data first, then [move the pin](../CONTRIBUTING.md#data).
+8. Merge the data first, then [move the pin](../CONTRIBUTING.md#data).
 
 Keep names that older versions still use. The [schema docs](https://github.com/salplabs/data/blob/main/docs/writing-schemas.md#adding-a-member) explain what counts as proof for a member or a version.
 

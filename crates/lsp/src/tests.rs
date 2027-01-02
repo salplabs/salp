@@ -4,6 +4,61 @@ use crate::{WorkspaceFileEntry, WorkspaceSnapshot};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn unsaved_custom_block_override_refreshes_open_vanilla_domain_diagnostics() {
+    let path = "BP/functions/states.mcfunction";
+    let uri = format!("file:///salp/project/{path}");
+    let command = "setblock ~ ~ ~ oak_log[\"open_bit\"=true]";
+    let mut snapshot = workspace_with(&[(path, command)]);
+    snapshot.config_source = config_with_target("1.26.50");
+    let mut server = Dispatcher::with_workspace(snapshot).unwrap();
+    server.handle_deferred(json!({
+        "jsonrpc": "2.0", "method": "textDocument/didOpen",
+        "params": {"textDocument": {
+            "uri": uri, "languageId": "mcfunction", "version": 1, "text": command
+        }}
+    }));
+    let unknown = |values: &[Value]| {
+        values.iter().any(|diagnostic| {
+            diagnostic["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("Unknown block state"))
+        })
+    };
+    assert!(unknown(&drain_published(&mut server)[&uri]));
+    let block_uri = "file:///salp/project/BP/blocks/override.json";
+    open_json_deferred(
+        &mut server,
+        block_uri,
+        r#"{"format_version":"1.21.0","minecraft:block":{"description":{"identifier":"minecraft:oak_log","states":{"open_bit":[true,false]}}}}"#,
+    );
+    // Match the real service's early input capture before its diagnostic poll.
+    server.typescript_sources();
+    let updated = drain_published(&mut server);
+    assert!(!unknown(
+        updated.get(&uri).expect("cross-file diagnostics refreshed")
+    ));
+    // Keep the identifier and state name but remove the value in use.
+    let changed = json!({"format_version":"1.21.0", "minecraft:block":{
+        "description":{"identifier":"minecraft:oak_log","states":{"open_bit":[false]}}
+    }});
+    server.handle_deferred(json!({
+        "method":"textDocument/didChange",
+        "params":{"textDocument":{"uri":block_uri,"version":2},
+                  "contentChanges":[{"text":changed.to_string()}]}
+    }));
+    let updated = drain_published(&mut server);
+    assert!(updated[&uri].iter().any(|d| d["message"]
+        .as_str()
+        .is_some_and(|m| m.contains("Unknown value true"))));
+    server.handle_deferred(
+        json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":block_uri}}}),
+    );
+    assert!(unknown(&drain_published(&mut server)[&uri]));
+}
+
 #[test]
 fn replacing_a_snapshot_replaces_declared_names() {
     let snapshot = |prefix: &str| WorkspaceSnapshot {
