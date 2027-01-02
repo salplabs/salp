@@ -14,6 +14,7 @@ export const SYSTEMS = [
     name: 'Mac',
     icon: 'simple-icons:apple',
     needs: 'Apple silicon (M1 or newer)',
+    shortNeeds: 'Apple silicon (M1 or newer)',
     files: [{ label: 'Disk image', type: '.dmg', url: fileUrl('salp-ide-darwin-aarch64.dmg') }],
     steps: [
       'Open the file, accept the license and drag <b>Salp IDE</b> into <b>Applications</b>.',
@@ -26,6 +27,7 @@ export const SYSTEMS = [
     name: 'Windows',
     icon: 'simple-icons:windows',
     needs: 'Windows 10 or 11, 64-bit',
+    shortNeeds: 'Windows 10 or 11',
     files: [
       { label: 'Installer', type: '.exe', url: fileUrl('salp-ide-windows-x86_64-setup.exe') }
     ],
@@ -39,6 +41,7 @@ export const SYSTEMS = [
     name: 'Linux',
     icon: 'simple-icons:linux',
     needs: '64-bit Intel or AMD, such as Ubuntu 22.04 or newer',
+    shortNeeds: '64-bit Intel or AMD',
     files: [
       { label: 'AppImage', type: '.AppImage', url: fileUrl('salp-ide-linux-x86_64.AppImage') },
       { label: 'Debian and Ubuntu', type: '.deb', url: fileUrl('salp-ide-linux-x86_64.deb') }

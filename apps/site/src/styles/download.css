@@ -28,10 +28,11 @@
   gap: 1rem;
   margin-top: 1.75rem;
 }
-.download-files small {
-  display: block;
-  margin-top: 0.5rem;
-  font-size: 0.85rem;
+@media (max-width: 22rem) {
+  .download-files .button {
+    gap: 0.6rem;
+    padding-inline: 0.6rem;
+  }
 }
 .download-started:not(:empty) {
   margin-top: 1.25rem;
@@ -105,11 +106,22 @@ ol[data-steps='linux'] {
 .download-card .button:hover {
   background: #33363c;
 }
-.download-card small {
-  color: var(--faint);
-}
-.download-card details {
+/* Every card has something in its second row. A card that spans both rows would move the fold-out next to it. */
+.download-card > :is(details, .download-more) {
   margin-bottom: -1.4rem;
+}
+/* Looks like the closed fold-out next to it. */
+.download-more {
+  display: flex;
+  align-items: center;
+  align-self: start;
+  justify-content: space-between;
+  padding-block: 0.85rem;
+  border-top: 1px solid var(--line);
+  font-weight: 500;
+}
+.download-more:hover {
+  color: var(--ink);
 }
 /* Cards side by side share their rows, so a fold-out that opens doesn't move the one next to it. */
 @media (min-width: 45rem) {
@@ -123,9 +135,6 @@ ol[data-steps='linux'] {
     row-gap: 1.25rem;
     margin-bottom: 1.25rem;
   }
-  .download-card > :only-child {
-    grid-row: span 2;
-  }
 }
 .download-card details > :is(ol, ul):last-child {
   margin-top: 0.25rem;
@@ -134,9 +143,34 @@ ol[data-steps='linux'] {
 .download-card details > p + ul:last-child {
   margin-top: 0.75rem;
 }
-.download-row {
+.download-rows {
+  display: grid;
+  gap: 0.4rem;
+}
+.download-rows a {
   display: flex;
-  gap: 1.25rem;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.55rem 0.85rem;
+  border-radius: 8px;
+  background: #26282d;
+  font-weight: 500;
+  color: var(--ink);
+}
+.download-rows a:hover {
+  background: #33363c;
+}
+.download-rows a:hover small {
+  color: var(--ink);
+}
+.download-rows span {
+  flex: 1;
+}
+.download-rows small {
+  margin-left: 0.25rem;
+  font-size: 0.85rem;
+  font-weight: 400;
+  color: var(--soft);
 }
 .command {
   display: flex;
@@ -181,12 +215,12 @@ ol[data-steps='linux'] {
 .download-rest {
   margin-top: 2.5rem;
 }
-:is(.download-card, .download-rest) a:not(.button) {
+:is(.download-card, .download-rest) a:not(.button, .download-more, .download-rows a) {
   color: var(--ink);
   text-decoration: underline;
   text-decoration-color: var(--faint);
   text-underline-offset: 3px;
 }
-:is(.download-card, .download-rest) a:not(.button):hover {
+:is(.download-card, .download-rest) a:not(.button, .download-more, .download-rows a):hover {
   text-decoration-color: currentColor;
 }

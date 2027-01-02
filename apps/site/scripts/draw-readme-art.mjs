@@ -223,9 +223,9 @@ async function drawHero() {
             letterSpacing: '-0.052em',
             lineHeight: 0.98
           },
-          box({}, 'Make mobs'),
-          box({}, 'nobody has'),
-          box({}, 'met yet.')
+          box({}, 'Turn ideas'),
+          box({}, 'into add-ons,'),
+          box({}, 'anywhere.')
         ),
         at(
           66,
@@ -243,8 +243,8 @@ async function drawHero() {
             lineHeight: 1.4,
             color: '#a9c4c0'
           },
-          box({}, 'One Rust engine in your browser,'),
-          box({}, 'on your desktop and in your terminal.')
+          box({}, 'One engine for the desktop and web app,'),
+          box({}, 'the CLI, VS Code and CI.')
         )
       ),
       { width, height, fonts }
