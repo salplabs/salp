@@ -6,7 +6,7 @@
 
 # Salp
 
-Shape a mob, paint it, animate it, give it a mind and meet it in Minecraft.\
+Model, paint, animate and script a whole add-on in one studio, then play it in Minecraft.\
 **Free, open source, and no account needed.**
 
 [**Open the web app**](https://edit.salp.app) ·
@@ -162,7 +162,7 @@ A [mob](https://salp.app/guides/custom-mob) that is mostly teeth, a [lamp](https
 | Part              | How it works                                                                                                        |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------- |
 | **Scripts**       | [Oxc](https://oxc.rs) compiles TypeScript, and Salp's own bundler links it for the Script API                       |
-| **Type checking** | [tsrs](https://github.com/oxc-project/tsrs), a TypeScript checker in Rust, runs in all three, including the browser |
+| **Type checking** | [tsrs](https://github.com/oxc-project/tsrs), a TypeScript checker in Rust, runs in the app, the browser and the CLI |
 | **Interface**     | [Solid](https://www.solidjs.com), shared by the web and desktop apps                                                |
 
 The code is organized like this:
