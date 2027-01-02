@@ -1,7 +1,6 @@
 import type { FileWorkspace } from './fileWorkspace'
 import type { Layout } from './layout'
 import { createCreation } from './creation'
-import { createFeatureTabs } from './documents'
 import { createWorldFolders } from '~/minecraft/worlds/worldDiscovery'
 import { onCleanup } from '@solidjs/signals'
 import { featureThumbnailDrawers, featureGenerators } from '~/features/featureComposition'
@@ -28,7 +27,6 @@ export function createFeatures(
   options: {
     languageService: Pick<ReturnType<typeof useLanguageService>, 'onOutsideChanges'>
     toast: ReturnType<typeof useToast>
-    commandBar: Parameters<typeof createFeatureTabs>[0]['commandBar']
     refreshServer(): Promise<unknown>
   }
 ) {
@@ -36,15 +34,6 @@ export function createFeatures(
   const { previewServices, projectFiles, fileOpeners } = access
   const { languageService, toast } = options
   const showEditor = () => layout.panels.showPanel('editor')
-  const featureTabs = createFeatureTabs({
-    project,
-    previewServices,
-    commandBar: options.commandBar,
-    config,
-    fileOpeners,
-    showEditor,
-    toast
-  })
   const { requestFeatureGroup } = previewServices
   const context = () => (workspace.project() ? documents.resources.services.contexts.model : null)
   const { publisher } = projectFiles
@@ -148,13 +137,11 @@ export function createFeatures(
   return {
     featureStudio,
     vanillaResources,
-    featureTabs,
     creation,
     sidebar: {
       vanillaImport,
       creation,
       worldRoots: worldFolders.roots,
-      featureGroups: featureTabs.explorerFeatureGroups,
       duplicateFeature: featureStudio.duplicate
     }
   }

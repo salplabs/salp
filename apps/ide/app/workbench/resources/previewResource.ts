@@ -40,6 +40,7 @@ function createValueOwner<T>(disposeValue?: (value: T) => void) {
       return candidate
     }
     const begin = () => {
+      if (disposed) return generation
       const candidate = advance()
       if (!active && draft.loading) {
         draft.loading = false
@@ -116,8 +117,11 @@ function createValueOwner<T>(disposeValue?: (value: T) => void) {
       attach,
       reset,
       dispose: () => {
-        retire()
-        lifetime.dispose()
+        try {
+          retire()
+        } finally {
+          lifetime.dispose()
+        }
       }
     }
   })
@@ -167,7 +171,6 @@ export function createPreviewResource<T>(
     attach: state.attach,
     reset: state.reset,
     run: state.run,
-    reload: state.run,
     close: async () => {
       state.dispose()
     },

@@ -7,7 +7,6 @@ import type {
   WorkspaceResource
 } from '@salplabs/ide-core/workspace'
 import type { ReadonlyPort } from './ports'
-import type { PreviewRuntimeHost } from '~/workbench/editorPanels/previewRuntimeSession'
 import type { Changes, EditorDocument } from '@salplabs/pegea/document'
 import type { DocumentHistory, RetainedEdit } from '~/workbench/editor/documentHistory'
 import type { EditorServices, FileServices } from './editorServices'
@@ -294,24 +293,27 @@ type ValueResourceSnapshot<T> = {
   readonly dirty: boolean
 }
 
-export type ReadonlyResource<T> = EditorResourceBase<T> & {
+type ValueResource<T> = EditorResourceBase<T> & {
   read(): ValueResourceSnapshot<T>
   snapshot(): ValueResourceSnapshot<T>
+}
+
+export type ReadonlyResource<T> = ValueResource<T> & {
   readonly kind: 'readonly'
   load(loader?: (signal: AbortSignal) => Promise<T>): Promise<boolean>
 }
 
-export type PreviewResource<T> = EditorResourceBase<T> &
-  Omit<PreviewRuntimeHost<T>, 'current' | 'loading' | 'error'> & {
-    read(): ValueResourceSnapshot<T>
-    snapshot(): ValueResourceSnapshot<T>
-    readonly kind: 'preview'
-    readonly current: ReadonlyPort<T | null>
-    readonly loading: ReadonlyPort<boolean>
-    readonly error: ReadonlyPort<string | null>
-    readonly value: ReadonlyPort<T | null>
-    reload: PreviewRuntimeHost<T>['run']
-  }
+export type PreviewResource<T> = ValueResource<T> & {
+  readonly kind: 'preview'
+  readonly current: ReadonlyPort<T | null>
+  begin(): number
+  generation(): number
+  isCurrent(generation: number): boolean
+  attach(value: T, generation: number): boolean
+  reset(): void
+  /** Attach the result only while this load still owns the preview. */
+  run(loader: (generation: number, signal: AbortSignal) => Promise<T>): Promise<boolean>
+}
 
 /** What is known about a file before it is read. Without a source, the document reads it. */
 export type DocumentStart = {

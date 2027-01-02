@@ -1246,7 +1246,7 @@ describe('editor resources', () => {
 
     const disposed: string[] = []
     const preview = createPreviewResource<string>('preview:test', value => disposed.push(value))
-    expect(await preview.reload(async () => 'runtime')).toBe(true)
+    expect(await preview.run(async () => 'runtime')).toBe(true)
     expect(preview.value.value).toBe('runtime')
     preview.dispose()
     expect(disposed).toEqual(['runtime'])

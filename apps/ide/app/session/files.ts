@@ -5,6 +5,7 @@ import {
   createMemo,
   createSignal,
   onCleanup,
+  onSettled,
   runWithOwner,
   untrack
 } from '@solidjs/signals'
@@ -91,6 +92,15 @@ export function createGit(
       untrack(git.refreshGitStatusQuietly)
     }
   )
+  onSettled(() => {
+    const { refreshGitStatusOnWindowFocus, refreshGitStatusOnVisibilityChange } = git
+    window.addEventListener('focus', refreshGitStatusOnWindowFocus)
+    document.addEventListener('visibilitychange', refreshGitStatusOnVisibilityChange)
+    return () => {
+      window.removeEventListener('focus', refreshGitStatusOnWindowFocus)
+      document.removeEventListener('visibilitychange', refreshGitStatusOnVisibilityChange)
+    }
+  })
   return git
 }
 

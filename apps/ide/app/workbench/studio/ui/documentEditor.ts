@@ -134,8 +134,8 @@ export function defineDocumentEditor<
         createViewState: custom?.createViewState ?? (() => ({})),
         actionAdapter: custom?.actionAdapter ?? emptyActionAdapter,
         createSession: ({ resources, tab }) => ({
-          resources: [resources.acquireDocument(tab.path)],
-          context: custom?.context?.(resources.services)
+          context: custom?.context?.(resources.services),
+          resources: [resources.acquireDocument(tab.path)]
         })
       }
       if (typeof view !== 'function')

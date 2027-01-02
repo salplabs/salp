@@ -319,10 +319,11 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
   ): EditorResourceHandle<T> {
     const handle = super.acquire(identity, () => {
       const owner = this.lifetime.run(() => createLifetime())
-      if (!owner) throw new Error('Editor resource registry has been disposed.')
+      let created: T | undefined
       try {
         const resource = owner.run(factory)
         if (!resource) throw new Error('Editor resource factory did not create a resource.')
+        created = resource
         this.assertNotReserved(resource)
         if (isDocument(resource)) resource.subscribeEdits?.(() => this.onEdit(resource))
         const dispose = resource.dispose
@@ -338,7 +339,11 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
         }
         return resource
       } catch (error) {
-        owner.dispose()
+        try {
+          created?.dispose()
+        } finally {
+          owner.dispose()
+        }
         throw error
       }
     })

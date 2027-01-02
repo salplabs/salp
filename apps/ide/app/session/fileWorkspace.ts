@@ -96,6 +96,7 @@ export function createFileWorkspace(
       openForFile: savedTabGroups.openForFile
     }
   })
+  onCleanup(fileOpeners.navigation.dispose)
   onCleanup(documents.subscribeMoves(fileOpeners.navigation.move))
 
   const files = createFileCommands({

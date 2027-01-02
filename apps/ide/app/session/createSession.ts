@@ -1,3 +1,5 @@
+import { onSettled, untrack } from '@solidjs/signals'
+import { preferenceSnapshot } from '~/settings/preferences'
 import type { EditorDefinition } from '~/workbench/editor/defineEditor'
 import { useToast } from '~/shell/notifications/useToast'
 import { useEditorPrefs } from '~/settings/useEditorPrefs'
@@ -6,7 +8,7 @@ import { useExtensions } from '~/extensions/useExtensions'
 import { useLanguageService } from '~/language/useLanguageService'
 import { browserStorage } from '~/shared/persistentStorage'
 import { useProjectSearch } from '~/workbench/search/useProjectSearch'
-import { useCommandBarSearch } from '~/shell/commandBar/useCommandBarSearch'
+import { createQuickOpen } from './documents'
 import { createEditorCommands } from '~/workbench/editor/editorCommands'
 import { trackFiles, createGit } from './files'
 import { createFileWorkspace, activateWorkspace } from './fileWorkspace'
@@ -37,8 +39,7 @@ export function createSession(definitions: readonly EditorDefinition[]) {
   const hasProject = workspace.hasProject
   const extensions = useExtensions(workspace)
   const layout = createLayout(workspace, appPrefs, persistentStorage)
-  const { panels, updateMobileViewport } = layout
-  const { panelLayout, requests: sidebarRequests, dialogs } = layout
+  const { panels, panelLayout, requests: sidebarRequests, dialogs } = layout
   const { bottomPanel } = panelLayout
   // Connections to the language server and the builds
   const languageService = useLanguageService(workspace)
@@ -61,25 +62,28 @@ export function createSession(definitions: readonly EditorDefinition[]) {
   const git = createGit(workspace, layout, startupSettled)
   const editorGroups = createEditorCommands(documents)
   const services = { languageService, toast, refreshGitStatus: git.refreshGitStatusQuietly }
+  const showEditor = () => panels.showPanel('editor')
   const access = createFileWorkspace(project, builds.build, {
     ...services,
     appPrefs,
     editorPrefs,
     editor: editorGroups.commands,
-    showEditor: () => panels.showPanel('editor')
+    showEditor
   })
   const { projectDocuments, files, fileOpeners, previewServices, projectFiles } = access
   const active = activateWorkspace(project, access, services)
   const { activation, fileIntake, restartLanguageServer } = active
   const { closing } = projectDocuments
-  const commandBar = useCommandBarSearch({
-    lifetime,
-    queries: previewServices.queries,
-    revealPath: editorGroups.commands.revealPath,
-    commandBarOpen: dialogs.commandBarOpen,
+  const { command, featureGroups } = createQuickOpen({
+    project,
+    previewServices,
+    fileOpeners,
+    dialogs,
     activeFilePath,
-    openExplorerFile: fileOpeners.openExplorerFile,
-    listProjectFiles: projectFiles.list
+    revealPath: editorGroups.commands.revealPath,
+    listProjectFiles: projectFiles.list,
+    showEditor,
+    toast
   })
   const projectSearch = useProjectSearch({ lifetime, documents, toast })
   watchProject({ workspace, panels, persistentStorage, toast, git, status })
@@ -109,7 +113,6 @@ export function createSession(definitions: readonly EditorDefinition[]) {
   const features = createFeatures(project, access, layout, {
     languageService,
     toast,
-    commandBar,
     refreshServer: builds.server.bdsServer.refreshDetails
   })
   const { featureStudio, creation } = features
@@ -128,6 +131,7 @@ export function createSession(definitions: readonly EditorDefinition[]) {
     fileIntake,
     projectSearch,
     revealPath: editorGroups.commands.revealPath,
+    featureGroups,
     ...features.sidebar,
     problems: projectDiagnostics.summary,
     extensionHost: extensions
@@ -140,23 +144,34 @@ export function createSession(definitions: readonly EditorDefinition[]) {
     featureStudio,
     sidebarHost: sidebar.host
   })
-  const { appActions, actionContext, shortcuts, command } = createActions(
+  const { appActions, actionContext, shortcuts } = createActions(
     project,
     layout,
     access,
     { ...tools, builds, worlds },
-    { library, features, toast, agentActions, active, status, editorGroups, commandBar }
+    { library, featureStudio, toast, agentActions, active, status, editorGroups }
   )
-  connectDesktop({
-    workspace,
-    closing,
-    git,
-    disconnect: languageService.disconnect,
-    toast,
-    shortcuts,
-    refreshWorlds: worlds.refresh,
-    updateMobileViewport
+  onSettled(() => {
+    // Moving focus within the window must not interrupt typing with formatting.
+    const saveOnBlur = () => {
+      if (preferenceSnapshot().autoSave === 'focusChange') void closing.saveAllDirty()
+    }
+    window.addEventListener('blur', saveOnBlur)
+    window.addEventListener('focus', worlds.refresh)
+    return () => {
+      window.removeEventListener('blur', saveOnBlur)
+      window.removeEventListener('focus', worlds.refresh)
+    }
   })
+  if (untrack(workspace.runtimeKind) === 'tauri') {
+    connectDesktop({
+      clear: workspace.clear,
+      closing,
+      disconnect: languageService.disconnect,
+      toast,
+      runMenuAction: shortcuts.runMenuAction
+    })
+  }
   const navigation = createNavigation({
     layout,
     appActions,

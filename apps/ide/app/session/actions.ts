@@ -1,6 +1,5 @@
 import type { createEditorCommands } from '~/workbench/editor/editorCommands'
 import type { useProjectSearch } from '~/workbench/search/useProjectSearch'
-import type { useCommandBarSearch } from '~/shell/commandBar/useCommandBarSearch'
 import type { trackFiles } from './files'
 import type { FileWorkspace, ActiveWorkspace } from './fileWorkspace'
 import { createShortcuts } from './shortcuts'
@@ -31,9 +30,8 @@ export function createActions(
     active: Pick<ActiveWorkspace, 'workspace' | 'fileIntake'>
     status: ReturnType<typeof trackFiles>
     editorGroups: ReturnType<typeof createEditorCommands>
-    commandBar: ReturnType<typeof useCommandBarSearch>
     library: Pick<ReturnType<typeof createLibrary>, 'openRecent' | 'openProjectCreation'>
-    features: Pick<Features, 'featureStudio' | 'featureTabs'>
+    featureStudio: Pick<Features['featureStudio'], 'open'>
     toast: AppActionsOptions['file']['toast']
     agentActions: AppActionsOptions['agentActions']
   }
@@ -51,7 +49,7 @@ export function createActions(
     library,
     active: { workspace, fileIntake },
     editorGroups,
-    features: { featureStudio, featureTabs },
+    featureStudio,
     toast
   } = options
   const editor = createMemo(() =>
@@ -187,19 +185,7 @@ export function createActions(
     navigation: fileOpeners.navigation,
     focusedGroupId: documents.focusedGroupId
   })
-  const { featureTabProject, explorerFeatureGroups } = featureTabs
-  const command = {
-    open: dialogs.commandBarOpen,
-    mode: dialogs.commandBarMode,
-    setOpen: dialogs.setCommandBarOpen,
-    setMode: dialogs.setCommandBarMode,
-    features: featureTabProject,
-    search: options.commandBar,
-    openFeatureGroup: (key: string, path: string) => explorerFeatureGroups.open(path, key),
-    resolveProjectFileIcon: config.resolveProjectFileIcon,
-    openFile: fileOpeners.openExplorerFile
-  }
-  return { ...actions, shortcuts, command }
+  return { ...actions, shortcuts }
 }
 
 export function connectAgent(

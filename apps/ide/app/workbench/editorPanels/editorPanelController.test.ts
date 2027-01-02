@@ -1,6 +1,8 @@
+// @vitest-environment jsdom
 import { whenSettled } from '~/shared/settled'
 import { createLifetime } from '~/shared/owner'
-import { createSignal, flush } from '@solidjs/signals'
+import { createSignal, flush, setContext } from '@solidjs/signals'
+import { ViewShown } from '@salplabs/ui/view-shown'
 import { invokeAction } from '~/shell/actions/actions'
 
 import { describe, expect, it, vi } from 'vitest'
@@ -232,4 +234,32 @@ describe('editor panel controller', () => {
     expect(second.snapshot().sizes.texture).toBe(200)
     scope.dispose()
   })
+})
+
+it('waits to apply dynamic panel changes until the studio is shown again', () => {
+  const scope = createLifetime()
+  const [shown, show] = createSignal(true)
+  const [list, setList] = createSignal(panels)
+  const changed = vi.fn()
+  try {
+    const layout = scope.run(() => {
+      setContext(ViewShown, shown)
+      return createEditorPanelLayout(list, { onChange: changed })
+    })
+    flush()
+    show(false)
+    flush()
+    setList(panels.slice(0, 2))
+    flush()
+    setList(panels.slice(0, 1))
+    flush()
+    expect(changed).not.toHaveBeenCalled()
+    expect(layout.hasPanel('texture')).toBe(false)
+    show(true)
+    flush()
+    expect(changed).toHaveBeenCalledOnce()
+    expect(Object.keys(layout.snapshot().open)).toEqual(['preview'])
+  } finally {
+    scope.dispose()
+  }
 })

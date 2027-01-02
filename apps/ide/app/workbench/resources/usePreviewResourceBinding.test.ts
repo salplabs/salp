@@ -68,7 +68,7 @@ it('aborts a superseded preview load and releases its late result once', async (
       return late.promise
     })
     flush()
-    const replacement = preview.reload(async () => 'current')
+    const replacement = preview.run(async () => 'current')
     expect(signal?.aborted).toBe(true)
     expect(await pending).toBe(false)
     late.resolve('late')
@@ -78,4 +78,18 @@ it('aborts a superseded preview load and releases its late result once', async (
   } finally {
     preview.dispose()
   }
+})
+
+it('releases the viewer even if aborting a load starts another generation during disposal', async () => {
+  const disposed: string[] = []
+  const preview = createPreviewResource<string>('preview', value => disposed.push(value))
+  preview.attach('viewer', preview.begin())
+  const pending = preview.run(async (_, signal) => {
+    signal.addEventListener('abort', preview.begin)
+    return 'late'
+  })
+  preview.dispose()
+  expect(await pending).toBe(false)
+  expect(preview.snapshot()).toMatchObject({ value: null, loading: false })
+  expect(disposed).toEqual(['viewer', 'late'])
 })
