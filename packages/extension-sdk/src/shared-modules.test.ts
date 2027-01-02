@@ -16,20 +16,6 @@ const REAL_MODULES: Record<string, Record<string, unknown>> = {
   '@salplabs/ui/graph-theme': graphTheme
 }
 
-const FULLY_SHARED = [
-  'solid-js',
-  '@solidjs/web',
-  '@solidjs/signals',
-  '@salplabs/ide-extension-api',
-  '@salplabs/ui/graph-theme'
-]
-
-function runtimeExportNames(mod: Record<string, unknown>) {
-  return Object.keys(mod)
-    .filter(name => name !== '__esModule')
-    .sort()
-}
-
 describe('shared-modules.json', () => {
   it('declares apiVersion 1 and exact module keys', () => {
     expect(sharedModules.apiVersion).toBe(1)
@@ -46,12 +32,14 @@ describe('shared-modules.json', () => {
     }
   })
 
-  it('lists every runtime export of the fully shared modules', () => {
-    for (const moduleName of FULLY_SHARED) {
-      const listed = sharedModules.modules[moduleName as keyof typeof sharedModules.modules]
-      const actual = runtimeExportNames(REAL_MODULES[moduleName]!)
-      expect(listed, `${moduleName} export list mismatch`).toEqual(actual)
-    }
+  it('leaves out hydration and server rendering, which would grow the startup download', () => {
+    const shared = Object.values(sharedModules.modules).flat()
+    expect(shared.filter(name => /hydrat|ssr|serverfunction/i.test(name))).toEqual([])
+  })
+
+  it('leaves the extension host to the app', () => {
+    const { createUiExtensionHost: _, matchesFiles: __, ...hooks } = extensionApi
+    expect(sharedModules.modules['@salplabs/ide-extension-api']).toEqual(Object.keys(hooks).sort())
   })
 
   it('includes Solid JSX compiler helpers in @solidjs/web', () => {

@@ -222,6 +222,7 @@ function ExtensionErrors(props: { errors: readonly string[] }) {
           {...attributes}
           icon="circle-alert"
           label="Extension errors"
+          reveal="always"
           class="text-[var(--salp-danger)]"
         />
       )}

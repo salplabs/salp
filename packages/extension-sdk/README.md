@@ -25,7 +25,9 @@ The output directory is emptied before writing only if it is missing, empty, or 
 
 [`shared-modules.json`](./shared-modules.json) lists the modules and export names supplied by the host on `globalThis[Symbol.for('salp.ui-extension/1')]`:
 
-- `solid-js`, `@solidjs/web`, `@solidjs/signals`, `@salplabs/ide-extension-api`, `@salplabs/ui/graph-theme`: all runtime exports.
+- `solid-js`, `@solidjs/web`, `@solidjs/signals`: the client API and the helpers that the JSX compiler calls. Hydration and server rendering are left out.
+- `@salplabs/ide-extension-api`: all hooks.
+- `@salplabs/ui/graph-theme`: all exports.
 - `@salplabs/ui`: curated controls and layout components only (no editors, terminals, or app shells).
 
 Importing an unlisted name from a shared module fails the build. All other packages (for example `@salplabs/catena` or `@salplabs/json-source`) are bundled into `extension.js`.
