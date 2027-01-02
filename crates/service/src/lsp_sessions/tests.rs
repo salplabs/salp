@@ -959,7 +959,7 @@ fn replacing_a_folder_with_a_file_during_seed_removes_old_children() {
     }
     let stale = test_snapshot("file:///salp/test", &[(child, "export const old = 1;")]);
     state
-        .install_seed(stale, salp_lsp::Languages::bundled(), Default::default(), 1)
+        .install_seed(stale, salp_lsp::Languages::default(), Default::default(), 1)
         .unwrap();
     let analysis = state.server.analysis();
     assert!(analysis.saved_project_source(child).is_none());
@@ -5422,7 +5422,7 @@ fn a_new_reload_after_a_host_snapshot_ignores_earlier_writes() {
     for ticket in [newer, older] {
         state.install_reload(
             ticket,
-            salp_lsp::Languages::bundled(),
+            salp_lsp::Languages::default(),
             Default::default(),
             Ok(Some(test_snapshot(root, &[(path, "host")]))),
         );
@@ -5490,7 +5490,7 @@ async fn seed_completion_during_reload_retires_only_earlier_writes() {
     state
         .install_seed(
             test_snapshot(root, &[]),
-            salp_lsp::Languages::bundled(),
+            salp_lsp::Languages::default(),
             Default::default(),
             1,
         )

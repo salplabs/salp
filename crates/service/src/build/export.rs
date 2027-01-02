@@ -243,6 +243,7 @@ impl BuildSessions {
                         source_id,
                         config: entry.session.config().clone(),
                         config_source: Arc::clone(&entry.config_source),
+                        extensions: entry.extensions.clone(),
                         overlays: entry.overlays(),
                         built: entry
                             .dash

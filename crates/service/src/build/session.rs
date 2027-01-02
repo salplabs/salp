@@ -238,8 +238,10 @@ impl BuildSession {
         Ok(SourceDelta::from(delta))
     }
 
-    /// `stats` with the warnings of every stage.
-    pub(super) fn with_dash_warnings(&self, mut stats: BuildStats) -> BuildStats {
+    /// `stats` with the warnings of every stage and the extensions it needed.
+    pub(super) fn with_findings(&self, mut stats: BuildStats) -> BuildStats {
+        stats.unlisted_extensions =
+            salp_std::BuildPipeline::registry(&self.pipeline).used_unlisted_extensions();
         if let Some(dash) = &self.dash {
             dash.add_warnings(&mut stats.warnings);
         }
@@ -290,8 +292,9 @@ impl BuildSession {
                 .await
                 .map_err(error::build)?;
             self.dash = dash;
-            if let Some(pipeline) = pipeline {
+            if let Some((pipeline, extensions)) = pipeline {
                 self.pipeline = pipeline;
+                self.extensions = extensions;
             }
             self.config_source = config_source;
         } else if let Some(dash) = self.dash.as_mut().filter(|_| reread) {
@@ -423,7 +426,7 @@ impl BuildSessions {
         let id = session_id.clone();
         let (actor, ()) = Actor::spawn(host, "salp-build-session", move || {
             Box::pin(async move {
-                let pipeline =
+                let (pipeline, extensions) =
                     load_pipeline(source_fs.as_ref(), &cancel_for_init.requested).await?;
                 let dash = DashBuild::new(&source_fs, &config, &config_source, &build_opts);
                 let source_fs = dash.as_ref().map_or(source_fs, DashBuild::fs);
@@ -440,6 +443,7 @@ impl BuildSessions {
                     BuildSession {
                         session,
                         pipeline,
+                        extensions,
                         closed: false,
                         saved_source: saved_for_init,
                         artifacts,
@@ -501,6 +505,12 @@ impl BuildSessions {
                         ticket: entry.artifacts.begin_outputs(),
                         inputs: None,
                     };
+                    // Another window or process may have changed the installed extensions.
+                    let full = full
+                        || entry.extensions
+                            != project_extensions(handles.admitted.source_fs.as_ref())
+                                .await
+                                .map_err(error::fs)?;
                     let saved = &handles.saved_source;
                     let config_changed = !saved.matches(&entry.config_source);
                     if entry.options.saved_only.unwrap_or(false) && (!tracked || config_changed) {
@@ -513,13 +523,13 @@ impl BuildSessions {
                     } else if config_changed {
                         saved.sources.invalidate(&saved.config_path);
                     }
-                    let refresh =
-                        (reread || config_changed).then(|| (reread, Arc::clone(&entry.options)));
+                    let refresh = (reread || config_changed)
+                        .then(|| (reread, full, Arc::clone(&entry.options)));
                     Ok((BuildPlan { handles, work }, refresh))
                 })
             })
             .await??;
-        let Some((reread, open_options)) = refresh else {
+        let Some((reread, full, open_options)) = refresh else {
             return Ok(plan);
         };
         let handles = &plan.handles;

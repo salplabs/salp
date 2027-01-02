@@ -4,7 +4,7 @@ import { useColorMode } from '~/settings/useColorMode'
 import { Cell } from '~/shared/cell'
 import { browserStorage, readStored, writeStored } from '~/shared/persistentStorage'
 import type { ProjectSelection } from '~/project/projectOperation'
-import { applyIdeTheme, builtinTheme, disposeTheme, mergeTheme } from './theme'
+import { applyTheme, builtinTheme, disposeTheme, mergeTheme } from './theme'
 
 export type ThemeMode = 'light' | 'dark'
 /** Whether a theme applies to all projects or only to the open one. */
@@ -99,7 +99,7 @@ export function createExtensionThemes(options: {
   createEffect(workspace.project, project => {
     workspaceThemes.set(project ? readSelections(project.id) : { light: null, dark: null })
   })
-  createEffect(resolvedTheme, applyIdeTheme)
+  createEffect(resolvedTheme, applyTheme)
   createEffect(selected, theme => {
     writeStored(browserStorage(), LAST_THEME, JSON.stringify(theme))
   })

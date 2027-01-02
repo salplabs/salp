@@ -1,8 +1,8 @@
 import { createExtensionPrompts } from '~/extensions/extensionPrompts'
 import { createInstalledExtensions } from '~/extensions/installedExtensions'
 import type { NotificationSink } from '~/shell/notifications/notifications'
-import type { Build } from './build'
-import type { ProjectServices } from './project'
+import type { Build } from '~/builds/projectBuild'
+import type { ProjectScope } from './project'
 
 /** The installed extensions, and what the app asks about them. */
 export function createExtensions({
@@ -11,7 +11,7 @@ export function createExtensions({
   toast,
   ...options
 }: {
-  project: ProjectServices
+  project: ProjectScope
   build: Build['build']
   toast: NotificationSink
 } & Omit<

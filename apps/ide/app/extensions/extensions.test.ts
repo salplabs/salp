@@ -53,6 +53,7 @@ async function setup() {
     project: () => ({}),
     listedProject: () => ({}),
     list: () => list,
+    listNow: () => list,
     loading: () => false,
     error: () => null,
     scriptsBlocked: () => false,
@@ -154,6 +155,17 @@ it('reports a failed install', async () => {
     expect(toast.add).toHaveBeenCalledWith(expect.objectContaining({ description: 'offline' }))
   )
   expect(model.busy()).toBeNull()
+})
+
+it('ignores a trust menu opened before the extension was replaced', async () => {
+  const { model, installed, prompts } = await setup()
+  const allow = model
+    .rowMenu('project:local')
+    .flat()
+    .find(item => item.label === 'Allow its code…')!
+  installed.listNow().extensions = installed.listNow().extensions.map(item => ({ ...item }))
+  allow.onSelect!()
+  expect(prompts.ask).not.toHaveBeenCalled()
 })
 
 it('uninstalls after a confirmation', async () => {
