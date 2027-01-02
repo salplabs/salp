@@ -1,5 +1,14 @@
 use super::common::*;
 
+async fn yaml_server() -> Dispatcher {
+    let files = salp_extension_host::testing::yaml_extension().expect("the wasm32 target");
+    let languages = salp_lsp::Languages::load(&salp_fs::MemFs::with_files(files)).await;
+    assert!(languages.errors().is_empty(), "{:?}", languages.errors());
+    let mut server = Dispatcher::try_new().unwrap();
+    server.set_languages(languages);
+    server
+}
+
 fn open_yaml(server: &mut Dispatcher, uri: &str, source: &str) -> Value {
     server.handle(notification(
         "textDocument/didOpen",
@@ -14,9 +23,9 @@ fn completion_by_label<'a>(items: &'a [Value], label: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("{items:?}"))
 }
 
-#[test]
-fn yaml_quick_fixes_are_based_on_current_diagnostics() {
-    let mut server = Dispatcher::try_new().unwrap();
+#[tokio::test]
+async fn yaml_quick_fixes_are_based_on_current_diagnostics() {
+    let mut server = yaml_server().await;
     let uri = "file:///pack/BP/entities/fixes.yaml";
     let source = "format_version: 1.21.70\nminecraft:entity:\n  description: {identifier: 0x1F}\n";
     let published = open_yaml(&mut server, uri, source);
@@ -68,9 +77,9 @@ fn yaml_quick_fixes_are_based_on_current_diagnostics() {
     assert_eq!(action(&mut server, diagnostic), json!([]));
 }
 
-#[test]
-fn yaml_code_action_repairs_indentation_but_leaves_literal_tabs() {
-    let mut server = Dispatcher::try_new().unwrap();
+#[tokio::test]
+async fn yaml_code_action_repairs_indentation_but_leaves_literal_tabs() {
+    let mut server = yaml_server().await;
     let uri = "file:///pack/BP/entities/indent.yaml";
     let source = "parent:\n\tchild: TRUE\ntext: |\n  \t- literal\nother:\n\titem: 2\n";
     let published = open_yaml(&mut server, uri, source);
@@ -102,9 +111,9 @@ fn yaml_code_action_repairs_indentation_but_leaves_literal_tabs() {
     }
 }
 
-#[test]
-fn yaml_dogfood_uses_authored_ranges_and_the_current_unsaved_revision() {
-    let mut server = Dispatcher::try_new().unwrap();
+#[tokio::test]
+async fn yaml_dogfood_uses_authored_ranges_and_the_current_unsaved_revision() {
+    let mut server = yaml_server().await;
     let uri = "file:///pack/BP/entities/dogfood.yaml";
     let source = "format_version: 1.21.70\nminecraft:entity:\n  description:\n    identifier: demo:dogfood\n    is_spawnable: 'é😀'\n  components:\n    minecraft:health: [1,\n    minecraft:movement: {value: 0.2}\n";
     let published = open_yaml(&mut server, uri, source);
@@ -183,9 +192,9 @@ fn yaml_dogfood_uses_authored_ranges_and_the_current_unsaved_revision() {
     }
 }
 
-#[test]
-fn yaml_alias_copies_are_checked_where_the_alias_is_written() {
-    let mut server = Dispatcher::try_new().unwrap();
+#[tokio::test]
+async fn yaml_alias_copies_are_checked_where_the_alias_is_written() {
+    let mut server = yaml_server().await;
     let uri = "file:///pack/BP/entities/aliased.yaml";
     let source = "format_version: 1.21.70\nminecraft:entity:\n  description:\n    identifier: demo:aliased\n    is_spawnable: &flag 'yes'\n    is_summonable: *flag\n    is_experimental: *nowhere\n";
     let published = open_yaml(&mut server, uri, source);
@@ -234,9 +243,9 @@ fn yaml_alias_copies_are_checked_where_the_alias_is_written() {
     assert_eq!(data.len(), 5 * 5, "{tokens:?}");
 }
 
-#[test]
-fn yaml_completion_inserts_block_structure_and_completes_existing_flow() {
-    let mut server = Dispatcher::try_new().unwrap();
+#[tokio::test]
+async fn yaml_completion_inserts_block_structure_and_completes_existing_flow() {
+    let mut server = yaml_server().await;
     let uri = "file:///pack/BP/entities/completion.YML";
     let source = "format_version: 1.21.70\nminecraft:entity:\n  description:\n    identifier: demo:completion\n  com";
     server.handle(notification(
@@ -277,9 +286,9 @@ fn yaml_completion_inserts_block_structure_and_completes_existing_flow() {
     assert_eq!(family["textEdit"]["newText"], "family:\n        - ");
 }
 
-#[test]
-fn yaml_transformer_headers_offer_editor_features_at_the_authored_location() {
-    let mut server = Dispatcher::try_new().unwrap();
+#[tokio::test]
+async fn yaml_transformer_headers_offer_editor_features_at_the_authored_location() {
+    let mut server = yaml_server().await;
     let uri = "file:///pack/BP/entities/headers.yml";
     let source = "# Contact test@example.test\n# @import(\n#   ./base.json\n# )\n# @unknown_transformer\n# @im\nformat_version: 1.21.70\n";
     let published = open_yaml(&mut server, uri, source);
@@ -319,9 +328,9 @@ fn yaml_transformer_headers_offer_editor_features_at_the_authored_location() {
     );
 }
 
-#[test]
-fn yaml_problems_are_ignored_by_a_comment() {
-    let mut server = Dispatcher::try_new().unwrap();
+#[tokio::test]
+async fn yaml_problems_are_ignored_by_a_comment() {
+    let mut server = yaml_server().await;
     let uri = "file:///pack/BP/entities/ignore.yaml";
     let source =
         "format_version: 1.21.70\nminecraft:entity:\n  description:\n    identifier: 0x1F\n";

@@ -42,6 +42,7 @@ web-time = { workspace = true }
 xxhash-rust = { workspace = true }
 
 [dev-dependencies]
+salp_extension_host = { workspace = true, features = ["testing"] }
 criterion.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 salp_fs = { workspace = true, features = ["native"] }

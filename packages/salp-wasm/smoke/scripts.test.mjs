@@ -57,12 +57,13 @@ test('the build artifact runs plugin and generator modules', async () => {
     ['--manifest-path', 'crates/extension_host/tests/guests/shout/Cargo.toml'],
     'shout_guest.wasm'
   )
+  const yamlGuestFolder = 'crates/extension_host/tests/guests/yaml'
   const yamlManifest = await readFile(
-    new URL('../../../extensions/yaml/manifest.json', import.meta.url),
+    new URL(`../../../${yamlGuestFolder}/manifest.json`, import.meta.url),
     'utf8'
   )
   const yamlPath = JSON.parse(yamlManifest).contributes.languages[0].path
-  const yamlGuest = rustGuest(['-p', 'salp_extension_yaml', '--features', 'guest'], yamlPath)
+  const yamlGuest = rustGuest(['--manifest-path', `${yamlGuestFolder}/Cargo.toml`], yamlPath)
   let publishedWrites = 0
   const { root, file } = memoryProject('script-fixture', () => publishedWrites++)
   for (const [path, source] of Object.entries({
@@ -188,16 +189,6 @@ test('the build artifact runs plugin and generator modules', async () => {
         }
       })
     }
-    const buildYaml = async (sessionId, target) => {
-      await request({ type: 'buildSession', sessionId }, 'stats')
-      return (await (await file(target + '/BP/precision.yml.json')).getFile()).text()
-    }
-    let linkedOutput
-    await fixture('linked-yaml', yamlInput, async (sessionId, target) => {
-      linkedOutput = await buildYaml(sessionId, target)
-      assert.match(linkedOutput, /"large":\s*9007199254740993/)
-      assert.equal(JSON.parse(linkedOutput).saved, true)
-    })
     const yamlBytes = await yamlGuest
     if (yamlBytes !== null) {
       await fixture(
@@ -207,7 +198,13 @@ test('the build artifact runs plugin and generator modules', async () => {
           'salp/extensions/yaml/manifest.json': yamlManifest,
           [`salp/extensions/yaml/${yamlPath}`]: yamlBytes
         },
-        async (sessionId, target) => assert.equal(await buildYaml(sessionId, target), linkedOutput)
+        async (sessionId, target) => {
+          await request({ type: 'buildSession', sessionId }, 'stats')
+          const built = await (await file(target + '/BP/precision.yml.json')).getFile()
+          const output = await built.text()
+          assert.match(output, /"large":\s*9007199254740993/)
+          assert.equal(JSON.parse(output).saved, true)
+        }
       )
     }
     await fixture('globals', {}, async (sessionId, target) => {

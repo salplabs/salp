@@ -1537,6 +1537,12 @@ async fn ignore_comments_work_in_every_linted_language() {
     for (path, source, _, _) in &files {
         write(dir.path(), path, source);
     }
+    let yaml = salp_extension_host::testing::yaml_extension().expect("the wasm32 target");
+    for (path, bytes) in yaml {
+        let path = dir.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
     let report = lint(dir.path(), request(dir.path())).await;
     for (path, _, rule, line) in files {
         let found = found(&report, path);

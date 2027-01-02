@@ -170,11 +170,7 @@ fn sources_only_a_build_reads_may_define_the_name() {
 #[test]
 fn captured_projects_keep_the_sources_only_a_build_reads() {
     use crate::WorkspaceInput;
-    for path in [
-        "BP/items/gems.gen.ts",
-        "BP/entities/zombie.yaml",
-        "RP/models/zombie.bbmodel",
-    ] {
+    for path in ["BP/items/gems.gen.ts", "RP/models/zombie.bbmodel"] {
         assert_ne!(
             WorkspaceInput::builtin(path.into()),
             WorkspaceInput::Skip,

@@ -1,0 +1,15 @@
+# The test language of the host, analysis, lint, LSP and builds: a copy of the
+# YAML extension in salplabs/extensions. It doesn't have to follow changes there.
+[package]
+name = "salp_extension_yaml"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+salp_extension = { path = "../../../../extension" }

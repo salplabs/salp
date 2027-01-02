@@ -881,7 +881,8 @@ mod tests {
         let source =
             "format_version: 1.21.70\nminecraft:entity:\n  description: {identifier: TRUE}\n";
         let path = "BP/entities/cow.yaml";
-        let analysis = setup(&[(path, source)]);
+        let mut analysis = setup(&[(path, source)]);
+        analysis.set_languages(crate::Languages::yaml());
         let uri = "file:///project/BP/entities/cow.yaml";
         let actions = analysis
             .semantic_code_action_plans(uri, ((2, 28), (2, 32)))

@@ -79,7 +79,7 @@ fn sources(directory: &Path, out: &mut Vec<PathBuf>) {
 fn nothing_else_names_a_latest_version() {
     let root = root();
     let mut files = Vec::new();
-    for folder in ["apps", "crates", "extensions", "packages"] {
+    for folder in ["apps", "crates", "packages"] {
         sources(&root.join(folder), &mut files);
     }
     let pattern = names_a_latest_version();

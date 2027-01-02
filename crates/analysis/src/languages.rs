@@ -187,20 +187,30 @@ impl Languages {
     pub fn errors(&self) -> &[String] {
         &self.errors
     }
+
+    /// The test language, compiled once.
+    #[cfg(test)]
+    pub(crate) fn yaml() -> Self {
+        static YAML: std::sync::LazyLock<Languages> = std::sync::LazyLock::new(|| {
+            let files = salp_extension_host::testing::yaml_extension().expect("the wasm32 target");
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            runtime.block_on(Languages::load(&salp_fs::MemFs::with_files(files)))
+        });
+        YAML.clone()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A project without extension languages loads the bundled ones, so
-    /// installing them keeps every document's analysis.
+    /// Loading a project without extensions keeps every document's analysis.
     #[tokio::test]
-    async fn a_project_without_languages_loads_the_bundled_registry() {
+    async fn a_project_without_extensions_loads_the_default_registry() {
         let fs = salp_fs::MemFs::with_files([("config.json", b"{}".as_slice())]);
         let loaded = Languages::load(&fs).await;
         assert!(loaded.same_languages(&Languages::default()));
-        assert!(loaded.installed().unwrap().contains(&"yaml".to_owned()));
+        assert!(loaded.installed().unwrap().is_empty());
         assert_eq!(loaded, Languages::load(&fs).await);
     }
 

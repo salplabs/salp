@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*", "extensions/yaml", "extensions/blockbench", "apps/desktop/src-tauri"]
+members = ["crates/*", "apps/desktop/src-tauri"]
 # Plain `cargo build` and `cargo run` build the CLI. The feature anchor compiles
 # nothing itself; it lets them share dependencies with `cargo test-crate`.
 # salp_wasm is built with: cargo build -p salp_wasm --target wasm32-unknown-unknown
@@ -38,7 +38,6 @@ salp_fs = { path = "crates/fs", default-features = false }
 salp_cache = { path = "crates/cache", default-features = false }
 salp_json = { path = "crates/json" }
 salp_extension = { path = "crates/extension" }
-salp_extension_yaml = { path = "extensions/yaml", default-features = false }
 salp_extension_host = { path = "crates/extension_host" }
 salp_bedrock = { path = "crates/bedrock" }
 salp_bedrock_bundle = { path = "crates/bedrock_bundle", default-features = false }

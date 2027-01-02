@@ -1,9 +1,0 @@
-[package]
-name = "salp_extension_blockbench"
-version = "1.0.0"
-edition.workspace = true
-rust-version.workspace = true
-license.workspace = true
-publish = false
-description = "Blockbench projects for Salp: the extension's manifest and build hook files"
-include = ["Cargo.toml", "src/**", "manifest.json", "bbmodel.ts", "loaders/**"]

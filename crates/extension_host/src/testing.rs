@@ -5,24 +5,27 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-/// The YAML extension as a guest, or `None` when the toolchain has no
-/// `wasm32-unknown-unknown` target.
+/// `crates/extension_host/tests/guests/yaml`: a language with every language
+/// feature, or `None` when the toolchain has no `wasm32-unknown-unknown` target.
 pub fn yaml_guest() -> Option<&'static [u8]> {
     static BYTES: OnceLock<Option<Vec<u8>>> = OnceLock::new();
     BYTES
-        .get_or_init(|| {
-            build(
-                &[
-                    "-p",
-                    "salp_extension_yaml",
-                    "--features",
-                    "guest",
-                    "--locked",
-                ],
-                "salp_extension_yaml",
-            )
-        })
+        .get_or_init(|| build("yaml", "salp_extension_yaml"))
         .as_deref()
+}
+
+/// The files of [`yaml_guest`]'s extension, installed in a project.
+pub fn yaml_extension() -> Option<[(&'static str, &'static [u8]); 2]> {
+    Some([
+        (
+            "salp/extensions/yaml/manifest.json",
+            include_bytes!("../tests/guests/yaml/manifest.json"),
+        ),
+        (
+            "salp/extensions/yaml/salp_extension_yaml.wasm",
+            yaml_guest()?,
+        ),
+    ])
 }
 
 /// `crates/extension_host/tests/guests/shout`: a `shout` transformer that
@@ -32,19 +35,11 @@ pub fn yaml_guest() -> Option<&'static [u8]> {
 pub fn shout_guest() -> Option<&'static [u8]> {
     static BYTES: OnceLock<Option<Vec<u8>>> = OnceLock::new();
     BYTES
-        .get_or_init(|| {
-            let manifest =
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/guests/shout/Cargo.toml");
-            let manifest = manifest.to_str().expect("UTF-8 path");
-            build(
-                &["--manifest-path", manifest, "--offline", "--locked"],
-                "shout_guest",
-            )
-        })
+        .get_or_init(|| build("shout", "shout_guest"))
         .as_deref()
 }
 
-fn build(selection: &[&str], artifact: &str) -> Option<Vec<u8>> {
+fn build(guest: &str, artifact: &str) -> Option<Vec<u8>> {
     let sysroot = Command::new("rustc")
         .args(["--print", "sysroot"])
         .output()
@@ -54,7 +49,12 @@ fn build(selection: &[&str], artifact: &str) -> Option<Vec<u8>> {
         eprintln!("skipping guest tests: no wasm32-unknown-unknown target");
         return None;
     }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest = crate_root
+        .join("tests/guests")
+        .join(guest)
+        .join("Cargo.toml");
+    let root = crate_root.join("../..");
     // A separate target directory: the test build holds the lock on ours.
     let target = root.join("target/tmp/guests");
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
@@ -68,7 +68,8 @@ fn build(selection: &[&str], artifact: &str) -> Option<Vec<u8>> {
                 .filter_map(|name| Some((name, std::env::var_os(name)?))),
         )
         .args(["build", "--release", "--quiet"])
-        .args(selection)
+        .args(["--offline", "--locked", "--manifest-path"])
+        .arg(manifest)
         .args(["--target", "wasm32-unknown-unknown", "--target-dir"])
         .arg(&target)
         .status()
