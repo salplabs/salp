@@ -1,11 +1,11 @@
 ---
 import { Icon } from 'astro-icon/components'
-import { SYSTEMS, VERSION } from '../lib/release'
+import { SYSTEMS } from '../lib/release'
 import { SITE_LINKS } from '../lib/siteLinks'
 
 /** The landing page's buttons. They start with the best way to get Salp on the visitor's system. */
 interface Props {
-  /** Says what gets downloaded and links to everything else. */
+  /** Says which computers the download runs on and links to everything else. */
   note?: boolean
 }
 ---
@@ -24,5 +24,5 @@ interface Props {
   <a class="button" href={`${SITE_LINKS.installDocs}#install-the-cli`}>Get the CLI</a>
 </div>
 {Astro.props.note && SYSTEMS.map(({ id, needs }) => (
-  <p class="get-note" data-on={id}>{needs} · {VERSION} · <a href={SITE_LINKS.download}>Other downloads</a></p>
+  <p class="get-note" data-on={id}><span>{needs}</span><a href={SITE_LINKS.download}>Other downloads</a></p>
 ))}
