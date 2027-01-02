@@ -5585,7 +5585,7 @@ mod save_then_edit_and_close_after_case_rename {
         state
             .install_seed(
                 test_snapshot(root, &[(old, "original")]),
-                salp_lsp::Languages::bundled(),
+                salp_lsp::Languages::default(),
                 Default::default(),
                 1,
             )
@@ -5685,7 +5685,7 @@ fn deleting_the_old_directory_spelling_preserves_a_pending_save() {
     state
         .install_seed(
             test_snapshot(root, &[(old, "original")]),
-            salp_lsp::Languages::bundled(),
+            salp_lsp::Languages::default(),
             Default::default(),
             1,
         )
@@ -5716,7 +5716,7 @@ fn latest_folded_save_retires_the_first_published_path_before_replay() {
     state
         .install_seed(
             test_snapshot(root, &[(new, "original")]),
-            salp_lsp::Languages::bundled(),
+            salp_lsp::Languages::default(),
             Default::default(),
             1,
         )
@@ -5821,7 +5821,7 @@ fn check_pending_saves(first_path: &str, second_path: &str, folded: bool) {
             state
                 .install_seed(
                     test_snapshot(root, &[(new, "original")]),
-                    salp_lsp::Languages::bundled(),
+                    salp_lsp::Languages::default(),
                     Default::default(),
                     1,
                 )
@@ -5872,7 +5872,7 @@ fn revision_ownership_across_sessions_deleting_the_latest_save() {
             state
                 .install_seed(
                     test_snapshot(root, &[(path, "original")]),
-                    salp_lsp::Languages::bundled(),
+                    salp_lsp::Languages::default(),
                     Default::default(),
                     1,
                 )
@@ -5904,7 +5904,7 @@ fn revision_ownership_across_sessions_after_watcher_update() {
         first
             .install_seed(
                 test_snapshot("file:///Work/Pack", &[(path, "original")]),
-                salp_lsp::Languages::bundled(),
+                salp_lsp::Languages::default(),
                 Default::default(),
                 1,
             )

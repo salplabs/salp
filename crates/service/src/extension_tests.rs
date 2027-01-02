@@ -418,7 +418,12 @@ async fn a_build_reports_the_global_extensions_it_ran() {
         .open_session(&browser, "/project".into(), None, options)
         .await
         .unwrap();
-    let stats = sessions.build_session(&id).await.unwrap();
+    let request = salp_protocol::BuildRequest::BuildSession(id.clone().into());
+    let salp_protocol::BuildResponse::Stats(stats) =
+        sessions.handle(&browser, request).await.unwrap()
+    else {
+        panic!("expected build stats");
+    };
     assert_eq!(stats.unlisted_extensions, ["gem"]);
 
     // Another process uninstalled it, and the session and its exports follow.

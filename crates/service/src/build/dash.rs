@@ -437,7 +437,7 @@ mod tests {
             let id = sessions
                 .open_session(&host, "project".into(), None, Options::default())
                 .await?;
-            sessions.build_session(&id).await
+            sessions.run(&host, id.into()).await
         };
         for index in ["{}", r#"{"projects":{"other":{"scripts":true}}}"#] {
             let error = build(index).await.unwrap_err();
