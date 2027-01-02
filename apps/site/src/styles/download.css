@@ -28,11 +28,6 @@
   gap: 1rem;
   margin-top: 1.75rem;
 }
-.download-files small {
-  display: block;
-  margin-top: 0.5rem;
-  font-size: 0.85rem;
-}
 .download-started:not(:empty) {
   margin-top: 1.25rem;
   color: var(--ink);
@@ -134,9 +129,31 @@ ol[data-steps='linux'] {
 .download-card details > p + ul:last-child {
   margin-top: 0.75rem;
 }
-.download-row {
+.download-rows {
+  display: grid;
+  gap: 0.4rem;
+}
+.download-rows a {
   display: flex;
-  gap: 1.25rem;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.55rem 0.85rem;
+  border-radius: 8px;
+  background: #26282d;
+  font-weight: 500;
+  color: var(--ink);
+}
+.download-rows a:hover {
+  background: #33363c;
+}
+.download-rows span {
+  flex: 1;
+}
+.download-rows small {
+  margin-left: 0.25rem;
+  font-size: 0.85rem;
+  font-weight: 400;
+  color: var(--soft);
 }
 .command {
   display: flex;
@@ -181,12 +198,12 @@ ol[data-steps='linux'] {
 .download-rest {
   margin-top: 2.5rem;
 }
-:is(.download-card, .download-rest) a:not(.button) {
+:is(.download-card, .download-rest) a:not(.button, .download-rows a) {
   color: var(--ink);
   text-decoration: underline;
   text-decoration-color: var(--faint);
   text-underline-offset: 3px;
 }
-:is(.download-card, .download-rest) a:not(.button):hover {
+:is(.download-card, .download-rest) a:not(.button, .download-rows a):hover {
   text-decoration-color: currentColor;
 }

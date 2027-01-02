@@ -29,13 +29,13 @@ const elsewhere = (own: string) =>
         <p>{needs}</p>
         <div class="download-files">
           {files.map(({ label, type, url, size }, index) => (
-            <div>
-              <a class:list={['button', index === 0 && 'main']} href={url} data-file={index === 0 ? id : undefined}>
-                <Icon name={index === 0 ? icon : 'lucide:download'} class="size-[1.15em]" aria-hidden="true" />
-                {index === 0 ? `Download for ${name}` : label}
-              </a>
-              <small>{[type, size].filter(Boolean).join(' · ')}</small>
-            </div>
+            <a class:list={['button tall', index === 0 && 'main']} href={url} data-file={index === 0 ? id : undefined}>
+              <Icon name={index === 0 ? icon : 'lucide:download'} class="size-6" aria-hidden="true" />
+              <span>
+                {index === 0 ? `Download for ${name}` : label}{' '}
+                <small>{[`${type} file`, size].filter(Boolean).join(', ')}</small>
+              </span>
+            </a>
           ))}
         </div>
         <p class="download-started" role="status"></p>
@@ -65,9 +65,15 @@ const elsewhere = (own: string) =>
           <div>
             <h3><Icon name={icon} class="size-5" aria-hidden="true" />{name}</h3>
             <p>{needs}</p>
-            <ul>
+            <ul class="download-rows">
               {files.map(({ label, type, url, size }) => (
-                <li><a href={url}>{label}</a> <small>{[type, size].filter(Boolean).join(' · ')}</small></li>
+                <li>
+                  <a href={url}>
+                    <Icon name="lucide:download" class="size-4" aria-hidden="true" />
+                    <span>{label} {type !== `.${label}` && <small>{type}</small>}</span>
+                    <small>{size}</small>
+                  </a>
+                </li>
               ))}
             </ul>
           </div>
@@ -92,7 +98,16 @@ const elsewhere = (own: string) =>
         <details>
           <summary>Download a VSIX file</summary>
           <p>For editors without the Marketplace, such as Cursor. Run <b>Extensions: Install from VSIX…</b> in the command palette.</p>
-          <ul class="download-row">{EXTENSION_FILES.map(({ label, url }) => <li><a href={url}>{label}</a></li>)}</ul>
+          <ul class="download-rows">
+            {EXTENSION_FILES.map(({ label, url }) => (
+              <li>
+                <a href={url}>
+                  <Icon name="lucide:download" class="size-4" aria-hidden="true" />
+                  <span>{label}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
         </details>
       </div>
       <div class="download-card" id="cli">

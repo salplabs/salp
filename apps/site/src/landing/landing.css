@@ -49,17 +49,16 @@
   gap: 0.6rem;
 }
 
-.landing .hero > .get-note {
+.landing .more-downloads {
   display: flex;
-  flex-wrap: wrap;
-  column-gap: 1.25rem;
-  max-width: none;
-  margin-block: 0.75rem 0;
-  font-size: 0.95rem;
+  gap: 1.5rem;
+  margin-block: 0.9rem 0;
+  font-size: 1rem;
 }
-.get-note a {
+.more-downloads a {
   text-decoration: underline;
-  text-underline-offset: 3px;
+  text-decoration-color: var(--faint);
+  text-underline-offset: 4px;
 }
 
 /* Each canvas belongs to its section and scrolls with it: over windows, under words. */
@@ -124,11 +123,11 @@ html:not(.is-live) [data-mobs] {
   padding: max(13svh, 6rem) var(--gutter) 0;
 }
 .hero h1 {
-  font-size: clamp(3.4rem, min(8.3vw, 12svh), 9rem);
+  font-size: clamp(3.4rem, min(8.3vw, 11.5svh), 9rem);
 }
-.landing .hero > p {
+.landing .hero > p:not(.more-downloads) {
   max-width: 34rem;
-  margin-block: 1.75rem 1.5rem;
+  margin-block: 1.5rem;
   font-size: 1.3rem;
 }
 .dive {
@@ -735,7 +734,10 @@ html:not(.is-live) .cli .views img {
   z-index: 10;
 }
 .end .buttons {
-  margin-block: 3rem 1rem;
+  margin-top: 3rem;
+}
+.end .more-downloads {
+  margin-bottom: 1.5rem;
 }
 .end p {
   max-width: 34rem;
@@ -753,22 +755,18 @@ html:not(.is-live) .cli .views img {
   .hero h1 {
     font-size: var(--title);
   }
-  .landing .hero > p {
+  .landing .hero > p:not(.more-downloads) {
     margin-block: 1.25rem;
     font-size: 1.15rem;
   }
   .buttons {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
     max-width: 26rem;
   }
   .button:not(.small) {
     justify-content: center;
     padding-inline: 0.25rem;
     font-size: clamp(0.8rem, 3.9vw, 1rem);
-  }
-  .button.main:not(.small) {
-    grid-column: 1 / -1;
   }
   .swamp [data-mobs] {
     inset: calc(var(--surface) - 60svh) 0 auto;

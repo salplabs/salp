@@ -4,25 +4,23 @@ import { SYSTEMS } from '../lib/release'
 import { SITE_LINKS } from '../lib/siteLinks'
 
 /** The landing page's buttons. They start with the best way to get Salp on the visitor's system. */
-interface Props {
-  /** Says which computers the download runs on and links to everything else. */
-  note?: boolean
-}
 ---
 <div class="buttons">
-  {SYSTEMS.map(({ id, name, icon }) => (
-    <a class="button main" data-on={id} href={`${SITE_LINKS.download}?start=${id}`}>
-      <Icon name={icon} class="size-[1.15em]" aria-hidden="true" />Download for {name}
+  {SYSTEMS.map(({ id, name, icon, shortNeeds }) => (
+    <a class="button main tall" data-on={id} href={`${SITE_LINKS.download}?start=${id}`}>
+      <Icon name={icon} class="size-6" aria-hidden="true" />
+      <span>Download for {name} <small>{shortNeeds}</small></span>
     </a>
   ))}
-  <a class="button main" data-on="unknown" href={SITE_LINKS.download}>
-    <Icon name="lucide:download" class="size-[1.15em]" aria-hidden="true" />Get the desktop app
+  <a class="button main tall" data-on="unknown" href={SITE_LINKS.download}>
+    <Icon name="lucide:download" class="size-6" aria-hidden="true" />
+    <span>Get the desktop app <small>For Mac, Windows and Linux</small></span>
   </a>
-  <a class="button main" data-on="web" href={SITE_LINKS.webApp}>Open web app</a>
-  <a class="button" data-on="mac windows linux unknown" href={SITE_LINKS.webApp}>Open web app</a>
-  <a class="button" data-on="web" href={SITE_LINKS.download}>Get the desktop app</a>
-  <a class="button" href={`${SITE_LINKS.installDocs}#install-the-cli`}>Get the CLI</a>
+  <a class="button main tall" data-on="web" href={SITE_LINKS.webApp}>Open web app</a>
+  <a class="button tall" data-on="mac windows linux unknown" href={SITE_LINKS.webApp}>Open web app</a>
+  <a class="button tall" data-on="web" href={SITE_LINKS.download}>Get the desktop app</a>
 </div>
-{Astro.props.note && SYSTEMS.map(({ id, needs }) => (
-  <p class="get-note" data-on={id}><span>{needs}</span><a href={SITE_LINKS.download}>Other downloads</a></p>
-))}
+<p class="more-downloads">
+  <a data-on="mac windows linux" href={SITE_LINKS.download}>Other downloads</a>
+  <a href={`${SITE_LINKS.installDocs}#install-the-cli`}>Get the CLI</a>
+</p>
