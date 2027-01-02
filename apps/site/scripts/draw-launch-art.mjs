@@ -213,8 +213,8 @@ async function drawTechnical() {
     ${light('teal', 1180, 330, 860, 620)}${light('orange', 1200, 860, 760, 330)}
     <path d="${floor.join('')}" stroke="${TEAL}" stroke-width="1.5" opacity=".5" mask="url(#floor)"/>
     ${engine}
-    ${await screen('editor-check', levels.terminal, '#3a5f63')}
-    ${await screen('app-code', levels.editor, '#4a7a7c')}
+    ${await screen('app-flow', levels.terminal, '#3a5f63')}
+    ${await screen('app-script', levels.editor, '#4a7a7c')}
     ${await screen('engine-native', levels.studio, '#7fc4ba')}
     ${corners.join('')}
     <ellipse cx="${mobX}" cy="${mobY + 14}" rx="150" ry="50" fill="#0a0b0d" opacity=".9" filter="url(#soft)"/>
@@ -240,7 +240,10 @@ async function drawCreators() {
 
   /** One of the app's panels, floating. */
   const panel = async (name, id, panelWidth, x, y, turn) => {
-    const { href, height: tall } = await picture(landing(name), panelWidth)
+    const { href, height: tall } = await picture(
+      `${site}scripts/launch-art/${name}.webp`,
+      panelWidth
+    )
     const frame = `width="${panelWidth}" height="${tall}" rx="16"`
     return `<g transform="translate(${x} ${y}) rotate(${turn} ${panelWidth / 2} ${tall / 2})"><rect y="26" ${frame} fill="#000" opacity=".6" filter="url(#soft)"/><clipPath id="${id}"><rect ${frame}/></clipPath><image href="${href}" width="${panelWidth}" height="${tall}" clip-path="url(#${id})"/><rect ${frame} fill="none" stroke="#5aa79c" stroke-opacity=".7" stroke-width="2"/></g>`
   }
@@ -297,8 +300,8 @@ async function drawCreators() {
     </defs>
     <rect width="${width}" height="${height}" fill="url(#sky)"/>
     ${light('orange', 1330, 400, 620, 520)}${light('teal', 860, 560, 700, 420)}${light('pink', lullLeft + 200, lullTop, 380, 300)}
-    ${await panel('panel-palette', 'palette', 216, 1330, -60, 9)}
-    ${await panel('panel-sparks', 'sparks', 206, 760, -150, -8)}
+    ${await panel('palette', 'palette', 216, 1330, -60, 9)}
+    ${await panel('sparks', 'sparks', 206, 760, -150, -8)}
     <path d="${water}" fill="url(#deep)"/>
     ${light('orange', 1330, 640, 460, 200)}
     ${bubbles.join('')}
@@ -307,7 +310,7 @@ async function drawCreators() {
     <path d="${water}" fill="url(#veil)"/>
     <path d="M${crest.slice(1)}" fill="none" stroke="#8fe0d4" stroke-width="4"/>
     ${show(pad, lullLeft, lullTop)}
-    ${await panel('panel-timeline', 'timeline', 560, 1090, 770, -4)}
+    ${await panel('timeline', 'timeline', 560, 1090, 770, -4)}
     ${show(sword, 1030, 84, -14)}
     ${show(biscuit, 622, 694, 12)}
     ${spores.join('')}

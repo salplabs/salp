@@ -75,5 +75,5 @@ export async function fileSize(url: string): Promise<string | undefined> {
 export const DOWNLOAD_PAGE = {
   headline: 'Download Salp',
   description:
-    'The free add-on maker for Minecraft Bedrock, for Mac, Windows and Linux. It is in alpha, so keep a backup of your add-on.'
+    'The free IDE for Minecraft Bedrock add-ons, for Mac, Windows and Linux. It is in alpha, so keep a backup of your add-on.'
 }

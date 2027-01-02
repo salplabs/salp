@@ -260,6 +260,9 @@ importers:
       '@salplabs/particle-renderer':
         specifier: workspace:*
         version: link:../../packages/particle-renderer
+      '@salplabs/pegea':
+        specifier: workspace:*
+        version: link:../../packages/pegea
       '@salplabs/pyrosome':
         specifier: workspace:*
         version: link:../../packages/pyrosome

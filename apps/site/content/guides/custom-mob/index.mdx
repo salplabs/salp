@@ -113,15 +113,15 @@ The rest is about moods and what changes them, which is easier to see as a pictu
 
 ![The Overbite in Flow Studio: its components, the groups calm, threatening and biting, and the events that switch between them](./flow.webp)
 
-The purple boxes are its moods. Each is a **component group** that an event can switch on or off:
+The green frames are its moods. Each is a **component group** that an event can switch on or off:
 
 - **calm** walks slowly and strolls around.
 - **threatening** has a speed of 0 and a timer. After two seconds, the timer calls `bite`.
 - **biting** is fast, targets players within 16 blocks and does 7 damage.
 
-The pink boxes are the **events** that change its mood. `entity_spawned` adds **calm**. `threaten` swaps it for **threatening**, and `bite` swaps that for **biting**.
+The yellow cards are the **events** that change its mood. `entity_spawned` adds **calm**. `threaten` swaps it for **threatening**, and `bite` swaps that for **biting**.
 
-The wire starts it all. It runs from the **Damage Sensor** through a filter, **Is Family** `player`, to `threaten`. So a player's hit counts, and a fall does not.
+The wire from the **Damage Sensor** to `threaten` starts it all. The card shows its filter, `is_family = player`. So a player's hit counts, and a fall does not.
 
 </Step>
 </Scene>

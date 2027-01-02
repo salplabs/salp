@@ -21,6 +21,7 @@
     "@iconify-json/simple-icons": "^1.2.107",
     "@salplabs/model-viewer": "workspace:*",
     "@salplabs/particle-renderer": "workspace:*",
+    "@salplabs/pegea": "workspace:*",
     "@salplabs/pyrosome": "workspace:*",
     "@salplabs/scene": "workspace:*",
     "@salplabs/ui": "workspace:*",

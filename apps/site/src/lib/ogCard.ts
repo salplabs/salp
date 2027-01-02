@@ -107,7 +107,7 @@ export async function drawOgCard(card: OgCard): Promise<Buffer> {
             ),
             at(
               { bottom: 89, gap: 8, color: MIST },
-              'The free studio for',
+              'The free IDE for',
               box({ color: INK }, 'Minecraft Bedrock add-ons')
             )
           ])
