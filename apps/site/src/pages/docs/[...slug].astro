@@ -31,7 +31,7 @@ const href = docsPublicPath(entry.id)
 const breadcrumb = findDocsBreadcrumb(navigation, href)
 const surround = findDocsSurround(docs, entry.id)
 const { Content, headings } = await render(entry)
-const editLink = `${SITE_LINKS.repository}/edit/main/apps/site/content/docs/${entry.id}.md`
+const editLink = `${SITE_LINKS.repository}/edit/main/apps/site/${entry.filePath}`
 const toc = headings.filter(heading => heading.depth >= 2 && heading.depth <= 3)
 const guides = (await getCollection('guides')).map(({ id, data }) => ({
   title: data.headline, href: guidePath(id), section: 'Guides', description: data.description

@@ -1,19 +1,24 @@
 ---
-title: Installation
-headline: Install Salp or open it in your browser
-description: Open the web app with nothing to install, get the desktop app, or add the salp CLI on Windows, macOS and Linux. Includes upgrades and removal.
+title: Install and update
+headline: Install and update Salp
+description: Get the desktop app past the first warnings of macOS and Windows, install the salp CLI, update Salp, switch between stable and beta versions, or remove it.
 ---
 
-Salp comes in four forms. Pick the one that fits how you work. You can mix them: a project that builds in one builds the same in the others.
+import InstallSteps from '../../../src/components/InstallSteps.astro'
 
-| | Install | Best for |
-| --- | --- | --- |
-| **Web app** | Nothing. Open [edit.salp.app](https://edit.salp.app). | Trying Salp, quick edits, Chromebooks |
-| **Desktop app** | [Download it](/download) | Daily work, testing in Minecraft, Salp Agent |
-| **VS Code** | [Get the extension](/download#vscode) | Building and checking in VS Code |
-| **CLI** | One command, see below | Terminals, scripts and CI |
+[Download the desktop app or the VS Code extension](/download), or open the [web app](https://edit.salp.app), which needs no installation. A project that builds in one of them builds the same in the others.
 
-The desktop app and the CLI need a Mac with Apple Silicon (M1 or newer). On an Intel Mac, use the web app.
+## Open the desktop app for the first time
+
+Salp isn't signed with a certificate from Apple or Microsoft yet, so the system may ask you to confirm that you want to open it.
+
+### On macOS
+
+<InstallSteps system="mac" />
+
+### On Windows
+
+<InstallSteps system="windows" />
 
 ## Install the CLI
 

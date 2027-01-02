@@ -2,6 +2,7 @@
 import { Icon } from 'astro-icon/components'
 import Command from '../components/Command.astro'
 import DetectSystem from '../components/DetectSystem.astro'
+import InstallSteps from '../components/InstallSteps.astro'
 import GuideLayout from '../layouts/GuideLayout.astro'
 import { DOWNLOAD_PAGE, EXTENSION_FILES, EXTENSION_PAGE, fileSize, RELEASE_PAGE, SYSTEMS, VERSION } from '../lib/release'
 import { SITE_LINKS } from '../lib/siteLinks'
@@ -21,7 +22,7 @@ const elsewhere = (own: string) =>
 ---
 <GuideLayout {...DOWNLOAD_PAGE} breadcrumb={[{ label: 'Download', href: SITE_LINKS.download }]}>
   <DetectSystem />
-  {systems.map(({ id, name, icon, needs, files, steps }) => (
+  {systems.map(({ id, name, icon, needs, files }) => (
     <section class="download-own" data-on={id} aria-labelledby={`own-${id}`}>
       <div>
         <h2 id={`own-${id}`}>Salp for {name}</h2>
@@ -39,9 +40,9 @@ const elsewhere = (own: string) =>
         </div>
         <p class="download-started" role="status"></p>
       </div>
-      <div data-steps={id}>
+      <div>
         <h3>{id === 'linux' ? 'Install it' : 'Open it for the first time'}</h3>
-        <ol>{steps.map(step => <li set:html={step} />)}</ol>
+        <InstallSteps system={id} />
       </div>
     </section>
   ))}
@@ -59,7 +60,7 @@ const elsewhere = (own: string) =>
       <span data-on="web unknown">Desktop app</span>
     </h2>
     <div class="download-grid">
-      {systems.map(({ id, name, icon, needs, files, steps }) => (
+      {systems.map(({ id, name, icon, needs, files }) => (
         <div class="download-card" data-on={elsewhere(id)}>
           <div>
             <h3><Icon name={icon} class="size-5" aria-hidden="true" />{name}</h3>
@@ -70,9 +71,9 @@ const elsewhere = (own: string) =>
               ))}
             </ul>
           </div>
-          <details data-steps={id}>
+          <details>
             <summary>How to install it</summary>
-            <ol>{steps.map(step => <li set:html={step} />)}</ol>
+            <InstallSteps system={id} />
           </details>
         </div>
       ))}

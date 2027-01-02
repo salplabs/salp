@@ -46,7 +46,7 @@
   line-height: 1.5;
 }
 /* Its files are alternatives, not steps. */
-[data-steps='linux'] ol {
+ol[data-steps='linux'] {
   padding-left: 0;
   list-style: none;
 }
