@@ -136,7 +136,8 @@ const EXT_ICON_FALLBACKS: Array<{ icon: string; extensions: string[] }> = [
   { icon: 'mdi-language-typescript', extensions: ['.ts', '.tsx'] },
   { icon: 'mdi-language-javascript', extensions: ['.js', '.jsx', '.mjs', '.cjs'] },
   { icon: 'mdi-web', extensions: ['.lang'] },
-  { icon: 'mdi-function', extensions: ['.mcfunction'] }
+  { icon: 'mdi-function', extensions: ['.mcfunction'] },
+  { icon: 'mdi-language-markdown', extensions: ['.md', '.markdown'] }
 ]
 
 const ICON_BY_EXTENSION = new Map(

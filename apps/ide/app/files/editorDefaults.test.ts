@@ -136,6 +136,7 @@ it('keeps specific categories ahead of general JSON and offers both presets for 
     'lootTable',
     'spawnRule',
     'biome',
+    'markdown',
     'jigsaw',
     'mcstructure',
     'json'

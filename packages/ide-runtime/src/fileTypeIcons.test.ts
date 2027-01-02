@@ -54,6 +54,8 @@ describe('resolveFileIcon', () => {
     const appearance = resolveFileIcon('notes/todo.json', roots)
     expect(appearance.icon).toBe('i-mdi-code-json')
     expect(appearance.color).toBeUndefined()
+    expect(resolveFileIcon('README.md', roots).icon).toBe('i-mdi-language-markdown')
+    expect(resolveFileIcon('docs/guide.markdown', roots).icon).toBe('i-mdi-language-markdown')
   })
 
   it('detects pack type from path', () => {

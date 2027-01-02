@@ -9,6 +9,7 @@ import { dialogueEditor } from '~/features/dialogue/ui/definition'
 import { diffEditor } from '~/features/diff/ui/definition'
 import { flowEditor } from '~/features/flow/ui/definition'
 import { jsonFormEditor } from '~/features/json-form/ui/definition'
+import { markdownPreviewEditor } from '~/features/markdown/ui/definition'
 import { modelEditEditor, modelPreviewEditor } from '~/features/model/ui/definition'
 import { particleEditEditor, particlePreviewEditor } from '~/features/particle/ui/definition'
 import { serverBlockEditor, serverEntityEditor } from '~/features/serverPreview/ui/definition'
@@ -32,6 +33,7 @@ const byKind: Editors = {
   'create-feature': featureStudioEditor,
   'extension-view': extensionEditor,
   'json-form': jsonFormEditor,
+  'markdown-preview': markdownPreviewEditor,
   flow: flowEditor,
   structure: structureEditor,
   world: worldEditor,

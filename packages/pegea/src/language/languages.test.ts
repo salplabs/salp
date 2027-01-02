@@ -1,7 +1,8 @@
 import { BracketList } from '../text/reading'
 import { describe, expect, it } from 'vite-plus/test'
 import { Text } from '../text/text'
-import { javascript, json, lang, mcfunction, molang, type Language } from './index'
+import { javascript, json, lang, markdown, mcfunction, molang, type Language } from './index'
+import { mainRange, singleSelection } from '../model/selection'
 import { runEnd, runRole, TOKEN_ROLES, TokenRuns } from './tokens'
 
 /** The tokens of a text as `role text`, without plain ones. */
@@ -149,46 +150,102 @@ it('colors translations', () => {
   ])
 })
 
+describe('Markdown', () => {
+  it('colors headings, inline formatting, links, lists, fences and comments', () => {
+    expect(
+      tokens(
+        markdown,
+        [
+          '# Title',
+          '- [x] **bold** and *italic* and `code`',
+          '1. [Salp](https://salp.dev) ~~old~~',
+          '> quoted',
+          '```ts',
+          'const x = 1',
+          '```',
+          '<!-- multi',
+          'line --> after'
+        ].join('\n')
+      )
+    ).toEqual([
+      'meta #',
+      'keyword  Title',
+      'operator -',
+      'constant [x]',
+      'property **bold**',
+      'type *italic*',
+      'string `code`',
+      'number 1.',
+      'function Salp',
+      'number https://salp.dev',
+      'comment ~~old~~',
+      'operator >',
+      'meta ```',
+      'type ts',
+      'string const x = 1',
+      'meta ```',
+      'comment <!-- multi',
+      'comment line -->'
+    ])
+  })
+
+  it('continues and exits lists and blockquotes on Enter', () => {
+    const enter = (source: string) => {
+      const text = Text.of(source, markdown)
+      return markdown.newline!(text, mainRange(singleSelection(text.length)), '  ', true)
+    }
+    expect(enter('- item')?.insert).toBe('\n- ')
+    expect(enter('- ')?.insert).toBe('')
+    expect(enter('2. second')?.insert).toBe('\n3. ')
+    expect(enter('- [x] done')?.insert).toBe('\n- [ ] ')
+    expect(enter('> note')?.insert).toBe('\n> ')
+    expect(enter('```\n- inside')).toBeNull()
+  })
+})
+
 /** What separates and confuses tokens in any of the languages. */
 const PIECES = [
-  ...'\'"`/*\\${}[]()=#.~@\t \n',
-  ...['a', 'return', '1.5', '//', '/*', '*/', '${', 'run', '\t#', 'é']
+  ...'\'"`/*\\${}[]()=#.~@\t \n<>!-',
+  ...['a', 'return', '1.5', '//', '/*', '*/', '${', 'run', '\t#', '```', '~~~', '<!--', '-->', 'é']
 ]
 
-it.each([javascript, json, molang, mcfunction, lang])('agrees with itself: $name', language => {
-  let seed = 7
-  const next = (limit: number) => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
-    return (seed >>> 8) % limit
-  }
-  const runs = new TokenRuns()
-  for (let round = 0; round < 6000; round++) {
-    let source = ''
-    for (let count = next(24); count > 0; count--) source += PIECES[next(PIECES.length)]
-    let state = 0
-    let position = 0
-    // Every line leads to the state that the text tree has there.
-    for (const line of source.split('\n')) {
-      runs.reset()
-      const after = language.tokenize(line, state, runs)
-      runs.finish(line.length)
-      for (let index = 1; index < runs.length; index++)
-        expect(runEnd(runs.data[index]!), source).toBeGreaterThan(runEnd(runs.data[index - 1]!))
-      state = language.advance(`${line}\n`, 0, line.length + 1, state)
-      expect(after, JSON.stringify(source)).toBe(state)
-      position += line.length + 1
+it.each([javascript, json, molang, mcfunction, lang, markdown])(
+  'agrees with itself: $name',
+  language => {
+    let seed = 7
+    const next = (limit: number) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      return (seed >>> 8) % limit
     }
-    // So does a text that is edited, cut and joined.
-    let text = Text.of('', language)
-    for (let at = 0; at < source.length; at += 5)
-      text = text.append(text.create(source.slice(at, at + 5)))
-    position = next(source.length + 1)
-    if (language !== javascript)
-      expect(text.stateAt(position), JSON.stringify(source)).toBe(
-        language.advance(source, 0, position, 0)
-      )
+    const runs = new TokenRuns()
+    for (let round = 0; round < 6000; round++) {
+      let source = ''
+      for (let count = next(24); count > 0; count--) source += PIECES[next(PIECES.length)]
+      let state = 0
+      let position = 0
+      // Every line leads to the state that the text tree has there.
+      for (const line of source.split('\n')) {
+        runs.reset()
+        const after = language.tokenize(line, state, runs)
+        runs.finish(line.length)
+        for (let index = 1; index < runs.length; index++)
+          expect(runEnd(runs.data[index]!), source).toBeGreaterThan(runEnd(runs.data[index - 1]!))
+        state = language.advance(`${line}\n`, 0, line.length + 1, state)
+        expect(after, JSON.stringify(source)).toBe(state)
+        position += line.length + 1
+      }
+      // So does a text that is edited, cut and joined.
+      let text = Text.of('', language)
+      for (let at = 0; at < source.length; at += 5)
+        text = text.append(text.create(source.slice(at, at + 5)))
+      position = next(source.length + 1)
+      if (language !== javascript)
+        expect(text.stateAt(position), JSON.stringify(source)).toBe(
+          language.advance(source, 0, position, 0)
+        )
+    }
   }
-})
+)
 
 it.each([
   [molang, 'math.sin(1)'],

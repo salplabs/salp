@@ -180,7 +180,9 @@
           "lang",
           "js",
           "ts",
-          "txt"
+          "txt",
+          "md",
+          "markdown"
         ],
         "name": "Add-on source file",
         "mimeType": "text/plain",

@@ -27,6 +27,8 @@ const FILE_EXTENSIONS: &[&str] = &[
     "js",
     "ts",
     "txt",
+    "md",
+    "markdown",
     "ogg",
     "mp3",
     "wav",

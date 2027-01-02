@@ -4,6 +4,7 @@ import {
   javascript,
   json,
   lang,
+  markdown,
   mcfunction,
   molang,
   plainText,
@@ -20,6 +21,7 @@ const LANGUAGES: Record<string, Language> = {
   typescript: javascript,
   mcfunction,
   lang,
+  markdown,
   molang
 }
 
@@ -53,7 +55,12 @@ export function codeLanguage(id: string, languages?: readonly ContributedLanguag
 }
 
 /** Markdown names languages, not extensions. */
-const NAMES: Record<string, string> = { js: 'javascript', ts: 'javascript', material: 'jsonc' }
+const NAMES: Record<string, string> = {
+  js: 'javascript',
+  ts: 'javascript',
+  md: 'markdown',
+  material: 'jsonc'
+}
 
 /** The language of a piece of code, by its name in Markdown or by the name of its file. */
 function namedLanguage(name: string): Language {
