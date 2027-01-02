@@ -1781,3 +1781,34 @@ async fn only_a_saved_config_change_invalidates_the_captured_config() {
     assert_eq!(installed.as_ref(), updated);
     sessions.dispose_session(&id).await.unwrap();
 }
+
+#[tokio::test]
+async fn configuration_saved_by_another_session_supersedes_a_captured_plan() {
+    let host = demo_host();
+    let sessions = BuildSessions::default();
+    let id = sessions
+        .open_session(&host, "/project".into(), None, demo_options())
+        .await
+        .unwrap();
+    let mut request = BuildRunRequest::from(id.clone());
+    request.full = Some(true);
+    let plan = sessions.refresh_for_run(&host, request).await.unwrap();
+    let updated = r#"{"name":"Changed","namespace":"demo","targetVersion":"1.21.1","packs":{"behavior":"BP"}}"#;
+    let handles = sessions.lookup(&id).unwrap();
+    handles
+        .admitted
+        .source_fs
+        .write(camino::Utf8Path::new("config.json"), updated.as_bytes())
+        .await
+        .unwrap();
+    // Exactly the LSP save publication, without a build session change.
+    handles.saved_source.sources.publish_documents(
+        "editor",
+        std::iter::once(("config.json".into(), Some(updated.into()))),
+        std::iter::empty(),
+    );
+    drop(handles);
+    assert_code(plan.build().await.unwrap_err(), ErrorCode::StaleRevision);
+    sessions.run(&host, id.clone().into()).await.unwrap();
+    sessions.dispose_session(&id).await.unwrap();
+}

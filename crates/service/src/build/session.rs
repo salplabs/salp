@@ -108,6 +108,25 @@ impl BuildSession {
         handles: &SessionHandles,
     ) -> Result<PreparedBuild, HostError> {
         self.session.check_run(&plan.run).map_err(error::build)?;
+        // A save from the language server can reach the shared workspace
+        // before this actor receives its own file event. A tracked run may
+        // also be reusing the installed config without a separate read.
+        let expected = plan
+            .inputs
+            .as_ref()
+            .map_or(&self.config_source, |inputs| &inputs.config_source);
+        let saved = &handles.saved_source;
+        if saved
+            .sources
+            .saved_revision(&saved.config_path)
+            .is_some_and(|text| !text.equals(expected))
+        {
+            return Err(HostError::new(
+                salp_protocol::ErrorCode::StaleRevision,
+                "The project configuration changed while preparing the build",
+            )
+            .with_paths([saved.config_path.to_string()]));
+        }
         self.cancel.preparing.store(true, Ordering::SeqCst);
         let prepared = self.prepare_build(plan, handles).await;
         self.cancel.preparing.store(false, Ordering::SeqCst);
@@ -327,9 +346,8 @@ impl BuildSession {
             || self.sources.has_overlays(self.session.output_session_id())
             || self
                 .sources
-                .saved_text(camino::Utf8Path::new("config.json"))
-                .as_ref()
-                != Some(&self.config_source)
+                .saved_revision(camino::Utf8Path::new("config.json"))
+                .is_none_or(|text| !text.equals(&self.config_source))
         {
             return Ok(None);
         }
@@ -474,8 +492,10 @@ impl BuildSessions {
                         inputs: None,
                     };
                     let saved = &handles.saved_source;
-                    let config_changed = saved.sources.saved_text(&saved.config_path).as_ref()
-                        != Some(&entry.config_source);
+                    let config_changed = saved
+                        .sources
+                        .saved_revision(&saved.config_path)
+                        .is_none_or(|text| !text.equals(&entry.config_source));
                     if entry.options.saved_only.unwrap_or(false) && (!tracked || config_changed) {
                         entry.refresh.request_reread();
                     }
