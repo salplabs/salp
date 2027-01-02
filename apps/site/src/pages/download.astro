@@ -18,7 +18,6 @@ const systems = await Promise.all(
 /** Where a system isn't the visitor's own. */
 const elsewhere = (own: string) =>
   ['mac', 'windows', 'linux', 'web', 'unknown'].filter(id => id !== own).join(' ')
-const SCRIPTS = 'https://raw.githubusercontent.com/salplabs/salp/main/scripts'
 ---
 <GuideLayout {...DOWNLOAD_PAGE} breadcrumb={[{ label: 'Download', href: SITE_LINKS.download }]}>
   <DetectSystem />
@@ -103,8 +102,8 @@ const SCRIPTS = 'https://raw.githubusercontent.com/salplabs/salp/main/scripts'
             <span data-on="windows">Run this in PowerShell:</span>
             <span data-on="mac linux web unknown">Run this on macOS or Linux:</span>
           </p>
-          <Command data-on="windows" text={`irm ${SCRIPTS}/install.ps1 | iex`} />
-          <Command data-on="mac linux web unknown" text={`curl -fsSL ${SCRIPTS}/install.sh | sh`} />
+          <Command data-on="windows" text={`irm ${new URL('/install.ps1', Astro.site)} | iex`} />
+          <Command data-on="mac linux web unknown" text={`curl -fsSL ${new URL('/install.sh', Astro.site)} | sh`} />
           <a href={`${SITE_LINKS.installDocs}#install-the-cli`}>Other systems and options</a>
         </div>
       </div>
